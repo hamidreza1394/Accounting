@@ -191,6 +191,7 @@ public sealed class AccountingScopeProvisioningTests
         var store = new AccountingScopeStore(database);
         var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
         var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(database, tenantId);
 
         var created = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
         Assert.Equal(ScopeBindOutcome.Created, created.Outcome);
@@ -218,7 +219,147 @@ public sealed class AccountingScopeProvisioningTests
         Assert.Equal(1, await database.AccountingScopes.CountAsync());
     }
 
-    // ------------------------------------------------------------------ SQL Server (CI-gated)
+    /// <summary>
+    /// Prerequisites of a durable bind: the server-resolved tenant (FK) and a CURRENT InstallationIdentity for
+    /// the binding's installation. Port contract 5: the guarded bind refuses
+    /// <see cref="ScopeBindOutcome.IdentityNotCurrent"/> unless a current identity exists.
+    /// </summary>
+    private static async Task SeedScopeStorePrerequisitesAsync(Data.DatabaseContext database, Guid tenantId)
+    {
+        database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope store tenant", IsActive = true });
+        database.InstallationIdentities.Add(new Domain.InstallationIdentity
+        {
+            InstallationId = InstallationId,
+            KeyId = Kid,
+            KeyVersion = 1,
+            ProviderName = "Microsoft Platform Crypto Provider",
+            AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+            OsInstallationMarkerDigest = new string('a', 64),
+            PublicKeyFingerprint = new string('b', 64),
+            PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(new byte[] { 1, 2, 3 }),
+            State = Domain.InstallationIdentity.StateCurrent
+        });
+        await database.SaveChangesAsync();
+    }
+
+    // ------------------------------------------------------------------ identity guard (refusals without SQL locks)
+
+    [Fact]
+    public async Task Store_RefusesABind_WhenTheIdentityIsRetiredOrReactivationRequired()
+    {
+        using var database = ScopeFixture.CreateRawDatabase();
+        var store = new AccountingScopeStore(database);
+        var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(database, tenantId);
+
+        var identity = await database.InstallationIdentities.SingleAsync(item => item.InstallationId == InstallationId);
+
+        // ReactivationRequired: the installation must re-prove itself before anything durable depends on it.
+        identity.State = Domain.InstallationIdentity.StateReactivationRequired;
+        identity.RetiredAtUtc = DateTime.UtcNow;
+        await database.SaveChangesAsync();
+
+        var reactivationRequired = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, reactivationRequired.Outcome);
+        Assert.Equal(ScopeBindingGuard.IdentityNotCurrentCode, reactivationRequired.ErrorCode);
+        Assert.Equal(0, await database.AccountingScopes.CountAsync());
+
+        // Retired: the same refusal, nothing written.
+        identity.State = Domain.InstallationIdentity.StateRetired;
+        await database.SaveChangesAsync();
+        var retired = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, retired.Outcome);
+        Assert.Equal(ScopeBindingGuard.IdentityNotCurrentCode, retired.ErrorCode);
+        Assert.Equal(0, await database.AccountingScopes.CountAsync());
+
+        // An installation with no identity row at all is refused the same way (fail-closed).
+        var unknown = await store.TryBindAsync(
+            new StoredAccountingScope(binding, "installation-unknown", tenantId));
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, unknown.Outcome);
+        Assert.Equal(0, await database.AccountingScopes.CountAsync());
+
+        // A current identity again (re-activation) restores bindability: the refusal is recoverable, unlike a conflict.
+        identity.State = Domain.InstallationIdentity.StateCurrent;
+        identity.RetiredAtUtc = null;
+        await database.SaveChangesAsync();
+        var recovered = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.Created, recovered.Outcome);
+        Assert.Equal(1, await database.AccountingScopes.CountAsync());
+    }
+
+    [Fact]
+    public async Task Store_AlreadyBoundFastPath_DoesNotRequireACurrentIdentity()
+    {
+        using var database = ScopeFixture.CreateRawDatabase();
+        var store = new AccountingScopeStore(database);
+        var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(database, tenantId);
+
+        Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId))).Outcome);
+
+        // The identity is retired AFTER the binding became durable: a replay answers AlreadyBound without
+        // re-checking the identity, because it creates nothing — the stored binding predates the retirement
+        // and stays exactly as it was.
+        var identity = await database.InstallationIdentities.SingleAsync(item => item.InstallationId == InstallationId);
+        identity.State = Domain.InstallationIdentity.StateRetired;
+        identity.RetiredAtUtc = DateTime.UtcNow;
+        await database.SaveChangesAsync();
+
+        var replay = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.AlreadyBound, replay.Outcome);
+        Assert.Equal(1, await database.AccountingScopes.CountAsync());
+
+        // But a DIFFERENT reference for the same installation is refused: only a current identity may gain a binding.
+        var otherScope = await store.TryBindAsync(new StoredAccountingScope(
+            new AccountingScopeBinding("scope-person-0002", Person, AccountingScopeKind.Individual),
+            InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, otherScope.Outcome);
+        Assert.Equal(ScopeBindingGuard.IdentityNotCurrentCode, otherScope.ErrorCode);
+        Assert.Equal(1, await database.AccountingScopes.CountAsync());
+    }
+
+    [Fact]
+    public async Task Provisioner_SurfacesIdentityNotCurrent_AsAFailedQuietOutcome()
+    {
+        using var fixture = ScopeFixture.Create();
+        var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, DedicatedPayload());
+        var validated = CustomerScopeEntitlementResolver.SelectValidatedScopeLicense(
+            evaluation, ScopeRef, Person, InstallationId)!;
+
+        // The import-side identity validation already ran when the license was accepted; afterwards a
+        // concurrent import/enrollment retires the identity. The provisioner must surface the store's
+        // refusal (never throw, never write) so the quiet import path can log it.
+        var identity = await fixture.Database.InstallationIdentities.SingleAsync(item => item.InstallationId == InstallationId);
+        identity.State = Domain.InstallationIdentity.StateReactivationRequired;
+        identity.RetiredAtUtc = DateTime.UtcNow;
+        await fixture.Database.SaveChangesAsync();
+
+        var result = await fixture.Provisioner.EnsureProvisionedAsync(validated, fixture.TenantId);
+        Assert.False(result.Succeeded);
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, result.Outcome);
+        Assert.Equal(ScopeBindingGuard.IdentityNotCurrentCode, result.ErrorCode);
+        Assert.Equal(0, await fixture.CountScopesAsync());
+    }
+
+    [Fact]
+    public async Task Store_CancellationBeforeTheBind_WritesNothing()
+    {
+        using var database = ScopeFixture.CreateRawDatabase();
+        var store = new AccountingScopeStore(database);
+        var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(database, tenantId);
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId), cancellation.Token));
+        Assert.Equal(0, await database.AccountingScopes.CountAsync());
+    }
+
 
     [Fact]
     public async Task SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow()
@@ -233,9 +374,7 @@ public sealed class AccountingScopeProvisioningTests
 
         var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
         var tenantId = Guid.NewGuid();
-        // FK_AccountingScopes_Tenants_TenantId: the server-resolved tenant must exist before a scope is bound.
-        customer.Database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope store tenant", IsActive = true });
-        await customer.Database.SaveChangesAsync();
+        await SeedScopeStorePrerequisitesAsync(customer.Database, tenantId);
 
         // One DbContext + store per contender (a DbContext is not thread-safe), and both pre-checks are held at a
         // barrier until each has read "no row yet", so the unique index (not the sequential pre-check) arbitrates.
@@ -265,8 +404,7 @@ public sealed class AccountingScopeProvisioningTests
         }
 
         var tenantId = Guid.NewGuid();
-        customer.Database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope collation tenant", IsActive = true });
-        await customer.Database.SaveChangesAsync();
+        await SeedScopeStorePrerequisitesAsync(customer.Database, tenantId);
 
         var store = new AccountingScopeStore(customer.Database);
         var lower = new StoredAccountingScope(
@@ -279,6 +417,270 @@ public sealed class AccountingScopeProvisioningTests
         Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(lower)).Outcome);
         Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(upper)).Outcome);
         Assert.Equal(2, await customer.Database.AccountingScopes.CountAsync());
+    }
+
+    // ------------------------------------------------- SQL Server race regression (open PR #1015 review finding)
+
+    /// <summary>
+    /// THE race regression (PR #1015 review, deterministic): import A accepts the license for a current identity and
+    /// pauses exactly at the durable bind boundary (before the guarded identity read takes any lock); import B then
+    /// retires the very same InstallationIdentity to ReactivationRequired on an independent DbContext and COMMITS;
+    /// only then A continues. A must NOT create an AccountingScope row, and the accepted license must survive.
+    /// Uses two independent DbContexts against real SQL Server; the ordering is controlled by
+    /// TaskCompletionSource barriers, never by timing primitives.
+    /// </summary>
+    [Fact]
+    public async Task SqlServer_IdentityRetiredBetweenImportCommitAndScopeBind_NoBindingIsCreated()
+    {
+        await using var sql = await SqlServerFixture.TryCreateAsync();
+        if (sql is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server race regression test is skipped.");
+            return;
+        }
+
+        // Import A runs on its own DbContext with the bind-boundary gate attached.
+        var gate = new BeforeIdentityGuardGate();
+        await using var importContext = sql.CreateContext(gate);
+        using var fixture = ScopeFixture.Create(importContext);
+        var envelope = fixture.Sign(DedicatedPayload());
+
+        var importTask = fixture.ImportAsync(envelope);
+
+        // A has committed the license and entered the store's guarded bind; the identity read has NOT
+        // executed yet, so A holds no row locks and B can retire the identity and commit freely.
+        await gate.Arrived.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        await using var retirementContext = sql.CreateContext(null);
+        var identity = await retirementContext.InstallationIdentities
+            .SingleAsync(item => item.InstallationId == InstallationId, TestContext.Current.CancellationToken);
+        identity.State = Domain.InstallationIdentity.StateReactivationRequired;
+        identity.RetiredAtUtc = DateTime.UtcNow;
+        await retirementContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // B's retirement is committed at this point (SaveChanges commits). Only now A may continue.
+
+        gate.Release();
+        var result = await importTask.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        // The license acceptance is authoritative and survived, but no durable binding was created for
+        // an identity that is no longer current.
+        Assert.True(result.Success, result.ErrorCode);
+        Assert.False(result.AlreadyInstalled);
+        Assert.Equal(0, await sql.Database.AccountingScopes.CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(Domain.InstallationIdentity.StateReactivationRequired,
+            (await retirementContext.InstallationIdentities.AsNoTracking()
+                .SingleAsync(item => item.InstallationId == InstallationId, TestContext.Current.CancellationToken)).State);
+        Assert.True(await sql.Database.SecurityAuditEvents.AnyAsync(
+            item => item.EventType == "LicenseImported", TestContext.Current.CancellationToken),
+            "the accepted import must stay durable even though the scope bind was refused");
+    }
+
+    [Fact]
+    public async Task SqlServer_IdentityRetiredAfterTheBindingCommitted_KeepsTheBindingAndReplayStaysIdempotent()
+    {
+        await using var sql = await SqlServerFixture.TryCreateAsync();
+        if (sql is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server race regression test is skipped.");
+            return;
+        }
+
+        var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(sql.Database, tenantId);
+
+        var store = new AccountingScopeStore(sql.Database);
+        Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId))).Outcome);
+
+        // The retirement happens AFTER the binding committed: the binding was created while the identity was
+        // provably current (locked read), so it stays; a replay of the SAME bind creates nothing (AlreadyBound).
+        await using var retirementContext = sql.CreateContext(null);
+        var identity = await retirementContext.InstallationIdentities.SingleAsync(item => item.InstallationId == InstallationId);
+        identity.State = Domain.InstallationIdentity.StateRetired;
+        identity.RetiredAtUtc = DateTime.UtcNow;
+        await retirementContext.SaveChangesAsync();
+
+        var replay = await store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.AlreadyBound, replay.Outcome);
+        Assert.Equal(1, await sql.Database.AccountingScopes.CountAsync());
+
+        // A different reference for the same retired installation is refused (fail-closed).
+        var other = await store.TryBindAsync(new StoredAccountingScope(
+            new AccountingScopeBinding("scope-person-0002", Person, AccountingScopeKind.Individual),
+            InstallationId, tenantId));
+        Assert.Equal(ScopeBindOutcome.IdentityNotCurrent, other.Outcome);
+        Assert.Equal(ScopeBindingGuard.IdentityNotCurrentCode, other.ErrorCode);
+        Assert.Equal(1, await sql.Database.AccountingScopes.CountAsync());
+    }
+
+    [Fact]
+    public async Task SqlServer_ConcurrentBinds_WithDifferentSubjects_AreOneCreatedOneConflict()
+    {
+        await using var sql = await SqlServerFixture.TryCreateAsync();
+        if (sql is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server race regression test is skipped.");
+            return;
+        }
+
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(sql.Database, tenantId);
+
+        // Two contenders bind the SAME scope reference with DIFFERENT subjects; both pre-checks are held at the
+        // barrier until each has read "no row yet". Exactly one may create; the loser must answer with the
+        // stable conflict verdict and the stored subject must be the winner's subject.
+        var barrier = new PreCheckBarrier(participants: 2);
+        await using var firstContext = sql.CreateContext(barrier);
+        await using var secondContext = sql.CreateContext(barrier);
+        var first = new AccountingScopeStore(firstContext).TryBindAsync(
+            new StoredAccountingScope(new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual), InstallationId, tenantId));
+        var second = new AccountingScopeStore(secondContext).TryBindAsync(
+            new StoredAccountingScope(new AccountingScopeBinding(ScopeRef, "subject-impostor", AccountingScopeKind.Individual), InstallationId, tenantId));
+        var outcomes = await Task.WhenAll(first, second);
+
+        Assert.Single(outcomes, outcome => outcome.Outcome == ScopeBindOutcome.Created);
+        Assert.Single(outcomes, outcome => outcome.Outcome == ScopeBindOutcome.Conflict);
+        Assert.Equal(ScopeBindingGuard.ConflictCode, outcomes.Single(outcome => outcome.Outcome == ScopeBindOutcome.Conflict).ErrorCode);
+        Assert.Equal(1, await sql.Database.AccountingScopes.CountAsync());
+        var winner = await sql.Database.AccountingScopes.SingleAsync();
+        Assert.Contains(winner.SubjectReference, new[] { Person, "subject-impostor" });
+    }
+
+    /// <summary>
+    /// Deadlock handling of the guarded bind: an adversary transaction holds a TABLOCKX on AccountingScopes and
+    /// then waits for the identity row the guarded bind has locked — a real SQL Server deadlock. SQL Server picks
+    /// a victim; if the bind is the victim it is retried (bounded, immediate) with a fresh current-identity read,
+    /// if the adversary is the victim the first attempt completes. Either way the bind ends Created with one row,
+    /// and nothing is left half-written.
+    /// </summary>
+    [Fact]
+    public async Task SqlServer_DeadlockDuringTheGuardedBind_IsRetriedAndCompletes()
+    {
+        await using var sql = await SqlServerFixture.TryCreateAsync();
+        if (sql is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server deadlock retry test is skipped.");
+            return;
+        }
+
+        var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
+        var tenantId = Guid.NewGuid();
+        await SeedScopeStorePrerequisitesAsync(sql.Database, tenantId);
+
+        // Start the bind first: after its guarded identity read has executed (U lock held), the interceptor
+        // holds it before the INSERT, so the adversary below can form the deadlock deterministically.
+        var hold = new HoldAfterIdentityGuardRead();
+        await using var gatedContext = sql.CreateContext(hold);
+        var gatedStore = new AccountingScopeStore(gatedContext);
+        var bindTask = gatedStore.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        await hold.Executed.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        var adversaryHolding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adversaryTask = Task.Run(async () =>
+        {
+            await using var connection = new SqlConnection(sql.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            try
+            {
+                await new SqlCommand("SELECT 1 FROM [AccountingScopes] WITH (TABLOCKX);", connection, transaction)
+                    .ExecuteScalarAsync(TestContext.Current.CancellationToken);
+                adversaryHolding.TrySetResult();
+
+                // This UPDATE waits on the identity row the guarded bind has locked: the deadlock cycle.
+                await new SqlCommand(
+                    "UPDATE [InstallationIdentities] SET [LastVerifiedAtUtc] = GETUTCDATE() WHERE [InstallationId] = @p;",
+                    connection, transaction)
+                {
+                    Parameters = { new SqlParameter("@p", System.Data.SqlDbType.VarChar, 128) { Value = InstallationId } }
+                }.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+
+                await transaction.CommitAsync(TestContext.Current.CancellationToken);
+                return "committed";
+            }
+            catch (SqlException exception) when (exception.Number == 1205)
+            {
+                // The adversary was chosen as the deadlock victim: the bind completes unblocked.
+                await transaction.RollbackAsync(CancellationToken.None);
+                adversaryHolding.TrySetResult();
+                return "victim";
+            }
+        }, TestContext.Current.CancellationToken);
+
+        await adversaryHolding.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        hold.Release();
+
+        var result = await bindTask.WaitAsync(TimeSpan.FromSeconds(120), TestContext.Current.CancellationToken);
+        Assert.Equal(ScopeBindOutcome.Created, result.Outcome);
+        // Which transaction SQL Server picked as the deadlock victim is not deterministic; both branches
+        // converge on the bind completing (retry after being the victim, or the adversary being the victim).
+        var adversaryOutcome = await adversaryTask.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.Contains(adversaryOutcome, new[] { "committed", "victim" });
+        Assert.Equal(1, await sql.Database.AccountingScopes.CountAsync(TestContext.Current.CancellationToken));
+        Assert.NotNull(await new AccountingScopeStore(sql.Database).FindByReferenceAsync(ScopeRef));
+    }
+
+    /// <summary>
+    /// Gates the import of the race regression exactly at the durable bind boundary: it fires when the store's
+    /// guarded transaction is ABOUT to issue its UPDLOCK identity read — before any row lock exists — and holds
+    /// it until the test has retired the identity on an independent DbContext and committed that change.
+    /// </summary>
+    private sealed class BeforeIdentityGuardGate : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _fired;
+
+        public Task Arrived => _arrived.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("[InstallationIdentities]", StringComparison.Ordinal) &&
+                command.CommandText.Contains("UPDLOCK", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref _fired) == 1)
+                    _arrived.TrySetResult();
+                await _released.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Holds the guarded bind right AFTER its first UPDLOCK identity read executed (U lock held), so a
+    /// test can place an adversary before the INSERT and form a real SQL Server deadlock deterministically.</summary>
+    private sealed class HoldAfterIdentityGuardRead : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _executed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _fired;
+
+        public Task Executed => _executed.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("[InstallationIdentities]", StringComparison.Ordinal) &&
+                command.CommandText.Contains("UPDLOCK", StringComparison.Ordinal) &&
+                Interlocked.Increment(ref _fired) == 1)
+            {
+                _executed.TrySetResult();
+                await _released.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
+        }
     }
 
     /// <summary>Holds the first read of each context until all participants have issued it.</summary>
@@ -314,6 +716,9 @@ public sealed class AccountingScopeProvisioningTests
         private string _connectionString = string.Empty;
 
         public Data.DatabaseContext Database { get; private set; } = null!;
+
+        /// <summary>Raw connection string for adversary transactions that need their own SqlConnection.</summary>
+        public string ConnectionString => _connectionString;
 
         public static async Task<SqlServerFixture?> TryCreateAsync()
         {
@@ -430,11 +835,9 @@ public sealed class AccountingScopeProvisioningTests
         private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         private readonly MutableTime _time = new();
 
-        private ScopeFixture()
+        private ScopeFixture(Data.DatabaseContext database)
         {
-            Database = new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-                .Options);
+            Database = database;
             Database.InstallationIdentities.Add(new Domain.InstallationIdentity
             {
                 InstallationId = InstallationId,
@@ -452,9 +855,19 @@ public sealed class AccountingScopeProvisioningTests
             Provisioner = new AccountingScopeProvisioner(Store);
         }
 
-        public static ScopeFixture Create(bool withTenant = true)
+        public static ScopeFixture Create(bool withTenant = true) =>
+            Create(new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+                .Options), withTenant);
+
+        /// <summary>
+        /// Builds the fixture over a caller-provided context — used by the SQL Server race regression to run the
+        /// FULL import orchestration (signing, validation, commit, provisioning) against real SQL Server on an
+        /// interceptable DbContext. The caller owns the context's schema (EnsureCreated) and disposal order.
+        /// </summary>
+        public static ScopeFixture Create(Data.DatabaseContext database, bool withTenant = true)
         {
-            var fixture = new ScopeFixture();
+            var fixture = new ScopeFixture(database);
             if (withTenant)
                 fixture.RegisterTenant();
             return fixture;

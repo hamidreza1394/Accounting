@@ -21,7 +21,10 @@ public interface IAccountingScopeProvisioner
 		ValidatedScopeLicense license, Guid tenantId, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Storage-free implementation of the idempotency/conflict rules over <see cref="IAccountingScopeStore"/>.</summary>
+/// <summary>Storage-free implementation of the idempotency/conflict rules over <see cref="IAccountingScopeStore"/>.
+/// The durable bind additionally enforces the current-InstallationIdentity invariant AT the store's write boundary
+/// (<see cref="ScopeBindOutcome.IdentityNotCurrent"/>): this orchestrator never re-checks the identity itself and
+/// therefore cannot introduce a gap between a check it owns and the stored binding.</summary>
 public sealed class AccountingScopeProvisioner(IAccountingScopeStore store) : IAccountingScopeProvisioner
 {
 	public async Task<ScopeProvisioningResult> EnsureProvisionedAsync(
