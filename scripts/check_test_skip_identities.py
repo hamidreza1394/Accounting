@@ -88,7 +88,10 @@ def _parse_report(path: Path) -> tuple[str, set[str], list[str]]:
             errors.append(f"result has no matching test definition in {path.name}: {test_id!r}")
         if not test_name:
             errors.append(f"result has empty test name in {path.name}")
-        if result.attrib.get("outcome") == "NotExecuted":
+        outcome = result.attrib.get("outcome", "")
+        if outcome not in {"Passed", "NotExecuted"}:
+            errors.append(f"unexpected test outcome in successful TRX report {path.name}: {outcome!r}")
+        if outcome == "NotExecuted":
             skipped_count += 1
             if not test_name:
                 continue
@@ -107,6 +110,16 @@ def _parse_report(path: Path) -> tuple[str, set[str], list[str]]:
         else:
             if total != len(results):
                 errors.append(f"TRX report {path.name} counter total={total} but contains {len(results)} results")
+            try:
+                executed = int(counters.attrib["executed"])
+            except (KeyError, ValueError):
+                errors.append(f"TRX report {path.name} has an invalid executed counter")
+            else:
+                if executed + not_executed != total:
+                    errors.append(
+                        f"TRX report {path.name} counters are incomplete: "
+                        f"executed={executed} + notExecuted={not_executed} != total={total}"
+                    )
             if not_executed != skipped_count:
                 errors.append(
                     f"TRX report {path.name} counter notExecuted={not_executed} "
