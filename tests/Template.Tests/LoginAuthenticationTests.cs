@@ -31,6 +31,12 @@ internal sealed class CapturingAuthenticationService : IAuthenticationService
 
 	public int ChallengeCount { get; private set; }
 
+	public int SignOutCount { get; private set; }
+
+	public bool ThrowOnSignIn { get; set; }
+
+	public Action? DuringSignIn { get; set; }
+
 	public string? SignInScheme { get; private set; }
 
 	public ClaimsPrincipal? Principal { get; private set; }
@@ -60,12 +66,16 @@ internal sealed class CapturingAuthenticationService : IAuthenticationService
 		SignInScheme = scheme;
 		Principal = principal;
 		Properties = properties;
+		DuringSignIn?.Invoke();
+		if (ThrowOnSignIn)
+			throw new InvalidOperationException("Simulated cookie issuance failure.");
 
 		return Task.CompletedTask;
 	}
 
 	public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
 	{
+		SignOutCount++;
 		return Task.CompletedTask;
 	}
 }
@@ -983,6 +993,48 @@ public sealed class LoginAuthenticationTests
 			actual: harness.Authentication.Principal!.Identity!.Name);
 
 		Assert.False(harness.Authentication.Properties!.IsPersistent);
+	}
+
+	[Fact]
+	public async Task CookieIssuanceFailure_CreatesNoSessionOrSuccessRecords_EvenAfterLaterSave()
+	{
+		using var harness = new Harness();
+		var legacyHash = Dtat.Security.Hashing.GetSha256("Correct-Password-1");
+		var user = harness.AddUser("cookie-failure", legacyHash);
+		harness.Authentication.ThrowOnSignIn = true;
+		harness.Authentication.DuringSignIn = () => Assert.Empty(harness.Database.UserSessions);
+		var model = harness.CreateModel("cookie-failure", "Correct-Password-1");
+
+		Assert.IsType<PageResult>(await model.OnPostAsync());
+		Assert.Equal(1, harness.Authentication.SignInCount);
+		Assert.Equal(1, harness.Authentication.SignOutCount);
+		Assert.Empty(harness.Database.UserSessions);
+		Assert.Empty(harness.Database.LoginLogs);
+		Assert.DoesNotContain(harness.Database.SecurityAuditEvents, item => item.EventType == "LoginSucceeded");
+		Assert.Equal(legacyHash, user.Password);
+		Assert.Null(user.LastLoginDateTime);
+		Assert.Null(model.ViewModel.Password);
+
+		// Even a later SaveChanges on the scoped context cannot persist a pending session.
+		await harness.Database.SaveChangesAsync();
+		Assert.Empty(harness.Database.UserSessions);
+		using var services = new ServiceCollection().AddSingleton(harness.Database).BuildServiceProvider();
+		Assert.False(await Infrastructure.Security.SessionValidator.IsSessionValidAsync(
+			harness.Authentication.Principal!, services, default));
+	}
+
+	[Fact]
+	public async Task CookieIssuanceSuccess_PersistsSessionOnlyAfterIssuance()
+	{
+		using var harness = new Harness();
+		var user = harness.AddUser("cookie-success", harness.PasswordHashService.Hash("Correct-Password-1"));
+		harness.Authentication.DuringSignIn = () => Assert.Empty(harness.Database.UserSessions);
+
+		Assert.IsType<RedirectResult>(await harness.CreateModel("cookie-success", "Correct-Password-1").OnPostAsync());
+		var session = Assert.Single(harness.Database.UserSessions);
+		Assert.Equal(user.Id, session.UserId);
+		Assert.Equal(session.Id, Infrastructure.Tenancy.WorkContextCookie.GetSessionId(harness.Authentication.Principal));
+		Assert.Equal(0, harness.Authentication.SignOutCount);
 	}
 
 	[Fact]

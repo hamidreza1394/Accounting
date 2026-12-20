@@ -160,6 +160,23 @@ namespace Server.Pages.Security
 				return Page();
 			}
 
+			System.Security.Claims.ClaimsPrincipal? claimsPrincipal = null;
+			Infrastructure.Security.LoginResult? cookieResult = null;
+			var cookieAttempted = false;
+
+			async System.Threading.Tasks.Task IssueCookieAsync(Infrastructure.Security.LoginResult result)
+			{
+				cookieResult = result;
+				claimsPrincipal = BuildClaimsPrincipal(result);
+				var properties = new Microsoft.AspNetCore.Authentication.AuthenticationProperties
+				{
+					IsPersistent = ViewModel.RememberMe,
+				};
+				cookieAttempted = true;
+				await HttpContext.SignInAsync(
+					Infrastructure.Security.Utility.AuthenticationScheme, claimsPrincipal, properties);
+			}
+
 			try
 			{
 				var userIP =
@@ -210,7 +227,8 @@ namespace Server.Pages.Security
 						}
 
 						return true;
-					});
+					},
+					beforeSessionPersistence: IssueCookieAsync);
 
 				if (policyDenialMessage is not null)
 				{
@@ -271,23 +289,12 @@ namespace Server.Pages.Security
 					// **************************************************
 					case Infrastructure.Security.LoginOutcome.Succeeded:
 					{
-						var claimsPrincipal = BuildClaimsPrincipal
-							(loginResult: loginResult);
-
-						var authenticationProperties =
-							new Microsoft.AspNetCore.Authentication.AuthenticationProperties
-							{
-								// Remember Me keeps the behaviour of the previous
-								// implementation: a persistent cookie instead of a
-								// session cookie.
-								IsPersistent = ViewModel.RememberMe,
-							};
-
-						// SignInAsync -> using Microsoft.AspNetCore.Authentication;
-						await HttpContext.SignInAsync
-							(scheme: Infrastructure.Security.Utility.AuthenticationScheme,
-							principal: claimsPrincipal,
-							properties: authenticationProperties);
+						// Normal user cookies were issued before the server-side session was saved.
+						// The infrastructure account has no session row and retains its existing path.
+						if (loginResult.IsInfrastructureMaster)
+							await IssueCookieAsync(loginResult);
+						else if (claimsPrincipal is null)
+							throw new System.InvalidOperationException("A successful user sign-in did not issue a cookie.");
 
 						if (ViewModel.RememberMe)
 						{
@@ -327,6 +334,30 @@ namespace Server.Pages.Security
 			}
 			catch (System.Exception ex)
 			{
+				// A partial cookie must not survive a later error. A normal session is only
+				// written after cookie issuance; also revoke it if an error occurred after the save
+				// (or its outcome was ambiguous). Do not use the already-aborted request token.
+				try
+				{
+					await AuthenticationService.RevokeFailedSignInSessionAsync(cookieResult);
+				}
+				catch (System.Exception cleanupError)
+				{
+					Logger.LogError("Failed to revoke a session after sign-in failure. ExceptionType={ExceptionType}.", cleanupError.GetType().FullName);
+				}
+
+				if (cookieAttempted)
+				{
+					try
+					{
+						await HttpContext.SignOutAsync(Infrastructure.Security.Utility.AuthenticationScheme);
+					}
+					catch (System.Exception cleanupError)
+					{
+						Logger.LogError("Failed to clear an authentication cookie after sign-in failure. ExceptionType={ExceptionType}.", cleanupError.GetType().FullName);
+					}
+				}
+
 				// Scenario (e): unexpected server error. The technical details stay
 				// in the log; the user only sees a generic message. The exception is
 				// logged without any credential, cookie or token.
