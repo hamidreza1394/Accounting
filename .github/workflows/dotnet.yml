@@ -310,10 +310,12 @@ jobs:
         run: bash scripts/tests/vendor-tests-script.test.sh
       - name: Skipped-test gate behavior tests
         run: bash scripts/tests/check-test-skips.test.sh
+      - name: Vendor CI TRX reporting behavior tests
+        run: bash scripts/tests/run-vendor-ci-database-checks.test.sh
       - name: Lint the developer scripts
         run: |
-          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
-          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
+          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
+          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?
