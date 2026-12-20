@@ -45,10 +45,9 @@ case "${1:-}" in
       rm -f "$test_output_file"
       exit "$test_exit_code"
     fi
-    # Report how many tests were skipped. FARANO_VENDOR_MAX_SKIPPED_TESTS is not set yet: the
-    # first runs only report the number (::warning::); once a real CI run has measured it, set
-    # the variable in vendor-ci.yml and the gate fails on any new skip. A missing summary does
-    # not fail the report-only mode.
+    # Skipped-test gate. vendor-ci.yml sets FARANO_VENDOR_MAX_SKIPPED_TESTS (measured on a real
+    # run), so a total above that number fails the job. Without the variable the number is only
+    # reported (::warning::) and a missing summary does not fail the report-only mode.
     skip_gate="$(dirname "${BASH_SOURCE[0]}")/check-test-skips.sh"
     if [[ -n "${FARANO_VENDOR_MAX_SKIPPED_TESTS:-}" ]]; then
       bash "$skip_gate" "$test_output_file" "$FARANO_VENDOR_MAX_SKIPPED_TESTS" || { rm -f "$test_output_file"; exit 1; }
