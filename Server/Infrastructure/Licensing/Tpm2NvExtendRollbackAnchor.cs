@@ -16,9 +16,120 @@ public sealed class TpmNvExtendOptions
 }
 
 /// <summary>
+/// Point-in-time snapshot of the TPM 2.0 dictionary-attack (DA) protection state. Every value
+/// comes from unauthenticated TPM2_GetCapability reads (TPM 2.0 Part 2, PT_VAR properties), so
+/// observing the state never costs an authorization attempt.
+/// </summary>
+public readonly record struct TpmDaState(
+    bool InLockout,
+    uint LockoutCounter,
+    uint MaxAuthFail,
+    uint LockoutIntervalSeconds)
+{
+    /// <summary>
+    /// True when one more authorized attempt could deepen (or re-enter) the dictionary-attack
+    /// lockout: a failed authorization increments <c>lockoutCounter</c>, and once it reaches
+    /// <c>maxAuthFail</c> the TPM sets <c>inLockout</c> and refuses every DA-protected command.
+    /// </summary>
+    /// <remarks>
+    /// Per the TPM 2.0 reference implementation, <c>inLockout</c> is exactly
+    /// <c>lockoutCounter &gt;= maxAuthFail</c>, and while locked out a failed authorization returns
+    /// <c>TPM_RC_LOCKOUT</c> without incrementing the counter. The policy therefore needs exactly
+    /// three non-redundant terms:
+    /// <list type="bullet">
+    /// <item><c>InLockout</c> — the counter is already at the threshold; sending would only fail.</item>
+    /// <item><c>MaxAuthFail == 0</c> — invalid/unknown DA configuration (a compliant TPM always reports
+    /// a nonzero threshold and a zero threshold means permanent lockout), so the state cannot be trusted:
+    /// refuse fail-closed.</item>
+    /// <item><c>LockoutCounter &gt; 0</c> — one authorization already failed recently; another failure
+    /// moves the counter toward <c>maxAuthFail</c>. The counter decays by itself (one count per
+    /// <c>lockoutInterval</c> seconds), so the refusal is temporary. The previously considered
+    /// fourth term <c>maxAuthFail &gt; 0 &amp;&amp; lockoutCounter &gt;= maxAuthFail</c> is intentionally NOT a
+    /// separate term: it is fully subsumed by <c>InLockout</c> (per the reference-implementation equality)
+    /// and by <c>LockoutCounter &gt; 0</c>.</item>
+    /// </list>
+    /// Near-threshold counters are refused like any nonzero counter because the guard exists to stop the
+    /// store/applier retry storm from climbing the counter; refusing at any nonzero count caps the damage
+    /// at exactly ONE burned authorization per decay window.
+    /// </remarks>
+    public bool AuthorizationAttemptIsRisky =>
+        InLockout
+        || MaxAuthFail == 0
+        || LockoutCounter > 0;
+}
+
+/// <summary>
+/// Raised instead of an authorized TPM command when the dictionary-attack state is risky. It is
+/// delivered as the typed inner exception of
+/// <see cref="OfflineRevocationRollbackAnchorUnavailableException"/>, so the store, applier and
+/// CI logs can name the refusal without any secret ever being involved.
+/// </summary>
+public sealed class TpmDictionaryAttackGuardRefusalException : Exception
+{
+    public TpmDictionaryAttackGuardRefusalException(string operation, TpmDaState? state)
+        : base(BuildMessage(operation, state))
+    {
+        Operation = operation;
+        State = state;
+    }
+
+    public string Operation { get; }
+
+    /// <summary>Null when the DA state itself could not be read (fail-closed refusal).</summary>
+    public TpmDaState? State { get; }
+
+    private static string BuildMessage(string operation, TpmDaState? state) => state.HasValue
+        ? "The TPM dictionary-attack guard refused the authorized " + operation + " before sending it: inLockout=" +
+          state.Value.InLockout + ", lockoutCounter=" + state.Value.LockoutCounter + ", maxAuthFail=" +
+          state.Value.MaxAuthFail + "."
+        : "The TPM dictionary-attack state could not be read, so the authorized " + operation + " was refused fail-closed.";
+}
+
+/// <summary>
+/// Non-secret TPM failure diagnostics: response codes and DA counters only. These helpers never
+/// touch key material, authorization values or payload data.
+/// </summary>
+public static class TpmFailureDiagnostics
+{
+    /// <summary>
+    /// TPMA_PERMANENT.inLockout — bit 9 (0x00000200) of TPM_PT_PERMANENT. Per the TPM 2.0 Part 2
+    /// TPMA_PERMANENT definition (as generated in TSS.MSR: ownerAuthSet=0x1, endorsementAuthSet=0x2,
+    /// lockoutAuthSet=0x4, disableClear=0x100, inLockout=0x200, tpmGeneratedEPS=0x400), bits 7:3 are
+    /// reserved/unassigned.
+    /// </summary>
+    public const uint InLockoutBit = 0x00000200;
+
+    /// <summary>
+    /// Walks the exception chain and returns the raw TPM response code of the first
+    /// <see cref="TpmException"/>, or null when no TPM response produced the failure.
+    /// </summary>
+    public static uint? TryGetTpmResponseCode(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is TpmException tpmException)
+            {
+                return (uint)tpmException.RawResponse;
+            }
+        }
+
+        return null;
+    }
+
+    public static string FormatResponseCode(uint responseCode) => $"0x{responseCode:X4}";
+}
+
+/// <summary>
 /// TPM 2.0 NV Extend adapter using Microsoft TSS.MSR.
 /// Windows uses TBS; Linux uses a strict local device adapter that never falls back to a simulator.
 /// The NV index must be provisioned out-of-band by the approved TPM ceremony.
+/// <para>
+/// Dictionary-attack safety (two layers): every command that carries the index authorization is preceded by an
+/// unauthenticated DA-state read, and the command is refused BEFORE it is sent while the state is
+/// risky; additionally, after an authorization failure the anchor pauses further TPM commands for
+/// <see cref="AuthorizationFailureCooldown"/>. One failed authorization can therefore never escalate
+/// into the lockout through the automatic recovery retries of the store and applier.
+/// </para>
 /// </summary>
 public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAnchor
 {
@@ -31,7 +142,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     // Exact allow-list of TPMA_NV bits (TPM 2.0 Part 2): TPM_NT=EXTEND, AUTHWRITE, AUTHREAD, PLATFORMCREATE.
     // Only the status bit WRITTEN (set by the TPM after the first extend) may differ. Every other bit is rejected,
     // including CLEAR_STCLEAR (0x08000000) and ORDERLY (0x04000000) which can reset an extend index to zero
-    // after a TPM reset (rollback), WRITELOCKED/READLOCKED/READ_STCLEAR, NO_DA, POLICY_*, PPWRITE/OWNERWRITE etc.
+    // after a TPM reset (rollback), WRITELOCKED/READLOCKED/READ_STCLEAR, NO_DA, POLICY_*, PPWRITE/PPREAD etc.
     // and reserved bits.
     private const uint NvExpectedAttributes = NvTypeExtend | NvAuthWrite | NvAuthRead | NvPlatformCreate;
     // TPM_RC_AUTH_FAIL / TPM_RC_BAD_AUTH / TPM_RC_LOCKOUT (TPM 2.0 Part 2, Table 16/17). The format-one error
@@ -54,6 +165,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     private readonly Func<Tpm2Device>? _deviceFactory;
     private readonly ILogger<Tpm2NvExtendRollbackAnchor> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly string _installationId;
     private readonly SemaphoreSlim _tpmGate = new(1, 1);
 
     // Monotonic start of the pause (TimeProvider.GetTimestamp), so a wall-clock correction cannot shorten or
@@ -63,24 +175,25 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
 
     public Tpm2NvExtendRollbackAnchor(
         IOptions<TpmNvExtendOptions> options,
-        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null)
-        : this(options, null, logger)
+        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null,
+        IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>? provisioningSettings = null)
+        : this(options, null, logger, null, provisioningSettings)
     {
     }
 
     /// <summary>
     /// Test seam only: lets tests supply a TPM transport (e.g. a swtpm socket). Production wiring uses the
-    /// public constructor, which keeps the Windows TBS / strict Linux device-node path and no fallback.
+    /// public constructor via the DI factory in Program.cs, which keeps the Windows TBS / strict Linux
+    /// device-node path, the real host logger, the non-confidential installation id and no fallback.
     /// </summary>
     internal Tpm2NvExtendRollbackAnchor(
         IOptions<TpmNvExtendOptions> options,
         Func<Tpm2Device>? deviceFactory,
         ILogger<Tpm2NvExtendRollbackAnchor>? logger = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>? provisioningSettings = null)
     {
         _deviceFactory = deviceFactory;
-        _logger = logger ?? NullLogger<Tpm2NvExtendRollbackAnchor>.Instance;
-        _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         if (_options.NvIndexOffset < 0x1000 || _options.NvIndexOffset > 0x00FFFFFF)
         {
@@ -114,6 +227,11 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             CryptographicOperations.ZeroMemory(configuredAuth);
         }
 
+        _logger = logger ?? NullLogger<Tpm2NvExtendRollbackAnchor>.Instance;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        var installationId = provisioningSettings?.Value.InstallationId;
+        _installationId = string.IsNullOrWhiteSpace(installationId) ? "<unset>" : installationId!;
+
         if (deviceFactory is null && !OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
         {
             throw new PlatformNotSupportedException("TPM 2.0 NV Extend is supported only on Windows and Linux.");
@@ -131,7 +249,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(ReadDigest, "read", cancellationToken);
+            return ExecuteTpm(ReadDigest, "nv_read_digest", cancellationToken);
         }, cancellationToken);
 
     public Task<string> ExtendAsync(
@@ -163,6 +281,10 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                         throw new OfflineRevocationRollbackAnchorUnavailableException();
                     }
 
+                    // The extend carries the index authorization: a failed attempt deepens the
+                    // dictionary-attack lockout, so the guard refuses to send it while the DA
+                    // state is risky (one failure must never escalate through retries).
+                    EnsureDictionaryAttackSafe(tpm, "nv_extend");
                     tpm.NvExtend(index, index, data);
                     var actual = ReadDigest(tpm, index);
                     if (!string.Equals(actual, expectedResultDigest, StringComparison.Ordinal))
@@ -176,7 +298,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                 {
                     CryptographicOperations.ZeroMemory(index.Auth);
                 }
-            }, "extend", cancellationToken);
+            }, "nv_extend", cancellationToken);
         }, cancellationToken);
     }
 
@@ -206,11 +328,14 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
 
         // TPM 2.0: reading an Extend-type NV index that was never extended returns TPM_RC_NV_UNINITIALIZED.
         // A correctly provisioned but not-yet-written index is the fresh-install state (initial digest).
+        // This path is unauthenticated, so it stays reachable even under a risky DA state.
         if ((attributes & NvWritten) == 0)
         {
             return Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
         }
 
+        // The read carries the index authorization: refuse it while the DA state is risky.
+        EnsureDictionaryAttackSafe(tpm, "nv_read");
         var value = tpm.NvRead(index, index, 32, 0);
         if (value.Length != 32)
         {
@@ -245,6 +370,93 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         CryptographicOperations.ZeroMemory(auth);
         return handle;
     }
+
+    // DA properties are read through TSS.MSR's own Pt enum helpers (Pt.Permanent = PT_VAR + 0 =
+    // 0x200, Pt.LockoutCounter = 0x20E, Pt.MaxAuthFail = 0x20F, Pt.LockoutInterval = 0x210 per the
+    // TPM 2.0 Part 2 PT_GROUP = 0x100 numbering; the counter decays by one per LockoutInterval seconds, while
+    // LockoutRecovery only paces lockoutAuth), so the request never depends on hand-rolled ids.
+    private static TpmDaState ReadDaState(Tpm2 tpm) =>
+        new(
+            (Tpm2.GetProperty(tpm, Pt.Permanent) & TpmFailureDiagnostics.InLockoutBit) != 0,
+            Tpm2.GetProperty(tpm, Pt.LockoutCounter),
+            Tpm2.GetProperty(tpm, Pt.MaxAuthFail),
+            Tpm2.GetProperty(tpm, Pt.LockoutInterval));
+
+    private void EnsureDictionaryAttackSafe(Tpm2 tpm, string operation)
+    {
+        TpmDaState? state;
+        try
+        {
+            state = ReadDaState(tpm);
+        }
+        catch (Exception exception)
+        {
+            // The capability read is unauthenticated and fundamental: failing to read it means the
+            // transport is broken, so the authorized attempt is refused fail-closed instead of being
+            // sent against an unmeasured dictionary-attack state.
+            _logger.LogWarning(
+                "TPM dictionary-attack state could not be read; the authorized NV operation is refused fail-closed. Operation={Operation} ExceptionType={ExceptionType} Device={Device} InstallationId={InstallationId}.",
+                operation,
+                exception.GetType().Name,
+                DescribeDevice(),
+                _installationId);
+            throw new TpmDictionaryAttackGuardRefusalException(operation, null);
+        }
+
+        if (!state.Value.AuthorizationAttemptIsRisky)
+        {
+            return;
+        }
+
+        // Never send an authorization while it could deepen the lockout: one failed authorization
+        // used to be followed by automatic recovery retries (applier re-read, every gate evaluation)
+        // until the counter reached maxAuthFail and the whole installation failed closed. Refusing
+        // here keeps ONE failing operation from escalating; the TPM decays the counter by itself
+        // (lockoutInterval seconds per count), after which the next read may attempt again.
+        _logger.LogWarning(
+            "TPM dictionary-attack guard refused the authorized NV operation before sending it. Operation={Operation} InLockout={InLockout} LockoutCounter={LockoutCounter} MaxAuthFail={MaxAuthFail} LockoutIntervalSeconds={LockoutIntervalSeconds} Device={Device} InstallationId={InstallationId}.",
+            operation,
+            state.Value.InLockout,
+            state.Value.LockoutCounter,
+            state.Value.MaxAuthFail,
+            state.Value.LockoutIntervalSeconds,
+            DescribeDevice(),
+            _installationId);
+        throw new TpmDictionaryAttackGuardRefusalException(operation, state);
+    }
+
+    private void LogTpmRejection(string operation, TpmException exception, Tpm2? tpm)
+    {
+        var responseCode = (uint)exception.RawResponse;
+        var daDescription = "<unavailable>";
+        if (tpm is not null)
+        {
+            try
+            {
+                var state = ReadDaState(tpm);
+                daDescription = $"inLockout={state.InLockout} lockoutCounter={state.LockoutCounter} maxAuthFail={state.MaxAuthFail} lockoutIntervalSeconds={state.LockoutIntervalSeconds}";
+            }
+            catch
+            {
+                // Best-effort only; the response code below is the primary diagnostic.
+            }
+        }
+
+        _logger.LogWarning(
+            "TPM command failed. Operation={Operation} ResponseCode=0x{ResponseCode:X8} ResponseCodeName={ResponseCodeName} Device={Device} InstallationId={InstallationId} RetryPolicy=no-retry DaState={DaState}.",
+            operation,
+            responseCode,
+            Enum.GetName(typeof(TpmRc), (TpmRc)BaseResponseCode(responseCode)) ?? "Unknown",
+            DescribeDevice(),
+            _installationId,
+            daDescription);
+    }
+
+    private string DescribeDevice() => _deviceFactory is not null
+        ? "test-transport"
+        : OperatingSystem.IsWindows()
+            ? "windows-tbs"
+            : $"linux:{_options.LinuxDevicePath}";
 
     private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, string operationName, CancellationToken cancellationToken)
     {
@@ -284,11 +496,21 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             {
                 throw;
             }
+            catch (TpmDictionaryAttackGuardRefusalException exception)
+            {
+                // Already logged with the full DA state where it was raised; keep the typed inner so
+                // store/applier logs can name the refusal. The refusal sent no authorization, so it
+                // must NOT start the authorization-failure pause. No exception text is ever logged.
+                var refused = new OfflineRevocationRollbackAnchorUnavailableException(exception);
+                refused.Data[OfflineRevocationRollbackAnchorUnavailableException.FailureDetailDataKey] =
+                    "refused_by_dictionary_attack_guard";
+                throw refused;
+            }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception exception)
+            catch (TpmException exception)
             {
                 if (IsAuthorizationFailure(exception))
                 {
@@ -297,22 +519,23 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                     _authorizationPausedAtTimestamp = _timeProvider.GetTimestamp();
                 }
 
-                if (exception is TpmException tpmException)
-                {
-                    // TPM response codes are safe diagnostic metadata; never log exception text,
-                    // authorization values, command buffers, NV contents, or key material.
-                    _logger.LogWarning(
-                        "TPM command failed. Operation={Operation} ResponseCode=0x{ResponseCode:X8}.",
-                        operationName,
-                        (uint)tpmException.RawResponse);
-                }
-                else
-                {
-                    _logger.LogWarning(
-                        "TPM transport or adapter operation failed. Operation={Operation} ExceptionType={ExceptionType}.",
-                        operationName,
-                        exception.GetType().Name);
-                }
+                // TPM response codes and DA counters are safe diagnostic metadata; never log exception text,
+                // authorization values, command buffers, NV contents, or key material.
+                LogTpmRejection(operationName, exception, tpm);
+
+                var failure = new OfflineRevocationRollbackAnchorUnavailableException(exception);
+                failure.Data[OfflineRevocationRollbackAnchorUnavailableException.FailureDetailDataKey] =
+                    DescribeFailure(exception);
+                throw failure;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    "TPM transport or adapter operation failed. Operation={Operation} ExceptionType={ExceptionType} Device={Device} InstallationId={InstallationId}.",
+                    operationName,
+                    exception.GetType().Name,
+                    DescribeDevice(),
+                    _installationId);
 
                 var failure = new OfflineRevocationRollbackAnchorUnavailableException(exception);
                 failure.Data[OfflineRevocationRollbackAnchorUnavailableException.FailureDetailDataKey] =
