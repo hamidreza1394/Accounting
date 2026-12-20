@@ -501,7 +501,9 @@ public sealed class DatabaseRecoveryUnitTests
         var context = new DefaultHttpContext();
         context.Request.Scheme = scheme;
         var normalizedHost = host.Contains(':') && !host.StartsWith('[') ? "[" + host + "]" : host;
-        context.Request.Host = new HostString(normalizedHost, port);
+        context.Request.Host = port.HasValue
+            ? new HostString(normalizedHost, port.Value)
+            : new HostString(normalizedHost);
         context.Connection.RemoteIpAddress = remoteIp;
         context.Connection.LocalIpAddress = IPAddress.Loopback;
         context.Response.Body = new MemoryStream();
