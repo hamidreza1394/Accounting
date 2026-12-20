@@ -5277,3 +5277,8 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **مستندات همگام:** `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ و Handoff `ISSUE-UNNUMBERED-feature-entitlement-runtime.md` با همین طراحی نهایی به‌روز شدند.
 - **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
 - **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
+
+### 2026-12-20 — Issue #1018: تصمیم Entitlement فردی بدون Company
+- بخش بدون Schema تصمیم ترکیبی ماژول و Feature به `ModuleAccessPolicy` اضافه شد؛ تطبیق Tenant/Installation/binding و نوع Scope پیش از موتورهای لایسنس موجود انجام می‌شود. تصمیم فقط تجاری است و مجوز کاربر یا endpoint ایجاد نمی‌کند.
+- تست‌های مثبت و منفی به `CustomerScopeRuntimeCoreTests` افزوده شد؛ اجرای .NET به علت نبود SDK و محدودیت شبکه ممکن نبود. `python3 scripts/check_static_assets.py` موفق بود.
+- اتصال عملیاتی، منبع عضویت معتبر، ورود، WorkContext، Provisioning، جداسازی داده و E2E همچنان انجام‌نشده‌اند؛ شرح نقطه اتصال و ریسک در `docs/handoffs/ISSUE-1018-individual-entitlement-decision.md` است.

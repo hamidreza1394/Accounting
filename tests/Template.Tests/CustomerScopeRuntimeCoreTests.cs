@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Domain;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
+using Infrastructure.Access;
 using Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -105,6 +106,82 @@ public sealed class CustomerScopeRuntimeCoreTests
         // purchased 5, allocated to the scope 3: the allocation caps it.
         Assert.False(Feature(license, "inventory.warehouses", Now, 4).Allowed);
         Assert.False(Feature(license, "sales.unknown_feature", Now).Allowed);
+    }
+
+    [Fact]
+    public async Task IndividualEntitlementDecision_UsesStoredBindingAndChecksModuleAndFeatureTogether()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Dedicated");
+        Assert.True((await fixture.ImportAsync(DedicatedPayload())).Success);
+        var evaluation = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(string module, string? feature = null, int? count = null) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(evaluation, stored, tenant, InstallationId,
+                module, feature, count, Now, true, "Dedicated");
+
+        Assert.True(Decide(Finance).Allowed);
+        Assert.Equal("feature_code_invalid", Decide(Finance, null, 1).DenyCode);
+        Assert.True(Decide(Finance, "finance.budgeting").Allowed);
+        Assert.True(Decide(Inventory, "inventory.warehouses", 3).Allowed);
+        Assert.False(Decide(Inventory, "inventory.warehouses", 4).Allowed);
+        Assert.Equal("feature_module_mismatch", Decide(Finance, "inventory.warehouses").DenyCode);
+        Assert.Equal("feature_code_invalid", Decide(Finance, " ").DenyCode);
+        Assert.Equal("feature_code_unknown", Decide(Finance, "finance.unknown").DenyCode);
+        Assert.Equal("trade_requires_company_scope", Decide(LicenseSubsystemCodes.TradeImport).DenyCode);
+        Assert.False(Decide(Sales).Allowed);
+    }
+
+    [Fact]
+    public async Task IndividualEntitlementDecision_DeniesForeignTenantSubjectInstallationAndCompanyBinding()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Dedicated");
+        Assert.True((await fixture.ImportAsync(DedicatedPayload())).Success);
+        var evaluation = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(StoredAccountingScope? scope, Guid? requiredTenant, string? installation) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(evaluation, scope, requiredTenant, installation,
+                Finance, "finance.budgeting", null, Now, true, "Dedicated");
+
+        Assert.True(Decide(stored, tenant, InstallationId).Allowed);
+        Assert.False(Decide(null, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored, null, InstallationId).Allowed);
+        Assert.False(Decide(stored, Guid.Empty, InstallationId).Allowed);
+        Assert.False(Decide(stored, Guid.NewGuid(), InstallationId).Allowed);
+        Assert.False(Decide(stored with { TenantId = Guid.Empty }, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored with { Binding = Binding(OtherPerson) }, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored with { Binding = new AccountingScopeBinding("scope-9999", Person, AccountingScopeKind.Individual) }, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored with { Binding = Binding(kind: AccountingScopeKind.Company) }, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored with { InstallationId = "installation-9999" }, tenant, InstallationId).Allowed);
+        Assert.False(Decide(stored, tenant, "installation-9999").Allowed);
+        Assert.False(Decide(stored, tenant, null).Allowed);
+    }
+
+    [Fact]
+    public async Task IndividualEntitlementDecision_EnforcesRuntimeGateAndCloudExpiry()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Cloud");
+        Assert.True((await fixture.ImportAsync(CloudPayload())).Success);
+        var evaluation = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(CustomerLicenseRuntimeResult? result, DateTimeOffset now, bool enabled, string mode) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(result, stored, tenant, InstallationId,
+                Finance, "finance.budgeting", null, now, enabled, mode);
+
+        Assert.True(Decide(evaluation, Now, true, "Cloud").Allowed);
+        Assert.Equal("module_subscription_expired", Decide(evaluation, FinanceEnd, true, "Cloud").DenyCode);
+        Assert.False(Decide(evaluation, Now, false, "Cloud").Allowed);
+        Assert.False(Decide(evaluation, Now, true, "Dedicated").Allowed);
+        Assert.False(Decide(null, Now, true, "Cloud").Allowed);
+        Assert.False(Decide(CustomerLicenseRuntimeResult.Rejected("license_invalid"), Now, true, "Cloud").Allowed);
     }
 
     [Fact]
