@@ -39,7 +39,12 @@ public static class VendorBusinessEndpoints
             var query = db.Customers.AsNoTracking().OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
             var customersPage = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
-            var items = customersPage.Select(item => CustomerResponse.From(item, includeProfileDetails)).ToArray();
+            var setupSummaries = await VendorCustomerSetupEndpoints.BuildCustomerListSummariesAsync(
+                db, customersPage.Select(item => item.Id).ToArray(), ct);
+            var items = customersPage.Select(item => CustomerResponse.From(item, includeProfileDetails) with
+            {
+                SetupSummary = setupSummaries.GetValueOrDefault(item.Id)
+            }).ToArray();
             return Results.Ok(new VendorPageResponse<CustomerResponse>(items, pagination.Page, pagination.PageSize, totalCount));
         })
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
@@ -1594,12 +1599,17 @@ public sealed record UpdateInstallationRequest(string? InstallationCode, string?
 public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
 public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null, IReadOnlyList<VendorScopeDraftInput>? Scopes = null);
+/// <summary>Non-sensitive setup status included in the paged customer list for status/progress display.</summary>
+public sealed record CustomerListSetupSummaryResponse(
+    string? Status, int? CurrentStep, IReadOnlyList<int> VerifiedSteps, string SoftwareStatus, DateTimeOffset? UpdatedAtUtc);
+
 public sealed record CustomerResponse(Guid Id, string CustomerNumber, string LegalName, string DisplayName, string Status, VendorTenantView TenantView, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion,
     string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
     string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
     string? Mobile = null, string? Email = null, string? FinanceEmail = null, string? SupportEmail = null,
     string? Country = null, string? Province = null, string? City = null, string? Address = null,
-    string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null)
+    string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null,
+    CustomerListSetupSummaryResponse? SetupSummary = null)
 {
     public static CustomerResponse From(VendorCustomer item, bool includeProfileDetails = false) => new(item.Id, item.CustomerNumber, item.LegalName,
         item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc,

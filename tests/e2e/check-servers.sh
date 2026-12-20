@@ -80,7 +80,6 @@ checkDatabaseLicenseState() {
       "Licensing__OfflineRevocation__Tpm__NvIndexOffset=${FARANOU_E2E_TPM_NV_INDEX_OFFSET}"
       "Licensing__OfflineRevocation__Tpm__LinuxDevicePath=${FARANOU_E2E_TPM_DEVICE_PATH:-/dev/tpm0}"
       "Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64=${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64}"
-      "Licensing__OfflineRevocation__Tpm__LinuxDevicePath=${FARANOU_E2E_TPM_DEVICE_PATH:-/dev/tpm0}"
     )
   fi
   (cd "$publish" && env ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" \
