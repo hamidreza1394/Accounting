@@ -173,8 +173,19 @@ public static class ModuleEnforcementRegistry
     }
 }
 
-/// <summary>Input of the module access decision: server-derived values only, never client-supplied tenant ids.</summary>
-public sealed record ModuleAccessRequest(Guid CompanyId, string ModuleCode, bool IsWriteIntent, Guid? RequiredTenantId);
+/// <summary>
+/// Input of the module access decision: server-derived values only, never client-supplied tenant ids.
+/// <see cref="FeatureCode"/> (with <see cref="RequestedFeatureCount"/>) is optional: when set, the decision
+/// additionally requires the cataloged feature to be entitled for the company in the same installed license
+/// (D-137 stage 3), evaluated by the same single decision point — never a per-endpoint re-implementation.
+/// </summary>
+public sealed record ModuleAccessRequest(
+    Guid CompanyId,
+    string ModuleCode,
+    bool IsWriteIntent,
+    Guid? RequiredTenantId,
+    string? FeatureCode = null,
+    int? RequestedFeatureCount = null);
 
 public enum ModuleScopeOutcome
 {
@@ -253,7 +264,8 @@ public static class ModuleAccessPolicy
                 request.ModuleCode,
                 request.IsWriteIntent,
                 request.RequiredTenantId,
-                cancellationToken);
+                cancellationToken)
+                .ContinueWithFeatureStepAsync(activation, request, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -267,5 +279,35 @@ public static class ModuleAccessPolicy
                 request.ModuleCode);
             return CompanyModuleRuntimeAccessDecision.Deny(EvaluationFailedCode);
         }
+    }
+
+    /// <summary>
+    /// The optional feature step of the same decision: when the request carries a feature code and the module
+    /// decision allowed, the cataloged feature must also be entitled for the company right now (purchase,
+    /// allocation, owning module validity and value/count via the pure policy engine). Any failure denies with
+    /// its stable code; a thrown exception denies fail-closed like every other evaluation error.
+    /// </summary>
+    private static async Task<CompanyModuleRuntimeAccessDecision> ContinueWithFeatureStepAsync(
+        this Task<CompanyModuleRuntimeAccessDecision> moduleTask,
+        CompanyModuleActivationService activation,
+        ModuleAccessRequest request,
+        CancellationToken cancellationToken)
+    {
+        var moduleDecision = await moduleTask;
+        if (!moduleDecision.Allowed || request.FeatureCode is null)
+            return moduleDecision;
+
+        // Null means the caller requested module-only access. A supplied but blank feature code is
+        // a malformed requirement and must fail closed rather than silently downgrading to module-only.
+        if (string.IsNullOrWhiteSpace(request.FeatureCode))
+            return CompanyModuleRuntimeAccessDecision.Deny("feature_code_invalid");
+
+        return await activation.EvaluateFeatureAccessAsync(
+            request.CompanyId,
+            request.FeatureCode,
+            request.RequestedFeatureCount,
+            request.IsWriteIntent,
+            request.RequiredTenantId,
+            cancellationToken);
     }
 }

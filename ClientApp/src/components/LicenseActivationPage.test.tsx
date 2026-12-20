@@ -400,11 +400,14 @@ describe('License activation page', { timeout: 20000 }, () => {
 
 	it('does not claim a missing license while the status is still being checked', async () => {
 		let release: (value: unknown) => void = () => undefined;
-		mockFetch({ status: () => new Promise((resolve) => { release = resolve; }) });
+		const fetchMock = mockFetch({ status: () => new Promise((resolve) => { release = resolve; }) });
 		render(<LicenseActivationPage />);
 
 		const panel = within(await screen.findByRole('region', { name: 'وضعیت مجوز' }));
 		expect(panel.queryByText('مجوز یافت نشد')).toBeNull();
+		// The fallback page renders before its effects run; wait until the status request has
+		// actually installed the deferred resolver before releasing it.
+		await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/licensing/status')).toBe(true));
 		release(response(unlicensedStatus));
 		await screen.findByRole('heading', { level: 2, name: 'مجوز فعال نیست' });
 	});

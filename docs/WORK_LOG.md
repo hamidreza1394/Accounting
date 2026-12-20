@@ -5172,6 +5172,17 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
 
+
+## 2026-12-19 — PR #1014: Fail-Closed در ارزیابی Feature در HTTP Layer 1
+
+> **وضعیت تاریخی، نه HEAD فعلی:** این ورودی اصلاح میانی همان روز را ثبت می‌کند. طراحی نهایی پس از بازبینی امنیتی در ورودی «اولویت مجوز عملیاتی بر افشای وضعیت Feature» در انتهای همین فایل آمده است؛ ارزیابی Feature در HEAD نهایی از Layer 1 خارج شده و در Layer 2/3 پس از RBAC اجرا می‌شود و نام تست به `EndpointFilter_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` تغییر کرده است.
+
+- **یافته:** CodeRabbit و Pullfrog هر دو نشان دادند فراخوانی `EvaluateFeatureAccessAsync` در `CompanyModulePipelineEvaluator.EvaluateLayerOneAsync` خارج از مرز خطای `ModuleAccessPolicy.EvaluateAsync` اجرا می‌شد؛ خطای زیرساختی در ارزیابی Feature به‌جای قرارداد پایدار 503/`module_evaluation_failed` به middleware عمومی Exception می‌رسید.
+- **اصلاح:** فقط فراخوانی Feature در Layer 1 داخل مرز fail-closed محلی قرار گرفت؛ `OperationCanceledException` وقتی RequestAborted فعال است همچنان propagate می‌شود، سایر Exceptionها با جزئیات فنی فقط در Log ثبت می‌شوند و پاسخ امن 503 با کد پایدار بازمی‌گردد. ردهای تجاری Feature همچنان از `FeatureDeniedProblem` با 403 و کد علت مشخص عبور می‌کنند.
+- **تست رگرسیون:** `LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` ارزیابی ماژول موفق و شکست evaluator در گام Feature را شبیه‌سازی می‌کند و انتظار 503/`module_evaluation_failed` دارد. این تست پیش از اصلاح باید با Exception خارج‌شده شکست می‌خورد؛ نتیجهٔ اجرا فقط از CI روی HEAD نهایی گزارش می‌شود.
+- **مرز تغییر:** هیچ policy موازی، Middleware جدید، تغییر قرارداد API، migration یا تغییر در Licensing.Contracts اضافه نشد.
+- **اعتبارسنجی:** CI جدید باید روی SHA نهایی اجرا شود. CI قبلی روی SHA اولیه دارای شکست مستقل در Job `e2e` مرحلهٔ `Check that both server variants start` بود؛ آن شکست قبل از این اصلاح رخ داده و باید با run جدید دوباره ارزیابی شود.
+
 ## 2026-12-19 — TPM: ثبت کد پاسخ و جلوگیری از Lockout DA در Anchor ابطال آفلاین (Issue #1008)
 - **Scope:** `Tpm2NvExtendRollbackAnchor`، `OfflineRevocationRollbackAnchorUnavailableException`، لاگ `TpmAnchoredOfflineRevocationStateStore`، یک خط تکراری `check-servers.sh`، تست، `docs/TESTING.md`، Handoff.
 - **شواهد:** پیش از `check-servers.sh` شمارندهٔ DA صفر بود و پس از آن ۳ شکست احراز هویت پشت‌سرهم TPM را قفل کرد؛ ردیف pending باعث می‌شد هر خواندن دوباره Extend مجاز بفرستد.
@@ -5256,3 +5267,13 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **تست‌ها:** `npm ci` موفق (۰ vulnerability)، typecheck موفق، تست هدفمند فهرست ۱۲/۱۲، کل Vitest در اجرای کامل ۵۵۴/۵۵۴ و Build موفق؛ `check_static_assets.py` و `git diff --check` موفق. تست Integration SQL Server برای فهرست و حذف فیلدهای operational از summary افزوده شد، اما هنوز اجرا نشده چون `dotnet` و SQL Server محلی موجود نیستند؛ باید در CI تأیید شود.
 - **محدودیت Branch/PR:** سیاست نشست اجازهٔ کار/Push فقط روی شاخهٔ جاری را می‌دهد؛ ابزار ایجاد نشست مستقل یا شاخهٔ دوم در این محیط عرضه نشده است. شاخهٔ دیگر ساخته/تغییر داده نشده و Force push/Rebase انجام نمی‌شود. برای همین فقط همین قابلیت در شاخهٔ فعلی ادامه می‌یابد؛ PR Wizard و License Draft نمی‌توانند مستقل ساخته شوند.
 - Handoff: `docs/handoffs/ISSUE-1012-vendor-customer-list-setup-summary.md`. وضعیت PR هنوز ایجاد نشده؛ CI سمت Backend و تست SQL Server pending است.
+
+## 2026-12-19 — PR #1014: اولویت مجوز عملیاتی (RBAC) بر افشای وضعیت Feature — حالت نهایی HEAD
+
+- **یافته:** حتی با fail-closed بودن گام Feature، ارزیابی آن پیش از تأیید مجوز عملیاتی کاربر به یک عضو شرکتِ فاقد مجوز اجازه می‌داد وضعیت خرید/تخصیص/فعال‌بودن Feature را از تفاوت کد رد (مثل `feature_disabled` در برابر `feature_not_in_license`) استنتاج کند.
+- **اصلاح نهایی:** ارزیابی Feature از Layer 1 (`CompanyModulePipelineEvaluator.EvaluateLayerOneAsync`) کاملاً خارج شد و در Layer 2 (`CompanyModuleEndpointFilter`) پس از تأیید مجوز اصلی و مجوزهای تکمیلی RBAC، و در Layer 3 (`CompanyModuleServiceGuard.AuthorizeAsync`) پس از تأیید مجوز عملیاتی اجرا می‌شود. کاربر فاقد مجوز فقط پاسخ عمومی RBAC می‌گیرد و هیچ وضعیت Feature افشا نمی‌شود.
+- **fail-closed حفظ شد:** شکست evaluator در گام Feature در هر دو لایه به 503/`module_evaluation_failed` (یا 503 برای کدهای گذرای وابستگی Runtime در `FeatureDeniedProblem`) تبدیل می‌شود؛ `OperationCanceledException` فقط در لغو واقعی Request propagate می‌شود.
+- **تست رگرسیون:** `EndpointFilter_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` و `FeatureEntitlement_IsNotEvaluatedUntilOperationalPermissionIsGranted` ترتیب امن RBAC→Feature در Endpoint Filter و Service Guard را بازتولید می‌کنند؛ این جایگزین تست قبلی `LayerOne_*` است.
+- **مستندات همگام:** `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ و Handoff `ISSUE-UNNUMBERED-feature-entitlement-runtime.md` با همین طراحی نهایی به‌روز شدند.
+- **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
+- **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
