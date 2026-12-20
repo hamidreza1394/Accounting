@@ -132,9 +132,17 @@ class SkipIdentityGateTests(unittest.TestCase):
         path = self.write_report([(self.old[0], self.old[1], "NotExecuted")])
         tree = ET.parse(path)
         counters = tree.getroot().find("t:ResultSummary/t:Counters", {"t": NS})
-        counters.set("executed", "0")
+        counters.set("executed", "5")  # executed(5) + notExecuted(1) != total(1)
         tree.write(path, encoding="utf-8", xml_declaration=True)
         self.assertTrue(any("counters are incomplete" in e for e in self.evaluate()))
+
+    def test_report_with_entity_declaration_is_rejected_not_expanded(self):
+        bomb = (
+            '<?xml version="1.0"?><!DOCTYPE TestRun [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;&a;">]>'
+            '<TestRun>&b;</TestRun>'
+        )
+        (self.trx_dir / self.report).write_text(bomb, encoding="utf-8")
+        self.assertTrue(any("cannot parse TRX" in e for e in self.evaluate()))
 
     def test_failed_outcome_in_completed_report_fails(self):
         self.write_report([(self.old[0], self.old[1], "Failed")])

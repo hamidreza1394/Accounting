@@ -7,8 +7,11 @@ import json
 import re
 import sys
 import uuid
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import defusedxml.ElementTree as ET  # TRX is untrusted input: no DTD, entity or XML-bomb expansion
+from defusedxml import DefusedXmlException
+from xml.etree.ElementTree import ParseError
 
 TRX_NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 TRX_SUFFIX = re.compile(r"^(?P<assembly>.+?)_net[0-9]+\.[0-9]+_.+\.trx$")
@@ -36,7 +39,7 @@ def _parse_report(path: Path) -> tuple[str, set[str], list[str]]:
     assembly = match.group("assembly")
     try:
         root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError) as exc:
+    except (OSError, ParseError, DefusedXmlException) as exc:
         return assembly, set(), [f"cannot parse TRX report {path.name}: {exc}"]
 
     expected_root = f"{{{TRX_NS['t']}}}TestRun"

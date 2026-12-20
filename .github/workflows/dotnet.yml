@@ -217,6 +217,8 @@ jobs:
         run: python3 scripts/generate_migrations.py --repo-root . --check
       - name: Install the C# parser of the migration verification
         run: python3 -m pip install --disable-pip-version-check tree-sitter tree-sitter-c-sharp
+      - name: Install the hardened XML parser of the skipped-test identity gate
+        run: python3 -m pip install --disable-pip-version-check defusedxml==0.7.1
       - name: Test the migration guards (unit and mutation tests)
         run: |
           python3 scripts/tests/test_migration_tooling.py
@@ -315,8 +317,14 @@ jobs:
         run: bash scripts/tests/check-test-skips.test.sh
       - name: Vendor CI TRX reporting behavior tests
         run: bash scripts/tests/run-vendor-ci-database-checks.test.sh
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
       - name: Skipped-test identity gate tests
-        run: python3 -m unittest scripts.tests.test_check_test_skip_identities -v
+        run: |
+          python3 -m pip install --disable-pip-version-check defusedxml==0.7.1
+          python3 -m unittest scripts.tests.test_check_test_skip_identities -v
       - name: Lint the developer scripts
         run: |
           bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
