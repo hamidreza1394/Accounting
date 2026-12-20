@@ -3,9 +3,11 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
@@ -256,6 +258,128 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
         Assert.Contains(recorder.Messages, static message => message.Contains("dictionary-attack guard refused", StringComparison.Ordinal));
         Assert.Contains(recorder.Messages, static message => message.Contains("Operation=nv_extend", StringComparison.Ordinal));
         Assert.Contains(recorder.Messages, static message => message.Contains("LockoutCounter=1", StringComparison.Ordinal));
+    }
+
+    // ---- Process-wide gate (open PR #1015 review finding): serialization across adapter instances
+    //      and cancellable acquisition ---------------------------------------------------------------
+
+    [Fact]
+    public async Task ConcurrentAuthFailures_AcrossAdapterInstances_CannotEscalateDictionaryAttackCounter()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate, [0x11, 0x22, 0x33, 0x44]);
+        var mismatched = new TpmNvExtendOptions
+        {
+            NvIndexOffset = NvOffset,
+            NvIndexAuthValueBase64 = Convert.ToBase64String([0x99, 0x88, 0x77, 0x66])
+        };
+        var ct = TestContext.Current.CancellationToken;
+        var data = new byte[] { 4, 5, 6 };
+        var impossibleResult = new string('b', 64);
+
+        // A distinct adapter instance per request mirrors the production scoping (one scoped instance per
+        // request): only a process-wide gate can keep the DA check and the authorized command of concurrent
+        // requests from racing each other.
+        var attempts = Enumerable.Range(0, 6)
+            .Select(_ => new Tpm2NvExtendRollbackAnchor(Microsoft.Extensions.Options.Options.Create(mismatched), host.CreateDevice))
+            .Select(anchor => Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+                () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct)))
+            .ToArray();
+        var failures = await Task.WhenAll(attempts);
+
+        // Exactly ONE real authorization failure happened; every other request was refused BEFORE its
+        // authorization could reach the TPM (the state-based DA guard; the cooldown pause belongs to the
+        // failing instance only, so these refusals come from measuring the real risky state).
+        Assert.Single(failures, failure => failure.InnerException is TpmException);
+        Assert.Equal(5, failures.Count(failure =>
+            failure.InnerException is TpmDictionaryAttackGuardRefusalException &&
+            failure.FailureDetail == "refused_by_dictionary_attack_guard"));
+
+        var da = ReadDaState(host);
+        Assert.True(da.LockoutCounter <= 1,
+            $"lockoutCounter={da.LockoutCounter}: concurrent requests sent more than one failed authorization");
+        if (da.MaxAuthFail > 1)
+        {
+            Assert.False(da.InLockout);
+        }
+    }
+
+    [Fact]
+    public async Task CancelledWhileWaitingForTheProcessGate_NeverEntersTpmExecution()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate);
+        var ct = TestContext.Current.CancellationToken;
+        var holderData = new byte[] { 7 };
+        var holderExpected = Convert.ToHexString(SHA256.HashData([.. new byte[32], .. holderData])).ToLowerInvariant();
+
+        // The holder blocks inside its device factory — i.e. inside the process-wide gate — so the waiter
+        // below is really waiting on the gate, not on TPM I/O.
+        using var blocker = new GateBlocker(host.CreateDevice);
+        var holder = new Tpm2NvExtendRollbackAnchor(Microsoft.Extensions.Options.Options.Create(Options()), blocker.CreateBlocking);
+        var holderTask = holder.ExtendAsync(ZeroDigest, holderData, holderExpected, ct);
+        await blocker.WaitStartedAsync();
+
+        var waiterData = new byte[] { 8 };
+        var waiterExpected = Convert.ToHexString(SHA256.HashData([.. new byte[32], .. waiterData])).ToLowerInvariant();
+        var waiter = new Tpm2NvExtendRollbackAnchor(Microsoft.Extensions.Options.Options.Create(Options()), host.CreateDevice);
+        using var cancellation = new CancellationTokenSource();
+        var waiterTask = waiter.ExtendAsync(ZeroDigest, waiterData, waiterExpected, cancellation.Token);
+
+        // Let the waiter reach the gate wait, then cancel it while the holder still owns the gate.
+        await Task.Delay(300, ct);
+        cancellation.Cancel();
+
+        // The cancelled waiter abandons the gate and never runs: OperationCanceledException, not a TPM command.
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiterTask);
+        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
+
+        blocker.Release();
+        var holderDigest = await holderTask;
+
+        // The holder's extend is the only durable change: the cancelled waiter's extend never reached the TPM.
+        var observer = new Tpm2NvExtendRollbackAnchor(Microsoft.Extensions.Options.Options.Create(Options()), host.CreateDevice);
+        Assert.Equal(holderDigest, await observer.ReadDigestAsync(ct));
+
+        var da = ReadDaState(host);
+        Assert.Equal(0u, da.LockoutCounter);
+    }
+
+    /// <summary>Blocks the first device creation so a test can hold the process-wide TPM gate open.</summary>
+    private sealed class GateBlocker(Func<Tpm2Device> inner) : IDisposable
+    {
+        private readonly SemaphoreSlim _started = new(0, 1);
+        private readonly SemaphoreSlim _release = new(0, 1);
+
+        public Tpm2Device CreateBlocking()
+        {
+            _started.Release();
+            if (!_release.Wait(TimeSpan.FromSeconds(30)))
+            {
+                throw new TimeoutException("the test gate blocker was never released");
+            }
+
+            return inner();
+        }
+
+        public Task WaitStartedAsync() => _started.WaitAsync(TimeSpan.FromSeconds(30));
+
+        public void Release() => _release.Release();
+
+        public void Dispose()
+        {
+            try
+            {
+                _release.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+                // Already released by the test body.
+            }
+
+            _release.Dispose();
+            _started.Dispose();
+        }
     }
 
     private static TpmDaState ReadDaState(SwtpmHost host)

@@ -163,6 +163,7 @@ PROPERTY_CALLS = frozenset(
         "IsUnicode",
         "HasColumnType",
         "HasColumnName",
+        "UseCollation",
     }
 )
 KEY_CALLS = frozenset({"HasName"})
@@ -265,6 +266,9 @@ def parse_generated_model(source: str) -> dict[str, Any]:
                     ),
                     "column_type": optional_string(
                         re.search(r'HasColumnType\("([^"]*)"\)', calls)
+                    ),
+                    "collation": optional_string(
+                        re.search(r'UseCollation\("([^"]*)"\)', calls)
                     ),
                 }
             )
@@ -434,6 +438,7 @@ def normalize_derived_model(model: dict[str, Any]) -> dict[str, Any]:
                     "value_generated": value_generated_on_add(entity, column),
                     "is_row_version": bool(column.get("is_row_version")),
                     "column_type": column["snapshot_column_type"] or column["store_type"],
+                    "collation": column.get("collation"),
                 }
             )
         indexes = [

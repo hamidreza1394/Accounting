@@ -441,6 +441,7 @@ ALLOWED_CHAIN_CALLS: dict[str, frozenset[str]] = {
             "IsRowVersion",
             "ValueGeneratedNever",
             "HasColumnName",
+            "UseCollation",
         }
     ),
     "Relationship": frozenset(
@@ -722,6 +723,13 @@ def apply_configuration_statement(
         column_type_match = re.search(r"\.HasColumnType\(\s*\"(?P<value>[^\"]+)\"", normalized)
         if column_type_match:
             settings["column_type"] = column_type_match.group("value")
+        # The collation pins the byte-exact identity of the column (for example the binary
+        # collation of an opaque reference). It is a mapping facet like the store type: the
+        # value is parsed and carried into the model, so the guard compares it against the
+        # snapshot/designer/migration instead of ignoring the call.
+        collation_match = re.search(r'\.UseCollation\(\s*"(?P<value>[^"]+)"', normalized)
+        if collation_match:
+            settings["collation"] = collation_match.group("value")
         if ".IsRowVersion()" in normalized:
             settings["row_version"] = True
         return
@@ -1673,6 +1681,7 @@ def build_column(
         "snapshot_column_type": snapshot_column_type,
         "max_length": max_length,
         "unicode": unicode,
+        "collation": settings.get("collation"),
         "provider_clr_type": provider_clr_type,
         "value_generated": value_generated,
         "is_row_version": is_row_version,

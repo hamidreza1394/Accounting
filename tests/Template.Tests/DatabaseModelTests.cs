@@ -1,5 +1,6 @@
 using Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Xunit;
 
@@ -87,7 +88,13 @@ public sealed class DatabaseModelTests
 	[Fact]
 	public void AccountingScopeReference_UsesOrdinalCompatibleBinaryCollation()
 	{
-		var scope = Model.FindEntityType(typeof(Domain.AccountingScope));
+		// Column collation is a design-time/migration concern: the read-optimized runtime model
+		// does not carry it, so this assertion reads the design-time model like the other
+		// database-shape assertions (check constraints, database names) do.
+		using var context = CreateContext();
+		var model = context.GetService<IDesignTimeModel>().Model;
+
+		var scope = model.FindEntityType(typeof(Domain.AccountingScope));
 		Assert.NotNull(scope);
 
 		var reference = scope!.FindProperty(nameof(Domain.AccountingScope.ScopeReference));

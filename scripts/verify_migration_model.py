@@ -69,6 +69,7 @@ def parse_columns(body: str) -> list[dict[str, Any]]:
                 "max_length": mm.optional_int(re.search(r"maxLength: (\d+)", arguments)),
                 "unicode": "unicode: false" not in arguments,
                 "is_row_version": "rowVersion: true" in arguments,
+                "collation": mm.optional_string(re.search(r'collation: "([^"]*)"', arguments)),
             }
         )
     return columns
@@ -676,6 +677,7 @@ def verify_model_against_generated(
                 "value_generated",
                 "column_type",
                 "is_row_version",
+                "collation",
             ):
                 if column[facet] != actual[facet]:
                     problems.append(
@@ -780,6 +782,11 @@ def verify_initial_migration(migration_source: str, designer: dict[str, Any]) ->
                 problems.append(
                     f"The rowversion facet of '{table}.{name}' differs between the migration "
                     "and the designer file."
+                )
+            if (column.get("collation") or None) != (actual.get("collation") or None):
+                problems.append(
+                    f"The collation of '{table}.{name}' differs between the migration "
+                    f"('{actual.get('collation')}') and the designer file ('{column.get('collation')}')."
                 )
 
         if created["primary_key"] != entity["primary_key"]:
