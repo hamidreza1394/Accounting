@@ -260,6 +260,7 @@ jobs:
           exit 1
       - name: Test Vendor solution
         env:
+          FARANO_TEST_RESULTS_DIRECTORY: ${{ runner.temp }}/vendor-test-results
           FARANO_REQUIRE_PKCS11: '1'
           FARANO_REQUIRE_VENDOR_SQLSERVER: '1'
           FARANOU_REQUIRE_SQLSERVER: '1'
@@ -268,6 +269,21 @@ jobs:
           # one skip replacing another is not detected. Raise the number only with a written reason.
           FARANO_VENDOR_MAX_SKIPPED_TESTS: '27'
         run: bash .github/scripts/run-vendor-ci-database-checks.sh test
+      - name: Verify individual Vendor TRX report was produced
+        if: success()
+        shell: bash
+        run: |
+          reports="$(find "$RUNNER_TEMP/vendor-test-results" -type f -name '*.trx' -print -quit)"
+          test -n "$reports" || { echo "No TRX report was produced by Vendor.Host.Tests." >&2; exit 1; }
+          find "$RUNNER_TEMP/vendor-test-results" -type f -name '*.trx' -print
+      - name: Upload Vendor TRX reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vendor-test-results-${{ github.sha }}
+          path: ${{ runner.temp }}/vendor-test-results/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
       - name: Verify Vendor EF model snapshot is current
         run: bash .github/scripts/run-vendor-ci-database-checks.sh ef-snapshot
       - name: Test the Vendor publish guard
