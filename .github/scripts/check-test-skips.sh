@@ -29,6 +29,11 @@ if [[ -n "$max_skipped" && ! "$max_skipped" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+# Bash arithmetic reads a leading zero as octal ("08" is an error, "010" is 8): force base 10.
+if [[ -n "$max_skipped" ]]; then
+  max_skipped=$((10#$max_skipped))
+fi
+
 clean_log="$(sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' "$log_file")"
 
 # `dotnet test` (Microsoft.Testing.Platform) prints one block per test run:

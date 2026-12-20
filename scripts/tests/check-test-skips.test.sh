@@ -43,6 +43,13 @@ run_gate zero_ceiling_with_skips 1 "$oneline" 0
 run_gate zero_skips_zero_ceiling 0 'Test run summary: Passed! total: 5 failed: 0 succeeded: 5 skipped: 0\n' 0
 run_gate report_only_without_ceiling 0 "$oneline"
 run_gate summary_without_skipped_count_fails 1 'Test run summary: Passed!\n  total: 5\n  failed: 0\n' 16
+# A leading zero must not turn the ceiling into an octal number.
+nine='Test run summary: Passed! total: 20 failed: 0 succeeded: 11 skipped: 9\n'
+ten='Test run summary: Passed! total: 20 failed: 0 succeeded: 10 skipped: 10\n'
+run_gate leading_zero_08_with_nine_skips_fails 1 "$nine" 08
+run_gate leading_zero_09_with_nine_skips_passes 0 "$nine" 09
+run_gate leading_zero_010_is_ten_not_eight 0 "$ten" 010
+run_gate leading_zero_010_with_eleven_skips_fails 1 'Test run summary: Passed! total: 20 failed: 0 succeeded: 9 skipped: 11\n' 010
 run_gate no_summary_fails 1 'build output only\n' 16
 run_gate no_summary_fails_without_ceiling 1 'build output only\n'
 # Several test runs in one log: the skipped counts are added up.
