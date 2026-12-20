@@ -63,6 +63,10 @@ case "${1:-}" in
     else
       bash "$skip_gate" "$test_output_file" || echo "::warning title=Skipped-test gate::the skipped-test count could not be read (report-only)"
     fi
+    python3 scripts/check_test_skip_identities.py \
+      --baseline scripts/test-skip-baseline.json \
+      --suite vendor \
+      --trx-dir "$test_results_directory" || { rm -f "$test_output_file"; exit 1; }
     rm -f "$test_output_file"
     ;;
   ef-snapshot)
