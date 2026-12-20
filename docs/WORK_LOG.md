@@ -5278,6 +5278,12 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
 - **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
 
+## 2026-12-20 — Gate تعداد Skip و یکدست‌سازی پرچم REQUIRE (بدون شماره Issue)
+- **علت:** بررسی مخزن نشان داد ۳۱۱ فراخوانی `Assert.Skip*` در ۱۰۹ فایل وجود دارد و هفت فایل Vendor نام پرچم اشتباه `FARANOU_REQUIRE_VENDOR_SQLSERVER` را می‌خواندند؛ در CI آن‌ها با نبود SQL Server بی‌صدا Skip می‌شدند.
+- **تغییر:** اصلاح نام پرچم؛ افزودن `check-test-skips.sh` با سقف ۱۶ برای `build-and-test` (از اجرای واقعی CI: ۳۴۴۰ تست، ۱۶ Skip)؛ گزارش Skip برای Vendor؛ بند سیاست Skip برای `qa-engineer` و `code-reviewer`.
+- **اجرا شد:** تست رفتاری Gate، اجرای Gate روی لاگ واقعی `Licensing.Contracts.Tests`، Build پروژهٔ `Vendor.Host.Tests`، shellcheck، hygiene، `git diff --check`.
+- **اجرا نشد:** `dotnet test` کامل Template.sln و Vendor.sln (نیاز به SQL Server/SoftHSM در محیط نبود)؛ نتیجهٔ CI روی PR باید تأیید کند.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-test-skip-gate.md`.
 ## 2026-12-20 — سقف زمان Jobهای CI و --no-build در Vendor CI (بدون شماره Issue)
 - **علت:** ۸ Job در `dotnet.yml` و دو Job دیگر سقف زمان نداشتند؛ تست Vendor ساخت تکراری داشت. زمان‌های واقعی اجرای main خوانده شد (مسیر بحرانی: گام Test با ۴۷۷ ثانیه؛ Restore فقط ۷ ثانیه، پس کش NuGet صرفه ندارد).
 - **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.

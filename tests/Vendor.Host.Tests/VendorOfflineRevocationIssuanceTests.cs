@@ -335,8 +335,8 @@ public sealed class VendorOfflineRevocationIssuanceTests
         if (string.IsNullOrWhiteSpace(baseConnection))
         {
             const string message = "Set FARANO_VENDOR_TEST_SQLSERVER to a disposable local SQL Server. " +
-                "Set FARANOU_REQUIRE_VENDOR_SQLSERVER=1 to require these tests in integration CI.";
-            if (Environment.GetEnvironmentVariable("FARANOU_REQUIRE_VENDOR_SQLSERVER") == "1") Assert.Fail(message);
+                "Set FARANO_REQUIRE_VENDOR_SQLSERVER=1 to require these tests in integration CI.";
+            if (VendorSqlServerRequirement.IsRequired) Assert.Fail(message);
             Assert.Skip(message);
             return null;
         }
