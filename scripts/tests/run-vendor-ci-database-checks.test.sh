@@ -41,7 +41,7 @@ run_runner() {
     MSSQL_SA_PASSWORD='TestOnly-NotASecret' \
     FARANO_TEST_RESULTS_DIRECTORY="$temp_root/results" \
     FARANO_VENDOR_MAX_SKIPPED_TESTS=0 \
-    "$@" "$runner" test
+    "$@" bash "$runner" test
 }
 
 # A successful run must pass TRX options to dotnet and produce a report.
