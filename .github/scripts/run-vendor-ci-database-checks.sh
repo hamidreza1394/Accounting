@@ -34,8 +34,10 @@ case "${1:-}" in
     export FARANO_VENDOR_TEST_SQLSERVER="$vendor_tests_db"
     export FARANOU_TEST_SQLSERVER="$customer_tests_db"
     test_output_file="$(mktemp)"
+    test_results_directory="${FARANO_TEST_RESULTS_DIRECTORY:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/vendor-test-results}"
+    mkdir -p "$test_results_directory"
     set +e
-    dotnet test Vendor.sln --no-build --configuration Release | tee "$test_output_file"
+    dotnet test Vendor.sln --no-build --configuration Release -- --report-trx --results-directory "$test_results_directory" | tee "$test_output_file"
     test_exit_code="${PIPESTATUS[0]}"
     set -e
     if [[ "$test_exit_code" -ne 0 ]]; then
@@ -44,6 +46,11 @@ case "${1:-}" in
       done
       rm -f "$test_output_file"
       exit "$test_exit_code"
+    fi
+    if ! find "$test_results_directory" -type f -name '*.trx' -print -quit | grep -q .; then
+      echo "::error title=Vendor TRX report::the Vendor test application completed without producing a TRX report"
+      rm -f "$test_output_file"
+      exit 1
     fi
     # Skipped-test gate. vendor-ci.yml sets FARANO_VENDOR_MAX_SKIPPED_TESTS (measured on a real
     # run), so a total above that number fails the job. Without the variable the number is only
