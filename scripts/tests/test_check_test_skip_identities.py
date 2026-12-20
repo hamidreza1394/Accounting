@@ -147,6 +147,10 @@ class SkipIdentityGateTests(unittest.TestCase):
         )
         self.assertTrue(any("unexpected TRX report" in e for e in self.evaluate()))
 
+    def test_unsafe_baseline_report_path_fails(self):
+        self.baseline["suites"]["example"]["reports"] = ["../outside.trx"]
+        self.assertTrue(any("unsafe TRX report name" in e for e in self.evaluate()))
+
     def test_multiple_reports_merge_as_one_suite(self):
         second = "Second.Tests_net10.0_x64.trx"
         self.baseline["suites"]["example"]["reports"].append(second)
