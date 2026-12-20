@@ -45,9 +45,11 @@ internal sealed class DatabaseRecoveryDiagnoser(IConfiguration configuration) : 
         ArgumentNullException.ThrowIfNull(request);
         var stages = new List<RecoveryStageDto>(4);
 
-        if (!RecoveryInputValidator.TryValidateTarget(
-                request.Server, request.Database, configuration, out var server, out var database, out var validationError) ||
-            !RecoveryInputValidator.TryValidateAuth(request.AuthMode, request.UserName, out var authMode, out var authError))
+        var targetValid = RecoveryInputValidator.TryValidateTarget(
+            request.Server, request.Database, configuration, out var server, out var database, out var validationError);
+        var authValid = RecoveryInputValidator.TryValidateAuth(
+            request.AuthMode, request.UserName, out var authMode, out var authError);
+        if (!targetValid || !authValid)
         {
             // Handlers validate BEFORE calling DiagnoseAsync; keep diagnoser fail-closed for direct callers too.
             var message = validationError ?? authError ?? "ورودی آزمون نامعتبر است.";

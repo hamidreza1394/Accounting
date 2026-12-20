@@ -193,7 +193,7 @@ public sealed class DatabaseRecoveryUnitTests
         context.Request.Headers["Origin"] = "https://evil.localhost:5443";
         Assert.False(DatabaseRecoveryGuard.HasExactOrigin(context));
 
-        context.Request.Headers["Origin"] = new Microsoft.Extensions.Primitives.StringValues(["https://localhost:5443", "https://localhost:5443"]);
+        context.Request.Headers["Origin"] = new Microsoft.Extensions.Primitives.StringValues(new string[] { "https://localhost:5443", "https://localhost:5443" });
         Assert.False(DatabaseRecoveryGuard.HasExactOrigin(context));
     }
 

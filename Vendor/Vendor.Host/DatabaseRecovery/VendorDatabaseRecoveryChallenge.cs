@@ -8,28 +8,30 @@ namespace Faranou.Vendor.Host.DatabaseRecovery;
 /// memory for validation; the plaintext is printed ONCE to this process console and is never served
 /// over HTTP or written to <see cref="Microsoft.Extensions.Logging.ILogger"/>. A new process prints a new code.
 /// </summary>
-internal sealed class VendorDatabaseRecoveryChallenge(TimeProvider timeProvider)
+internal sealed class VendorDatabaseRecoveryChallenge
 {
     internal const string HeaderName = "X-Faranou-Setup-Challenge";
     internal const string ConsoleHeader = "FARANO VENDOR DATABASE RECOVERY / بازیابی اتصال دیتابیس Vendor";
 
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(12);
 
+    private readonly TimeProvider _timeProvider;
     private readonly object _sync = new();
     private byte[]? _hash;
     private DateTimeOffset _issuedAtUtc;
     private string? _plaintext;
     private bool _printed;
 
-    public VendorDatabaseRecoveryChallenge() : this(TimeProvider.System)
+    public VendorDatabaseRecoveryChallenge(TimeProvider timeProvider)
     {
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
     internal VendorDatabaseRecoveryChallenge(string fixedSecretForTests) : this(TimeProvider.System)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fixedSecretForTests);
         _hash = SHA256.HashData(Encoding.UTF8.GetBytes(fixedSecretForTests));
-        _issuedAtUtc = timeProvider.GetUtcNow();
+        _issuedAtUtc = _timeProvider.GetUtcNow();
         _plaintext = fixedSecretForTests;
     }
 
@@ -38,7 +40,7 @@ internal sealed class VendorDatabaseRecoveryChallenge(TimeProvider timeProvider)
     {
         lock (_sync)
         {
-            var now = timeProvider.GetUtcNow();
+            var now = _timeProvider.GetUtcNow();
             if (_hash is null || _plaintext is null || now - _issuedAtUtc > Lifetime)
             {
                 var plain = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24))
@@ -64,7 +66,7 @@ internal sealed class VendorDatabaseRecoveryChallenge(TimeProvider timeProvider)
 
         lock (_sync)
         {
-            if (_hash is null || timeProvider.GetUtcNow() - _issuedAtUtc > Lifetime)
+            if (_hash is null || _timeProvider.GetUtcNow() - _issuedAtUtc > Lifetime)
             {
                 return false;
             }

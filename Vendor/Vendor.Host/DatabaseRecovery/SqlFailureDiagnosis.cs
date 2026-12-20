@@ -81,19 +81,21 @@ internal static class SqlFailureDiagnosis
                     }
                     break;
 
+                case SocketException socket:
+                    // SocketException derives from Win32Exception; match the derived type first.
+                    socketCodes.Add(socket.SocketErrorCode);
+                    win32Codes.Add(socket.ErrorCode);
+                    if (socket.SocketErrorCode == SocketError.TimedOut)
+                    {
+                        sawSocketTimeout = true;
+                    }
+                    break;
+
                 case Win32Exception win32:
                     win32Codes.Add(win32.NativeErrorCode);
                     if (win32.NativeErrorCode == 5)
                     {
                         hasPermissionDeniedType = true;
-                    }
-                    break;
-
-                case SocketException socket:
-                    socketCodes.Add(socket.SocketErrorCode);
-                    if (socket.SocketErrorCode == SocketError.TimedOut)
-                    {
-                        sawSocketTimeout = true;
                     }
                     break;
 
