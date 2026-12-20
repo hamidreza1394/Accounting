@@ -103,10 +103,17 @@ jobs:
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
-  build-and-test:
+  # build-and-test is split in two parallel halves (measured on main@8da6a70: the Test step alone took
+  # 538 s of a ~760 s job). This job is half 1 of the Template.Tests classes plus the other test
+  # project(s) and ALL the other checks of the former single job; `test-shard-2` is half 2. The
+  # required check `build-and-test` (below) is an aggregator that is green only when both halves are.
+  build-and-test-core:
+    name: build-and-test-core
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [secret-scan]
+    outputs:
+      skipped: ${{ steps.skips.outputs.skipped }}
     env:
       # Repository secret (Actions secrets): the runner masks the value in every log line,
       # including the internal "docker create --env" and service-env echoes.
@@ -160,7 +167,10 @@ jobs:
           FARANOU_REQUIRE_SQLSERVER: '1'
         run: |
           set -o pipefail
-          dotnet test Template.sln --no-build --configuration Release 2>&1 | tee /tmp/dotnet-test.log
+          bash .github/scripts/run-test-shard.sh 1 2 2>&1 | tee /tmp/dotnet-test.log
+      - name: Count the skipped tests of this half
+        id: skips
+        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log
       - name: Trade development launcher tests (PowerShell 7, SQL Server service container)
         shell: pwsh
         env:
@@ -216,14 +226,6 @@ jobs:
           dotnet ef migrations has-pending-model-changes --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj --configuration Release --no-build 2>&1 | tee /tmp/dotnet-ef.log
       - name: Check for pending model changes (Trade)
         run: dotnet ef migrations has-pending-model-changes --project Modules/Trade/Trade.Infrastructure/Trade.Infrastructure.csproj --startup-project Server/Server.csproj --context TradeDbContext --configuration Release --no-build
-      # A skipped test is not a passed test. Measured on a real run of this job (main@e15e723,
-      # run 50592213638): 3440 tests, 16 skipped on Linux (the Windows-only halves of the paired
-      # OS tests). The gate fails the job when the TOTAL exceeds 16; it does not compare which
-      # tests skip, so one skip replacing another is not detected. It runs last on purpose, so a
-      # failing gate never hides the NuGet vulnerability scan or the migration checks. Raise the
-      # number only with a written reason.
-      - name: Gate on skipped tests
-        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log 16
       - name: Publish the failure details
         if: failure()
         run: |
@@ -243,6 +245,105 @@ jobs:
               echo "::error title=$(basename "$log")::$(tail -n 120 "$log" | grep -a -E 'error|Failed|failed|Assert|Exception|Test summary|total:|Passed!|Failed!|Unable|not found|pending|not ok' | head -n 40 | tr -d '\r' | tr '\n' '~')"
             fi
           done
+
+  # Half 2 of the .NET tests (see build-and-test-core). Same SQL Server service, same REQUIRE flags,
+  # same build; only the Template.Tests classes with CRC32(name) mod 2 == 1 run here.
+  test-shard-2:
+    name: test-shard-2
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [secret-scan]
+    outputs:
+      skipped: ${{ steps.skips.outputs.skipped }}
+    env:
+      MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $MSSQL_SA_PASSWORD -Q 'SELECT 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.402
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Restore
+        run: dotnet restore Template.sln
+      - name: Build
+        run: dotnet build Template.sln --no-restore --configuration Release
+      - name: Install swtpm for the TPM socket integration tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
+      - name: Test
+        env:
+          FARANOU_TEST_SQLSERVER: Server=localhost,1433;Database=FaranouTests;User Id=sa;Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+          FARANOU_REQUIRE_SQLSERVER: '1'
+        run: |
+          set -o pipefail
+          bash .github/scripts/run-test-shard.sh 2 2 2>&1 | tee /tmp/dotnet-test.log
+      - name: Count the skipped tests of this half
+        id: skips
+        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log
+      - name: Report the failing tests
+        if: failure()
+        run: |
+          sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' /tmp/dotnet-test.log > /tmp/dotnet-test.clean.log
+          grep -nE '^\s*(failed|\[FAIL\])\s' /tmp/dotnet-test.clean.log | head -n 20 | while IFS= read -r line; do
+            echo "::error title=Failed test::$line"
+          done
+          {
+            echo '### dotnet-test.log (shard 2)'
+            echo '```'
+            tail -n 250 /tmp/dotnet-test.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The REQUIRED check. It keeps the old name `build-and-test`, so the branch rules need no change, and it
+  # is green only when BOTH halves succeeded (a skipped, cancelled or failed half fails it). It also owns the
+  # skipped-test gate over the SUM of both halves. A skipped test is not a passed test. Measured on a real
+  # run of the former single job (main@e15e723, run 50592213638): 3440 tests, 16 skipped on Linux (the
+  # Windows-only halves of the paired OS tests). The gate compares only the total, not which tests skip.
+  build-and-test:
+    name: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-and-test-core, test-shard-2]
+    if: ${{ always() }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Both halves must have succeeded
+        env:
+          CORE_RESULT: ${{ needs.build-and-test-core.result }}
+          SHARD2_RESULT: ${{ needs.test-shard-2.result }}
+        run: |
+          echo "build-and-test-core: ${CORE_RESULT}; test-shard-2: ${SHARD2_RESULT}"
+          if [[ "$CORE_RESULT" != "success" || "$SHARD2_RESULT" != "success" ]]; then
+            echo "::error title=build-and-test::a half of the .NET tests did not succeed (a skipped or cancelled half counts as failed)"
+            exit 1
+          fi
+      - name: Gate on skipped tests (sum of both halves)
+        env:
+          CORE_SKIPPED: ${{ needs.build-and-test-core.outputs.skipped }}
+          SHARD2_SKIPPED: ${{ needs.test-shard-2.outputs.skipped }}
+        run: bash .github/scripts/check-skipped-sum.sh 16 "$CORE_SKIPPED" "$SHARD2_SKIPPED"
 
   publish-scripts:
     runs-on: ubuntu-latest
@@ -292,11 +393,13 @@ jobs:
       - name: Vendor test script behavior tests
         run: bash scripts/tests/vendor-tests-script.test.sh
       - name: Skipped-test gate behavior tests
-        run: bash scripts/tests/check-test-skips.test.sh
+        run: |
+          bash scripts/tests/check-test-skips.test.sh
+          bash scripts/tests/test-shards.test.sh
       - name: Lint the developer scripts
         run: |
-          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
-          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
+          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
+          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?

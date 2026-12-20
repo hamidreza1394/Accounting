@@ -5353,3 +5353,5 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - main در شاخه ادغام شد (تعارض فقط WORK_LOG). اصلاح: Detach ردیف‌های معلق ورود پس از شکست `SaveChangesAsync` در `AuthenticationService`.
 - تست‌های جدید Entitlement فردی و تست‌های HTTP با cookie واقعی (`IndividualUserSessionHttpTests`). Build موفق؛ `Template.Tests` محلی روی InMemory: ۲۹۹۴ اجرا، ۰ شکست، ۴۰۴ Skip. SQL Server/E2E محلی اجرا نشد؛ مرجع CI. اتصال عملیاتی، Membership، WorkContext فردی و Provisioning همچنان NotImplemented/Blocked. جزئیات: handoffهای #1018، #1020، #1023.
 
+### 2026-12-20 — اجرای موازی تست‌های .NET در CI (بدون شماره Issue)
+- `build-and-test` به دو نیمهٔ موازی (`build-and-test-core`، `test-shard-2`) و تجمیع‌کنندهٔ همنام الزامی تقسیم شد؛ گیت Skip روی مجموع. محلی: افراز کامل و مجموع ۲۹۹۴ تست برابر اجرای کامل؛ SQL Server محلی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-parallel-test-shards.md`.
