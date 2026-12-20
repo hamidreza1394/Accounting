@@ -23,7 +23,7 @@ namespace Faranou.Vendor.Host.Tests;
 
 public sealed class DatabaseRecoveryUnitTests
 {
-    private const string SecretCanary = "CanarY-Passw0rd-Secret-918273-Faranou";
+    private const string SecretCanary = "canary-1026-do-not-leak";
 
     [Fact]
     public void SqlClassifier_UsesNumbersAndInnerExceptions_AndNeverLeaksMessage()
