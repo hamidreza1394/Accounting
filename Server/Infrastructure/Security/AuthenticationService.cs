@@ -463,10 +463,38 @@ namespace Infrastructure.Security
 				(eventType: LoginSucceededEvent, entityType: UserEntityType,
 				entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
 
-			await DatabaseContext.SaveChangesAsync();
+			try
+			{
+				await DatabaseContext.SaveChangesAsync();
+			}
+			catch
+			{
+				// A failed save must not leave this sign-in pending in the scoped context: any later
+				// SaveChanges in the same request would otherwise persist a live session, a login log
+				// and a success audit for a sign-in that was reported as failed.
+				DiscardPendingSignIn(user);
+				throw;
+			}
+
 			return result;
 		}
 		#endregion /AuthenticateAsync
+
+		private void DiscardPendingSignIn(Domain.User user)
+		{
+			foreach (var entry in DatabaseContext.ChangeTracker.Entries().ToList())
+			{
+				if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+					entry.State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+			}
+
+			var userEntry = DatabaseContext.Entry(user);
+			if (userEntry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+			{
+				userEntry.CurrentValues.SetValues(userEntry.OriginalValues);
+				userEntry.State = Microsoft.EntityFrameworkCore.EntityState.Unchanged;
+			}
+		}
 
 		/// <summary>
 		/// Best-effort cleanup after a cookie was issued but a later step failed. The row may

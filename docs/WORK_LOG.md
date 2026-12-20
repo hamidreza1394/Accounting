@@ -5303,3 +5303,8 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
 - **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
 - Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
+
+### 2026-12-20 — PR #1019: تکمیل و راستی‌آزمایی (#1018، #1020، #1023)
+- main در شاخه ادغام شد (تعارض فقط WORK_LOG). اصلاح: Detach ردیف‌های معلق ورود پس از شکست `SaveChangesAsync` در `AuthenticationService`.
+- تست‌های جدید Entitlement فردی و تست‌های HTTP با cookie واقعی (`IndividualUserSessionHttpTests`). Build موفق؛ `Template.Tests` محلی روی InMemory: ۲۹۹۴ اجرا، ۰ شکست، ۴۰۴ Skip. SQL Server/E2E محلی اجرا نشد؛ مرجع CI. اتصال عملیاتی، Membership، WorkContext فردی و Provisioning همچنان NotImplemented/Blocked. جزئیات: handoffهای #1018، #1020، #1023.
+

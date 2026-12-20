@@ -185,6 +185,87 @@ public sealed class CustomerScopeRuntimeCoreTests
     }
 
     [Fact]
+    public async Task IndividualEntitlementDecision_DedicatedSupportExpiryNeverBlocks_ButUnpurchasedAndTradeFeaturesAreDenied()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Dedicated");
+        Assert.True((await fixture.ImportAsync(DedicatedPayload())).Success);
+        var evaluation = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(string module, string? feature, DateTimeOffset now, int? count = null) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(evaluation, stored, tenant, InstallationId,
+                module, feature, count, now, true, "Dedicated");
+
+        // Finance support/updates ended in 2026 and the clock is decades later: Dedicated never blocks on those dates.
+        Assert.True(Decide(Finance, null, Now.AddYears(30)).Allowed);
+        Assert.True(Decide(Finance, "finance.budgeting", Now.AddYears(30)).Allowed);
+
+        // A cataloged feature of an allocated module that was never allocated to this scope is not entitled.
+        Assert.False(Decide(Finance, "finance.cost_centers", Now, 1).Allowed);
+        // Trade is never available to an Individual scope, with or without a feature or a count.
+        Assert.False(Decide(LicenseSubsystemCodes.TradeImport, null, Now).Allowed);
+        Assert.False(Decide(LicenseSubsystemCodes.TradeImport, "finance.budgeting", Now).Allowed);
+        // Counts must be valid: a negative request never passes, an over-cap request never passes. A request for
+        // zero is within the cap by the shared engine's rule (the same rule the Company path uses).
+        Assert.Equal("feature_request_invalid", Decide(Inventory, "inventory.warehouses", Now, -1).DenyCode);
+        Assert.Equal("feature_limit_exceeded", Decide(Inventory, "inventory.warehouses", Now, 4).DenyCode);
+        Assert.True(Decide(Inventory, "inventory.warehouses", Now, 0).Allowed);
+        // The module code itself is never inferred from the feature code.
+        Assert.False(Decide(" ", "finance.budgeting", Now).Allowed);
+    }
+
+    [Fact]
+    public async Task IndividualEntitlementDecision_CloudExpiredModuleDeniesItsFeaturesToo()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Cloud");
+        Assert.True((await fixture.ImportAsync(CloudPayload())).Success);
+        var evaluation = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(string module, string? feature, DateTimeOffset now, int? count = null) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(evaluation, stored, tenant, InstallationId,
+                module, feature, count, now, true, "Cloud");
+
+        var afterFinance = FinanceEnd.AddDays(1);
+        Assert.False(Decide(Finance, "finance.budgeting", afterFinance).Allowed);
+        Assert.True(Decide(Inventory, "inventory.warehouses", afterFinance, 3).Allowed);
+        Assert.False(Decide(Inventory, "inventory.warehouses", InventoryEnd, 3).Allowed);
+    }
+
+    [Fact]
+    public async Task IndividualEntitlementDecision_NeverTrustsAFabricatedOrPayloadlessRuntimeResult()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var fixture = new Fixture(key, "Dedicated");
+        Assert.True((await fixture.ImportAsync(DedicatedPayload())).Success);
+        var genuine = await fixture.EvaluateAsync();
+        var tenant = Guid.NewGuid();
+        var stored = new StoredAccountingScope(Binding(), InstallationId, tenant);
+
+        EntitlementPolicyEngine.Decision Decide(CustomerLicenseRuntimeResult? result, StoredAccountingScope scope) =>
+            ModuleAccessPolicy.EvaluateIndividualEntitlement(result, scope, tenant, InstallationId,
+                Finance, "finance.budgeting", null, Now, true, "Dedicated");
+
+        Assert.True(Decide(genuine, stored).Allowed);
+
+        // IsUsable can be set by anyone through the public constructor, but without the privately
+        // initialized validated payload it must never grant anything.
+        var fabricated = new CustomerLicenseRuntimeResult(true, LicenseStatus.Valid, null, "lic-00000003", 3);
+        Assert.False(Decide(fabricated, stored).Allowed);
+
+        // A genuine payload that is flagged unusable (for instance after a later rejection) is refused as well.
+        Assert.False(Decide(genuine with { IsUsable = false }, stored).Allowed);
+
+        // A stored scope without a binding at all is refused, not defaulted (blank references cannot be
+        // constructed: AccountingScopeBinding validates them).
+        Assert.False(Decide(genuine, stored with { Binding = null! }).Allowed);
+    }
+
+    [Fact]
     public async Task Select_RefusesWrongSubject_WrongInstallation_UnknownScope_AndEmptyInput()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

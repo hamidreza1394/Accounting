@@ -25,7 +25,7 @@
 ## بررسی و آزمون
 | فرمان | نتیجه واقعی |
 |---|---|
-| `dotnet --info` و `dotnet test tests/Template.Tests/Template.Tests.csproj --filter FullyQualifiedName~CustomerScopeRuntimeCoreTests` | اجرا نشد؛ `dotnet: command not found`، خروج 127. نصب‌کننده مخزن به `builds.dotnet.microsoft.com` نیاز دارد که در محیط مجاز نیست؛ NuGet نیز جزو میزبان‌های مجاز نیست. |
+| `dotnet --info` و `dotnet test tests/Template.Tests/Template.Tests.csproj --filter FullyQualifiedName~CustomerScopeRuntimeCoreTests` | اجرا نشد؛ (ادعای قدیمی: `dotnet` نبود؛ منسوخ، به بخش راستی‌آزمایی انتهایی مراجعه شود)، خروج 127. نصب‌کننده مخزن به `builds.dotnet.microsoft.com` نیاز دارد که در محیط مجاز نیست؛ NuGet نیز جزو میزبان‌های مجاز نیست. |
 | `python3 scripts/check_static_assets.py` | موفق، خروج 0. |
 | SQL Server / E2E / Company regression / login / WorkContext | اجرا نشده؛ این تغییر مسیر عملیاتی جدید ایجاد نمی‌کند و جایگزین این آزمون‌ها نیست. |
 
@@ -35,3 +35,10 @@
 ## شناسه‌های Git
 - Branch: `arena/643e462b-accounting`
 - Commit / PR: در تاریخچه و PR مربوط به همین Issue.
+
+## به‌روزرسانی راستی‌آزمایی (PR #1019، پس از ادغام main)
+- Build: `dotnet build Template.sln -c Release` موفق، ۰ خطا (SDK 10.0.405 در محیط موجود بود؛ جملات قبلی دربارهٔ نبود `dotnet` منسوخ‌اند).
+- اجرا: کل `Template.Tests` روی EF Core InMemory: ۲۹۹۴ تست، ۰ شکست، ۴۰۴ Skip (تست‌های SQL Server بدون `FARANOU_TEST_SQLSERVER`). **SQL Server، E2E و Vendor.Host.Tests محلی اجرا نشدند** و فقط CI مرجع است؛ وضعیت همچنان `Implemented / Not Verified` تا CI سبز روی SHA نهایی.
+- تست‌های افزوده‌شده در این مرحله: `IndividualEntitlementDecision_*` (۳ تست: انقضای Support در Dedicated، Feature خریداری‌نشده، Trade، شمارش منفی/بیش از سقف، Cloud، نتیجهٔ Runtime ساختگی بدون payload، Binding تهی)؛ `IndividualUserSessionHttpTests` (cookie واقعی: نشست قابل ابطال، نشست کاربر دیگر، دو نشست مستقل، جداسازی داده بدون Company، شکست ذخیرهٔ نشست با interceptor، و نبود ردیف معلق در Context پس از شکست).
+- یافتهٔ بازبینی مستقل (code-reviewer و security-reviewer، Low/Medium): پس از شکست `SaveChangesAsync` ردیف‌های Added (نشست، LoginLog، audit) در Context باقی می‌ماندند و `SaveChanges` بعدی می‌توانست ذخیره‌شان کند. اصلاح: `AuthenticationService.DiscardPendingSignIn` پس از شکست آن‌ها را Detach و تغییر `user` را برمی‌گرداند؛ تست با mutation (حذف فراخوانی) شکست خورد و با اصلاح سبز شد.
+- محدودیت باقی‌مانده: خطای مبهم پس از commit موفق ممکن است LoginLog/audit موفق را باقی بگذارد؛ نشست با `sign_in_failed` ابطال می‌شود ولی رویداد audit جبرانی ثبت نمی‌شود (Not Implemented).
