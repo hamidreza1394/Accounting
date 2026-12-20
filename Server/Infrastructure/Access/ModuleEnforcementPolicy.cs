@@ -1,4 +1,5 @@
 using Domain;
+using Faranou.Licensing.Contracts;
 using Faranou.Modules.Trade.Application.ImportCases;
 using Faranou.Modules.Trade.Application.Parties;
 using Faranou.Modules.Trade.Application.Products;
@@ -7,6 +8,7 @@ using Faranou.Modules.Trade.Application.Proformas;
 using Microsoft.AspNetCore.Http;
 using Infrastructure.DatabaseTopology;
 using Infrastructure.Hosting;
+using Infrastructure.Licensing;
 using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Access;
@@ -279,6 +281,62 @@ public static class ModuleAccessPolicy
                 request.ModuleCode);
             return CompanyModuleRuntimeAccessDecision.Deny(EvaluationFailedCode);
         }
+    }
+
+    /// <summary>
+    /// Evaluates only the signed module/feature entitlement for an Individual scope, using the existing
+    /// scope binding and runtime evaluator result. This is NOT authorization: callers must independently
+    /// authenticate the user, resolve an active scope membership and permissions from storage, enforce
+    /// activation and request security, and obtain the tenant from the trusted server-side resolver.
+    /// Never use a client-provided binding or tenant as proof. No endpoint is wired to this method yet.
+    /// The runtime result must be freshly obtained from ICustomerLicenseRuntimeEvaluator, not a cached
+    /// or hand-constructed result; this method does not itself validate signatures or revocation.
+    /// </summary>
+    public static EntitlementPolicyEngine.Decision EvaluateIndividualEntitlement(
+        CustomerLicenseRuntimeResult? evaluation,
+        StoredAccountingScope? storedScope,
+        Guid? requiredTenantId,
+        string? installationId,
+        string? moduleCode,
+        string? featureCode,
+        int? requestedFeatureCount,
+        DateTimeOffset nowUtc,
+        bool enforcementEnabled,
+        string? expectedDeploymentModel)
+    {
+        if (storedScope?.Binding is not { Kind: AccountingScopeKind.Individual } binding ||
+            storedScope.TenantId == Guid.Empty ||
+            requiredTenantId is null || requiredTenantId == Guid.Empty ||
+            storedScope.TenantId != requiredTenantId ||
+            string.IsNullOrWhiteSpace(installationId) ||
+            !string.Equals(storedScope.InstallationId, installationId, StringComparison.Ordinal))
+        {
+            return EntitlementPolicyEngine.Decision.Deny("scope_not_entitled");
+        }
+
+        var license = CustomerScopeEntitlementResolver.SelectValidatedScopeLicense(
+            evaluation, binding.ScopeReference, binding.SubjectReference, installationId);
+        var module = CustomerScopeEntitlementResolver.EvaluateModule(
+            license, moduleCode, nowUtc, enforcementEnabled, expectedDeploymentModel);
+        if (!module.Allowed)
+            return module;
+
+        if (featureCode is null)
+            return requestedFeatureCount is null
+                ? module
+                : EntitlementPolicyEngine.Decision.Deny("feature_code_invalid");
+
+        if (string.IsNullOrWhiteSpace(featureCode))
+            return EntitlementPolicyEngine.Decision.Deny("feature_code_invalid");
+
+        if (!LicenseFeatureCatalog.TryGetDefinition(featureCode, out var definition) || definition is null)
+            return EntitlementPolicyEngine.Decision.Deny("feature_code_unknown");
+
+        if (!string.Equals(definition.RequiredModule, moduleCode, StringComparison.Ordinal))
+            return EntitlementPolicyEngine.Decision.Deny("feature_module_mismatch");
+
+        return CustomerScopeEntitlementResolver.EvaluateFeature(
+            license, featureCode, nowUtc, enforcementEnabled, expectedDeploymentModel, requestedFeatureCount);
     }
 
     /// <summary>

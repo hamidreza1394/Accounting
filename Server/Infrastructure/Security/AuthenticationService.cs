@@ -46,7 +46,7 @@ namespace Infrastructure.Security
 
 		/// <summary>
 		/// The identifier of the server-side session row (D-069) that was created for
-		/// this successful sign-in of a company user. It is carried in the cookie as
+		/// this successful sign-in of a normal user, regardless of company membership. It is carried in the cookie as
 		/// the <c>SessionId</c> claim and re-validated on every request. The
 		/// infrastructure (master) account has no session row.
 		/// </summary>
@@ -155,7 +155,8 @@ namespace Infrastructure.Security
 		#region AuthenticateAsync
 		public async Task<LoginResult> AuthenticateAsync
 			(string? username, string? password, string? userIP, System.Guid? resolvedTenantId = null,
-			System.Func<bool, System.Threading.Tasks.Task<bool>>? canCompleteSignIn = null)
+			System.Func<bool, System.Threading.Tasks.Task<bool>>? canCompleteSignIn = null,
+			System.Func<LoginResult, System.Threading.Tasks.Task>? beforeSessionPersistence = null)
 		{
 			if (string.IsNullOrWhiteSpace(value: username) ||
 				string.IsNullOrWhiteSpace(value: password))
@@ -397,40 +398,20 @@ namespace Infrastructure.Security
 				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
 
-			// **************************************************
-			// Successful sign-in: the login is recorded without any credential.
-			// **************************************************
-			user.LastLoginDateTime = Dtat.Utility.Now;
-
-			// A credential in the legacy SHA-256 format is upgraded in place after a
-			// successful sign-in. The password itself is known only here, so this is the
-			// only point where the upgrade can happen without asking the user again.
-			if (passwordOutcome == PasswordVerificationOutcome.SuccessRehashNeeded)
-			{
-				user.Password =
-					PasswordHashService.Hash(password: password!);
-			}
-
-			var loginLog = new Domain.LoginLog
-				(userId: user.Id, userIP: NormalizeLoginLogIP(userIP: userIP));
-
-			await DatabaseContext.LoginLogs.AddAsync(entity: loginLog);
-
-			// D-069: every successful sign-in of a company user gets one server-side session
-			// row. Its identifier becomes the SessionId claim of the cookie and is
-			// re-validated on every request, so revoking the row ends exactly this device's
-			// access on its next request. No IP address and no user agent are stored here;
-			// connection metadata stays in the audit events.
+			// Prepare the identity and session without writing either the session or the success audit.
+			// When the page supplies the callback it issues the authentication cookie before this
+			// row is persisted. A failed or incomplete cookie issuance therefore cannot leave a
+			// usable session behind. A cookie issued before a failed save has no row to validate.
+			var storedPassword = passwordOutcome == PasswordVerificationOutcome.SuccessRehashNeeded
+				? PasswordHashService.Hash(password: password!)
+				: user.Password;
 			var nowUtc = System.DateTime.UtcNow;
-
 			var userSession = new Domain.UserSession
 			{
 				UserId = user.Id,
 				CreatedAtUtc = nowUtc,
 				LastSeenAtUtc = nowUtc,
 			};
-
-			await DatabaseContext.UserSessions.AddAsync(entity: userSession);
 
 			var userTenantActive = user.TenantId is not { } userTenantId ||
 				await DatabaseContext.Tenants
@@ -461,24 +442,75 @@ namespace Infrastructure.Security
 					.ToListAsync();
 			}
 
-			await WriteAuditEventAsync
-				(eventType: LoginSucceededEvent, entityType: UserEntityType,
-				entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
-
-			await DatabaseContext.SaveChangesAsync();
-			// **************************************************
-
-			return new LoginResult
+			var result = new LoginResult
 			{
 				Outcome = LoginOutcome.Succeeded,
 				User = user,
 				ActiveCompanyIds = activeCompanyIds,
-				// Computed after a possible rehash, so the stamp matches the stored value.
-				CredentialStamp = SessionValidator.ComputeCredentialStamp(user.Password),
+				CredentialStamp = SessionValidator.ComputeCredentialStamp(storedPassword),
 				SessionId = userSession.Id,
 			};
+
+			if (beforeSessionPersistence is not null)
+				await beforeSessionPersistence(result);
+
+			user.LastLoginDateTime = Dtat.Utility.Now;
+			user.Password = storedPassword;
+			await DatabaseContext.LoginLogs.AddAsync(
+				new Domain.LoginLog(userId: user.Id, userIP: NormalizeLoginLogIP(userIP: userIP)));
+			await DatabaseContext.UserSessions.AddAsync(entity: userSession);
+			await WriteAuditEventAsync
+				(eventType: LoginSucceededEvent, entityType: UserEntityType,
+				entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
+
+			try
+			{
+				await DatabaseContext.SaveChangesAsync();
+			}
+			catch
+			{
+				// A failed save must not leave this sign-in pending in the scoped context: any later
+				// SaveChanges in the same request would otherwise persist a live session, a login log
+				// and a success audit for a sign-in that was reported as failed.
+				DiscardPendingSignIn(user);
+				throw;
+			}
+
+			return result;
 		}
 		#endregion /AuthenticateAsync
+
+		private void DiscardPendingSignIn(Domain.User user)
+		{
+			foreach (var entry in DatabaseContext.ChangeTracker.Entries().ToList())
+			{
+				if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+					entry.State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+			}
+
+			var userEntry = DatabaseContext.Entry(user);
+			if (userEntry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+			{
+				userEntry.CurrentValues.SetValues(userEntry.OriginalValues);
+				userEntry.State = Microsoft.EntityFrameworkCore.EntityState.Unchanged;
+			}
+		}
+
+		/// <summary>
+		/// Best-effort cleanup after a cookie was issued but a later step failed. The row may
+		/// not exist yet; ownership is always checked. Call without the aborted request token.
+		/// </summary>
+		internal async Task RevokeFailedSignInSessionAsync(LoginResult? result)
+		{
+			if (result is not { IsInfrastructureMaster: false, User: { } user, SessionId: { } sessionId } ||
+				user.Id == System.Guid.Empty || sessionId == System.Guid.Empty)
+				return;
+
+			await new UserSessionService(DatabaseContext, System.TimeProvider.System).RevokeAsync(
+				user.Id, sessionId, revokedByUserId: null,
+				cancellationToken: System.Threading.CancellationToken.None,
+				reasonCode: "sign_in_failed");
+		}
 
 		#region RegisterFailedAttemptAsync
 		private async Task RegisterFailedAttemptAsync
