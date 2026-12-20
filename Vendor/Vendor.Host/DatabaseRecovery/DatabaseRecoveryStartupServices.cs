@@ -153,76 +153,26 @@ internal sealed class DatabaseRecoveryAuditCheckpointStartupService : IHostedSer
 /// <summary>
 /// Resilient replacement (registered only in <c>Program.cs</c>; <see cref="VendorSchemaStartupService"/> itself is
 /// unchanged so its unit tests still cover its tested defaults) of schema startup.
-/// Delegates to <see cref="VendorSchemaStartup.EnforceAsync"/>: normal <c>Auto</c> migration still runs when the
-/// database is reachable, <c>Confirm</c>/<c>Off</c> stay lazy, <c>Unsafe</c>/<c>ReviewRequired</c> stay refused,
-/// and instead of <c>StopHost()</c> when <c>Unavailable</c> persists, this service logs Persian guidance and keeps the
-/// host running while the schema guard still answers 503 on guarded routes and the recovery API stays reachable.
+/// Delegates to <see cref="VendorSchemaStartup.EnforceAsync"/> on the <b>same DI singleton</b> <see cref="VendorSchemaService"/>
+/// that the schema guard and schema endpoints resolve (so <c>LastFailureCode</c> and the 15s status cache stay consistent):
+/// normal <c>Auto</c> migration still runs when the database is reachable, <c>Confirm</c>/<c>Off</c> stay lazy,
+/// <c>Unsafe</c>/<c>ReviewRequired</c> stay refused, and instead of <c>StopHost()</c> when <c>Unavailable</c> persists,
+/// this service logs Persian guidance and keeps the host running while the schema guard still answers 503 on guarded routes
+/// and the recovery API stays reachable. Any saved recovery connections were already loaded into configuration by
+/// <see cref="DatabaseRecoveryStartupConfiguration.ApplyAsync"/> before persistence registration, so the DI service uses them.
 /// </summary>
 internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
 {
-    private readonly VendorSchemaService? _fixedService;
-    private readonly Func<CancellationToken, Task<VendorSchemaService?>>? _serviceFactory;
+    private readonly VendorSchemaService _service;
     private readonly ILogger<DatabaseRecoverySchemaStartupService> _logger;
     private readonly VendorSchemaStartupPolicy? _policy;
     private readonly Func<TimeSpan, CancellationToken, Task>? _delay;
 
     public DatabaseRecoverySchemaStartupService(
-        IServiceScopeFactory scopeFactory,
-        IConfiguration configuration,
-        VendorSchemaUpdateOptions options,
-        TimeProvider timeProvider,
-        IDatabaseRecoveryStore store,
-        ILogger<VendorSchemaService> schemaLogger,
+        VendorSchemaService service,
         ILogger<DatabaseRecoverySchemaStartupService> logger)
+        : this(service, logger, policy: null, delay: null)
     {
-        ArgumentNullException.ThrowIfNull(scopeFactory);
-        ArgumentNullException.ThrowIfNull(configuration);
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(timeProvider);
-        ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(schemaLogger);
-
-        _logger = logger;
-        _serviceFactory = async ct =>
-        {
-            string? runtimeConnection = configuration["ConnectionStrings:VendorDb"];
-            string? migrationConnection = configuration[VendorSchemaUpdateOptions.MigrationConnectionKey];
-            // Explicit operator configuration always wins; saved store only fills keys that are still blank.
-            if (string.IsNullOrWhiteSpace(runtimeConnection) || string.IsNullOrWhiteSpace(migrationConnection))
-            {
-                try
-                {
-                    var saved = await store.LoadAsync(ct);
-                    if (string.IsNullOrWhiteSpace(runtimeConnection) && !string.IsNullOrWhiteSpace(saved?.RuntimeConnection))
-                    {
-                        runtimeConnection = saved.RuntimeConnection;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(migrationConnection) && !string.IsNullOrWhiteSpace(saved?.MigrationConnection) &&
-                        DatabaseRecoveryStore.TargetsSameDatabase(runtimeConnection ?? saved.RuntimeConnection ?? string.Empty, saved.MigrationConnection))
-                    {
-                        migrationConnection = saved.MigrationConnection;
-                    }
-                }
-                catch (DatabaseRecoveryStoreException)
-                {
-                    // Fall back to startup configuration connection strings.
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(runtimeConnection))
-            {
-                return null;
-            }
-
-            return new RecoveryVendorSchemaService(
-                scopeFactory,
-                runtimeConnection,
-                migrationConnection,
-                options,
-                timeProvider,
-                schemaLogger);
-        };
     }
 
     internal DatabaseRecoverySchemaStartupService(
@@ -231,7 +181,7 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
         VendorSchemaStartupPolicy? policy = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
-        _fixedService = service ?? throw new ArgumentNullException(nameof(service));
+        _service = service ?? throw new ArgumentNullException(nameof(service));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _policy = policy;
         _delay = delay;
@@ -243,31 +193,7 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
     {
         try
         {
-            VendorSchemaStartupResult result;
-            if (_fixedService is not null)
-            {
-                result = await VendorSchemaStartup.EnforceAsync(_fixedService, _logger, stoppingToken, _policy, _delay);
-            }
-            else
-            {
-                var owned = await _serviceFactory!(stoppingToken);
-                if (owned is null)
-                {
-                    _logger.LogWarning(
-                        "هیچ اتصال Runtime دیتابیس Vendor پیکربندی یا ذخیره نشده است؛ سرویس فعال می‌ماند تا اپراتور از پنل بازیابی محلی (loopback) اتصال را ذخیره کند.");
-                    return;
-                }
-
-                try
-                {
-                    result = await VendorSchemaStartup.EnforceAsync(owned, _logger, stoppingToken, _policy, _delay);
-                }
-                finally
-                {
-                    owned.Dispose();
-                }
-            }
-
+            var result = await VendorSchemaStartup.EnforceAsync(_service, _logger, stoppingToken, _policy, _delay);
             switch (result)
             {
                 case VendorSchemaStartupResult.Unavailable:
