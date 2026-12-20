@@ -161,10 +161,13 @@ jobs:
       # silently skipping on runners without the binary. No kernel module is needed.
       - name: Install swtpm for the TPM socket integration tests
         run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
+      - name: Prepare TRX results directory
+        run: mkdir -p /tmp/template-test-results
       - name: Test
         env:
           FARANOU_TEST_SQLSERVER: Server=localhost,1433;Database=FaranouTests;User Id=sa;Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
           FARANOU_REQUIRE_SQLSERVER: '1'
+          TRX_RESULTS_DIR: /tmp/template-test-results
         run: |
           set -o pipefail
           bash .github/scripts/run-test-shard.sh 1 2 2>&1 | tee /tmp/dotnet-test.log
@@ -195,6 +198,21 @@ jobs:
           if [ -n "$first" ]; then
             echo "::error title=First failure details::$(sed -n "${first},$((first + 40))p" /tmp/dotnet-test.clean.log | tr '\n' '~' | cut -c1-6000)"
           fi
+      - name: Verify individual TRX reports were produced
+        if: success()
+        run: |
+          reports="$(find /tmp/template-test-results -type f -name '*.trx' -print -quit)"
+          test -n "$reports" || { echo 'No TRX report was produced by the Template test applications.' >&2; exit 1; }
+          count="$(find /tmp/template-test-results -type f -name '*.trx' | wc -l)"
+          echo "Produced ${count} Template TRX report(s)."
+      - name: Upload Template TRX reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: template-trx-core
+          path: /tmp/template-test-results/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
       - name: Report the test totals
         if: always()
         run: |
@@ -295,12 +313,39 @@ jobs:
         env:
           FARANOU_TEST_SQLSERVER: Server=localhost,1433;Database=FaranouTests;User Id=sa;Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
           FARANOU_REQUIRE_SQLSERVER: '1'
+          TRX_RESULTS_DIR: /tmp/template-test-results
         run: |
           set -o pipefail
           bash .github/scripts/run-test-shard.sh 2 2 2>&1 | tee /tmp/dotnet-test.log
       - name: Count the skipped tests of this half
         id: skips
         run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log
+      # The TRX of this half carries the same file name as the one of half 1; the suffix keeps both
+      # distinct for the identity gate of the aggregator job.
+      - name: Name the TRX reports of this half
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          reports=(/tmp/template-test-results/*.trx)
+          if [[ ${#reports[@]} -lt 1 ]]; then
+            # After a failed test run a missing report is only diagnostic loss; on success it is an error.
+            if [[ "$JOB_STATUS" == "success" ]]; then
+              echo "::error title=TRX::half 2 produced no TRX report"; exit 1
+            fi
+            echo "::warning title=TRX::half 2 produced no TRX report (job status: ${JOB_STATUS})"; exit 0
+          fi
+          for report in "${reports[@]}"; do mv -- "$report" "${report%.trx}-shard2.trx"; done
+      - name: Upload the TRX reports of this half
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: template-trx-shard2
+          path: /tmp/template-test-results/*.trx
+          if-no-files-found: warn
+          retention-days: 14
       - name: Report the failing tests
         if: failure()
         run: |
@@ -344,6 +389,27 @@ jobs:
           CORE_SKIPPED: ${{ needs.build-and-test-core.outputs.skipped }}
           SHARD2_SKIPPED: ${{ needs.test-shard-2.outputs.skipped }}
         run: bash .github/scripts/check-skipped-sum.sh 16 "$CORE_SKIPPED" "$SHARD2_SKIPPED"
+      # The numeric ceiling protects the total. The identity gate also rejects any unreviewed new
+      # skipped test, even when another skip disappears and the total stays constant. It reads the TRX
+      # reports of BOTH halves (the allowlist only permits removals, never additions).
+      - name: Download the TRX reports of both halves
+        uses: actions/download-artifact@v7
+        with:
+          pattern: template-trx-*
+          path: /tmp/template-test-results
+          merge-multiple: true
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - name: Install the hardened XML parser of the skipped-test identity gate
+        run: python3 -m pip install --disable-pip-version-check defusedxml==0.7.1
+      - name: Gate on skipped-test identities (both halves)
+        run: |
+          python3 scripts/check_test_skip_identities.py \
+            --baseline scripts/test-skip-baseline.json \
+            --suite template \
+            --trx-dir /tmp/template-test-results
 
   publish-scripts:
     runs-on: ubuntu-latest
@@ -396,10 +462,21 @@ jobs:
         run: |
           bash scripts/tests/check-test-skips.test.sh
           bash scripts/tests/test-shards.test.sh
+      - name: Vendor CI TRX reporting behavior tests
+        run: bash scripts/tests/run-vendor-ci-database-checks.test.sh
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - name: Skipped-test identity gate tests
+        run: |
+          python3 -m pip install --disable-pip-version-check defusedxml==0.7.1
+          python3 -m unittest scripts.tests.test_check_test_skip_identities -v
       - name: Lint the developer scripts
         run: |
-          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
-          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
+          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
+          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh .github/scripts/check-skipped-sum.sh .github/scripts/run-test-shard.sh scripts/tests/check-test-skips.test.sh scripts/tests/test-shards.test.sh
+          python3 -m py_compile scripts/check_test_skip_identities.py scripts/tests/test_check_test_skip_identities.py
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?

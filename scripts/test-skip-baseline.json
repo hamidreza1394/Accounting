@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "suites": {
+    "template": {
+      "reports": [
+        "Licensing.Contracts.Tests_net10.0_x64.trx",
+        "Template.Tests_net10.0_x64.trx",
+        "Template.Tests_net10.0_x64-shard2.trx"
+      ],
+      "skipped": [
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.WindowsDpapiLocalKeyProtector_RoundTripsRealDpapi",
+          "reason": "Requires the real Windows DPAPI (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.FullAutomaticSelection_OnAWindowsRunner_SelectsTheProbedProvider_AndReadsTheKeyBack",
+          "reason": "Requires a real Windows runner (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.WindowsCngSoftwareKspProbe_CreatesUsesAndDeletesARealKey",
+          "reason": "Requires the real Windows CNG software KSP (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.WindowsServiceAccountProbe_ReportsTheInteractiveRunnerHonestly",
+          "reason": "Requires the real Windows identity (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.DpapiProtectedRollbackAnchor_RunsTheRealDpapiChainAcrossRestarts",
+          "reason": "Requires the real Windows DPAPI (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.WindowsTpm2Probe_ReportsAStateWithoutThrowing_AndNeverSharesProbeKeys",
+          "reason": "Requires the real Windows TBS/TPM stack (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests.MissingInstallationKey_AutoSelection_FailsClosedWithADistinctCode",
+          "reason": "Requires a real Windows runner (Windows CI job)."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngCustomerProvisioningAcknowledgementSigningTests.MissingKey_FailsClosed_AndDoesNotCreateAReplacementKey",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngCustomerProvisioningAcknowledgementSigningTests.MissingTpmKey_DoesNotFallBackToAnOsSoftwareKeyWithTheSameName",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngCustomerProvisioningAcknowledgementSigningTests.ProvisionedKey_IsNonExportableP256_AndSignsExactAcknowledgementBytes",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngCustomerProvisioningAcknowledgementSigningTests.Provisioning_RejectsInvalidOrUnapprovedProviderConfiguration",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests.IdentityProofVerifier_ValidatesExistingKeyAndDetectsOsMarkerChange",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests.SoftwareProvider_RequiresExplicitConsent",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests.SoftwareProvider_CreatesNonExportableKey_AndSignsChallenge",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests.UnsupportedProvider_IsRejectedBeforeKeyCreation",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Template.Tests",
+          "name": "Template.Tests.Integration.IsolatedDatabaseOwnershipTests.OwnershipHolderChildProcess",
+          "reason": "Only runs as the child of the live-process regression test."
+        }
+      ]
+    },
+    "vendor": {
+      "reports": [
+        "Vendor.Host.Tests_net10.0_x64.trx"
+      ],
+      "skipped": [
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningProviderTests.ProductionAssuranceIsAuditedBeforeStartupCompletes",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.DevelopmentSigningInfrastructureTests.WindowsAclRejectsADirectoryGrantedToAnotherIdentity",
+          "reason": "Windows ACL check; not executable on this operating system."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.ReportWithoutOperationalKeyOmitsOperationalEntries",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.CreatesPurposeSeparatedNonExportableCertificatesAndIsIdempotent",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.UnsupportedCurveKeyIsNeverRenewedInPlaceEvenWhenItsCertificateExpired",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.CertificateBoundToADifferentKeyIsRejectedByThePolicy",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.InvalidOrDuplicateKeyIdentifiersAreRejectedBeforeAnyStoreAccess",
+          "reason": "Argument validation is reachable only on Windows; the Windows CI job runs it for real."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.ExpiredCertificateForExistingKeyIsReportedWithoutReplacingAnything",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngSigningCertificateCreationTests.ExpiredCertificateAfterKeyRecreationIsDetectedAsMismatchNotRenewal",
+          "reason": "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.ExpiredCertificateIsRejectedFailClosed",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.AllowExportOnlyPrivateKeyIsRejectedFailClosed",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.ExportablePrivateKeyIsRejectedFailClosed",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.RsaCertificateIsRejectedFailClosed",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.CurrentUserKeyIsRejectedWhenMachineKeyAssuranceIsRequired",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.HealthCheckReflectsConfiguredCertificates",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.NonExportableCertificatesSignExactPayloadBytesAndStayPurposeSeparated",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngCertificateStoreSigningTests.MissingCertificateFailsClosedWithoutCreatingAnything",
+          "reason": "Windows CNG is available only on Windows."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.WindowsCngOperationalCommandSigningTests.OperationalCommandSignatureIsIssuedByCngAndVerifiesAgainstItsOwnTrustKey",
+          "reason": "Windows CNG is available only on Windows; the Vendor CI Windows job executes it."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.SetupStateModuleIsServedAsSameOriginJavaScript",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.MutatingEndpointsWithoutChallengeOrWithWrongOriginFailClosed",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.ProvisionWithAMismatchedCookieBurnsThePair",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.InspectRunsThroughTheSameGuardsAndReportsTheFailedConnection",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.TestAndSaveRejectDisallowedSqlTargets",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.BootstrapTokenIsIssuedWithAStrictCookieAndNoStore",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.SetupResponsesCarryNoStoreHeaders",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.ProvisionWithoutTheChallengeIsRefusedAndKeepsTheBootstrapPairUsable",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        },
+        {
+          "assembly": "Vendor.Host.Tests",
+          "name": "Faranou.Vendor.Host.Tests.VendorDevelopmentSetupHttpMatrixTests.ProvisionIsRateLimitedToThreeRunsPerWindow",
+          "reason": "The Development setup surface is Windows-only (Credential Manager + console host)."
+        }
+      ]
+    }
+  }
+}

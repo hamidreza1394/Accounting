@@ -98,11 +98,19 @@ if (( ${#mine[@]} < 1 )); then
   exit 1
 fi
 
+# Optional: TRX_RESULTS_DIR makes every dotnet test call write its TRX report there (the identity
+# gate of the skipped tests reads them). Unset = no report, as before.
+trx_args=()
+if [[ -n "${TRX_RESULTS_DIR:-}" ]]; then
+  mkdir -p -- "$TRX_RESULTS_DIR"
+  trx_args=(-- --report-trx --results-directory "$TRX_RESULTS_DIR")
+fi
+
 echo "Shard ${shard}/${count}: ${#mine[@]} of ${total_classes} Template.Tests classes"
-dotnet test --project "$main_project" --no-build --configuration Release --filter-class "${mine[@]}"
+dotnet test --project "$main_project" --no-build --configuration Release --filter-class "${mine[@]}" "${trx_args[@]}"
 
 if (( shard == 1 )); then
   for project in "${extra_projects[@]}"; do
-    dotnet test --project "$project" --no-build --configuration Release
+    dotnet test --project "$project" --no-build --configuration Release "${trx_args[@]}"
   done
 fi
