@@ -14,7 +14,7 @@
 - [x] Fail-closed در همهٔ شکست‌ها با کد پایدار و پیام فارسی دقیق در سطح HTTP.
 - [x] ماتریس تست مأموریت: مجاز، خریداری‌نشده/تخصیص‌نشده، منقضی (Cloud)، غیرفعال، سقف مقداری، Cloud/Dedicated، فراخوانی مستقیم سرویس (Layer 3)، استقلال Company، Dedicated پس از پایان پشتیبانی.
 
-## یافتهٔ کلیدİ (وضعیت واقعی پیش از این PR)
+## یافتهٔ کلیدی (وضعیت واقعی پیش از این PR)
 
 - سه‌لایهٔ Module Gate (middleware + filter + service guard) با `ModuleEnforcementRegistry` data-driven و تست پوشش، از قبل main بود؛ dimension ماژول v3 از طریق `EvaluateModuleV3` در Runtime زنده است.
 - متدهای `EvaluateCompanyModuleV3Async`/`EvaluateCompanyFeatureV3Async` در `CustomerCompanyEntitlementResolver` فقط برای آزمون بودند (هشدار صریح: «production code must never call it» — payload بدون بررسی امضا/ابطال از DB می‌خوانند) و **هیچ نقطه‌ای در Runtime به آن‌ها وصل نبود**؛ کاتالوگ پنج Feature پایدار در `LicenseFeatureCatalog` وجود داشت اما هیچ مصرف‌کننده‌ای در Runtime/کلاینت نداشت.
@@ -26,7 +26,7 @@
 2. `ModuleAccessRequest` (+`FeatureCode`/`RequestedFeatureCount`) و گام Feature در `ModuleAccessPolicy.EvaluateAsync` (همان try/catch fail-closed).
 3. `CompanyModuleEndpointMetadata` (+`FeatureCode`)، اعتبارسنجی ثبت در `RequireCompanyModule` (ناشناخته/ماژول دیگر → InvalidOperationException)، گام Feature در Endpoint Filter، فقط پس از تأیید مجوزهای RBAC (403 + کد پایدار + عنوان فارسی دقیق)، و پارامترهای Feature در `CompanyModuleServiceGuard.AuthorizeAsync` با رد `feature_module_mismatch`.
 4. **اصلاح امنیتی Review:** ارزیابی Feature از Layer 1 خارج شد؛ در Layer 2 و Layer 3 فقط پس از موفقیت مجوز عملیاتی اجرا می‌شود. کاربر فاقد مجوز فقط پاسخ عمومی RBAC می‌گیرد و وضعیت Feature افشا نمی‌شود. خطای evaluator/DB همچنان به 503 با `module_evaluation_failed` تبدیل می‌شود و لغو واقعی Request propagate می‌شود.
-4. `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ (وضعیت اجرا و مرز صادقانهٔ پوشش).
+5. `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ (وضعیت اجرا و مرز صادقانهٔ پوشش).
 
 ## تست‌ها (اجرا در این محیط: Linux، SDK 10.0.100)
 
@@ -42,7 +42,7 @@
 ## ریسک و کار باقی‌مانده
 
 - اتصال endpointهای محصولیِ آینده به Featureها با اعلام `FeatureCode` هنگام ثبت endpoint انجام می‌شود (زمانی که قابلیت‌های محصولی مثل بودجه‌بندی ساخته شوند)؛ این مرحله نیازمند کد محصول است نه معماری enforcement.
-- پارامتر `RequestedFeatureCount` در Layer-1 HTTP فعلاً از metadata نمی‌آید (null)؛ مصرف واقعی سقف مقداری با ورود endpointهای متعلق انجام می‌شود.
+- پارامتر `RequestedFeatureCount` در HTTP فعلاً از metadata نمی‌آید (null)؛ مصرف واقعی سقف مقداری با ورود endpointهای متعلق انجام می‌شود.
 
 
 ## اصلاح پس از Review — 2026-12-19
