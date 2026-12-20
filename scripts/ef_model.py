@@ -726,10 +726,12 @@ def apply_configuration_statement(
         # The collation pins the byte-exact identity of the column (for example the binary
         # collation of an opaque reference). It is a mapping facet like the store type: the
         # value is parsed and carried into the model, so the guard compares it against the
-        # snapshot/designer/migration instead of ignoring the call.
-        collation_match = re.search(r'\.UseCollation\(\s*"(?P<value>[^"]+)"', normalized)
-        if collation_match:
-            settings["collation"] = collation_match.group("value")
+        # snapshot/designer/migration instead of ignoring the call. literal_argument raises
+        # for a repeated call or a non-literal argument, so a chain that tries to change the
+        # collation mid-chain can never be silently reduced to its first value.
+        collation = literal_argument(calls, "UseCollation", file_name)
+        if collation is not None:
+            settings["collation"] = collation
         if ".IsRowVersion()" in normalized:
             settings["row_version"] = True
         return

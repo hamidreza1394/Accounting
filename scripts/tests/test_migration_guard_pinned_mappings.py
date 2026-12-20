@@ -425,6 +425,39 @@ class CollationFacetTests(PinnedMappingBase):
         code, output = self.run_guard("verify_migration_model.py")
         self.assertNotEqual(0, code, output)
 
+    def test_a_repeated_use_collation_call_is_rejected(self):
+        original = self._scope_original
+        mutated = original.replace(
+            self.COLLATION_CALL,
+            self.COLLATION_CALL + '\n            .UseCollation("SQL_Latin1_General_CP1_CI_AS")',
+            1,
+        )
+        self.assertNotEqual(original, mutated)
+        self.write_scope_configuration(mutated)
+
+        # A mid-chain collation change can never be silently reduced to its first value:
+        # the parser refuses the repeated call instead of modeling an arbitrary one.
+        with self.assertRaises(ef_model.ModelExtractionError) as context:
+            ef_model.derive_model(self.root)
+        self.assertIn("UseCollation", str(context.exception))
+
+    def test_a_collation_change_of_an_existing_column_refuses_the_generated_migration(self):
+        # The AccountingScopes table is new, so its collation travels with the added column.
+        # The fail-closed path this test pins is an EXISTING table's column: adding a collation
+        # to the Code column of CompanyRoles must refuse the generated migration instead of
+        # silently producing no operation (an empty migration would hide the identity change).
+        self.mutate_configuration(
+            CODE_LINE,
+            'builder.Property(x => x.Code).HasMaxLength(80).IsUnicode(false).IsRequired()'
+            '.UseCollation("Latin1_General_100_BIN2");',
+        )
+        mutated = mm.normalize_derived_model(ef_model.derive_model(self.root))
+        baseline = mm.normalize_derived_model(self.baseline)
+
+        with self.assertRaises(mm.MigrationModelError) as context:
+            mm.compute_operations(baseline, mutated)
+        self.assertIn("collation", str(context.exception).lower())
+
 
 if __name__ == "__main__":
     unittest.main()

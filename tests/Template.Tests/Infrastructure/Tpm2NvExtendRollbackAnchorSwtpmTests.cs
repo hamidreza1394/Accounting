@@ -362,7 +362,15 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
             return inner();
         }
 
-        public Task WaitStartedAsync() => _started.WaitAsync(TimeSpan.FromSeconds(30));
+        public async Task WaitStartedAsync()
+        {
+            // WaitAsync(TimeSpan) answers false on timeout; the test must fail (not silently
+            // continue) unless the holder really started and owns the gate.
+            if (!await _started.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+            {
+                throw new TimeoutException("the test gate blocker never started holding the gate");
+            }
+        }
 
         public void Release() => _release.Release();
 
