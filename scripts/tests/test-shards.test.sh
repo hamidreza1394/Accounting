@@ -57,6 +57,43 @@ expect shard_non_numeric 2 bash "$shard_script" a 2
 expect count_zero 2 bash "$shard_script" 1 0
 expect shard_missing 2 bash "$shard_script"
 
+# --- shard script: project guard and class discovery run in a throw-away repo layout with a fake runner
+fake_repo="$temp_root/fake-repo"
+mkdir -p "$fake_repo/tests/Template.Tests/bin/Release/net10.0"
+fake_exe="$fake_repo/tests/Template.Tests/bin/Release/net10.0/Template.Tests"
+write_sln() {  # write_sln <extra csproj path as written in the .sln>...
+  {
+    printf '%s\n' 'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "A", "tests\Template.Tests\Template.Tests.csproj", "{1}"'
+    printf '%s\n' 'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "B", "tests\Licensing.Contracts.Tests\Licensing.Contracts.Tests.csproj", "{2}"'
+    local extra
+    for extra in "$@"; do
+      echo "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"X\", \"$extra\", \"{3}\""
+    done
+  } > "$fake_repo/Template.sln"
+}
+write_exe() {  # write_exe <line>...  : the fake runner prints these lines for "-list classes"
+  { echo '#!/usr/bin/env bash'; printf 'printf "%%s\\n" '; printf '%q ' "$@"; echo; } > "$fake_exe"
+  chmod +x "$fake_exe"
+}
+in_fake_repo() { ( cd "$fake_repo" && "$@" ); }
+
+write_sln; write_exe Template.Tests.A Template.Tests.B
+expect known_projects_pass 0 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln 'tests\New-Suite\New-Suite.csproj'
+expect unknown_project_with_hyphen_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln 'tests/New.Tests/New.Tests.csproj'
+expect unknown_project_with_slashes_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln
+write_exe Template.Tests.A 'Template.Tests.آزمون'
+out_all="$(in_fake_repo bash "$shard_script" 1 1 --list)"
+if [[ "$out_all" != *'Template.Tests.آزمون'* ]]; then
+  fail "non-ASCII class name was dropped from the shard listing: $out_all"
+fi
+write_exe Template.Tests.A 'error: something went wrong'
+expect unexpected_listing_line_fails 1 in_fake_repo bash "$shard_script" 1 1 --list
+write_exe
+expect empty_listing_fails 1 in_fake_repo bash "$shard_script" 1 1 --list
+
 if (( failures > 0 )); then
   echo "$failures test(s) failed" >&2
   exit 1

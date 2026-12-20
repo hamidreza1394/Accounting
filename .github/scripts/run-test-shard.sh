@@ -34,8 +34,11 @@ main_project="tests/Template.Tests/Template.Tests.csproj"
 extra_projects=("tests/Licensing.Contracts.Tests/Licensing.Contracts.Tests.csproj")
 exe="tests/Template.Tests/bin/Release/net10.0/Template.Tests"
 
-# Every test project that Template.sln builds must be known here.
-unknown="$(grep -oE 'tests\\[A-Za-z0-9_.]+\\[A-Za-z0-9_.]+\.csproj' Template.sln | sed 's#\\#/#g' | sort -u \
+# Every test project that Template.sln builds must be known here. Project paths are read from
+# the solution entries themselves (the second quoted field), without any restriction on the
+# characters of the directory or file name; backslashes are normalized before the comparison.
+unknown="$(grep -E '^Project\(' Template.sln | grep -oE '"[^"]*\.csproj"' | tr -d '"' | sed 's,\\,/,g' \
+  | grep -iE '^tests/' | sort -u \
   | grep -vxF -e "$main_project" "${extra_projects[@]/#/-e}" || true)"
 if [[ -n "$unknown" ]]; then
   echo "::error title=Test shards::Template.sln contains a test project that run-test-shard.sh does not run: ${unknown}"
@@ -44,7 +47,15 @@ fi
 
 [[ -x "$exe" ]] || { echo "::error title=Test shards::${exe} not built (run the Release build first)" >&2; exit 1; }
 
-all_classes="$("$exe" -list classes | tr -d '\r' | sed -e 's/\x1b\[[0-9;]*m//g' | grep -E '^[A-Za-z_][A-Za-z0-9_.]*(\+[A-Za-z0-9_]+)*$' | sort -u)"
+# Every non-empty line of the listing is a class name; none is dropped. A line that cannot be a
+# class name (it contains whitespace, e.g. a banner or an error text) fails the job explicitly
+# instead of being filtered out, so a class can never silently fall out of every shard.
+raw_classes="$("$exe" -list classes -noLogo | tr -d '\r' | sed -e 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | sort -u || true)"
+if bad="$(printf '%s\n' "$raw_classes" | grep -E '[[:space:]]' || true)" && [[ -n "$bad" ]]; then
+  echo "::error title=Test shards::unexpected line in the test class listing: ${bad%%$'\n'*}"
+  exit 1
+fi
+all_classes="$raw_classes"
 total_classes="$(printf '%s\n' "$all_classes" | grep -c . || true)"
 if (( total_classes < 1 )); then
   echo "::error title=Test shards::no test class was listed; refusing to run an empty shard"
