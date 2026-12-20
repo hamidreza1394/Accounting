@@ -288,3 +288,11 @@ Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 1
 Frontend `Vendor/Vendor.Web/src/lib/vendorApi.test.ts` — `errorCodeOf`، `userMessageOf` (بدون کد به عنوان message)، `correlationIdOf` (اعتبارسنجی)، `getJson`/`sendJson` روی ۴xx و ۵xx (map ۴xx در صفحه + curated ۵xx + correlation-id از پاسخ). تست‌های موجود ۴xx Endpoint-مربوط تغییری نکردند — پاسخ Endpoint-local `{ error: "code" }` همچنان ثابت است؛ فقط تست‌های contract جدید (schema guard، forced-password) با `errorCode`/`userMessage` از `error`/`message` تغییر یافته‌اند.
 
 **وضعیت اجرا در این بازبینی:** Frontend — `npm test` موفق: 424 تست (412 موجود + 12 تست جدید). .NET — بدون dotnet در محیط فعلی؛ تست‌های واحد جدید (`VendorErrorHandlingTests.cs`) و ارجاعات به schema guard/forced-password بروزرسانی شده‌اند اما اجرا نشدند؛ CI (`vendor-ci.yml`) نتیجه را تأیید می‌کند. تست‌های SQL Server مبتنی بر env var Skip می‌شوند.
+
+## سیاست Skip و Gate تعداد Skip (2026-12-20)
+
+- **اصل:** تست Skip‌شده «موفق» نیست. تست‌های SQL Server، SoftHSM/PKCS#11 و swtpm در CI با پرچم‌های `FARANOU_REQUIRE_SQLSERVER`، `FARANO_REQUIRE_VENDOR_SQLSERVER` و `FARANO_REQUIRE_PKCS11` به شکست تبدیل می‌شوند. نام پرچم در تست باید دقیقاً همان نامی باشد که Workflow ست می‌کند (هفت فایل تست Vendor نام اشتباه `FARANOU_REQUIRE_VENDOR_SQLSERVER` را می‌خواندند و اصلاح شد).
+- **Gate:** `.github/scripts/check-test-skips.sh <log> [سقف]` خلاصهٔ `Test run summary` را از خروجی `dotnet test` می‌خواند و اگر تعداد Skip از سقف بیشتر باشد شکست می‌دهد؛ نبود خلاصه هم شکست است. بدون سقف فقط گزارش می‌دهد. تست رفتاری آن: `scripts/tests/check-test-skips.test.sh` (در Job `publish-scripts`).
+- **سقف Template.sln = 16** (اندازه‌گیری واقعی: `main@e15e723`، run 50592213638، Job `build-and-test`: ۳۴۴۰ تست، ۳۴۲۴ موفق، ۱۶ Skip، ۰ شکست؛ شمار Skip روی Linux از نیمهٔ ویندوزی تست‌های جفت‌شدهٔ سیستم‌عامل می‌آید و این تفکیک تک‌تک بررسی نشده است). افزایش سقف فقط با دلیل مکتوب در PR مجاز است؛ کاهش همیشه مجاز است.
+- **Vendor:** `run-vendor-ci-database-checks.sh test` تعداد Skip را فعلاً فقط گزارش می‌کند (`::warning::`). پس از اولین اجرای واقعی، مقدار را در `vendor-ci.yml` به‌صورت متغیر `FARANO_VENDOR_MAX_SKIPPED_TESTS` تنظیم کنید تا Gate اجباری شود.
+- **اعداد قدیمی بالا** (۲، ۴، ۱۳۰ Skip) مربوط به زمان‌های گذشته‌اند و مبنای فعلی نیستند.
