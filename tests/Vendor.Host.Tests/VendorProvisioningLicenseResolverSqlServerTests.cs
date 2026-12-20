@@ -581,7 +581,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
         if (string.IsNullOrWhiteSpace(baseConnection))
         {
             const string message = "A disposable SQL Server is required for Vendor provisioning license resolver tests.";
-            if (Environment.GetEnvironmentVariable("FARANOU_REQUIRE_VENDOR_SQLSERVER") == "1") Assert.Fail(message);
+            if (Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER") == "1") Assert.Fail(message);
             Assert.Skip(message);
             return null;
         }

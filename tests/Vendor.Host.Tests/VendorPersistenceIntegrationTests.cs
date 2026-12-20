@@ -19,7 +19,7 @@ public sealed class VendorPersistenceIntegrationTests
         {
             var message = "Set FARANOU_VENDOR_TEST_SQLSERVER to a disposable SQL Server connection. " +
                           "Use FARANO_REQUIRE_VENDOR_SQLSERVER=1 to require this integration test in CI."; 
-            if (string.Equals(Environment.GetEnvironmentVariable("FARANOU_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+            if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
             {
                 Assert.Fail(message);
             }
