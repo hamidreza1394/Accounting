@@ -226,7 +226,7 @@ public sealed class VendorLicenseIssuanceAtomicityTests
         {
             const string message = "Set FARANO_VENDOR_TEST_SQLSERVER to a disposable local SQL Server. " +
                 "Set FARANO_REQUIRE_VENDOR_SQLSERVER=1 to require these tests in integration CI.";
-            if (Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER") == "1") Assert.Fail(message);
+            if (VendorSqlServerRequirement.IsRequired) Assert.Fail(message);
             Assert.Skip(message);
             return null;
         }
