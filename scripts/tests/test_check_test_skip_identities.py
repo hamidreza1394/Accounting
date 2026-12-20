@@ -20,7 +20,8 @@ NS = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
 def trx(report_name, results, definitions=None, summary="Completed"):
     root = ET.Element(f"{{{NS}}}TestRun")
     definitions_node = ET.SubElement(root, f"{{{NS}}}TestDefinitions")
-    for test_id, name in (definitions if definitions is not None else results):
+    definition_rows = definitions if definitions is not None else [(test_id, name) for test_id, name, _ in results]
+    for test_id, name in definition_rows:
         unit = ET.SubElement(definitions_node, f"{{{NS}}}UnitTest", {"id": test_id, "name": name})
         ET.SubElement(unit, f"{{{NS}}}Execution", {"id": "execution"})
         ET.SubElement(unit, f"{{{NS}}}TestMethod", {"name": name, "className": "Example.Tests"})
@@ -35,7 +36,7 @@ def trx(report_name, results, definitions=None, summary="Completed"):
             output = ET.SubElement(result, f"{{{NS}}}Output")
             ET.SubElement(output, f"{{{NS}}}StdOut").text = "Windows-only test"
     entries = ET.SubElement(root, f"{{{NS}}}TestEntries")
-    for test_id, _ in (definitions if definitions is not None else results):
+    for test_id, _ in definition_rows:
         ET.SubElement(entries, f"{{{NS}}}TestEntry", {"testId": test_id, "executionId": "execution"})
     summary_node = ET.SubElement(root, f"{{{NS}}}ResultSummary", {"outcome": summary})
     ET.SubElement(summary_node, f"{{{NS}}}Counters", {
