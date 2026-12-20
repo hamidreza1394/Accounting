@@ -174,13 +174,6 @@ jobs:
       - name: Count the skipped tests of this half
         id: skips
         run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log
-      - name: Upload the TRX reports of this half
-        uses: actions/upload-artifact@v7
-        with:
-          name: template-trx-core
-          path: /tmp/template-test-results/*.trx
-          if-no-files-found: error
-          retention-days: 7
       - name: Trade development launcher tests (PowerShell 7, SQL Server service container)
         shell: pwsh
         env:
@@ -216,7 +209,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: template-test-results-${{ github.sha }}
+          name: template-trx-core
           path: /tmp/template-test-results/**/*.trx
           if-no-files-found: warn
           retention-days: 14
@@ -330,19 +323,29 @@ jobs:
       # The TRX of this half carries the same file name as the one of half 1; the suffix keeps both
       # distinct for the identity gate of the aggregator job.
       - name: Name the TRX reports of this half
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           reports=(/tmp/template-test-results/*.trx)
-          [[ ${#reports[@]} -ge 1 ]] || { echo "::error title=TRX::half 2 produced no TRX report"; exit 1; }
+          if [[ ${#reports[@]} -lt 1 ]]; then
+            # After a failed test run a missing report is only diagnostic loss; on success it is an error.
+            if [[ "$JOB_STATUS" == "success" ]]; then
+              echo "::error title=TRX::half 2 produced no TRX report"; exit 1
+            fi
+            echo "::warning title=TRX::half 2 produced no TRX report (job status: ${JOB_STATUS})"; exit 0
+          fi
           for report in "${reports[@]}"; do mv -- "$report" "${report%.trx}-shard2.trx"; done
       - name: Upload the TRX reports of this half
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: template-trx-shard2
           path: /tmp/template-test-results/*.trx
-          if-no-files-found: error
-          retention-days: 7
+          if-no-files-found: warn
+          retention-days: 14
       - name: Report the failing tests
         if: failure()
         run: |
