@@ -5278,6 +5278,20 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
 - **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
 
+### 2026-12-20 — Issue #1018: تصمیم Entitlement فردی بدون Company
+- بخش بدون Schema تصمیم ترکیبی ماژول و Feature به `ModuleAccessPolicy` اضافه شد؛ تطبیق Tenant/Installation/binding و نوع Scope پیش از موتورهای لایسنس موجود انجام می‌شود. تصمیم فقط تجاری است و مجوز کاربر یا endpoint ایجاد نمی‌کند.
+- تست‌های مثبت و منفی به `CustomerScopeRuntimeCoreTests` افزوده شد؛ اجرای .NET به علت نبود SDK و محدودیت شبکه ممکن نبود. `python3 scripts/check_static_assets.py` موفق بود.
+- اتصال عملیاتی، منبع عضویت معتبر، ورود، WorkContext، Provisioning، جداسازی داده و E2E همچنان انجام‌نشده‌اند؛ شرح نقطه اتصال و ریسک در `docs/handoffs/ISSUE-1018-individual-entitlement-decision.md` است.
+
+### 2026-12-20 — Issue #1020: نشست کاربر عادی بدون Company
+- جایگزین‌سازی تصادفی `SessionId` در Login حذف شد؛ نتیجه موفق ناقص پیش از صدور cookie رد می‌شود. نشست موجود، مستقل از Company و FiscalPeriod است؛ این تغییر عضویت AccountingScope ایجاد نمی‌کند.
+- آزمون ورود حساب بدون Company/FiscalPeriod، ابطال/نشست کاربر دیگر و رد نتیجه ناقص اضافه شد. بررسی static assets و `git diff --check` موفق؛ اجرای محلی .NET به علت نبود SDK ممکن نبود. CI روی تغییر جدید باید اجرا شود.
+- عضویت فعال Scope، WorkContext حقیقی و جداسازی داده هنوز وابسته به persistence معتبر و انجام‌نشده‌اند؛ جزئیات در handoff #1020 است.
+
+### 2026-12-20 — Issue #1023: شکست cookie و نبود زمینه کاری
+- صدور cookie کاربر عادی پیش از ذخیره نشست انجام می‌شود؛ اگر صدور شکست بخورد نشست، تغییر hash و رکوردهای موفق هنوز نوشته یا برای ذخیره بعدی ثبت نشده‌اند. پس از خطای مراحل بعد، ابطال نشست متعلق به همان کاربر و حذف cookie تلاش می‌شود؛ شکست پایگاه داده برای ابطال یک محدودیت صریح است.
+- تست شکست و ترتیب صدور، و تست HTTP رد انتخاب Company شخص دیگر برای حساب بدون Company اضافه شد؛ Scope حقیقی و membership هنوز عملیاتی نیستند. جزئیات و محدودیت در `docs/handoffs/ISSUE-1023-session-cookie-failure.md`.
+
 ## 2026-12-20 — Gate تعداد Skip و یکدست‌سازی پرچم REQUIRE (بدون شماره Issue)
 - **علت:** بررسی مخزن نشان داد ۳۱۱ فراخوانی `Assert.Skip*` در ۱۰۹ فایل وجود دارد و هفت فایل Vendor نام پرچم اشتباه `FARANOU_REQUIRE_VENDOR_SQLSERVER` را می‌خواندند؛ در CI آن‌ها با نبود SQL Server بی‌صدا Skip می‌شدند.
 - **تغییر:** اصلاح نام پرچم؛ افزودن `check-test-skips.sh` با سقف ۱۶ برای `build-and-test` (از اجرای واقعی CI: ۳۴۴۰ تست، ۱۶ Skip)؛ گزارش Skip برای Vendor؛ بند سیاست Skip برای `qa-engineer` و `code-reviewer`.
@@ -5289,3 +5303,8 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
 - **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
 - Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
+
+### 2026-12-20 — PR #1019: تکمیل و راستی‌آزمایی (#1018، #1020، #1023)
+- main در شاخه ادغام شد (تعارض فقط WORK_LOG). اصلاح: Detach ردیف‌های معلق ورود پس از شکست `SaveChangesAsync` در `AuthenticationService`.
+- تست‌های جدید Entitlement فردی و تست‌های HTTP با cookie واقعی (`IndividualUserSessionHttpTests`). Build موفق؛ `Template.Tests` محلی روی InMemory: ۲۹۹۴ اجرا، ۰ شکست، ۴۰۴ Skip. SQL Server/E2E محلی اجرا نشد؛ مرجع CI. اتصال عملیاتی، Membership، WorkContext فردی و Provisioning همچنان NotImplemented/Blocked. جزئیات: handoffهای #1018، #1020، #1023.
+
