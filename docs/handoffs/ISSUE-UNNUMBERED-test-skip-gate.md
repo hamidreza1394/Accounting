@@ -14,7 +14,7 @@
 ## خلاصه تغییرات
 - `FARANOU_REQUIRE_VENDOR_SQLSERVER` → `FARANO_REQUIRE_VENDOR_SQLSERVER` در هفت فایل تست Vendor و یک سند.
 - اسکریپت `.github/scripts/check-test-skips.sh` و تست `scripts/tests/check-test-skips.test.sh`.
-- گام «Gate on skipped tests» با سقف ۱۶ در `dotnet.yml`؛ گزارش Skip (بدون اجبار) در Vendor CI.
+- گام «Gate on skipped tests» با سقف ۱۶ در `dotnet.yml` و سقف ۲۷ برای Vendor CI (`FARANO_VENDOR_MAX_SKIPPED_TESTS`)؛ هر دو از اجرای واقعی CI همین PR.
 - بند «سیاست Skip» در `qa-engineer` و `code-reviewer`؛ بخش جدید در `docs/TESTING.md`.
 
 ## فایل‌های مهم تغییرکرده
@@ -38,14 +38,14 @@
 | `git diff --check` | موفق | |
 | `dotnet test Template.sln` کامل با SQL Server | اجرا نشد | Docker/SQL Server در این محیط نیست؛ عدد ۱۶ از CI واقعی گرفته شد |
 | `dotnet test Vendor.sln` | اجرا نشد | نیاز به SQL Server و SoftHSM؛ CI نتیجه را تأیید می‌کند |
-| CI روی این PR | در انتظار | |
+| CI روی commit قبلی این PR (6811a20) | موفق | `build-and-test`: Gate با ۱۶ موفق؛ `build-test-package`: ۲۷ Skip گزارش شد |
 
 ## امنیت، داده و سازگاری
 - هیچ تغییری در کد محصول، Schema، Migration یا احراز هویت نیست. فقط CI، اسکریپت و تست‌ها. Gate سخت‌گیرتر می‌کند، نه شل‌تر.
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - اگر شمار Skip روی Linux CI بین اجراها متغیر باشد (مثلاً swtpm نصب نشود)، Gate قرمز می‌شود؛ این رفتار عمدی است.
-- سقف Vendor پس از اولین اجرای CI باید تنظیم شود.
+- سقف Vendor (۲۷) از اجرای CI همین PR اندازه‌گیری شد؛ تفکیک تک‌تک Skipها انجام نشده است.
 - گارد REQUIRE برای حدود ۲۷ فایل Skip‌دار بدون ارجاع مستقیم هنوز بررسی نشده است.
 
 ## شناسه‌های Git
