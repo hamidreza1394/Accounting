@@ -11,7 +11,7 @@
 - [x] هیچ چک، تست یا گارد حذف یا تضعیف نشود.
 
 ## خلاصه تغییرات
-- `timeout-minutes` برای ۸ Job در `dotnet.yml`، Job `semgrep` و `build-test-package` در `vendor-ci.yml`.
+- `timeout-minutes` برای ۸ Job در `dotnet.yml`، Job `semgrep` در `semgrep.yml` و Job `build-test-package` در `vendor-ci.yml`.
 - `dotnet test Vendor.sln --no-build` در `run-vendor-ci-database-checks.sh`.
 
 ## زمان‌های واقعی (main@e15e723، run 50592213638 برای dotnet.yml؛ Vendor CI run 50528292308)
