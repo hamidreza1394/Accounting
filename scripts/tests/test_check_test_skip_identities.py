@@ -113,9 +113,26 @@ class SkipIdentityGateTests(unittest.TestCase):
         self.write_report([(self.old[0], self.old[1], "NotExecuted")], definitions=[])
         self.assertTrue(any("no matching test definition" in e for e in self.evaluate()))
 
-    def test_invalid_identity_fails(self):
-        self.write_report([("not-a-guid", "", "NotExecuted")], definitions=[("not-a-guid", "")])
-        self.assertTrue(self.evaluate())
+    def test_invalid_id_with_valid_name_fails(self):
+        self.write_report([("not-a-guid", self.old[1], "NotExecuted")], definitions=[("not-a-guid", self.old[1])])
+        errors = self.evaluate()
+        self.assertTrue(any("invalid test definition id" in e for e in errors))
+        self.assertTrue(any("invalid result test id" in e for e in errors))
+        self.assertFalse(any("empty test name" in e for e in errors))
+
+    def test_empty_name_with_valid_id_fails(self):
+        self.write_report([(self.old[0], "", "NotExecuted")], definitions=[(self.old[0], "")])
+        errors = self.evaluate()
+        self.assertTrue(any("empty test name" in e for e in errors))
+        self.assertFalse(any("invalid test definition id" in e or "invalid result test id" in e for e in errors))
+
+    def test_symlinked_report_is_rejected(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        real = outside / self.report
+        real.write_bytes(trx(self.report, [(self.old[0], self.old[1], "NotExecuted")]))
+        (self.trx_dir / self.report).symlink_to(real)
+        self.assertTrue(any("symbolic link" in e for e in self.evaluate()))
 
     def test_corrupt_report_fails(self):
         (self.trx_dir / self.report).write_text("<TestRun>", encoding="utf-8")

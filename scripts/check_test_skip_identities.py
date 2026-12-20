@@ -176,6 +176,9 @@ def evaluate_suite(suite: str, baseline: dict, trx_dir: Path) -> list[str]:
         if Path(name).name != name or not name.endswith(".trx"):
             continue
         path = trx_dir / name
+        if path.is_symlink():
+            errors.append(f"TRX report {name} for {suite} is a symbolic link; reports must be regular files inside the results directory")
+            continue
         if not path.is_file():
             continue
         _, identities, report_errors = _parse_report(path)

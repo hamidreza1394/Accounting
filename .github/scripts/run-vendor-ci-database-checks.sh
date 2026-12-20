@@ -42,8 +42,8 @@ case "${1:-}" in
     set -e
     if [[ "$test_exit_code" -ne 0 ]]; then
       {
-        grep -E 'failed|Failed|Expected|Actual|Exception|Assert\\.|at Faranou\\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
-          printf '::error title=VendorTestFailure::%s\\n' "$summary_line"
+        grep -E 'failed|Failed|Expected|Actual|Exception|Assert\.|at Faranou\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
+          printf '::error title=VendorTestFailure::%s\n' "$summary_line"
         done
       } || true
       rm -f "$test_output_file"
