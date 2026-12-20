@@ -321,6 +321,30 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal("Cancelled", json.RootElement.GetProperty("status").GetString());
             }
 
+            // The paged customer list supplies a current setup summary in bulk: cancelled recent
+            // work is visible, while operational row-version/link identifiers and PII are absent.
+            using (var response = await client.GetAsync("/api/vendor/customers/?page=1&pageSize=25", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                var listedCustomer = json.RootElement.GetProperty("items").EnumerateArray()
+                    .Single(item => item.GetProperty("id").GetGuid() == individualId);
+                var summary = listedCustomer.GetProperty("setupSummary");
+                Assert.Equal("Cancelled", summary.GetProperty("status").GetString());
+                Assert.Equal(4, summary.GetProperty("currentStep").GetInt32());
+                Assert.Equal("Active", summary.GetProperty("softwareStatus").GetString());
+                Assert.False(summary.TryGetProperty("rowVersion", out _));
+                Assert.False(summary.TryGetProperty("licenseId", out _));
+                Assert.False(summary.TryGetProperty("customerId", out _));
+
+                var customerWithoutSetup = json.RootElement.GetProperty("items").EnumerateArray()
+                    .Single(item => item.GetProperty("id").GetGuid() == legalId);
+                var noSetupSummary = customerWithoutSetup.GetProperty("setupSummary");
+                Assert.Equal(JsonValueKind.Null, noSetupSummary.GetProperty("status").ValueKind);
+                Assert.Empty(noSetupSummary.GetProperty("verifiedSteps").EnumerateArray());
+                Assert.Equal("Ready", noSetupSummary.GetProperty("softwareStatus").GetString());
+            }
+
             using (var response = await client.GetAsync($"/api/vendor/customer-setups/?customerId={individualId:D}&status=Completed", ct))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);

@@ -17,6 +17,10 @@ public sealed class TpmDictionaryAttackGuardTests
     [InlineData(false, 2u, 3u, false)]
     [InlineData(true, 0u, 3u, false)]
     [InlineData(true, 3u, 3u, false)]
+    [InlineData(false, 0u, 0u, false)] // invalid/unknown threshold: fail-closed
+    [InlineData(false, 1u, 0u, false)]
+    [InlineData(false, 3u, 3u, false)] // at-threshold counter: subsumed by counter > 0
+    [InlineData(false, 4u, 3u, false)]
     public void AuthorizationAttemptRiskiness_MatchesTheDictionaryAttackPolicy(
         bool inLockout,
         uint lockoutCounter,
@@ -25,6 +29,23 @@ public sealed class TpmDictionaryAttackGuardTests
     {
         var state = new TpmDaState(inLockout, lockoutCounter, maxAuthFail, 3600);
         Assert.Equal(attemptAllowed, !state.AuthorizationAttemptIsRisky);
+    }
+
+    [Fact]
+    public void MaxAuthFailZero_IsAlwaysRisky()
+    {
+        // Per the TPM 2.0 reference implementation inLockout == (lockoutCounter >= maxAuthFail),
+        // so a reported zero threshold is invalid information and the attempt is refused.
+        Assert.True(new TpmDaState(false, 0, 0, 3600).AuthorizationAttemptIsRisky);
+    }
+
+    [Fact]
+    public void InLockoutBit_IsBit9()
+    {
+        // TPMA_PERMANENT.inLockout — bit 9 per the TPM 2.0 Part 2 attribute definition
+        // (ownerAuthSet=0x1, endorsementAuthSet=0x2, lockoutAuthSet=0x4, disableClear=0x100,
+        // inLockout=0x200, tpmGeneratedEPS=0x400, as generated in TSS.MSR).
+        Assert.Equal(0x00000200u, TpmFailureDiagnostics.InLockoutBit);
     }
 
     [Fact]

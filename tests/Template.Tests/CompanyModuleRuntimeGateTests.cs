@@ -78,6 +78,144 @@ public sealed class CompanyModuleRuntimeGateTests
                 periodIndependent: true));
     }
 
+    [Theory]
+    [InlineData("license_state_unavailable")]
+    [InlineData("offline_revocation_unavailable")]
+    [InlineData("installation_identity_proof_unavailable")]
+    [InlineData("license_audit_unavailable")]
+    public async Task FeatureDeniedProblem_MapsRuntimeDependencyFailuresToRetryable503(string denyCode)
+    {
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            Response = { Body = new MemoryStream() },
+        };
+
+        await CompanyModulePipelineEvaluator.FeatureDeniedProblem(denyCode).ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+        Assert.Contains("module_evaluation_failed", ReadBody(context));
+        Assert.DoesNotContain(denyCode, ReadBody(context));
+    }
+
+    [Fact]
+    public async Task EndpointFilter_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
+    {
+        await using var fixture = new GateFixture();
+        var tenant = fixture.AddTenant("Tenant Feature", "cust-feature", "a.example.test");
+        var company = fixture.AddCompany("Feature Co", tenant.Id, "feature-company");
+        var period = fixture.AddFiscalPeriod(company, FiscalPeriodStatus.Open);
+        fixture.AddPermission("finance.invoice.view");
+        var role = fixture.AddRole(company, "FEATURE-READER", "finance.invoice.view");
+        var user = fixture.AddUser(company, role, "feature-reader");
+        var sessionId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
+        {
+            CompanyId = company.Id,
+            TenantId = tenant.Id,
+            SubsystemCode = CompanyModuleSubsystems.Finance,
+            IsEnabled = true,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        });
+        await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // The middleware module decision succeeds on the first evaluator call. After RBAC passes, the endpoint filter feature decision then
+        // encounters a runtime evaluator failure; Layer 1 must normalize it to the same 503
+        // evaluation-failed contract as the module decision instead of leaking a generic 500.
+        fixture.SetValidLicense("feature-company", [CompanyModuleSubsystems.Finance]);
+        fixture.FailLicenseEvaluationOnCall(2);
+
+        var metadata = new CompanyModuleEndpointMetadata(
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            FeatureCode: "finance.budgeting");
+        var context = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "a.example.test",
+            metadata,
+            fixture.CreatePrincipal(user.Id, sessionId),
+            company.Id,
+            period.Id);
+
+        var status = await fixture.InvokeMiddlewarePlusFilterAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, status);
+        Assert.Contains("module_evaluation_failed", ReadBody(context));
+    }
+
+    [Fact]
+    public async Task FeatureEntitlement_IsNotEvaluatedUntilOperationalPermissionIsGranted()
+    {
+        await using var fixture = new GateFixture();
+        var tenant = fixture.AddTenant("Tenant Feature RBAC", "cust-feature-rbac", "a.example.test");
+        var company = fixture.AddCompany("Feature RBAC Co", tenant.Id, "feature-rbac-company");
+        var period = fixture.AddFiscalPeriod(company, FiscalPeriodStatus.Open);
+        fixture.AddPermission("finance.invoice.view");
+        var permittedRole = fixture.AddRole(company, "FEATURE-PERMITTED", "finance.invoice.view");
+        var deniedRole = fixture.AddRole(company, "FEATURE-DENIED");
+        var permittedUser = fixture.AddUser(company, permittedRole, "feature-permitted");
+        var deniedUser = fixture.AddUser(company, deniedRole, "feature-denied");
+        var permittedSession = Guid.NewGuid();
+        var deniedSession = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
+        {
+            CompanyId = company.Id,
+            TenantId = tenant.Id,
+            SubsystemCode = CompanyModuleSubsystems.Finance,
+            IsEnabled = true,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        });
+        await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        fixture.SetValidLicense("feature-rbac-company", [CompanyModuleSubsystems.Finance]);
+
+        var metadata = new CompanyModuleEndpointMetadata(
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            FeatureCode: "finance.budgeting");
+
+        var deniedContext = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "a.example.test",
+            metadata,
+            fixture.CreatePrincipal(deniedUser.Id, deniedSession),
+            company.Id,
+            period.Id);
+        Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewarePlusFilterAsync(deniedContext));
+        Assert.Contains("module_forbidden", ReadBody(deniedContext));
+        Assert.DoesNotContain("feature_not_in_license", ReadBody(deniedContext));
+
+        var permittedContext = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "a.example.test",
+            metadata,
+            fixture.CreatePrincipal(permittedUser.Id, permittedSession),
+            company.Id,
+            period.Id);
+        Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewarePlusFilterAsync(permittedContext));
+        Assert.Contains("feature_not_in_license", ReadBody(permittedContext));
+
+        var guard = fixture.CreateServiceGuard("a.example.test");
+        var deniedService = await guard.AuthorizeAsync(
+            deniedUser.Id,
+            company.Id,
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            featureCode: "finance.budgeting",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(CompanyModuleServiceOutcome.Forbidden, deniedService.Outcome);
+        Assert.Equal("permission_denied", deniedService.DenyCode);
+    }
+
     [Fact]
     public async Task ThreeLayerEnforcement_MiddlewareEndpointFilterAndServiceGuardEnforceFailClosedIndependently()
     {
@@ -216,24 +354,24 @@ public sealed class CompanyModuleRuntimeGateTests
         var guard = fixture.CreateServiceGuard("a.example.test");
         var allowedService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.create",
-            CompanyModuleAccessIntent.Write, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Write, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Allowed, allowedService.Outcome);
 
         // Cross-tenant company B denied as CompanyNotFound.
         var crossTenantService = await guard.AuthorizeAsync(
             fullUser.Id, companyB.Id, CompanyModuleSubsystems.Finance, "finance.invoice.view",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.CompanyNotFound, crossTenantService.Outcome);
 
         // Permission mismatch (view-only user attempting write, or non-module permission) -> Forbidden.
         var forbiddenService = await guard.AuthorizeAsync(
             viewUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.create",
-            CompanyModuleAccessIntent.Write, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Write, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Forbidden, forbiddenService.Outcome);
 
         var nonModulePermService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "users.list",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Forbidden, nonModulePermService.Outcome);
 
         // Deactivating module -> Layer 3 immediately returns ModuleUnavailable even with no HTTP middleware/filter!
@@ -241,7 +379,7 @@ public sealed class CompanyModuleRuntimeGateTests
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
         var disabledService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.view",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.ModuleUnavailable, disabledService.Outcome);
     }
 
@@ -317,6 +455,9 @@ public sealed class CompanyModuleRuntimeGateTests
             sc.AddSingleton<CompanyModuleEndpointFilter>();
             _services = sc.BuildServiceProvider();
         }
+
+        public void FailLicenseEvaluationOnCall(int callNumber) =>
+            _evaluator.ThrowOnCall = callNumber;
 
         public void SetValidLicense(string companyReference, string[] subsystems)
         {
@@ -531,13 +672,24 @@ public sealed class CompanyModuleRuntimeGateTests
 
     private sealed class StubLicenseEvaluator : ICustomerLicenseRuntimeEvaluator
     {
+        private int _calls;
+
         public CustomerLicenseRuntimeResult Result { get; set; } =
             CustomerLicenseRuntimeResult.Rejected("license_missing");
 
+        public int ThrowOnCall { get; set; }
+
         public Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
             string localInstallationId,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result);
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var call = Interlocked.Increment(ref _calls);
+            if (call == ThrowOnCall)
+                throw new InvalidOperationException("Simulated runtime license evaluator failure.");
+
+            return Task.FromResult(Result);
+        }
     }
 
     private sealed class ConfigurableAntiforgery : IAntiforgery
