@@ -157,11 +157,6 @@ jobs:
         run: |
           set -o pipefail
           dotnet test Template.sln --no-build --configuration Release 2>&1 | tee /tmp/dotnet-test.log
-      # A skipped test is not a passed test. Measured on a real run of this job (main@e15e723,
-      # run 50592213638): 3440 tests, 16 skipped on Linux (the Windows-only halves of the paired
-      # OS tests). Any NEW skip fails the job; raise the number only with a written reason.
-      - name: Gate on skipped tests
-        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log 16
       - name: Trade development launcher tests (PowerShell 7, SQL Server service container)
         shell: pwsh
         env:
@@ -217,6 +212,14 @@ jobs:
           dotnet ef migrations has-pending-model-changes --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj --configuration Release --no-build 2>&1 | tee /tmp/dotnet-ef.log
       - name: Check for pending model changes (Trade)
         run: dotnet ef migrations has-pending-model-changes --project Modules/Trade/Trade.Infrastructure/Trade.Infrastructure.csproj --startup-project Server/Server.csproj --context TradeDbContext --configuration Release --no-build
+      # A skipped test is not a passed test. Measured on a real run of this job (main@e15e723,
+      # run 50592213638): 3440 tests, 16 skipped on Linux (the Windows-only halves of the paired
+      # OS tests). The gate fails the job when the TOTAL exceeds 16; it does not compare which
+      # tests skip, so one skip replacing another is not detected. It runs last on purpose, so a
+      # failing gate never hides the NuGet vulnerability scan or the migration checks. Raise the
+      # number only with a written reason.
+      - name: Gate on skipped tests
+        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log 16
       - name: Publish the failure details
         if: failure()
         run: |
