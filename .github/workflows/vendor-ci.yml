@@ -134,6 +134,7 @@ jobs:
 
   build-test-package:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       ASPNETCORE_ENVIRONMENT: Development
       FARANO_VENDOR_DataProtection__KeysDirectory: /tmp/faranou-vendor-dp-keys
