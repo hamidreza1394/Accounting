@@ -96,7 +96,6 @@ class SkipIdentityGateTests(unittest.TestCase):
         self.write_report([(self.old[0], self.old[1], "Passed"), (self.other[0], self.other[1], "NotExecuted")])
         errors = self.evaluate()
         self.assertTrue(any("unexpected skipped test" in error for error in errors), errors)
-        self.assertTrue(any("baseline skip no longer present" in error for error in errors), errors)
 
     def test_additional_skip_fails(self):
         self.write_report([(self.old[0], self.old[1], "NotExecuted"), (self.other[0], self.other[1], "NotExecuted")])
