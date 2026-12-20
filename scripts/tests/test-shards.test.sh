@@ -83,6 +83,10 @@ write_sln 'tests\New-Suite\New-Suite.csproj'
 expect unknown_project_with_hyphen_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
 write_sln 'tests/New.Tests/New.Tests.csproj'
 expect unknown_project_with_slashes_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln '.\tests\New.Tests\New.Tests.csproj'
+expect unknown_project_dot_backslash_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln './tests/New.Tests/New.Tests.csproj'
+expect unknown_project_dot_slash_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
 write_sln
 write_exe Template.Tests.A 'Template.Tests.آزمون'
 out_all="$(in_fake_repo bash "$shard_script" 1 1 --list)"
@@ -91,6 +95,8 @@ if [[ "$out_all" != *'Template.Tests.آزمون'* ]]; then
 fi
 write_exe Template.Tests.A 'error: something went wrong'
 expect unexpected_listing_line_fails 1 in_fake_repo bash "$shard_script" 1 1 --list
+write_exe Template.Tests.A; printf 'exit 3\n' >> "$fake_exe"
+expect runner_failure_after_partial_listing_fails 1 in_fake_repo bash "$shard_script" 1 1 --list
 write_exe
 expect empty_listing_fails 1 in_fake_repo bash "$shard_script" 1 1 --list
 

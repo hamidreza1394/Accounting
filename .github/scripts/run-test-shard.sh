@@ -36,8 +36,9 @@ exe="tests/Template.Tests/bin/Release/net10.0/Template.Tests"
 
 # Every test project that Template.sln builds must be known here. Project paths are read from
 # the solution entries themselves (the second quoted field), without any restriction on the
-# characters of the directory or file name; backslashes are normalized before the comparison.
-unknown="$(grep -E '^Project\(' Template.sln | grep -oE '"[^"]*\.csproj"' | tr -d '"' | sed 's,\\,/,g' \
+# characters of the directory or file name; backslashes and leading ./ segments are normalized
+# before the comparison.
+unknown="$(grep -E '^Project\(' Template.sln | grep -oE '"[^"]*\.csproj"' | tr -d '"' | sed -E -e 's#\\#/#g' -e 's#^(\./)+##' \
   | grep -iE '^tests/' | sort -u \
   | grep -vxF -e "$main_project" "${extra_projects[@]/#/-e}" || true)"
 if [[ -n "$unknown" ]]; then
@@ -50,7 +51,13 @@ fi
 # Every non-empty line of the listing is a class name; none is dropped. A line that cannot be a
 # class name (it contains whitespace, e.g. a banner or an error text) fails the job explicitly
 # instead of being filtered out, so a class can never silently fall out of every shard.
-raw_classes="$("$exe" -list classes -noLogo | tr -d '\r' | sed -e 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | sort -u || true)"
+# A failing runner must fail the job (pipefail): only grep's "no line selected" (status 1) is
+# tolerated here, because an empty listing is rejected explicitly below.
+if ! raw_classes="$({ "$exe" -list classes -noLogo | tr -d '\r' | sed -e 's/\x1b\[[0-9;]*m//g' \
+  | { grep -v '^[[:space:]]*$' || [[ $? -eq 1 ]]; } | sort -u; })"; then
+  echo "::error title=Test shards::listing the test classes failed"
+  exit 1
+fi
 if bad="$(printf '%s\n' "$raw_classes" | grep -E '[[:space:]]' || true)" && [[ -n "$bad" ]]; then
   echo "::error title=Test shards::unexpected line in the test class listing: ${bad%%$'\n'*}"
   exit 1
