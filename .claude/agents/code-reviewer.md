@@ -18,6 +18,7 @@ model: sonnet
 - **ریسک Regression:** آیا تغییر مسیرهای دیگر (مثلاً Login Flow، API Contract، CSP) را بدون تست می‌شکند؟
 - **Async/Exception:** استفاده نادرست `.Result`/`.Wait()`، `catch` بی‌صدا، نبود `CancellationToken` در مسیر I/O جدید.
 - **تست:** آیا تست رگرسیون متناسب با تغییر اضافه/اصلاح شده؛ آیا فقط برای سبز شدن CI، Assertion ضعیف شده یا تست Skip شده؟
+- **Skip:** آیا تست جدیدی با `Assert.Skip*` اضافه شده؟ اگر بله: دلیل مجاز است، پرچم `REQUIRE` درست (با نام دقیق Workflow) دارد، و سقف `check-test-skips.sh` بدون دلیل مکتوب بالا نرفته است؟
 - **مستندات:** آیا `docs/WORK_LOG.md`/handoff مرتبط طبق `AGENTS.md` بخش ۵ به‌روزرسانی شده؟
 
 ## خروجی مورد انتظار

@@ -134,6 +134,7 @@ jobs:
 
   build-test-package:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       ASPNETCORE_ENVIRONMENT: Development
       FARANO_VENDOR_DataProtection__KeysDirectory: /tmp/faranou-vendor-dp-keys
@@ -262,6 +263,10 @@ jobs:
           FARANO_REQUIRE_PKCS11: '1'
           FARANO_REQUIRE_VENDOR_SQLSERVER: '1'
           FARANOU_REQUIRE_SQLSERVER: '1'
+          # Measured on a real run of this job (PR #1021, build-test-package): 27 skipped tests on
+          # Linux. The job fails when the TOTAL exceeds 27; which tests skip is not compared, so
+          # one skip replacing another is not detected. Raise the number only with a written reason.
+          FARANO_VENDOR_MAX_SKIPPED_TESTS: '27'
         run: bash .github/scripts/run-vendor-ci-database-checks.sh test
       - name: Verify Vendor EF model snapshot is current
         run: bash .github/scripts/run-vendor-ci-database-checks.sh ef-snapshot

@@ -803,7 +803,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             if (string.IsNullOrWhiteSpace(baseConnection))
             {
                 const string message = "Set FARANO_VENDOR_TEST_SQLSERVER to a disposable local SQL Server.";
-                if (Environment.GetEnvironmentVariable("FARANOU_REQUIRE_VENDOR_SQLSERVER") == "1") Assert.Fail(message);
+                if (VendorSqlServerRequirement.IsRequired) Assert.Fail(message);
                 Assert.Skip(message);
                 return null;
             }

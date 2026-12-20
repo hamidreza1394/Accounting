@@ -5321,3 +5321,14 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **اثبات قبل از اصلاح:** همین تست رگرسیون با کد پیش از اصلاح (Store بدون guard) روی SQL Server واقعی شکست خورد — `Assert.Equal(0, scopes) → Actual: 1` (Binding با هویت بازنشسته ساخته می‌شد)؛ با اصلاح، همان تست سبز است.
 - **اجرا شد (محلی با SQL Server 2022 واقعی):** `AccountingScopeProvisioningTests` ۱۷/۱۷؛ `CustomerLicenseImportServiceTests` + `TenantCompanyOwnershipContractTests` + `DatabaseModelTests` (مجموعاً ۴۸/۴۸)؛ chunkهای Licensing/TenantValidation/RenameValidation/Architecture (۲۴۳ تست، ۰ شکست)، Integration (۶۵۵ تست، ۰ شکست؛ بدون دو کلاس محیطی) و Root (۲۰۶۷ تست؛ یک flake یک‌بارهٔ `CspReportRateLimitTests` که در اجرای تکراریِ منزوی و زیر بار با این تغییر سبز است و روی SHA پایه هم رفتار یکسان دارد)؛ `Licensing.Contracts.Tests` ۴۶۶/۴۶۶؛ Build کامل `Template.sln` با ۰ خطا؛ `verify_migration_model.py` (۲۹ migration، Up/Down + syntax) و `generate_migrations.py --check` و ۱۰۹ تست گارد migration سبز.
 - **محدودیت محیطی مستند:** دو شکست فقط-محیطی (`IsolatedDatabaseOwnershipTests.Sweep_...` و `DatabaseUpgradeSqlServerTests.OldDatabaseWithoutABackupDecision_...`) روی SHA پایه بدون این تغییر هم تکرار می‌شوند و ربطی به این اصلاح ندارند (تفاوت پردازش فرایند/Backup در محیط توسعه). تست‌های swtpm و Windows-only در این محیط اجرا نمی‌شوند؛ نتیجهٔ نهایی کل سوییت از CI روی SHA نهایی گرفته می‌شود.
+## 2026-12-20 — Gate تعداد Skip و یکدست‌سازی پرچم REQUIRE (بدون شماره Issue)
+- **علت:** بررسی مخزن نشان داد ۳۱۱ فراخوانی `Assert.Skip*` در ۱۰۹ فایل وجود دارد و هفت فایل Vendor نام پرچم اشتباه `FARANOU_REQUIRE_VENDOR_SQLSERVER` را می‌خواندند؛ در CI آن‌ها با نبود SQL Server بی‌صدا Skip می‌شدند.
+- **تغییر:** اصلاح نام پرچم؛ افزودن `check-test-skips.sh` با سقف ۱۶ برای `build-and-test` (از اجرای واقعی CI: ۳۴۴۰ تست، ۱۶ Skip)؛ گزارش Skip برای Vendor؛ بند سیاست Skip برای `qa-engineer` و `code-reviewer`.
+- **اجرا شد:** تست رفتاری Gate، اجرای Gate روی لاگ واقعی `Licensing.Contracts.Tests`، Build پروژهٔ `Vendor.Host.Tests`، shellcheck، hygiene، `git diff --check`.
+- **اجرا نشد:** `dotnet test` کامل Template.sln و Vendor.sln (نیاز به SQL Server/SoftHSM در محیط نبود)؛ نتیجهٔ CI روی PR باید تأیید کند.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-test-skip-gate.md`.
+## 2026-12-20 — سقف زمان Jobهای CI و --no-build در Vendor CI (بدون شماره Issue)
+- **علت:** ۸ Job در `dotnet.yml` و دو Job دیگر سقف زمان نداشتند؛ تست Vendor ساخت تکراری داشت. زمان‌های واقعی اجرای main خوانده شد (مسیر بحرانی: گام Test با ۴۷۷ ثانیه؛ Restore فقط ۷ ثانیه، پس کش NuGet صرفه ندارد).
+- **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
+- **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
