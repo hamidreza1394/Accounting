@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Faranou.Vendor.Host;
+using Faranou.Vendor.Host.DatabaseRecovery;
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Errors;
@@ -192,6 +193,11 @@ if (maintenanceCommandRequested)
     Environment.ExitCode = exitCode;
     return;
 }
+
+// بازیابی اتصال دیتابیس (Issue #1026): اتصال‌های ذخیره‌شده با Data Protection فقط زمانی بارگذاری می‌شوند که
+// ConnectionStrings:VendorDb خالی است (پیکربندی صریح اپراتور همیشه برنده است) و فقط در میزبان وب (نه دستورهای نگهداری).
+// این بارگذاری پیش از بررسی حالت setup-only در Development و پیش از AddVendorPersistence انجام می‌شود.
+await DatabaseRecoveryStartupConfiguration.ApplyAsync(builder.Configuration, builder.Configuration);
 
 // Local Development setup is opt-in through the Vendor.Host launch profile. A saved
 // per-user Windows Credential Manager value is loaded only when configuration did not provide one.
@@ -776,6 +782,27 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
+    // بازیابی اتصال دیتابیس پیش از ورود (Issue #1026): ۱۰ خواندن/آزمون و ۳ تغییر در دقیقه برای هر آدرس IP.
+    options.AddPolicy(DatabaseRecoveryEndpoints.ReadRatePolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 10,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+    options.AddPolicy(DatabaseRecoveryEndpoints.MutateRatePolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 3,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
 });
 
 // Identity options, stores, sign-in manager and token providers are registered once by AddVendorPersistence.
@@ -835,16 +862,31 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<VendorDevelopmentSetupBootstrapToken>();
 builder.Services.AddSingleton<VendorDevelopmentSetupChallenge>();
 
-builder.Services.AddHostedService<VendorAuditCheckpointStartupService>();
+// بازیابی اتصال دیتابیس (Issue #1026): وقتی دیتابیس در دسترس نیست checkpoint به تأخیر می‌افتد، اما تغییر تمامیت زنجیره fail-closed می‌ماند.
+builder.Services.AddHostedService<DatabaseRecoveryAuditCheckpointStartupService>();
 
 // D-129: schema-update policy (Development asks for confirmation, Production/Staging update automatically).
 builder.Services.AddSingleton(serviceProvider => VendorSchemaUpdateOptions.Resolve(
     serviceProvider.GetRequiredService<IConfiguration>(),
     serviceProvider.GetRequiredService<IHostEnvironment>()));
 builder.Services.AddSingleton<VendorSchemaService>();
-builder.Services.AddHostedService<VendorSchemaStartupService>();
+// بازیابی اتصال دیتابیس (Issue #1026): Auto در دسترس بودن دیتابیس همان کار قبلی را می‌کند؛ در Unavailable فرایند متوقف نمی‌شود.
+builder.Services.AddHostedService<DatabaseRecoverySchemaStartupService>();
+
+builder.Services.AddSingleton<VendorDatabaseRecoveryChallenge>();
+builder.Services.AddSingleton<IDatabaseRecoveryStore>(serviceProvider => new DatabaseRecoveryStore(
+    serviceProvider.GetRequiredService<IDataProtectionProvider>(),
+    serviceProvider.GetRequiredService<IConfiguration>(),
+    builder.Environment.WebRootPath,
+    builder.Environment.ContentRootPath,
+    serviceProvider.GetRequiredService<ILogger<DatabaseRecoveryStore>>()));
+builder.Services.AddSingleton<IDatabaseRecoveryDiagnoser>(serviceProvider =>
+    new DatabaseRecoveryDiagnoser(serviceProvider.GetRequiredService<IConfiguration>()));
 
 var app = builder.Build();
+
+// کد بازیابی فقط یک‌بار و مستقیماً روی Console این فرایند چاپ می‌شود (نه در ILogger و نه در هیچ پاسخ HTTP).
+app.Services.GetRequiredService<VendorDatabaseRecoveryChallenge>().PrintToConsoleOnce();
 
 // The single unexpected-failure path: one correlation id per request, one stable contract body,
 // one safe log line. Every other middleware and endpoint sits behind this boundary.
@@ -907,6 +949,8 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseStaticFiles();
+// بازیابی اتصال دیتابیس (Issue #1026): no-store روی همهٔ پاسخ‌ها (حتی ۴۲۹/۴۰۳) و جلوگیری از خواندن دیتابیس توسط اعتبارسنج کوکی نشست در مسیر پیش از ورود.
+app.UseDatabaseRecoveryPreAuthenticationBoundary();
 app.UseRateLimiter();
 // D-129/D-135: answer with a clear 503 while the schema is behind the model, not a raw SQL exception. It comes
 // before authentication because validating a session cookie already reads identity and session tables.
@@ -927,7 +971,9 @@ app.Use(async (context, next) =>
             path.Equals("/api/auth/antiforgery", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
-            path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase);
+            path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase) ||
+            (path.StartsWithSegments(DatabaseRecoveryEndpoints.BasePath, StringComparison.OrdinalIgnoreCase) &&
+             !path.StartsWithSegments(DatabaseRecoveryEndpoints.BasePath + "/admin", StringComparison.OrdinalIgnoreCase));
 
         if (user is { IsEnabled: true, MustChangePassword: true } && !allowedDuringForcedPasswordChange)
         {
@@ -991,6 +1037,7 @@ if (app.Environment.IsProduction())
 }
 app.MapVendorBootstrap();
 app.MapVendorSchemaEndpoints();
+app.MapDatabaseRecoveryEndpoints();
 app.MapVendorAuthentication();
 app.MapVendorTotpAuthenticators();
 app.MapVendorPasskeyManagement();

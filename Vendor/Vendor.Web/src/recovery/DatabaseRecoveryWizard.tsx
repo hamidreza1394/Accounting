@@ -1,0 +1,790 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  CheckboxField,
+  FormField,
+  InlineAlert,
+  PasswordInput,
+  TextInput,
+  WizardStepper,
+} from '@/components/ui/form-primitives';
+import { VendorAuthShell } from '../auth/VendorAuthShell';
+
+const BASE_PATH = '/api/system/database-recovery';
+
+type RecoveryStage = {
+  stage: string;
+  status: string;
+  code: string;
+  message: string;
+  ddlCapable?: boolean | null;
+};
+
+type SchemaSummary = {
+  state: string;
+  appliedCount: number;
+  pendingCount: number;
+  reviewRequiredCount: number;
+};
+
+type DiagnoseResponse = {
+  stages: RecoveryStage[];
+  schema: SchemaSummary | null;
+};
+
+type SavedStatus = {
+  hasSavedConnection?: boolean;
+  hasSavedMigrationConnection?: boolean;
+  updatedAtUtc?: string | null;
+  readable?: boolean;
+};
+
+type Feedback = { variant: 'error' | 'warning' | 'success' | 'info'; text: string };
+
+const STEPS = [
+  { step: 1, title: 'عیب‌یابی اتصال', subtitle: 'چهار مرحلهٔ واقعی SQL' },
+  { step: 2, title: 'اتصال Runtime', subtitle: 'کم‌اختیار و رمزنگاری‌شده' },
+  { step: 3, title: 'هویت Migration', subtitle: 'مجزا و فقط روی همین دیتابیس' },
+  { step: 4, title: 'اعمال Migration', subtitle: 'فقط migrationهای ایمن' },
+] as const;
+
+const STAGE_ORDER = ['network', 'authentication', 'database_access', 'schema_permissions'] as const;
+
+const STAGE_LABELS: Record<string, string> = {
+  network: '۱. شبکه و دسترسی به سرور SQL',
+  authentication: '۲. احراز هویت SQL (تفکیک خطای ورود از شبکه)',
+  database_access: '۳. دسترسی واقعی به دیتابیس هدف',
+  schema_permissions: '۴. ساختار و مجوزهای Schema',
+};
+
+function stageStatusBadge(status: string): string {
+  if (status === 'succeeded') return 'موفق';
+  if (status === 'failed') return 'ناموفق';
+  return 'اجرا نشد';
+}
+
+function schemaStateLabel(state: string): string {
+  switch (state) {
+    case 'UpToDate':
+      return 'به‌روز و هم‌خوان با برنامه';
+    case 'UpdateRequired':
+      return 'دارای Migration معلق (وضعیت UpdateRequired)';
+    case 'ReviewRequired':
+      return 'نیازمند بازبینی دستی مدیر دیتابیس (ReviewRequired)';
+    case 'Unsafe':
+      return 'دیتابیس خالی یا بدون تاریخچهٔ معتبر Vendor (Unsafe)';
+    default:
+      return 'وضعیت ساختار هنوز خوانده نشد (Unavailable)';
+  }
+}
+
+async function readJsonBody(response: Response): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await response.json();
+    if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      return body as Record<string, unknown>;
+    }
+  } catch {
+    // Fall through to a fixed Persian message.
+  }
+  return {};
+}
+
+function persianUserMessage(data: Record<string, unknown>, fallback: string): string {
+  return typeof data.userMessage === 'string' && data.userMessage.trim().length > 0
+    ? data.userMessage
+    : fallback;
+}
+
+type DatabaseRecoveryWizardProps = {
+  onClose: () => void;
+};
+
+/**
+ * Four-step Persian RTL pre-login database recovery wizard (lazy chunk).
+ * Passwords and challenge stay ONLY in React state (browser memory) and are never persisted to storage.
+ * All requests go to same-origin loopback pre-login endpoints with CSRF + setup challenge headers.
+ */
+export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps) {
+  const [step, setStep] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [requestToken, setRequestToken] = useState('');
+  const [savedStatus, setSavedStatus] = useState<SavedStatus | null>(null);
+  const [loadNotice, setLoadNotice] = useState<Feedback | null>(null);
+
+  const [challenge, setChallenge] = useState('');
+  const [server, setServer] = useState('localhost');
+  const [database, setDatabase] = useState('');
+  const [authMode, setAuthMode] = useState<'sql' | 'integrated'>('sql');
+  const [userName, setUserName] = useState('');
+  const [password, setPassword] = useState('');
+
+  const [diagnoseFeedback, setDiagnoseFeedback] = useState<Feedback | null>(null);
+  const [diagnosis, setDiagnosis] = useState<DiagnoseResponse | null>(null);
+
+  const [confirmSave, setConfirmSave] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<Feedback | null>(null);
+  const [runtimeSaved, setRuntimeSaved] = useState(false);
+
+  const [useWindowsSetupAuth, setUseWindowsSetupAuth] = useState(false);
+  const [setupUserName, setSetupUserName] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [migrationUserName, setMigrationUserName] = useState('');
+  const [migrationPassword, setMigrationPassword] = useState('');
+  const [confirmPrepare, setConfirmPrepare] = useState(false);
+  const [prepareFeedback, setPrepareFeedback] = useState<Feedback | null>(null);
+  const [migrationSaved, setMigrationSaved] = useState(false);
+
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [applyFeedback, setApplyFeedback] = useState<Feedback | null>(null);
+  const [applySummary, setApplySummary] = useState<{
+    outcome: string;
+    errorCode: string | null;
+    migrations: string[];
+  } | null>(null);
+
+  // On explicit user opening of the wizard ONLY: fetch antiforgery token and saved-connection flags.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const antiforgeryResponse = await fetch(`${BASE_PATH}/antiforgery`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (antiforgeryResponse.ok) {
+          const data = await readJsonBody(antiforgeryResponse);
+          if (active && typeof data.requestToken === 'string') {
+            setRequestToken(data.requestToken);
+          }
+        } else if (active) {
+          const data = await readJsonBody(antiforgeryResponse);
+          setLoadNotice({
+            variant: 'warning',
+            text: persianUserMessage(
+              data,
+              'این ویزارد فقط از مرورگر همین سرور (loopback / localhost) باز می‌شود. صفحه را روی سرور و با آدرس https://localhost باز کنید.',
+            ),
+          });
+        }
+      } catch {
+        if (active) {
+          setLoadNotice({
+            variant: 'warning',
+            text: 'ارتباط با مسیر محلی بازیابی برقرار نشد؛ بررسی کنید مرورگر روی خود سرور و با آدرس https://localhost باز شده است.',
+          });
+        }
+      }
+
+      try {
+        const statusResponse = await fetch(`${BASE_PATH}/status`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (statusResponse.ok) {
+          const data = (await statusResponse.json()) as SavedStatus;
+          if (active) {
+            setSavedStatus(data);
+            if (data.hasSavedConnection) setRuntimeSaved(true);
+            if (data.hasSavedMigrationConnection) setMigrationSaved(true);
+          }
+        }
+      } catch {
+        // Non-fatal: status flags are informative only.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function postPreLogin(path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+    const response = await fetch(`${BASE_PATH}${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Faranou-Setup-Challenge': challenge.trim(),
+        'X-CSRF-TOKEN': requestToken,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await readJsonBody(response);
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  async function runDiagnose() {
+    setBusy(true);
+    setDiagnoseFeedback(null);
+    try {
+      const { ok, data } = await postPreLogin('/diagnose', {
+        server: server.trim(),
+        database: database.trim(),
+        authMode,
+        userName: authMode === 'sql' ? userName.trim() : null,
+        password: authMode === 'sql' ? password : null,
+        runtimeUserName: userName.trim() || null,
+      });
+      if (!ok) {
+        setDiagnoseFeedback({
+          variant: 'error',
+          text: persianUserMessage(data, 'عیب‌یابی از مسیر بازیابی انجام نشد؛ چالش کنسول، Origin و آدرس localhost را بررسی کنید.'),
+        });
+        return;
+      }
+
+      const stagesRaw = Array.isArray(data.stages) ? data.stages : [];
+      const stages: RecoveryStage[] = [];
+      for (const raw of stagesRaw) {
+        if (raw !== null && typeof raw === 'object') {
+          const item = raw as Record<string, unknown>;
+          stages.push({
+            stage: typeof item.stage === 'string' ? item.stage : '',
+            status: typeof item.status === 'string' ? item.status : 'not_reached',
+            code: typeof item.code === 'string' ? item.code : 'schema_state_unavailable',
+            message: typeof item.message === 'string' ? item.message : '',
+            ddlCapable: typeof item.ddlCapable === 'boolean' ? item.ddlCapable : null,
+          });
+        }
+      }
+      const schemaRaw = data.schema;
+      let schema: SchemaSummary | null = null;
+      if (schemaRaw !== null && typeof schemaRaw === 'object' && !Array.isArray(schemaRaw)) {
+        const s = schemaRaw as Record<string, unknown>;
+        schema = {
+          state: typeof s.state === 'string' ? s.state : 'Unavailable',
+          appliedCount: typeof s.appliedCount === 'number' ? s.appliedCount : 0,
+          pendingCount: typeof s.pendingCount === 'number' ? s.pendingCount : 0,
+          reviewRequiredCount: typeof s.reviewRequiredCount === 'number' ? s.reviewRequiredCount : 0,
+        };
+      }
+      setDiagnosis({ stages, schema });
+    } catch {
+      setDiagnoseFeedback({
+        variant: 'error',
+        text: 'ارتباط با سرور بازیابی محلی قطع شد؛ سرویس Vendor روی همین سرور را بررسی کنید.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRuntimeConnection() {
+    setBusy(true);
+    setSaveFeedback(null);
+    try {
+      const { ok, data } = await postPreLogin('/connection/save', {
+        server: server.trim(),
+        database: database.trim(),
+        authMode,
+        userName: authMode === 'sql' ? userName.trim() : null,
+        password: authMode === 'sql' ? password : null,
+        confirmSave,
+      });
+      if (!ok) {
+        setSaveFeedback({
+          variant: 'error',
+          text: persianUserMessage(data, 'اتصال Runtime ذخیره نشد؛ دسترسی و کم‌اختیار بودن حساب را بررسی کنید.'),
+        });
+        return;
+      }
+      const message = typeof data.message === 'string' ? data.message : 'اتصال Runtime ذخیره شد.';
+      setSaveFeedback({ variant: 'success', text: message });
+      setRuntimeSaved(true);
+      setSavedStatus(prev => ({ ...prev, hasSavedConnection: true }));
+    } catch {
+      setSaveFeedback({ variant: 'error', text: 'ذخیرهٔ اتصال Runtime به علت قطع ارتباط با فرایند محلی انجام نشد.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function prepareMigrationIdentity() {
+    setBusy(true);
+    setPrepareFeedback(null);
+    try {
+      const { ok, data } = await postPreLogin('/migration-identity/prepare', {
+        server: server.trim(),
+        database: database.trim(),
+        setupUserName: useWindowsSetupAuth ? null : setupUserName.trim(),
+        setupPassword: useWindowsSetupAuth ? null : setupPassword,
+        useWindowsSetupAuth,
+        migrationUserName: migrationUserName.trim() || null,
+        migrationPassword: migrationPassword.length > 0 ? migrationPassword : null,
+        confirmPrepareMigrationIdentity: confirmPrepare,
+      });
+      if (!ok) {
+        setPrepareFeedback({
+          variant: 'error',
+          text: persianUserMessage(data, 'هویت Migration آماده نشد؛ توضیح فارسی سرور و گام ۲ (ذخیرهٔ اتصال Runtime) را بررسی کنید.'),
+        });
+        return;
+      }
+      const message = typeof data.message === 'string' ? data.message : 'هویت Migration آماده شد.';
+      setPrepareFeedback({ variant: 'success', text: message });
+      setMigrationSaved(true);
+      setSavedStatus(prev => ({ ...prev, hasSavedMigrationConnection: true }));
+    } catch {
+      setPrepareFeedback({ variant: 'error', text: 'آماده‌سازی هویت Migration به علت قطع ارتباط محلی متوقف شد.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyMigrations() {
+    setBusy(true);
+    setApplyFeedback(null);
+    setApplySummary(null);
+    try {
+      const { ok, data } = await postPreLogin('/migrations/apply', {
+        confirmApplyMigrations: confirmApply,
+      });
+      if (!ok) {
+        setApplyFeedback({
+          variant: 'error',
+          text: persianUserMessage(data, 'اعمال Migration رد شد یا انجام نشد؛ اتصال Runtime و هویت Migration ذخیره‌شده را در گام‌های ۲ و ۳ بررسی کنید.'),
+        });
+        return;
+      }
+      const outcome = typeof data.outcome === 'string' ? data.outcome : '';
+      const migrations = Array.isArray(data.migrations)
+        ? data.migrations.filter((item): item is string => typeof item === 'string')
+        : [];
+      setApplySummary({
+        outcome,
+        errorCode: typeof data.errorCode === 'string' ? data.errorCode : null,
+        migrations,
+      });
+      const message = typeof data.message === 'string' ? data.message : 'نتیجهٔ اجرای اعمال Migration دریافت شد.';
+      const positive = outcome === 'Applied' || outcome === 'NothingToDo';
+      setApplyFeedback({ variant: positive ? 'success' : 'warning', text: message });
+    } catch {
+      setApplyFeedback({ variant: 'error', text: 'فرایند اعمال Migration به علت قطع ارتباط محلی کامل گزارش نشد.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let stepBody: ReactNode;
+  if (step === 1) {
+    stepBody = (
+      <section dir="rtl" className="space-y-4" aria-label="گام اول عیب‌یابی دیتابیس">
+        <h2 className="text-base font-bold text-slate-900">گام ۱ — عیب‌یابی چهارمرحله‌ای اتصال دیتابیس</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField id="diag-server" label="سرور SQL Server" required>
+            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+          </FormField>
+          <FormField id="diag-database" label="نام دیتابیس Vendor" required>
+            <TextInput
+              dir="ltr"
+              value={database}
+              onChange={event => setDatabase(event.target.value)}
+              placeholder="VendorDatabaseName"
+              disabled={busy}
+            />
+          </FormField>
+        </div>
+        <FormField id="diag-auth-mode" label="روش احراز هویت برای عیب‌یابی">
+          <select
+            className="fn-input"
+            value={authMode}
+            onChange={event => setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql')}
+            disabled={busy}
+          >
+            <option value="sql">احراز هویت SQL Server (نام کاربری و گذرواژه)</option>
+            <option value="integrated">احراز هویت یکپارچه ویندوز (Integrated)</option>
+          </select>
+        </FormField>
+        {authMode === 'sql' ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="diag-username" label="نام کاربری اتصال" required>
+              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => setUserName(event.target.value)} disabled={busy} />
+            </FormField>
+            <FormField id="diag-password" label="گذرواژه اتصال" required>
+              <PasswordInput
+                autoComplete="off"
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                toggleLabelShow="نمایش گذرواژه اتصال"
+                toggleLabelHide="پنهان کردن گذرواژه اتصال"
+                disabled={busy}
+              />
+            </FormField>
+          </div>
+        ) : null}
+
+        <Button type="button" className="w-full" onClick={runDiagnose} disabled={busy}>
+          {busy ? 'در حال اجرای آزمون‌های SQL…' : 'اجرای عیب‌یابی چهارمرحله‌ای'}
+        </Button>
+
+        {diagnoseFeedback ? <InlineAlert variant={diagnoseFeedback.variant}>{diagnoseFeedback.text}</InlineAlert> : null}
+
+        {diagnosis ? (
+          <div className="space-y-3" aria-label="نتایج چهار مرحلهٔ عیب‌یابی">
+            {STAGE_ORDER.map(stageId => {
+              const item = diagnosis.stages.find(entry => entry.stage === stageId);
+              if (!item) return null;
+              return (
+                <div key={stageId} className="rounded-md border border-slate-200 bg-white p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-sm text-slate-800">{STAGE_LABELS[stageId]}</strong>
+                    <span
+                      className={
+                        item.status === 'succeeded'
+                          ? 'rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800'
+                          : item.status === 'failed'
+                            ? 'rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800'
+                            : 'rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'
+                      }
+                    >
+                      {stageStatusBadge(item.status)}
+                    </span>
+                  </div>
+                  {item.message ? <p className="mt-1 text-xs leading-6 text-slate-700">{item.message}</p> : null}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-4 text-xs text-slate-600">
+                    <code dir="ltr" className="font-mono">{item.code}</code>
+                    {stageId === 'schema_permissions' && item.ddlCapable !== null && item.ddlCapable !== undefined ? (
+                      <span>{item.ddlCapable ? 'توانایی تغییر ساختار (DDL): دارد' : 'توانایی تغییر ساختار (DDL): ندارد (کم‌اختیار)'}</span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+            {diagnosis.schema ? (
+              <p className="rounded bg-slate-50 p-3 text-xs text-slate-700">
+                وضعیت کلی Schema: {schemaStateLabel(diagnosis.schema.state)} — تعداد اعمال‌شده: {diagnosis.schema.appliedCount}،
+                در انتظار: {diagnosis.schema.pendingCount}، نیازمند بازبینی: {diagnosis.schema.reviewRequiredCount}.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="space-y-2 rounded-md bg-slate-50 p-3 text-xs leading-6 text-slate-700">
+          <p>
+            <strong>تفکیک مجوزها:</strong> حساب Runtime برنامه کم‌اختیار باید با نقش‌های سطح دیتابیس{' '}
+            <code dir="ltr">db_datareader</code> و <code dir="ltr">db_datawriter</code> اجرا شود. برای هویت Migration نیز صرفاً
+            نقش <code dir="ltr">db_ddladmin</code> برای جدول تاریخچه <code dir="ltr">__EFMigrationsHistory</code> کافی نیست و
+            باید کنار آن <code dir="ltr">db_datareader</code> و <code dir="ltr">db_datawriter</code> هم فقط در همین دیتابیس داده
+            شوند؛ نقش سطح سرور به هیچ حساب بازیابی داده نمی‌شود و توانایی DDL حساب جدا از دسترسی Runtime گزارش می‌شود.
+          </p>
+          <p>
+            وضعیت <code dir="ltr">ReviewRequired</code> توسط برنامه و تابع <code dir="ltr">ApplyAsync</code> رد می‌شود و هرگز خودکار
+            اعمال نمی‌شود؛ اجرای این migrationها نیازمند بازبینی و اقدام دستی مدیر دیتابیس (DBA) است. برای مشاهدهٔ گزارش
+            فقط‌گزارش روی سرور از فرمان <code dir="ltr">database-status</code> استفاده کنید و پیش از هر اجرای دستی از
+            دیتابیس پشتیبان بگیرید.
+          </p>
+          <p>
+            دیتابیس خالی یا تأییدنشده (<code dir="ltr">Unsafe</code>) هرگز توسط مسیر بازیابی و <code dir="ltr">ApplyAsync</code>{' '}
+            مقداردهی اولیه نمی‌شود. ساخت دیتابیس تازه فقط از طریق فرایند رسمی راه‌اندازی یا با بازبینی DBA و فرمان رسمی EF انجام می‌شود:
+          </p>
+          <p>
+            <code dir="ltr">dotnet ef database update --project Vendor/Vendor.Persistence --startup-project Vendor/Vendor.Host --context VendorDbContext</code>
+          </p>
+          <p>
+            هشدار DBA: اسکریپت مربوط به شناسه <code dir="ltr">20261128161909</code> حاوی SQL دستی و غیرتراکنشی در تاریخچهٔ پروژه
+            است؛ اجرای اسکریپت‌های دستی خارج از فرایند رسمی EF توسط DBA باید با بررسی کامل گام‌به‌گام و پشتیبان پیش از تغییر انجام شود.
+          </p>
+          <p>گذرواژه‌ها فقط در حافظهٔ مرورگر و حافظهٔ همین پروسهٔ در حال اجرای سرور می‌مانند و روی دیسک یا حافظهٔ مرورگر ذخیره نمی‌شوند.</p>
+        </div>
+
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" onClick={() => setStep(2)}>
+            گام بعد: ثبت اتصال Runtime
+          </Button>
+        </div>
+      </section>
+    );
+  } else if (step === 2) {
+    stepBody = (
+      <section dir="rtl" className="space-y-4" aria-label="گام دوم ذخیره اتصال Runtime">
+        <h2 className="text-base font-bold text-slate-900">گام ۲ — ذخیرهٔ امن اتصال Runtime کم‌اختیار</h2>
+        <p className="text-xs leading-6 text-slate-700">
+          اتصال Runtime با رمزنگاری ASP.NET Core Data Protection در پروندهٔ باینری <code dir="ltr">.dat</code> (نه <code dir="ltr">.json</code>)
+          خارج از پوشهٔ <code dir="ltr">wwwroot</code> و با مجوز مالک فقط <code dir="ltr">0600</code> و پوشه <code dir="ltr">0700</code> به شکل اتمیک
+          ذخیره می‌شود. حساب Runtime باید فقط نقش‌های کم‌اختیار <code dir="ltr">db_datareader</code> و{' '}
+          <code dir="ltr">db_datawriter</code> (سطح دیتابیس) داشته باشد؛ سرور از ذخیرهٔ حساب‌های <code dir="ltr">sysadmin</code>،{' '}
+          <code dir="ltr">db_owner</code> یا <code dir="ltr">db_ddladmin</code> به‌عنوان Runtime جلوگیری می‌کند.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField id="save-server" label="سرور SQL اتصال Runtime" required>
+            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+          </FormField>
+          <FormField id="save-database" label="دیتابیس اتصال Runtime" required>
+            <TextInput dir="ltr" value={database} onChange={event => setDatabase(event.target.value)} disabled={busy} />
+          </FormField>
+        </div>
+        <FormField id="save-auth-mode" label="روش احراز هویت Runtime">
+          <select
+            className="fn-input"
+            value={authMode}
+            onChange={event => setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql')}
+            disabled={busy}
+          >
+            <option value="sql">احراز هویت SQL Server</option>
+            <option value="integrated">احراز هویت یکپارچه ویندوز</option>
+          </select>
+        </FormField>
+        {authMode === 'sql' ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="save-username" label="نام کاربری Runtime" required>
+              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => setUserName(event.target.value)} disabled={busy} />
+            </FormField>
+            <FormField id="save-password" label="گذرواژه Runtime" required>
+              <PasswordInput
+                autoComplete="off"
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                toggleLabelShow="نمایش گذرواژه Runtime"
+                toggleLabelHide="پنهان کردن گذرواژه Runtime"
+                disabled={busy}
+              />
+            </FormField>
+          </div>
+        ) : null}
+        <p className="text-xs leading-6 text-slate-600">
+          ثبت رخداد بازیابی در زنجیرهٔ Audit دیتابیس فقط زمانی انجام می‌شود که دیتابیس قابل اتصال باشد؛ در غیر این صورت
+          حالت موفقیت‌آمیز، یک رکورد محلی بدون هیچ گذرواژه یا رشتهٔ اتصال در فایل <code dir="ltr">.audit</code> مجاور با مجوز{' '}
+          <code dir="ltr">0600</code> ثبت می‌شود.
+        </p>
+        <CheckboxField
+          id="confirm-save-runtime"
+          checked={confirmSave}
+          onCheckedChange={setConfirmSave}
+          label="تأیید می‌کنم این اتصال Runtime کم‌اختیار ذخیره و رمزنگاری شود"
+          description="ذخیره فقط با تیک تأیید صریح انجام می‌شود."
+        />
+        <Button type="button" className="w-full" onClick={saveRuntimeConnection} disabled={busy || !confirmSave}>
+          {busy ? 'در حال بررسی و ذخیره…' : 'ذخیرهٔ اتصال Runtime'}
+        </Button>
+        {saveFeedback ? <InlineAlert variant={saveFeedback.variant}>{saveFeedback.text}</InlineAlert> : null}
+        {runtimeSaved ? (
+          <p className="text-xs font-semibold text-emerald-800">اتصال Runtime در این نشست بازیابی ثبت شد.</p>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button type="button" variant="ghost" onClick={() => setStep(1)}>
+            بازگشت به گام ۱
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setStep(3)}>
+            گام بعد: هویت Migration
+          </Button>
+        </div>
+      </section>
+    );
+  } else if (step === 3) {
+    stepBody = (
+      <section dir="rtl" className="space-y-4" aria-label="گام سوم هویت Migration">
+        <h2 className="text-base font-bold text-slate-900">گام ۳ — آماده‌سازی هویت جداگانهٔ Migration</h2>
+        <p className="text-xs leading-6 text-slate-700">
+          هویت Migration فقط روی <strong>همان دیتابیس</strong> اتصال Runtime ذخیره‌شده در گام ۲ و با نام کاربری <strong>متفاوت از
+          کاربر Runtime</strong> ساخته یا آماده می‌شود و هرگز خودکار اجرا نمی‌شود (فقط با تأیید صریح شما). نقش‌های داده‌شده دقیقاً
+          نقش‌های سطح دیتابیس <code dir="ltr">db_ddladmin</code>، <code dir="ltr">db_datareader</code> و{' '}
+          <code dir="ltr">db_datawriter</code> هستند تا علاوه بر تغییر ساختار بتواند <code dir="ltr">__EFMigrationsHistory</code> را
+          بخواند و بنویسد. این نقش‌ها سطح سرور ندارند و هویت نمی‌تواند <code dir="ltr">db_owner</code> یا نقش‌های امنیتی سرور داشته باشد.
+        </p>
+        <p className="text-xs leading-6 text-slate-700">
+          برای همین login محدودیت <code dir="ltr">DENY VIEW ANY DATABASE</code> اعمال می‌شود تا فهرست سایر دیتابیس‌ها را نبیند، در
+          حالی که می‌تواند مستقیم به دیتابیس هدف متصل شود. برای Login تازه گذرواژهٔ تصادفی قوی توسط برنامه ساخته می‌شود و گذرواژهٔ
+          Login موجود بدون اثبات قبلی تغییر نمی‌کند. در صورت خطا فقط Login ساخته‌شده در همین اجرا حذف (Rollback) می‌شود.
+        </p>
+        <p className="text-xs leading-6 text-slate-700">
+          اطلاعات مدیر برای اتصال <strong>موقت</strong> به دیتابیس سیستمی <code dir="ltr">master</code> استفاده می‌شود و هرگز ذخیره،
+          لاگ یا به مرورگر برگردانده نمی‌شود. اتصال Runtime در این مرحله هرگز ارتقای مجوز نمی‌گیرد.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField id="prep-server" label="سرور هدف (همان سرور گام ۲)" required>
+            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+          </FormField>
+          <FormField id="prep-database" label="دیتابیس هدف (همان دیتابیس گام ۲)" required>
+            <TextInput dir="ltr" value={database} onChange={event => setDatabase(event.target.value)} disabled={busy} />
+          </FormField>
+        </div>
+        <CheckboxField
+          id="prep-use-windows-auth"
+          checked={useWindowsSetupAuth}
+          onCheckedChange={setUseWindowsSetupAuth}
+          label="اتصال موقت مدیریتی به master با احراز هویت یکپارچه ویندوز (حساب جاری سرویس)"
+        />
+        {!useWindowsSetupAuth ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="prep-setup-user" label="نام کاربری مدیر موقت SQL (DBA)">
+              <TextInput
+                dir="ltr"
+                autoComplete="off"
+                value={setupUserName}
+                onChange={event => setSetupUserName(event.target.value)}
+                disabled={busy}
+              />
+            </FormField>
+            <FormField id="prep-setup-password" label="گذرواژه مدیر موقت SQL (ذخیره نمی‌شود)">
+              <PasswordInput
+                autoComplete="off"
+                value={setupPassword}
+                onChange={event => setSetupPassword(event.target.value)}
+                toggleLabelShow="نمایش گذرواژه مدیر موقت"
+                toggleLabelHide="پنهان کردن گذرواژه مدیر موقت"
+                disabled={busy}
+              />
+            </FormField>
+          </div>
+        ) : null}
+        <FormField id="prep-migration-user" label="نام Login برای هویت Migration" hint="باید با نام کاربری حساب Runtime فرق داشته باشد">
+          <TextInput
+            dir="ltr"
+            autoComplete="off"
+            placeholder="FaranouVendorMigrator"
+            value={migrationUserName}
+            onChange={event => setMigrationUserName(event.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <FormField id="prep-migration-password" label="گذرواژه هویت Migration (اختیاری — خالی یعنی ساخت تصادفی امن)">
+          <PasswordInput
+            autoComplete="off"
+            value={migrationPassword}
+            onChange={event => setMigrationPassword(event.target.value)}
+            toggleLabelShow="نمایش گذرواژه Migration"
+            toggleLabelHide="پنهان کردن گذرواژه Migration"
+            disabled={busy}
+          />
+        </FormField>
+        <CheckboxField
+          id="confirm-prepare-migration"
+          checked={confirmPrepare}
+          onCheckedChange={setConfirmPrepare}
+          label="تأیید صریح می‌دهم که هویت Migration با مجوزهای محدود روی همین دیتابیس آماده شود"
+        />
+        <Button type="button" className="w-full" onClick={prepareMigrationIdentity} disabled={busy || !confirmPrepare}>
+          {busy ? 'در حال آماده‌سازی هویت Migration…' : 'آماده‌سازی هویت Migration'}
+        </Button>
+        {prepareFeedback ? <InlineAlert variant={prepareFeedback.variant}>{prepareFeedback.text}</InlineAlert> : null}
+        {migrationSaved ? (
+          <p className="text-xs font-semibold text-emerald-800">اتصال هویت Migration در مخزن رمزنگاری‌شده ثبت شده است.</p>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button type="button" variant="ghost" onClick={() => setStep(2)}>
+            بازگشت به گام ۲
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setStep(4)}>
+            گام بعد: اعمال Migration
+          </Button>
+        </div>
+      </section>
+    );
+  } else {
+    stepBody = (
+      <section dir="rtl" className="space-y-4" aria-label="گام چهارم اعمال Migration">
+        <h2 className="text-base font-bold text-slate-900">گام ۴ — اعمال ایمن Migrationهای مجاز</h2>
+        <p className="text-xs leading-6 text-slate-700">
+          این مرحله فقط با تأیید صریح و فقط با اجرای رسمی <code dir="ltr">VendorSchemaService.ApplyAsync</code> اعمال می‌شود. ابتدا
+          یکی بودن دقیق مقصد بین اتصال Runtime و اتصال Migration (نام سرور، <code dir="ltr">DB_NAME()</code> و شناسه{' '}
+          <code dir="ltr">service_broker_guid</code>) اثبات می‌شود و سپس فقط Migrationهایی اعمال می‌شوند که در فهرست مجاز و ایمن
+          هستند و دیتابیس در وضعیت <code dir="ltr">UpdateRequired</code> قرار دارد. اتصال DDL هرگز با حساب Runtime انجام نمی‌شود.
+        </p>
+        <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs leading-6 text-amber-950">
+          <p>
+            وضعیت <code dir="ltr">ReviewRequired</code> و دیتابیس خالی یا تأییدنشده (<code dir="ltr">Unsafe</code>) هرگز توسط{' '}
+            <code dir="ltr">ApplyAsync</code> اعمال نمی‌شوند. در این حالت‌ها پیام فارسی رد شدن را ببینید و برای بازبینی دستی DBA از
+            فرمان <code dir="ltr">database-status</code> استفاده کنید.
+          </p>
+          <p>
+            برای نصب اولیهٔ یک دیتابیس خالی فقط از فرایند رسمی Setup یا اجرای رسمی EF توسط DBA استفاده کنید:
+          </p>
+          <p>
+            <code dir="ltr">dotnet ef database update --project Vendor/Vendor.Persistence --startup-project Vendor/Vendor.Host --context VendorDbContext</code>
+          </p>
+          <p>
+            هشدار اسکریپت غیرتراکنشی: migration با شناسه <code dir="ltr">20261128161909</code> شامل دستور SQL اجراشونده خارج از یک
+            تراکنش تضمین‌شده است؛ هرگونه اجرای اسکریپت دستی به DBA واگذار می‌شود و باید با پشتیبان‌گیری کامل انجام شود.
+          </p>
+        </div>
+        {savedStatus ? (
+          <p className="text-xs text-slate-600">
+            وضعیت ذخیره: اتصال Runtime {savedStatus.hasSavedConnection || runtimeSaved ? 'ذخیره شده' : 'ذخیره نشده است'} — اتصال
+            Migration {savedStatus.hasSavedMigrationConnection || migrationSaved ? 'ذخیره شده' : 'ذخیره نشده است'}.
+          </p>
+        ) : null}
+        <CheckboxField
+          id="confirm-apply-migrations"
+          checked={confirmApply}
+          onCheckedChange={setConfirmApply}
+          label="تأیید می‌کنم فقط Migrationهای ایمن مجاز طبق قواعد VendorSchemaService اعمال شوند"
+        />
+        <Button type="button" className="w-full" onClick={applyMigrations} disabled={busy || !confirmApply}>
+          {busy ? 'در حال بررسی مقصد و اعمال Migration…' : 'اعمال Migrationهای مجاز'}
+        </Button>
+        {applyFeedback ? <InlineAlert variant={applyFeedback.variant}>{applyFeedback.text}</InlineAlert> : null}
+        {applySummary ? (
+          <div className="rounded bg-slate-50 p-3 text-xs text-slate-700">
+            نتیجه:{' '}
+            {applySummary.outcome === 'Applied'
+              ? 'اعمال شد'
+              : applySummary.outcome === 'NothingToDo'
+                ? 'دیتابیس از قبل به‌روز بود (اعمالی لازم نبود)'
+                : applySummary.outcome === 'Refused'
+                  ? 'رد شد (بازبینی یا اجرای دستی لازم است)'
+                  : 'ناموفق'}
+            {applySummary.errorCode ? (
+              <span>
+                {' '} — کد: <code dir="ltr" className="font-mono">{applySummary.errorCode}</code>
+              </span>
+            ) : null}
+            {applySummary.migrations.length > 0 ? <p className="mt-1">تعداد Migration اعمال‌شده: {applySummary.migrations.length}</p> : null}
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button type="button" variant="ghost" onClick={() => setStep(3)}>
+            بازگشت به گام ۳
+          </Button>
+          <Button type="button" onClick={onClose}>
+            بستن ویزارد و بازگشت به ورود
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <VendorAuthShell
+      eyebrow="بازیابی محلی اتصال دیتابیس Vendor"
+      title="بازیابی اتصال دیتابیس"
+      subtitle="مسیر بازیابی پیش از ورود فقط برای اپراتور روی همان سرور و با کد امنیتی چاپ‌شده در کنسول سرویس در دسترس است."
+      wideForm
+      footerNote={
+        <div className="space-y-3 text-center text-xs text-slate-600">
+          <p>
+            برای عملکرد کوکی ضدجعل با پیشوند <code dir="ltr">__Host-</code> و ویژگی <code dir="ltr">Secure</code> بهتر است ویزارد را
+            در مرورگر خود سرور با آدرس <code dir="ltr">https://localhost</code> باز کنید.
+          </p>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            بازگشت به صفحهٔ ورود
+          </Button>
+        </div>
+      }
+    >
+      <div dir="rtl" className="space-y-5">
+        {loadNotice ? <InlineAlert variant={loadNotice.variant}>{loadNotice.text}</InlineAlert> : null}
+        <FormField
+          id="recovery-challenge"
+          label="چالش بازیابی چاپ‌شده در کنسول سرور"
+          hint="کد امنیتی که هنگام راه‌اندازی سرویس یک‌بار در کنسول همین فرایند چاپ شده است."
+          required
+        >
+          <PasswordInput
+            autoComplete="off"
+            dir="ltr"
+            value={challenge}
+            onChange={event => setChallenge(event.target.value)}
+            toggleLabelShow="نمایش چالش کنسول"
+            toggleLabelHide="پنهان کردن چالش کنسول"
+          />
+        </FormField>
+
+        <WizardStepper steps={STEPS} currentStep={step} />
+        {stepBody}
+      </div>
+    </VendorAuthShell>
+  );
+}

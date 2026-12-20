@@ -36,6 +36,7 @@ import {
   type AlertVariant,
 } from '@/components/ui/form-primitives';
 import { SchemaUpdateNotice } from './SchemaUpdateNotice';
+import { parseDatabaseFailure, type DatabaseFailureInfo } from './recovery/failureInfo';
 import {
   VendorRouteAccessDenied,
   VendorRouteIncompleteTarget,
@@ -79,6 +80,12 @@ const VendorSales = lazy(() =>
 );
 const VendorLifecycleReadiness = lazy(() =>
   import('./VendorLifecycleReadiness').then(module => ({ default: module.VendorLifecycleReadiness })),
+);
+const DatabaseFailurePanel = lazy(() =>
+  import('./recovery/DatabaseFailurePanel').then(module => ({ default: module.DatabaseFailurePanel })),
+);
+const DatabaseRecoveryWizard = lazy(() =>
+  import('./recovery/DatabaseRecoveryWizard').then(module => ({ default: module.DatabaseRecoveryWizard })),
 );
 const CustomerSetupWizard = lazy(() => import('./CustomerSetupWizard'));
 const CustomerProfile = lazy(() => import('./CustomerProfile'));
@@ -187,15 +194,8 @@ type ParsedAuthFailure = {
   message: string;
 };
 
-async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure> {
-  let payload: ApiErrorPayload = {};
-  try {
-    payload = (await response.json()) as ApiErrorPayload;
-  } catch {
-    payload = {};
-  }
-
-  if (response.status === 429) {
+function classifyAuthPayload(status: number, payload: ApiErrorPayload): ParsedAuthFailure {
+  if (status === 429) {
     return {
       state: 'rate-limited',
       variant: 'warning',
@@ -205,7 +205,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status === 423 || codeOf(payload) === 'account_locked') {
+  if (status === 423 || codeOf(payload) === 'account_locked') {
     return {
       state: 'account-disabled-or-locked',
       variant: 'warning',
@@ -216,7 +216,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status === 403) {
+  if (status === 403) {
     return {
       state: 'account-disabled-or-locked',
       variant: 'error',
@@ -227,7 +227,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status === 401) {
+  if (status === 401) {
     return {
       state: 'wrong-credentials',
       variant: 'error',
@@ -238,7 +238,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
   }
 
   const code = codeOf(payload);
-  if (response.status === 503 && code.startsWith('schema_') && textOf(payload)) {
+  if (status === 503 && code.startsWith('schema_') && textOf(payload)) {
     return {
       state: 'network-or-server-error',
       variant: 'warning',
@@ -247,7 +247,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status >= 500) {
+  if (status >= 500) {
     return {
       state: 'network-or-server-error',
       variant: 'error',
@@ -265,6 +265,16 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
       textOf(payload) ??
       'اطلاعات ارسالی معتبر نیست؛ ورودی‌ها را بررسی و دوباره تلاش کنید.',
   };
+}
+
+async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure> {
+  let payload: ApiErrorPayload = {};
+  try {
+    payload = (await response.json()) as ApiErrorPayload;
+  } catch {
+    payload = {};
+  }
+  return classifyAuthPayload(response.status, payload);
 }
 
 async function apiError(response: Response): Promise<string> {
@@ -385,6 +395,8 @@ export default function App() {
     message: string;
   } | null>(null);
   const [notice, setNotice] = useState('');
+  const [dbFailure, setDbFailure] = useState<DatabaseFailureInfo | null>(null);
+  const [dbRecoveryOpen, setDbRecoveryOpen] = useState(false);
 
   const [navOpen, setNavOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -558,6 +570,7 @@ export default function App() {
     }
 
     (async () => {
+      let initialDbFailure: DatabaseFailureInfo | null = null;
       try {
         const meResponse = await fetch('/api/auth/me', {
           credentials: 'same-origin',
@@ -570,6 +583,18 @@ export default function App() {
             meData.mustChangePassword ? 'password-change-required' : 'authenticated',
           );
           return;
+        }
+        if (meResponse && !meResponse.ok) {
+          try {
+            const meBody: unknown = await meResponse.json();
+            initialDbFailure = parseDatabaseFailure(
+              meResponse.status,
+              meBody,
+              meResponse.headers?.get?.('X-Correlation-Id'),
+            );
+          } catch {
+            initialDbFailure = null;
+          }
         }
       } catch {
         // Continue to bootstrap check if unauthenticated or offline.
@@ -587,6 +612,25 @@ export default function App() {
             if (bootData.requiresBootstrap && !fragmentReset) {
               setUnauthView('onboarding');
             }
+          }
+          if (initialDbFailure) {
+            setDbFailure(initialDbFailure);
+          }
+        } else if (bootResponse && !bootResponse.ok && active) {
+          let bootDbFailure: DatabaseFailureInfo | null = null;
+          try {
+            const bootBody: unknown = await bootResponse.json();
+            bootDbFailure = parseDatabaseFailure(
+              bootResponse.status,
+              bootBody,
+              bootResponse.headers?.get?.('X-Correlation-Id'),
+            );
+          } catch {
+            bootDbFailure = null;
+          }
+          const effective = bootDbFailure ?? initialDbFailure;
+          if (effective) {
+            setDbFailure(effective);
           }
         }
       } catch {
@@ -652,6 +696,7 @@ export default function App() {
 
     setBusy(true);
     setLoginState('processing');
+    setDbFailure(null);
     setAlertInfo(null);
     setNotice('');
 
@@ -674,13 +719,25 @@ export default function App() {
         });
 
         if (!response.ok) {
-          const failure = await classifyApiFailure(response);
+          let failurePayload: ApiErrorPayload = {};
+          try {
+            failurePayload = (await response.json()) as ApiErrorPayload;
+          } catch {
+            failurePayload = {};
+          }
+          const failure = classifyAuthPayload(response.status, failurePayload);
+          const dbInfo = parseDatabaseFailure(
+            response.status,
+            failurePayload,
+            response.headers?.get?.('X-Correlation-Id'),
+          );
           setLoginState(failure.state);
-          setAlertInfo({
-            variant: failure.variant,
-            title: failure.title,
-            message: failure.message,
-          });
+          setDbFailure(dbInfo);
+          setAlertInfo(
+            dbInfo
+              ? null
+              : { variant: failure.variant, title: failure.title, message: failure.message },
+          );
           setPassword('');
           window.requestAnimationFrame(() => passwordInputRef.current?.focus());
           return;
@@ -1203,6 +1260,20 @@ export default function App() {
   }
 
   if (!admin) {
+    if (dbRecoveryOpen) {
+      return (
+        <Suspense
+          fallback={
+            <main className="fn-boot-screen" aria-live="polite" dir="rtl">
+              <FaranoBrandMark size="md" />
+              <p className="text-sm text-slate-600">در حال باز کردن ویزارد بازیابی دیتابیس…</p>
+            </main>
+          }
+        >
+          <DatabaseRecoveryWizard onClose={() => setDbRecoveryOpen(false)} />
+        </Suspense>
+      );
+    }
     if (unauthView === 'onboarding' && bootstrapStatus?.requiresBootstrap) {
       return (
         <Suspense
@@ -1487,7 +1558,14 @@ export default function App() {
                 </>
               )}
 
-              {alertInfo ? (
+              {dbFailure && stepMode === 'password' ? (
+                <Suspense fallback={null}>
+                  <DatabaseFailurePanel
+                    info={dbFailure}
+                    onOpenWizard={() => setDbRecoveryOpen(true)}
+                  />
+                </Suspense>
+              ) : alertInfo ? (
                 <InlineAlert variant={alertInfo.variant} title={alertInfo.title}>
                   {alertInfo.message}
                 </InlineAlert>
