@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Behaviour tests of the parallel-test helpers:
+#   .github/scripts/check-skipped-sum.sh  (skipped-test gate over the shards)
+#   .github/scripts/check-test-skips.sh   (hands the count to a later job via GITHUB_OUTPUT)
+#   .github/scripts/run-test-shard.sh     (argument validation; the partition itself is verified at run time)
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+sum_gate="$repo_root/.github/scripts/check-skipped-sum.sh"
+skip_gate="$repo_root/.github/scripts/check-test-skips.sh"
+shard_script="$repo_root/.github/scripts/run-test-shard.sh"
+temp_root="$(mktemp -d)"
+trap 'rm -rf -- "$temp_root"' EXIT
+
+failures=0
+fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+
+# expect <name> <expected-exit> <command...>
+expect() {
+  local name="$1" expected="$2"; shift 2
+  local actual=0
+  "$@" > "$temp_root/out" 2>&1 || actual=$?
+  if [[ "$actual" != "$expected" ]]; then
+    fail "$name: expected exit $expected, got $actual"
+    sed 's/^/    /' "$temp_root/out" >&2
+  fi
+}
+
+# --- sum gate
+expect sum_equal_to_ceiling 0 bash "$sum_gate" 16 10 6
+expect sum_above_ceiling 1 bash "$sum_gate" 16 10 7
+expect sum_zero 0 bash "$sum_gate" 0 0 0
+expect sum_zero_ceiling_with_skip 1 bash "$sum_gate" 0 0 1
+expect missing_shard_value_fails 1 bash "$sum_gate" 16 10 ""
+expect non_numeric_shard_value_fails 1 bash "$sum_gate" 16 10 abc
+expect negative_shard_value_fails 1 bash "$sum_gate" 16 10 -1
+expect leading_zero_is_decimal 0 bash "$sum_gate" 09 08 01
+expect leading_zero_is_decimal_above 1 bash "$sum_gate" 08 08 01
+expect bad_ceiling_is_usage_error 2 bash "$sum_gate" x 1 2
+expect no_shard_is_usage_error 2 bash "$sum_gate" 16
+expect three_shards_summed 1 bash "$sum_gate" 16 6 6 5
+
+# --- the per-shard script hands its count over through GITHUB_OUTPUT
+log="$temp_root/shard.log"
+printf 'Test run summary: Passed!\n  total: 100\n  failed: 0\n  succeeded: 93\n  skipped: 7\n' > "$log"
+out_file="$temp_root/github-output"
+: > "$out_file"
+GITHUB_OUTPUT="$out_file" bash "$skip_gate" "$log" > /dev/null
+if [[ "$(cat "$out_file")" != "skipped=7" ]]; then
+  fail "GITHUB_OUTPUT: expected 'skipped=7', got '$(cat "$out_file")'"
+fi
+
+# --- shard script: argument validation (no build needed)
+expect shard_zero 2 bash "$shard_script" 0 2
+expect shard_above_count 2 bash "$shard_script" 3 2
+expect shard_non_numeric 2 bash "$shard_script" a 2
+expect count_zero 2 bash "$shard_script" 1 0
+expect shard_missing 2 bash "$shard_script"
+
+if (( failures > 0 )); then
+  echo "$failures test(s) failed" >&2
+  exit 1
+fi
+echo "All shard helper tests passed"

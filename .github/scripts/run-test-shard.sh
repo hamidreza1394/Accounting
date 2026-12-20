@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Runs one deterministic shard of the .NET test suite so that CI can run the shards in parallel.
+#
+# Usage: run-test-shard.sh <shard> <shard-count> [--list]
+#   <shard>        1..<shard-count>
+#   <shard-count>  number of shards (the workflow matrix and this number must agree)
+#   --list         only print the test classes assigned to this shard (used by the partition tests)
+#
+# How the split works: every test class of Template.Tests is assigned to exactly one shard by
+# CRC32(class name) mod shard-count. Whole classes stay together, so IClassFixture/collection
+# fixtures behave as before. The assignment is a pure function of the class name: no list has
+# to be maintained and a new class is picked up automatically. Shard 1 also runs the other test
+# project(s) of Template.sln, so no test project is ever left out.
+#
+# Safety nets (each one fails the job instead of silently running fewer tests):
+#  - the class listing must be non-empty and every listed class must be assigned to a shard;
+#  - a test project that this script does not know is a hard error (it would otherwise never run);
+#  - the run uses `dotnet test`, so the output keeps the "Test run summary" block that the
+#    skipped-test gate (check-test-skips.sh) reads; the gate sums the logs of all shards.
+# A skipped test is not a passed test: the REQUIRE flags of the workflow stay in force per shard.
+set -euo pipefail
+
+shard="${1:-}"
+count="${2:-}"
+mode="${3:-run}"
+
+if [[ ! "$shard" =~ ^[0-9]+$ || ! "$count" =~ ^[0-9]+$ ]] || (( 10#$count < 1 || 10#$shard < 1 || 10#$shard > 10#$count )); then
+  echo "run-test-shard: usage: run-test-shard.sh <shard 1..N> <shard-count> [--list]" >&2
+  exit 2
+fi
+shard=$((10#$shard)); count=$((10#$count))
+
+main_project="tests/Template.Tests/Template.Tests.csproj"
+extra_projects=("tests/Licensing.Contracts.Tests/Licensing.Contracts.Tests.csproj")
+exe="tests/Template.Tests/bin/Release/net10.0/Template.Tests"
+
+# Every test project that Template.sln builds must be known here.
+unknown="$(grep -oE 'tests\\[A-Za-z0-9_.]+\\[A-Za-z0-9_.]+\.csproj' Template.sln | sed 's#\\#/#g' | sort -u \
+  | grep -vxF -e "$main_project" "${extra_projects[@]/#/-e}" || true)"
+if [[ -n "$unknown" ]]; then
+  echo "::error title=Test shards::Template.sln contains a test project that run-test-shard.sh does not run: ${unknown}"
+  exit 1
+fi
+
+[[ -x "$exe" ]] || { echo "::error title=Test shards::${exe} not built (run the Release build first)" >&2; exit 1; }
+
+all_classes="$("$exe" -list classes | tr -d '\r' | sed -e 's/\x1b\[[0-9;]*m//g' | grep -E '^[A-Za-z_][A-Za-z0-9_.]*(\+[A-Za-z0-9_]+)*$' | sort -u)"
+total_classes="$(printf '%s\n' "$all_classes" | grep -c . || true)"
+if (( total_classes < 1 )); then
+  echo "::error title=Test shards::no test class was listed; refusing to run an empty shard"
+  exit 1
+fi
+
+mine=()
+assigned=0
+while IFS= read -r name; do
+  [[ -n "$name" ]] || continue
+  crc="$(printf '%s' "$name" | cksum | cut -d' ' -f1)"
+  if (( crc % count + 1 == shard )); then
+    mine+=("$name")
+  fi
+  assigned=$((assigned + 1))
+done <<< "$all_classes"
+
+if (( assigned != total_classes )); then
+  echo "::error title=Test shards::assigned ${assigned} of ${total_classes} classes"
+  exit 1
+fi
+
+if [[ "$mode" == "--list" ]]; then
+  printf '%s\n' "${mine[@]}"
+  exit 0
+fi
+
+if (( ${#mine[@]} < 1 )); then
+  echo "::error title=Test shards::shard ${shard}/${count} has no class"
+  exit 1
+fi
+
+echo "Shard ${shard}/${count}: ${#mine[@]} of ${total_classes} Template.Tests classes"
+dotnet test --project "$main_project" --no-build --configuration Release --filter-class "${mine[@]}"
+
+if (( shard == 1 )); then
+  for project in "${extra_projects[@]}"; do
+    dotnet test --project "$project" --no-build --configuration Release
+  done
+fi
