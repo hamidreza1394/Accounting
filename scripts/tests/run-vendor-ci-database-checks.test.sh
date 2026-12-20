@@ -39,7 +39,7 @@ cat > "$fake_bin/python3" <<'PYTHON'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == scripts/check_test_skip_identities.py ]]; then
-  printf '%s\\n' "$*" >> "$IDENTITY_CALLS_FILE"
+  printf '%s\n' "$*" >> "$IDENTITY_CALLS_FILE"
   exit "${FAKE_IDENTITY_EXIT_CODE:-0}"
 fi
 exec "$REAL_PYTHON3" "$@"
