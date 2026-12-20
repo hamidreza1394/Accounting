@@ -200,4 +200,39 @@ describe('CustomerSetupWizard group navigator integration', () => {
     expect(screen.getByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
     expect(screen.getByLabelText('شماره قرارداد')).toHaveValue('CTR-DRAFT');
   });
+
+  it('shows the skipped contract identically in the stepper, the body text and the group (server lists step 2 as verified)', async () => {
+    window.localStorage.setItem('vendor.setup.mode', 'advanced');
+    mockFetch(setupOf({ currentStep: 3, contractSkipped: true, verifiedSteps: [1, 2] }));
+    render(<CustomerSetupWizard permissions={permissions} setupId="setup-1" onExit={vi.fn()} />);
+    await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+
+    const stepper = within(screen.getByRole('navigation', { name: 'مراحل راه‌اندازی مشتری' }));
+    const contractStep = stepper.getByRole('button', { name: /مرحلهٔ ۲: قرارداد/ });
+    expect(contractStep).toHaveAccessibleName(/بدون قرارداد/);
+    expect(contractStep).not.toHaveAccessibleName(/تأییدشده/);
+    expect(contractStep).toHaveAttribute('data-verified', 'false');
+    expect(stepper.getByRole('button', { name: /مرحلهٔ ۱: / })).toHaveAttribute('data-verified', 'true');
+
+    // group: one verified, one skipped
+    expect(groupButtons()[0]).toHaveAccessibleName(/۱ از ۲ مرحله تأییدشده در سرور — ۱ مرحلهٔ اختیاری ردشده/);
+
+    // body text for the contract step says skipped, never "verified in the server"
+    fireEvent.click(contractStep);
+    await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' });
+    expect(screen.getByText(/این مرحلهٔ اختیاری رد شده است/)).toBeInTheDocument();
+    expect(screen.queryByText('این مرحله در سرور تأیید شده است.')).not.toBeInTheDocument();
+  });
+
+  it('keeps a group reachable through a later reachable member when its pending member is not (provisioning linked, activation request pending)', async () => {
+    mockFetch(setupOf({ currentStep: 6, verifiedSteps: [1, 2, 3, 4, 5, 6] }));
+    render(<CustomerSetupWizard permissions={permissions} setupId="setup-1" onExit={vi.fn()} />);
+    await screen.findByRole('heading', { name: /^مرحلهٔ ۶: / });
+    // go to an earlier group, then the provisioning group must still be openable
+    fireEvent.click(groupButtons()[0]!);
+    await screen.findByRole('heading', { name: /^مرحلهٔ ۱: / });
+    expect(groupButtons()[3]).toBeEnabled();
+    fireEvent.click(groupButtons()[3]!);
+    expect(await screen.findByRole('heading', { name: /^مرحلهٔ [۶۷]: / })).toBeInTheDocument();
+  });
 });
