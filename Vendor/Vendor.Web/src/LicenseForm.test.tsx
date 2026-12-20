@@ -660,6 +660,24 @@ describe('restored wizard drafts', () => {
     });
   }
 
+  it('restores a saved subsystem selection and rejects a forged subsystem code before any mutation', async () => {
+    const fetchMock = createFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+      initialDraft={{ ...baseDraft, subsystems: ['finance', 'forged-subsystem'] }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
+    expect(screen.getByLabelText('حسابداری (Accounting)')).toBeChecked();
+    expect(screen.getByLabelText('فروش (Sales)')).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
+
+    expect(await screen.findByText('نوع لایسنس، سقف شرکت، زیرسیستم‌ها یا بازه اعتبار معتبر نیست.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/vendor/licenses/', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/auth/antiforgery', expect.anything());
+  });
+
   it('preserves explicit choices of a restored draft: cleared contract, own product, own limit', async () => {
     vi.stubGlobal('fetch', createFetch());
     render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}

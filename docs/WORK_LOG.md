@@ -5355,3 +5355,12 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
 ### 2026-12-20 — اجرای موازی تست‌های .NET در CI (بدون شماره Issue)
 - `build-and-test` به دو نیمهٔ موازی (`build-and-test-core`، `test-shard-2`) و تجمیع‌کنندهٔ همنام الزامی تقسیم شد؛ گیت Skip روی مجموع. محلی: افراز کامل و مجموع ۲۹۹۴ تست برابر اجرای کامل؛ SQL Server محلی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-parallel-test-shards.md`.
+
+### 2026-12-20 — گروه‌بندی هشت مرحلهٔ Wizard مشتری در پنج گروه و بررسی LicenseSubsystemSelector (بدون شماره Issue؛ مرتبط با PR #992)
+- Wizard: ناوبر گروه‌ها (نمایشی، وضعیت مشتق از مراحل واقعی) افزوده شد؛ ترتیب مراحل، ذخیره‌سازی، API و Provisioning دست‌نخورده‌اند. `LicenseSubsystemSelector` از قبل کامل بود (کاتالوگ مشترک، بدون API و بدون Entitlement)؛ فقط شکاف‌های تست پر شد.
+- Vendor.Web: typecheck و ۵۹۹ تست موفق، build و بودجهٔ دارایی موفق؛ تست‌های node رابط Vendor موفق. مرورگر واقعی اجرا نشد.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-wizard-groups-subsystem-selector.md`.
+
+### 2026-12-20 — PR #1027: یکدست‌سازی وضعیت «قرارداد ردشده» در Wizard
+- فهرست مراحل و متن بدنهٔ Wizard وضعیت «تأییدشده» را پیش از «ردشده» می‌سنجیدند؛ چون سرور در `contractSkipped=true` مرحلهٔ ۲ را هم در `verifiedSteps` می‌آورد، با ناوبر گروه ناهم‌خوان بود. اکنون هر سه از `deriveStepState` می‌آیند. Backend دست‌نخورده است.
+- تست‌های یکپارچه (هم‌خوانی stepper/متن/گروه؛ دسترس‌پذیری گروه با عضو بعدی) افزوده شد؛ آزمون جهش (بازگرداندن منطق قدیمی) تست را شکست داد.

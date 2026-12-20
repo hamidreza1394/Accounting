@@ -7,6 +7,8 @@ import { ManagedSelect, type SelectOption } from '@/components/forms/managed-sel
 import { SetupModeContext, readSetupMode, writeSetupMode, type SetupMode } from '@/lib/setupMode';
 import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_LOSS_MESSAGE, UNSAVED_STEP_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
+import { CustomerSetupGroupNav } from './CustomerSetupGroupNav';
+import { deriveSetupGroups, deriveStepState } from '@/lib/customerSetupGroups';
 import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import {
@@ -480,6 +482,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   useWizardChromeMetrics(rootRef, chromeRef, footerRef, [loading, Boolean(setup), viewStep]);
   const stepCount = SETUP_STEPS.length;
+  // Group state is derived from the real step state on every render; there is no separate group state.
+  const grouping = deriveSetupGroups(setup, viewStep);
+  const viewStepState = deriveStepState(setup, currentDefinition);
+  const isStepReachable = (step: number) => (Boolean(setup) ? step <= furthestStep : step === 1);
 
   return <section ref={rootRef} className={'vw-setup space-y-5' + (setup ? ' vw-setup-has-footer' : '')} dir="rtl" aria-labelledby="customer-setup-title">
     {/* Sticky chrome: header + progress + stepper stay under the page header in every step. */}
@@ -497,7 +503,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           </button>)}
         </div>
         {!loading && <span className="vw-setup-current" aria-hidden="true">
-          مرحلهٔ {toPersianDigits(viewStep)} از {toPersianDigits(stepCount)} · {toPersianDigits(percent)}٪ تأییدشده
+          مرحلهٔ {toPersianDigits(viewStep)} از {toPersianDigits(stepCount)}
+          {grouping.activeGroupIndex > 0 && <> · گروه {toPersianDigits(grouping.activeGroupIndex)} از {toPersianDigits(grouping.groupCount)}</>}
+          {' '}· {toPersianDigits(percent)}٪ تأییدشده
         </span>}
       </div>
       {!loading && <>
@@ -506,13 +514,17 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
           <div style={{ width: `${percent}%` }} />
         </div>
+        <CustomerSetupGroupNav snapshot={grouping} currentStep={viewStep} disabled={busy} isReachable={isStepReachable}
+          onSelectStep={step => navGuard.guard(() => { setViewStep(step); setError(''); }, stepGuardMessage)} />
         <nav aria-label="مراحل راه‌اندازی مشتری">
           <ol className="vw-setup-steps">
             {SETUP_STEPS.map(item => {
-              const verified = isStepVerified(setup, item.step);
-              const skipped = item.step === 2 && Boolean(setup?.contractSkipped) && !verified;
+              // One derivation for stepper, group navigator and body text: an explicit contract skip is never "verified".
+              const stepState = deriveStepState(setup, item);
+              const verified = stepState === 'verified';
+              const skipped = stepState === 'skipped';
               const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
-              const reachable = Boolean(setup) ? item.step <= furthestStep : item.step === 1;
+              const reachable = isStepReachable(item.step);
               return <li key={item.step}>
                 <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
                   data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
@@ -564,9 +576,11 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           </CardTitle>
           <CardDescription>
             {currentDefinition.description}{' '}
-            {isStepVerified(setup, viewStep)
+            {viewStepState === 'verified'
               ? <span className="font-semibold text-[#146c43]">این مرحله در سرور تأیید شده است.</span>
-              : <span className="font-semibold">این مرحله هنوز در سرور تأیید نشده است.</span>}
+              : viewStepState === 'skipped'
+                ? <span className="font-semibold">این مرحلهٔ اختیاری رد شده است (بدون قرارداد)؛ تأییدشده شمرده نمی‌شود.</span>
+                : <span className="font-semibold">این مرحله هنوز در سرور تأیید نشده است.</span>}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-4">

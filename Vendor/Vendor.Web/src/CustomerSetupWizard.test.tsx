@@ -81,7 +81,9 @@ describe('Customer setup wizard', () => {
 
     expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
     expect(stepButton('۱')).toHaveAccessibleName(/تأییدشده در سرور/);
-    expect(stepButton('۲')).toHaveAccessibleName(/تأییدشده در سرور/);
+    // contractSkipped=true: the server also lists step 2 as verified, but an explicit skip is shown as skipped, never verified
+    expect(stepButton('۲')).toHaveAccessibleName(/بدون قرارداد/);
+    expect(stepButton('۲')).not.toHaveAccessibleName(/تأییدشده در سرور/);
     expect(stepButton('۳')).toHaveAttribute('aria-current', 'step');
     expect(stepButton('۴')).toBeDisabled();
     expect(screen.getByRole('progressbar', { name: 'پیشرفت راه‌اندازی مشتری' })).toHaveAttribute('aria-valuenow', '14');
