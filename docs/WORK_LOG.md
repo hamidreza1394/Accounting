@@ -5310,4 +5310,3 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
 ### 2026-12-20 — اجرای موازی تست‌های .NET در CI (بدون شماره Issue)
 - `build-and-test` به دو نیمهٔ موازی (`build-and-test-core`، `test-shard-2`) و تجمیع‌کنندهٔ همنام الزامی تقسیم شد؛ گیت Skip روی مجموع. محلی: افراز کامل و مجموع ۲۹۹۴ تست برابر اجرای کامل؛ SQL Server محلی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-parallel-test-shards.md`.
-
