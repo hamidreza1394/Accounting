@@ -8,6 +8,8 @@ temp_root="$(mktemp -d)"
 trap 'rm -rf -- "$temp_root"' EXIT
 fake_bin="$temp_root/bin"
 calls_file="$temp_root/dotnet-calls.log"
+identity_calls_file="$temp_root/identity-gate-calls.log"
+real_python3="$(command -v python3)"
 mkdir -p "$fake_bin"
 
 cat > "$fake_bin/dotnet" <<'DOTNET'
@@ -33,11 +35,24 @@ fi
 DOTNET
 chmod +x "$fake_bin/dotnet"
 
+cat > "$fake_bin/python3" <<'PYTHON'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == scripts/check_test_skip_identities.py ]]; then
+  printf '%s\\n' "$*" >> "$IDENTITY_CALLS_FILE"
+  exit "${FAKE_IDENTITY_EXIT_CODE:-0}"
+fi
+exec "$REAL_PYTHON3" "$@"
+PYTHON
+chmod +x "$fake_bin/python3"
+
 run_runner() {
   : > "$calls_file"
   env \
     PATH="$fake_bin:$PATH" \
     DOTNET_CALLS_FILE="$calls_file" \
+    IDENTITY_CALLS_FILE="$identity_calls_file" \
+    REAL_PYTHON3="$real_python3" \
     MSSQL_SA_PASSWORD='TestOnly-NotASecret' \
     FARANO_TEST_RESULTS_DIRECTORY="$temp_root/results" \
     FARANO_VENDOR_MAX_SKIPPED_TESTS=0 \
@@ -49,6 +64,13 @@ run_runner env FAKE_WRITE_TRX=1 > "$temp_root/success.out" 2>&1
 grep -q -- '--report-trx' "$calls_file" || { echo 'TRX reporter option was not passed to dotnet' >&2; exit 1; }
 grep -q -- '--results-directory' "$calls_file" || { echo 'TRX result directory was not passed to dotnet' >&2; exit 1; }
 test -s "$temp_root/results/fake.trx"
+grep -q -- '--suite vendor' "$identity_calls_file" || { echo 'Vendor identity gate was not invoked' >&2; exit 1; }
+grep -q -- '--baseline scripts/test-skip-baseline.json' "$identity_calls_file" || { echo 'Vendor identity baseline was not passed' >&2; exit 1; }
+
+# A rejected identity baseline must fail the Vendor runner.
+status=0
+run_runner env FAKE_IDENTITY_EXIT_CODE=7 > "$temp_root/identity-failure.out" 2>&1 || status=$?
+[[ "$status" -eq 1 ]] || { echo "identity gate failure: expected exit 1, got $status" >&2; exit 1; }
 
 # A green test run without a TRX file must fail closed.
 rm -rf "$temp_root/results"
@@ -62,4 +84,4 @@ status=0
 run_runner env FAKE_DOTNET_EXIT_CODE=23 > "$temp_root/test-failure.out" 2>&1 || status=$?
 [[ "$status" -eq 23 ]] || { echo "test failure: expected exit 23, got $status" >&2; exit 1; }
 
-echo 'Vendor CI TRX runner behavior: 3 scenarios passed'
+echo 'Vendor CI TRX runner behavior: 4 scenarios passed'
