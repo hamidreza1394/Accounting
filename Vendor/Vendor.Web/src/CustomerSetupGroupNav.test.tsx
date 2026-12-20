@@ -61,7 +61,7 @@ describe('CustomerSetupGroupNav', () => {
   });
 
   it('reports a skipped optional contract without counting it as verified', () => {
-    renderNav(state([1], true), 3);
+    renderNav(state([1, 2], true), 3);
     const customer = groupButtons()[0]!;
     expect(customer).toHaveAccessibleName(/۱ از ۲ مرحله تأییدشده در سرور — ۱ مرحلهٔ اختیاری ردشده/);
     expect(customer).toHaveTextContent('ردشده');
@@ -70,6 +70,10 @@ describe('CustomerSetupGroupNav', () => {
   it('opens the first step still pending in the group, otherwise its first step', () => {
     const snapshot = deriveSetupGroups(state([1, 2, 3]), 3);
     expect(groupTargetStep(snapshot.groups[1]!)).toBe(4);
+    // a pending step that is not reachable is skipped: fall back to a reachable member, else null
+    const provisioning = deriveSetupGroups(state([1, 2, 3, 4, 5, 6]), 4).groups[3]!;
+    expect(groupTargetStep(provisioning, step => step <= 6)).toBe(6);
+    expect(groupTargetStep(provisioning, () => false)).toBeNull();
     expect(groupTargetStep(deriveSetupGroups(state([1, 2, 3, 4]), 3).groups[1]!)).toBe(3);
     expect(groupTargetStep(deriveSetupGroups(state([]), 1).groups[3]!)).toBe(6);
   });
@@ -170,7 +174,7 @@ describe('CustomerSetupWizard group navigator integration', () => {
   });
 
   it('derives the skipped-contract state from the real setup', async () => {
-    mockFetch(setupOf({ contractSkipped: true, verifiedSteps: [1] }));
+    mockFetch(setupOf({ contractSkipped: true, verifiedSteps: [1, 2] }));
     render(<CustomerSetupWizard permissions={permissions} setupId="setup-1" onExit={vi.fn()} />);
     await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
     expect(groupButtons()[0]).toHaveAccessibleName(/۱ از ۲ مرحله تأییدشده در سرور — ۱ مرحلهٔ اختیاری ردشده/);

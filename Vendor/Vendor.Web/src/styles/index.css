@@ -2598,7 +2598,7 @@ form:has(.fn-form-actions) :is(input, select, textarea, button, [tabindex]) {
 .vw-setup-group-text { min-width: 0; }
 .vw-setup-group-text b { display: block; overflow: hidden; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .vw-setup-group-text small { display: block; font-size: 10.5px; line-height: 1.3; color: var(--muted-foreground); }
-.vw-setup-group:focus-visible { outline: 2px solid var(--gold-accent); outline-offset: 2px; }
+.vw-setup-group:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .vw-setup-group[data-state="done"] { border-color: #9fd3b6; background: #f3fbf6; }
 .vw-setup-group[data-state="done"] .vw-setup-group-icon { color: #146c43; }
 .vw-setup-group[data-active="true"] { border-color: var(--primary); box-shadow: inset 0 -3px 0 var(--gold-accent); }

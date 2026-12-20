@@ -59,10 +59,14 @@ export type SetupGroupingSnapshot = {
   verifiedStepCount: number;
 };
 
-/** Step state of the real model: server-verified wins; only the optional contract step can be skipped. */
+/**
+ * Step state of the real model. An explicit contract skip takes precedence: the server also lists step 2
+ * in `verifiedSteps` when the contract is skipped (VendorCustomerSetupRules), and a skipped optional step
+ * must never be shown or counted as verified. Only the optional contract step can be skipped.
+ */
 export function deriveStepState(setup: Pick<SetupResponse, 'verifiedSteps' | 'contractSkipped'> | null | undefined, definition: Pick<SetupStep, 'step' | 'critical'>): SetupStepState {
-  if (isStepVerified(setup, definition.step)) return 'verified';
   if (definition.step === 2 && Boolean(setup?.contractSkipped)) return 'skipped';
+  if (isStepVerified(setup, definition.step)) return 'verified';
   return 'pending';
 }
 

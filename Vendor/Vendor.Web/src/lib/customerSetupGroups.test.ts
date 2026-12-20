@@ -42,8 +42,10 @@ describe('setup step grouping (visual layer over the eight real steps)', () => {
     expect(deriveStepState(setupOf([]), license)).toBe('pending');
     expect(deriveStepState(setupOf([3]), license)).toBe('verified');
     expect(deriveStepState(setupOf([], true), contract)).toBe('skipped');
-    // a skip never wins over server verification, and never applies to other steps
-    expect(deriveStepState(setupOf([2], true), contract)).toBe('verified');
+    // the server lists step 2 as verified when the contract is skipped: the explicit skip wins (never shown as verified)
+    expect(deriveStepState(setupOf([2], true), contract)).toBe('skipped');
+    // without a skip, a verified contract stays verified; a skip never applies to other steps
+    expect(deriveStepState(setupOf([2]), contract)).toBe('verified');
     expect(deriveStepState(setupOf([], true), license)).toBe('pending');
     expect(deriveStepState(null, license)).toBe('pending');
   });
@@ -67,7 +69,8 @@ describe('setup step grouping (visual layer over the eight real steps)', () => {
   });
 
   it('keeps a skipped contract visible and never counts it as verified', () => {
-    const snapshot = deriveSetupGroups(setupOf([1], true), 3);
+    // the server also lists step 2 in verifiedSteps when the contract is skipped; the skip wins
+    const snapshot = deriveSetupGroups(setupOf([1, 2], true), 3);
     const customer = snapshot.groups[0]!;
     expect(customer.steps.map(item => item.state)).toEqual(['verified', 'skipped']);
     expect(customer.verifiedCount).toBe(1);

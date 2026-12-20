@@ -13,9 +13,14 @@ type Props = {
   onSelectStep: (step: number) => void;
 };
 
-/** First step of the group that still needs attention, else its first step. Pure; reads the derived view only. */
-export function groupTargetStep(group: SetupGroupView): number {
-  return group.steps.find(item => item.state === 'pending')?.step ?? group.firstStep;
+/**
+ * Where a click on a non-active group goes: the first pending step that is reachable, else the group's first
+ * reachable step; null when no member is reachable (then the group is disabled). Reads the derived view only.
+ */
+export function groupTargetStep(group: SetupGroupView, isReachable: (step: number) => boolean = () => true): number | null {
+  const pending = group.steps.find(item => item.state === 'pending' && isReachable(item.step));
+  if (pending) return pending.step;
+  return group.steps.find(item => isReachable(item.step))?.step ?? null;
 }
 
 function describe(group: SetupGroupView, groupCount: number): string {
@@ -39,12 +44,12 @@ export function CustomerSetupGroupNav({ snapshot, currentStep, isReachable, disa
   return <nav aria-label="گروه‌های راه‌اندازی مشتری" className="vw-setup-groups-nav">
     <ol className="vw-setup-groups">
       {snapshot.groups.map(group => {
-        const target = group.active ? currentStep : groupTargetStep(group);
+        const target = group.active ? currentStep : groupTargetStep(group, isReachable);
         const Icon = group.state === 'done' ? CheckCircle2 : group.active ? CircleDot : group.state === 'partial' ? MinusCircle : Circle;
         return <li key={group.id}>
           <button type="button" className="vw-setup-group" data-state={group.state} data-active={group.active ? 'true' : 'false'}
-            aria-current={group.active ? 'step' : undefined} disabled={disabled || !isReachable(target)}
-            aria-label={describe(group, snapshot.groupCount)} onClick={() => { if (target !== currentStep) onSelectStep(target); }}>
+            aria-current={group.active ? 'step' : undefined} disabled={disabled || target === null}
+            aria-label={describe(group, snapshot.groupCount)} onClick={() => { if (target !== null && target !== currentStep) onSelectStep(target); }}>
             <Icon aria-hidden="true" size={16} className="vw-setup-group-icon" />
             <span className="vw-setup-group-text">
               <b>{toPersianDigits(group.index)}. {group.title}</b>

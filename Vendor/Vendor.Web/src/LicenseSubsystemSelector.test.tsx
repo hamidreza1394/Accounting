@@ -77,18 +77,24 @@ describe('LicenseSubsystemSelector', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const onChange = vi.fn();
-    render(<LicenseSubsystemSelector selected={[]} onChange={onChange} disabled={false} />);
+    const { rerender } = render(<LicenseSubsystemSelector selected={[]} onChange={onChange} disabled={false} />);
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'حسابداری (Accounting)' }));
+    expect(onChange).toHaveBeenLastCalledWith(['finance']);
+    // apply the emitted selection so the capability column renders content for the chosen subsystem
+    rerender(<LicenseSubsystemSelector selected={['finance']} onChange={onChange} disabled={false} />);
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (Accounting)' })).toBeChecked();
+    expect(screen.getByRole('heading', { name: /Accounting/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /خرید|فعال/ })).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('checkbox', { name: 'حسابداری (Accounting)' }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
 
     expect(fetchMock).not.toHaveBeenCalled();
     for (const [next] of onChange.mock.calls) {
       expect(Array.isArray(next)).toBe(true);
       for (const code of next as unknown[]) expect(LICENSE_SUBSYSTEM_OPTIONS.map(option => option.code)).toContain(code);
     }
-    // the capability column is a non-interactive placeholder: nothing purchasable is rendered
-    expect(screen.queryByRole('button', { name: /خرید|فعال/ })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 });
