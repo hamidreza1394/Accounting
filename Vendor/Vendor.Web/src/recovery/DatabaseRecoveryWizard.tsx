@@ -37,6 +37,8 @@ type SavedStatus = {
   hasSavedMigrationConnection?: boolean;
   updatedAtUtc?: string | null;
   readable?: boolean;
+  storeUnreadable?: boolean;
+  revision?: number;
 };
 
 type Feedback = { variant: 'error' | 'warning' | 'success' | 'info'; text: string };
@@ -125,6 +127,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   const [confirmSave, setConfirmSave] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<Feedback | null>(null);
   const [runtimeSaved, setRuntimeSaved] = useState(false);
+  const [replaceUnreadableStore, setReplaceUnreadableStore] = useState(false);
 
   const [useWindowsSetupAuth, setUseWindowsSetupAuth] = useState(false);
   const [setupUserName, setSetupUserName] = useState('');
@@ -136,6 +139,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   const [migrationSaved, setMigrationSaved] = useState(false);
 
   const [confirmApply, setConfirmApply] = useState(false);
+  const [backupAcknowledged, setBackupAcknowledged] = useState(false);
   const [applyFeedback, setApplyFeedback] = useState<Feedback | null>(null);
   const [applySummary, setApplySummary] = useState<{
     outcome: string;
@@ -187,8 +191,8 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           const data = (await statusResponse.json()) as SavedStatus;
           if (active) {
             setSavedStatus(data);
-            if (data.hasSavedConnection) setRuntimeSaved(true);
-            if (data.hasSavedMigrationConnection) setMigrationSaved(true);
+            setRuntimeSaved(data.hasSavedConnection === true);
+            setMigrationSaved(data.hasSavedMigrationConnection === true);
           }
         }
       } catch {
@@ -199,6 +203,29 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       active = false;
     };
   }, []);
+
+  async function refreshStatus(): Promise<void> {
+    try {
+      const statusResponse = await fetch(`${BASE_PATH}/status`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (statusResponse.ok) {
+        const data = (await statusResponse.json()) as SavedStatus;
+        setSavedStatus(data);
+        setMigrationSaved(data.hasSavedMigrationConnection === true);
+        if (data.hasSavedConnection !== undefined) setRuntimeSaved(data.hasSavedConnection === true);
+      }
+    } catch {
+      // Non-fatal: keep last known status notice; user sees server message too.
+    }
+  }
+
+  function clearStaleDiagnosis() {
+    setDiagnosis(null);
+    setDiagnoseFeedback(null);
+  }
 
   async function postPreLogin(path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
     const response = await fetch(`${BASE_PATH}${path}`, {
@@ -218,6 +245,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
 
   async function runDiagnose() {
     setBusy(true);
+    setDiagnosis(null);
     setDiagnoseFeedback(null);
     try {
       const { ok, data } = await postPreLogin('/diagnose', {
@@ -283,6 +311,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         userName: authMode === 'sql' ? userName.trim() : null,
         password: authMode === 'sql' ? password : null,
         confirmSave,
+        replaceUnreadableStore,
       });
       if (!ok) {
         setSaveFeedback({
@@ -293,8 +322,8 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       }
       const message = typeof data.message === 'string' ? data.message : 'اتصال Runtime ذخیره شد.';
       setSaveFeedback({ variant: 'success', text: message });
-      setRuntimeSaved(true);
-      setSavedStatus(prev => ({ ...prev, hasSavedConnection: true }));
+      setReplaceUnreadableStore(false);
+      await refreshStatus();
     } catch {
       setSaveFeedback({ variant: 'error', text: 'ذخیرهٔ اتصال Runtime به علت قطع ارتباط با فرایند محلی انجام نشد.' });
     } finally {
@@ -315,6 +344,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         migrationUserName: migrationUserName.trim() || null,
         migrationPassword: migrationPassword.length > 0 ? migrationPassword : null,
         confirmPrepareMigrationIdentity: confirmPrepare,
+        expectedRevision: typeof savedStatus?.revision === 'number' ? savedStatus.revision : null,
       });
       if (!ok) {
         setPrepareFeedback({
@@ -325,8 +355,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       }
       const message = typeof data.message === 'string' ? data.message : 'هویت Migration آماده شد.';
       setPrepareFeedback({ variant: 'success', text: message });
-      setMigrationSaved(true);
-      setSavedStatus(prev => ({ ...prev, hasSavedMigrationConnection: true }));
+      await refreshStatus();
     } catch {
       setPrepareFeedback({ variant: 'error', text: 'آماده‌سازی هویت Migration به علت قطع ارتباط محلی متوقف شد.' });
     } finally {
@@ -341,6 +370,8 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     try {
       const { ok, data } = await postPreLogin('/migrations/apply', {
         confirmApplyMigrations: confirmApply,
+        backupAcknowledged,
+        expectedRevision: typeof savedStatus?.revision === 'number' ? savedStatus.revision : 0,
       });
       if (!ok) {
         setApplyFeedback({
@@ -375,13 +406,13 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         <h2 className="text-base font-bold text-slate-900">گام ۱ — عیب‌یابی چهارمرحله‌ای اتصال دیتابیس</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField id="diag-server" label="سرور SQL Server" required>
-            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+            <TextInput dir="ltr" value={server} onChange={event => { clearStaleDiagnosis(); setServer(event.target.value); }} disabled={busy} />
           </FormField>
           <FormField id="diag-database" label="نام دیتابیس Vendor" required>
             <TextInput
               dir="ltr"
               value={database}
-              onChange={event => setDatabase(event.target.value)}
+              onChange={event => { clearStaleDiagnosis(); setDatabase(event.target.value); }}
               placeholder="VendorDatabaseName"
               disabled={busy}
             />
@@ -391,7 +422,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           <select
             className="fn-input"
             value={authMode}
-            onChange={event => setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql')}
+            onChange={event => { clearStaleDiagnosis(); setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql'); }}
             disabled={busy}
           >
             <option value="sql">احراز هویت SQL Server (نام کاربری و گذرواژه)</option>
@@ -401,13 +432,13 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         {authMode === 'sql' ? (
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField id="diag-username" label="نام کاربری اتصال" required>
-              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => setUserName(event.target.value)} disabled={busy} />
+              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => { clearStaleDiagnosis(); setUserName(event.target.value); }} disabled={busy} />
             </FormField>
             <FormField id="diag-password" label="گذرواژه اتصال" required>
               <PasswordInput
                 autoComplete="off"
                 value={password}
-                onChange={event => setPassword(event.target.value)}
+                onChange={event => { clearStaleDiagnosis(); setPassword(event.target.value); }}
                 toggleLabelShow="نمایش گذرواژه اتصال"
                 toggleLabelHide="پنهان کردن گذرواژه اتصال"
                 disabled={busy}
@@ -510,17 +541,17 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField id="save-server" label="سرور SQL اتصال Runtime" required>
-            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+            <TextInput dir="ltr" value={server} onChange={event => { clearStaleDiagnosis(); setServer(event.target.value); }} disabled={busy} />
           </FormField>
           <FormField id="save-database" label="دیتابیس اتصال Runtime" required>
-            <TextInput dir="ltr" value={database} onChange={event => setDatabase(event.target.value)} disabled={busy} />
+            <TextInput dir="ltr" value={database} onChange={event => { clearStaleDiagnosis(); setDatabase(event.target.value); }} disabled={busy} />
           </FormField>
         </div>
         <FormField id="save-auth-mode" label="روش احراز هویت Runtime">
           <select
             className="fn-input"
             value={authMode}
-            onChange={event => setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql')}
+            onChange={event => { clearStaleDiagnosis(); setAuthMode(event.target.value === 'integrated' ? 'integrated' : 'sql'); }}
             disabled={busy}
           >
             <option value="sql">احراز هویت SQL Server</option>
@@ -530,13 +561,13 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         {authMode === 'sql' ? (
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField id="save-username" label="نام کاربری Runtime" required>
-              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => setUserName(event.target.value)} disabled={busy} />
+              <TextInput dir="ltr" autoComplete="off" value={userName} onChange={event => { clearStaleDiagnosis(); setUserName(event.target.value); }} disabled={busy} />
             </FormField>
             <FormField id="save-password" label="گذرواژه Runtime" required>
               <PasswordInput
                 autoComplete="off"
                 value={password}
-                onChange={event => setPassword(event.target.value)}
+                onChange={event => { clearStaleDiagnosis(); setPassword(event.target.value); }}
                 toggleLabelShow="نمایش گذرواژه Runtime"
                 toggleLabelHide="پنهان کردن گذرواژه Runtime"
                 disabled={busy}
@@ -549,6 +580,22 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           حالت موفقیت‌آمیز، یک رکورد محلی بدون هیچ گذرواژه یا رشتهٔ اتصال در فایل <code dir="ltr">.audit</code> مجاور با مجوز{' '}
           <code dir="ltr">0600</code> ثبت می‌شود.
         </p>
+        {savedStatus?.storeUnreadable === true ? (
+          <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs text-amber-950">
+            <p className="leading-6">
+              پروندهٔ اتصال ذخیره‌شده (.dat) رمزگشایی یا خوانده نشد (<code dir="ltr">readable=false</code> — احتمالاً کلید Data Protection متفاوت یا دادهٔ خراب). این فایل خودکار حذف نمی‌شود. برای جایگزینی آن باید تأیید زیر را فعال کنید: فایل قبلی با یک نام جایگزین در همان پوشه (مجوز <code dir="ltr">0600</code>) قرنطینه نگه‌داشته می‌شود و اتصال Migration قدیمی پاک می‌شود. خطاهای مجوز پوشه یا I/O هرگز با این گزینه نادیده گرفته نمی‌شوند.
+            </p>
+            <CheckboxField
+              id="confirm-replace-unreadable"
+              checked={replaceUnreadableStore}
+              onCheckedChange={setReplaceUnreadableStore}
+              label="تأیید می‌کنم پروندهٔ غیرقابل‌خواندن قرنطینه شده و با این اتصال Runtime تازه جایگزین شود (اتصال Migration قبلی پاک می‌شود)"
+            />
+          </div>
+        ) : null}
+        <p className="text-xs leading-6 text-slate-700">
+          <strong>تقدم پیکربندی صریح:</strong> اگر <code dir="ltr">ConnectionStrings:VendorDb</code> صریح در تنظیمات سرویس ست شده باشد، ذخیرهٔ این اتصال و Restart به‌تنهایی آن را عوض نمی‌کند؛ باید مقدار صریح را به مقصد درست تغییر دهید یا عمداً آن را خالی/حذف کنید تا مقدار فایل بازیابی بارگذاری شود.
+        </p>
         <CheckboxField
           id="confirm-save-runtime"
           checked={confirmSave}
@@ -556,7 +603,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           label="تأیید می‌کنم این اتصال Runtime کم‌اختیار ذخیره و رمزنگاری شود"
           description="ذخیره فقط با تیک تأیید صریح انجام می‌شود."
         />
-        <Button type="button" className="w-full" onClick={saveRuntimeConnection} disabled={busy || !confirmSave}>
+        <Button type="button" className="w-full" onClick={saveRuntimeConnection} disabled={busy || !confirmSave || (savedStatus?.storeUnreadable === true && !replaceUnreadableStore)}>
           {busy ? 'در حال بررسی و ذخیره…' : 'ذخیرهٔ اتصال Runtime'}
         </Button>
         {saveFeedback ? <InlineAlert variant={saveFeedback.variant}>{saveFeedback.text}</InlineAlert> : null}
@@ -595,10 +642,10 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField id="prep-server" label="سرور هدف (همان سرور گام ۲)" required>
-            <TextInput dir="ltr" value={server} onChange={event => setServer(event.target.value)} disabled={busy} />
+            <TextInput dir="ltr" value={server} onChange={event => { clearStaleDiagnosis(); setServer(event.target.value); }} disabled={busy} />
           </FormField>
           <FormField id="prep-database" label="دیتابیس هدف (همان دیتابیس گام ۲)" required>
-            <TextInput dir="ltr" value={database} onChange={event => setDatabase(event.target.value)} disabled={busy} />
+            <TextInput dir="ltr" value={database} onChange={event => { clearStaleDiagnosis(); setDatabase(event.target.value); }} disabled={busy} />
           </FormField>
         </div>
         <CheckboxField
@@ -687,7 +734,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           <p>
             وضعیت <code dir="ltr">ReviewRequired</code> و دیتابیس خالی یا تأییدنشده (<code dir="ltr">Unsafe</code>) هرگز توسط{' '}
             <code dir="ltr">ApplyAsync</code> اعمال نمی‌شوند. در این حالت‌ها پیام فارسی رد شدن را ببینید و برای بازبینی دستی DBA از
-            فرمان <code dir="ltr">database-status</code> استفاده کنید.
+            فرمان <code dir="ltr">database-status</code> روی همان مقصد استفاده کنید. اگر در تنظیمات سرویس{' '}
+            <code dir="ltr">ConnectionStrings:VendorDb</code> صریح به مقصد دیگری ست شده باشد، دستور روی آن مقصد می‌ماند؛ برای خواندن
+            دقیق مقصد ذخیره‌شدهٔ بازیابی در همان ترمینال مقدار صریح <code dir="ltr">VendorDb</code> را خالی کنید یا به همان مقصد بدهید.
           </p>
           <p>
             برای نصب اولیهٔ یک دیتابیس خالی فقط از فرایند رسمی Setup یا اجرای رسمی EF توسط DBA استفاده کنید:
@@ -701,11 +750,25 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           </p>
         </div>
         {savedStatus ? (
-          <p className="text-xs text-slate-600">
-            وضعیت ذخیره: اتصال Runtime {savedStatus.hasSavedConnection || runtimeSaved ? 'ذخیره شده' : 'ذخیره نشده است'} — اتصال
-            Migration {savedStatus.hasSavedMigrationConnection || migrationSaved ? 'ذخیره شده' : 'ذخیره نشده است'}.
+          <p className="text-xs text-slate-600" data-testid="saved-status-summary">
+            وضعیت ذخیره: اتصال Runtime {savedStatus.hasSavedConnection === true ? 'ذخیره شده' : 'ذخیره نشده است'} — اتصال Migration {savedStatus.hasSavedMigrationConnection === true ? 'ذخیره شده' : 'ذخیره نشده است'}.
           </p>
         ) : null}
+        <p className="text-xs leading-6 text-slate-600">
+          فرمان فقط‌گزارش برای بررسی مقصد دقیق (بدون گذاشتن رمز در خط فرمان):
+          <br />
+          <code dir="ltr">dotnet run --project Vendor/Vendor.Host -- database-status --expect-server=SQL_SERVER --expect-database=DB_NAME</code>
+        </p>
+        <p className="text-xs leading-6 text-slate-600">
+          کنترل سمت سرور <code dir="ltr">SchemaUpdate:Mode</code>: در حالت <code dir="ltr">Off</code> اعمال از این مسیر رد می‌شود؛ در حالت{' '}
+          <code dir="ltr">Confirm</code> علاوه بر تأیید صریح تیک گواهی پشتیبان‌گیری هم لازم است.
+        </p>
+        <CheckboxField
+          id="confirm-backup-migrations"
+          checked={backupAcknowledged}
+          onCheckedChange={setBackupAcknowledged}
+          label="گواهی می‌کنم از دیتابیس مقصد پشتیبان‌گیری مناسب تهیه شده است (الزامی در حالت SchemaUpdate:Mode=Confirm)"
+        />
         <CheckboxField
           id="confirm-apply-migrations"
           checked={confirmApply}

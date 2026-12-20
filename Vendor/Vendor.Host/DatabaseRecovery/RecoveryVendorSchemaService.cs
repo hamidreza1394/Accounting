@@ -14,6 +14,9 @@ namespace Faranou.Vendor.Host.DatabaseRecovery;
 /// <item>Never resolves <see cref="VendorDbContext"/> from host DI (which uses UseApplicationServiceProvider and host EF logging).</item>
 /// <item>Never touches live global <see cref="ConfigurationManager"/> values during a request; passes an isolated in-memory configuration only for reading <c>VendorMigrationDb</c> inside ApplyAsync.</item>
 /// <item>Uses <c>MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName)</c> and <c>CommandTimeout(600)</c> for DDL.</item>
+/// <item>Binds the base class's migration audit (<c>TryAuditAsync</c>) to the proven target connection via
+/// <see cref="TargetAuditScopeFactory"/> so <c>AuditRecorded=true</c> is only reported when the audit row is
+/// written in the very database the recovery/migration target reaches (never in a different host-configured DB).</item>
 /// </list>
 /// </summary>
 public sealed class RecoveryVendorSchemaService : VendorSchemaService
@@ -32,7 +35,10 @@ public sealed class RecoveryVendorSchemaService : VendorSchemaService
         TimeProvider timeProvider,
         ILogger<VendorSchemaService> logger)
         : base(
-            scopeFactory,
+            new TargetAuditScopeFactory(
+                scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory)),
+                string.IsNullOrWhiteSpace(migrationConnection) ? runtimeConnection : migrationConnection,
+                timeProvider ?? throw new ArgumentNullException(nameof(timeProvider))),
             BuildIsolatedConfiguration(runtimeConnection, migrationConnection),
             options,
             timeProvider,

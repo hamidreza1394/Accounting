@@ -1,3 +1,4 @@
+using System.Net;
 using Faranou.Vendor.Host.Errors;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Persistence;
@@ -12,7 +13,8 @@ internal interface IDatabaseRecoveryDiagnoser
 {
     Task<DatabaseDiagnoseResponseDto> DiagnoseAsync(
         DatabaseDiagnoseRequest request,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool trustConfiguredTarget = false);
 }
 
 /// <summary>
@@ -38,15 +40,35 @@ internal sealed class DatabaseRecoveryDiagnoser(IConfiguration configuration) : 
     private static readonly string[] StageOrder =
         [NetworkStage, AuthenticationStage, DatabaseAccessStage, SchemaPermissionsStage];
 
+    /// <param name="trustConfiguredTarget">
+    /// True ONLY for the MFA-admin endpoint whose target is taken from trusted server configuration
+    /// (<c>ConnectionStrings:VendorDb</c>): skips the public pre-login Development host allow-list (so an explicitly
+    /// configured remote SQL Server is not refused with <c>config_invalid</c>) while still running basic server/database
+    /// format checks, authentication-mode/user checks, and remote TLS certificate validation. Request-supplied
+    /// Server/Database never reach this flag because <c>AdminDiagnosePath</c> builds the request itself.
+    /// </param>
     public async Task<DatabaseDiagnoseResponseDto> DiagnoseAsync(
         DatabaseDiagnoseRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool trustConfiguredTarget = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         var stages = new List<RecoveryStageDto>(4);
 
-        var targetValid = RecoveryInputValidator.TryValidateTarget(
-            request.Server, request.Database, configuration, out var server, out var database, out var validationError);
+        string server;
+        string database;
+        string? validationError;
+        bool targetValid;
+        if (trustConfiguredTarget)
+        {
+            targetValid = RecoveryInputValidator.TryValidateTrustedTarget(
+                request.Server, request.Database, out server, out database, out validationError);
+        }
+        else
+        {
+            targetValid = RecoveryInputValidator.TryValidateTarget(
+                request.Server, request.Database, configuration, out server, out database, out validationError);
+        }
         var authValid = RecoveryInputValidator.TryValidateAuth(
             request.AuthMode, request.UserName, out var authMode, out var authError);
         if (!targetValid || !authValid)
@@ -339,7 +361,7 @@ internal static class RecoveryConnectionStrings
             UserID = string.Equals(authMode, "integrated", StringComparison.OrdinalIgnoreCase) ? string.Empty : userName?.Trim() ?? string.Empty,
             Password = string.Equals(authMode, "integrated", StringComparison.OrdinalIgnoreCase) ? string.Empty : password ?? string.Empty,
             Encrypt = true,
-            TrustServerCertificate = true,
+            TrustServerCertificate = IsLocalDataSource(server),
             ConnectTimeout = connectTimeoutSeconds,
             Pooling = pooling,
             PersistSecurityInfo = false,
@@ -347,6 +369,89 @@ internal static class RecoveryConnectionStrings
             MultipleActiveResultSets = false,
             ConnectRetryCount = 0
         };
+
+    /// <summary>
+    /// Enforces recovery TLS policy on any outbound SqlClient builder (diagnose, runtime, and DBA setup):
+    /// Encrypt=true everywhere; TrustServerCertificate=true ONLY for explicit local SQL targets
+    /// (localhost, loopback IPs, ., (local), (localdb), including instance/port suffixes) so self-signed local
+    /// CI/dev SQL instances work; TrustServerCertificate=false for every non-local/remote target.
+    /// </summary>
+    public static void ApplyTlsPolicy(SqlConnectionStringBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Encrypt = true;
+        builder.TrustServerCertificate = IsLocalDataSource(builder.DataSource);
+    }
+
+    /// <summary>Builds a fresh master-scoped DBA setup builder with the shared recovery TLS policy.</summary>
+    public static SqlConnectionStringBuilder BuildSetupMaster(
+        string server,
+        bool integratedSecurity,
+        string? userName,
+        string? password)
+    {
+        var isIntegrated = integratedSecurity;
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = server.Trim(),
+            InitialCatalog = "master",
+            IntegratedSecurity = isIntegrated,
+            UserID = isIntegrated ? string.Empty : userName?.Trim() ?? string.Empty,
+            Password = isIntegrated ? string.Empty : password ?? string.Empty,
+            Pooling = false,
+            ConnectTimeout = 15,
+            PersistSecurityInfo = false,
+            ConnectRetryCount = 0,
+            ApplicationName = "Faranou Vendor Database Recovery Setup"
+        };
+        ApplyTlsPolicy(builder);
+        return builder;
+    }
+
+    public static bool IsLocalDataSource(string? dataSource)
+    {
+        if (string.IsNullOrWhiteSpace(dataSource))
+        {
+            return false;
+        }
+
+        var value = dataSource.Trim();
+        if (value.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
+        {
+            value = value[4..].TrimStart();
+        }
+
+        // Bare IPv6 literals (e.g. "::1" or "::1,1433") must not be split at their first ':' separator.
+        if (!value.StartsWith("[", StringComparison.Ordinal) && value.IndexOf(':') >= 0)
+        {
+            var commaIndex = value.IndexOf(',');
+            var ipCandidate = commaIndex > 0 ? value[..commaIndex].Trim() : value.Trim();
+            if (IPAddress.TryParse(ipCandidate, out var bareAddress))
+            {
+                return IPAddress.IsLoopback(bareAddress);
+            }
+        }
+
+        string hostPart;
+        if (value.StartsWith("[", StringComparison.Ordinal))
+        {
+            var close = value.IndexOf(']');
+            hostPart = close > 0 ? value[1..close] : value.Trim('[', ']');
+        }
+        else
+        {
+            var cut = value.IndexOfAny(new[] { '\\', ',', ':' });
+            hostPart = (cut >= 0 ? value[..cut] : value).Trim();
+        }
+
+        hostPart = hostPart.Trim().TrimEnd('\\').ToLowerInvariant();
+        if (hostPart is "localhost" or "." or "(local)" or "(localdb)")
+        {
+            return true;
+        }
+
+        return IPAddress.TryParse(hostPart, out var address) && IPAddress.IsLoopback(address);
+    }
 
     /// <summary>Safe diagnostic log helper: type name only, never exception text.</summary>
     public static void LogTypeOnly(ILogger logger, Exception exception)
@@ -401,6 +506,43 @@ internal static class RecoveryInputValidator
 
         validatedServer = server!.Trim();
         validatedDatabase = dbName!;
+        errorMessageFa = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Format-only target validation for the trusted configured admin diagnosis target (never applies the
+    /// pre-login local/AllowedSqlHosts allow-list). SqlConnectionStringBuilder assigns typed properties, so
+    /// these strings never become raw connection-string fragments.
+    /// </summary>
+    public static bool TryValidateTrustedTarget(
+        string? server,
+        string? database,
+        out string validatedServer,
+        out string validatedDatabase,
+        out string? errorMessageFa)
+    {
+        validatedServer = string.Empty;
+        validatedDatabase = string.Empty;
+
+        var trimmedServer = server?.Trim() ?? string.Empty;
+        if (trimmedServer.Length is < 1 or > 256 || string.IsNullOrEmpty(server) || string.IsNullOrWhiteSpace(server) ||
+            trimmedServer.Contains(';') || trimmedServer.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch)))
+        {
+            errorMessageFa = "نام سرور پیکربندی‌شده در تنظیمات اتصال معتبر نیست (خالی، شامل «;» یا کاراکتر کنترلی، یا طولانی‌تر از حد مجاز).";
+            return false;
+        }
+
+        var trimmedDb = database?.Trim() ?? string.Empty;
+        if (trimmedDb.Length is < 1 or > 128 || string.IsNullOrEmpty(database) || string.IsNullOrWhiteSpace(database) ||
+            trimmedDb.Contains(';') || trimmedDb.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch)))
+        {
+            errorMessageFa = "نام دیتابیس (Initial Catalog) پیکربندی‌شده در تنظیمات اتصال معتبر نیست (خالی، شامل «;» یا کاراکتر کنترلی، یا بیش از ۱۲۸ نویسه).";
+            return false;
+        }
+
+        validatedServer = trimmedServer;
+        validatedDatabase = trimmedDb;
         errorMessageFa = null;
         return true;
     }

@@ -17,7 +17,8 @@ internal sealed record DatabaseRecoveryEnvelope(
     int Version,
     string? RuntimeConnection,
     string? MigrationConnection,
-    DateTimeOffset SavedAtUtc);
+    DateTimeOffset SavedAtUtc,
+    long Revision = 0);
 
 /// <summary>
 /// Secret-free local audit entry appended to the <c>.audit</c> file when the Vendor database is unreachable
@@ -36,9 +37,14 @@ internal interface IDatabaseRecoveryStore
     Task SaveRuntimeConnectionAsync(
         string runtimeConnection,
         string? migrationConnection,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool replaceUnreadableStore = false);
 
-    Task SaveMigrationConnectionAsync(string migrationConnection, CancellationToken cancellationToken);
+    Task SaveMigrationConnectionAsync(
+        string migrationConnection,
+        CancellationToken cancellationToken,
+        long? expectedRevision = null,
+        string? expectedRuntimeConnection = null);
 
     Task<DatabaseRecoveryEnvelope?> LoadAsync(CancellationToken cancellationToken);
 
@@ -66,6 +72,10 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
     public const string StoreDirectoryConfigKey = "DatabaseRecovery:StoreDirectory";
     public const string ProtectedFileName = "connection-settings.dat";
     public const string LocalAuditFileName = "recovery-events.audit";
+    public const string UnreadableStoreCode = "store_unreadable";
+    public const string RevisionConflictCode = "revision_conflict";
+    public const string FileSystemCode = "file_system_error";
+    public const string ConfigInvalidCode = "config_invalid";
 
     private const UnixFileMode OwnerReadWrite = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
@@ -136,18 +146,42 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         return fullPath;
     }
 
+    public static long GetRevision(DatabaseRecoveryEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        return envelope.Revision > 0 ? envelope.Revision : Math.Max(1L, envelope.SavedAtUtc.ToUnixTimeMilliseconds());
+    }
+
+    private static long NextRevision(DatabaseRecoveryEnvelope? existing) =>
+        Math.Max((existing is null ? 0L : GetRevision(existing)) + 1L, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
     public async Task SaveRuntimeConnectionAsync(
         string runtimeConnection,
         string? migrationConnection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool replaceUnreadableStore = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeConnection);
 
         await _ioLock.WaitAsync(cancellationToken);
         try
         {
-            var existing = await ReadEnvelopeCoreAsync(cancellationToken);
+            DatabaseRecoveryEnvelope? existing;
+            try
+            {
+                existing = await ReadEnvelopeCoreAsync(cancellationToken);
+            }
+            catch (DatabaseRecoveryStoreException storeEx) when (
+                storeEx.Code == UnreadableStoreCode && replaceUnreadableStore)
+            {
+                // Only a genuinely unreadable ciphertext/payload may be quarantined; permission,
+                // directory, wwwroot/content-root and config_invalid errors never reach here.
+                await QuarantineUnreadableCoreAsync(cancellationToken);
+                existing = null;
+            }
+
             // Never carry a migration connection over to a DIFFERENT server/database.
+            // When an unreadable store is explicitly quarantined/replaced, existing is null so MigrationConnection is cleared.
             var keepMigration = !string.IsNullOrWhiteSpace(migrationConnection) &&
                                 TargetsSameDatabase(runtimeConnection, migrationConnection)
                 ? migrationConnection
@@ -156,7 +190,7 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
                     ? oldMig
                     : null;
 
-            var envelope = new DatabaseRecoveryEnvelope(1, runtimeConnection, keepMigration, DateTimeOffset.UtcNow);
+            var envelope = new DatabaseRecoveryEnvelope(1, runtimeConnection, keepMigration, DateTimeOffset.UtcNow, NextRevision(existing));
             await WriteEnvelopeCoreAsync(envelope, cancellationToken);
         }
         finally
@@ -165,7 +199,11 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         }
     }
 
-    public async Task SaveMigrationConnectionAsync(string migrationConnection, CancellationToken cancellationToken)
+    public async Task SaveMigrationConnectionAsync(
+        string migrationConnection,
+        CancellationToken cancellationToken,
+        long? expectedRevision = null,
+        string? expectedRuntimeConnection = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(migrationConnection);
 
@@ -173,17 +211,103 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         try
         {
             var existing = await ReadEnvelopeCoreAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(existing?.RuntimeConnection))
+            {
+                throw new DatabaseRecoveryStoreException(
+                    RevisionConflictCode,
+                    "اتصال Runtime در ذخیره‌سازی بازیابی وجود ندارد؛ ابتدا گام ۲ (اتصال Runtime) را برای مقصد مورد نظر ذخیره کنید.");
+            }
+
+            if (!TargetsSameDatabase(migrationConnection, existing.RuntimeConnection))
+            {
+                throw new DatabaseRecoveryStoreException(
+                    RevisionConflictCode,
+                    "مقصد اتصال Migration با سرور و دیتابیس اتصال Runtime فعلی در ذخیره‌سازی بازیابی یکی نیست؛ اتصال Migration بدون هم‌مقصدی با Runtime فعلی ذخیره نمی‌شود. گام ۳ را برای مقصد گام ۲ تکرار کنید.");
+            }
+
+            var revisionChanged = expectedRevision.HasValue && GetRevision(existing) != expectedRevision.Value;
+            var runtimeChanged = expectedRuntimeConnection is not null &&
+                                 !string.Equals(existing.RuntimeConnection, expectedRuntimeConnection, StringComparison.Ordinal);
+            if (revisionChanged || runtimeChanged)
+            {
+                throw new DatabaseRecoveryStoreException(
+                    RevisionConflictCode,
+                    "اتصال Runtime در میانهٔ آماده‌سازی هویت Migration تغییر کرده است؛ نسخه (revision) یا مقصد Runtime فعلی با نسخهٔ بررسی‌شده هم‌خوان نیست و اتصال Migration قدیمی ذخیره نمی‌شود. گام ۳ را برای Runtime فعلی دوباره اجرا کنید.");
+            }
+
             var envelope = new DatabaseRecoveryEnvelope(
                 1,
-                existing?.RuntimeConnection,
+                existing.RuntimeConnection,
                 migrationConnection,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                NextRevision(existing));
             await WriteEnvelopeCoreAsync(envelope, cancellationToken);
         }
         finally
         {
             _ioLock.Release();
         }
+    }
+
+    private async Task QuarantineUnreadableCoreAsync(CancellationToken cancellationToken)
+    {
+        var directory = ResolveDirectoryChecked();
+        var path = Path.Combine(directory, ProtectedFileName);
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        byte[] originalBytes;
+        try
+        {
+            originalBytes = await File.ReadAllBytesAsync(path, cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw StoreFailure(exception, "نسخهٔ فایل غیرقابل‌رمزگشایی پیش از قرنطینه خوانده نشد؛ فایل اصلی تغییر نکرد. مجوز پوشه را بررسی کنید.");
+        }
+
+        var quarantineName = $"connection-settings.unreadable-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}.dat";
+        var quarantinePath = Path.Combine(directory, quarantineName);
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.WriteThrough
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = OwnerReadWrite;
+            }
+
+            await using (var stream = new FileStream(quarantinePath, options))
+            {
+                await stream.WriteAsync(originalBytes, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(quarantinePath, OwnerReadWrite);
+            }
+
+            var verified = await File.ReadAllBytesAsync(quarantinePath, cancellationToken);
+            if (!CryptographicOperations.FixedTimeEquals(originalBytes, verified))
+            {
+                throw new IOException("quarantine-readback-mismatch");
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw StoreFailure(exception, "نگهداری نسخهٔ قرنطینه‌شدهٔ پروندهٔ غیرقابل‌خواندن ناموفق بود؛ پروندهٔ اصلی بازنویسی نشد. مجوز و فضای دیسک را بررسی کنید.");
+        }
+
+        _logger.LogWarning(
+            "Unreadable recovery store quarantined to an owner-only .dat copy before explicit replacement; old migration connection was dropped.");
     }
 
     public async Task<DatabaseRecoveryEnvelope?> LoadAsync(CancellationToken cancellationToken)
@@ -307,7 +431,9 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
             if (envelope is null || envelope.Version != 1 ||
                 (string.IsNullOrWhiteSpace(envelope.RuntimeConnection) && string.IsNullOrWhiteSpace(envelope.MigrationConnection)))
             {
-                throw new DatabaseRecoveryStoreException("file_system_error", "محتوای پروندهٔ بازیابی معتبر نیست.");
+                throw new DatabaseRecoveryStoreException(
+                    UnreadableStoreCode,
+                    "محتوای داخل پروندهٔ بازیابی معتبر نیست یا ساختار آن قدیمی/خراب است؛ فایل اصلی حفظ می‌شود.");
             }
 
             return envelope;
@@ -316,9 +442,16 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         {
             throw;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            throw StoreFailure(exception, "خواندن یا رمزگشایی پروندهٔ رمزنگاری‌شدهٔ بازیابی ناموفق بود؛ ممکن است کلید Data Protection تغییر کرده باشد.");
+            // Permission / I/O / directory failures are NEVER treated as an unreadable-but-replaceable store.
+            throw StoreFailure(exception, "دسترسی به پروندهٔ ذخیرهٔ بازیابی یا خواندن بایت‌های آن ممکن نشد (خطای فایل/مجوز I/O)؛ فایل دست‌نخورده باقی ماند.");
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            throw new DatabaseRecoveryStoreException(
+                UnreadableStoreCode,
+                "رمزگشایی پروندهٔ بازیابی ممکن نشد (کلید Data Protection منطبق نیست یا متن رمزنگاری‌شده معتبر نیست)؛ فایل اصلی حفظ می‌شود. برای ثبت اتصال Runtime تازه و حذف اتصال Migration قدیمی از این فایل، تأیید صریح جایگزینی پروندهٔ غیرقابل‌خواندن را فعال کنید.");
         }
     }
 
@@ -497,6 +630,8 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         var rootFull = Path.GetFullPath(directoryPath);
         var rootWithSeparator = rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
                                 Path.DirectorySeparatorChar;
-        return candidateFull.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(candidateFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                 rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) ||
+               candidateFull.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase);
     }
 }

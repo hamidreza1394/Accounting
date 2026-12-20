@@ -1,15 +1,24 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Faranou.Vendor.Host.DatabaseRecovery;
 
 /// <summary>
 /// Loads the Data Protection-protected saved recovery connection strings at host startup BEFORE
 /// <c>AddVendorPersistence</c> (and before the Development "setup-only" fallback check) so that a recovered
-/// Runtime connection (and matching migration connection) is used by the whole host after restart.
-/// Reuses the exact same Data Protection application name and keys directory configured in <c>Program.cs</c>
-/// by building a small temporary, self-contained service provider (disposed immediately afterwards).
+/// Runtime connection (and a matching saved migration connection when <c>VendorMigrationDb</c> is blank) is used by the
+/// whole host after restart. It also runs in <c>Program.cs</c> for maintenance database commands
+/// (<c>database-status</c> / <c>upgrade-database</c>) so an operator whose explicit Runtime key is blank can inspect
+/// the exact saved recovery target without placing a connection string on the command line.
+/// Explicit configuration ALWAYS wins for <c>ConnectionStrings:VendorDb</c>, and an explicit
+/// <c>ConnectionStrings:VendorMigrationDb</c> is never overwritten. A saved Migration connection is only filled when it
+/// targets the same server/database as the effective Runtime connection.
+/// Data Protection keys resolution mirrors <c>Program.cs</c>: any non-blank <c>DataProtection:KeysDirectory</c>
+/// (relative or absolute outside Production) is normalized with <see cref="Path.GetFullPath(string)"/>; Production
+/// requires a fully qualified directory.
 /// Never logs exception messages or connection strings; never throws for an unreadable store so startup still
 /// reaches the recovery surface.
 /// </summary>
@@ -18,71 +27,116 @@ public static class DatabaseRecoveryStartupConfiguration
     public static async Task ApplyAsync(
         IConfigurationBuilder configurationBuilder,
         IConfiguration currentConfiguration,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IHostEnvironment? environment = null)
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
         ArgumentNullException.ThrowIfNull(currentConfiguration);
 
-        // Explicit operator configuration (environment, User Secrets, JSON) ALWAYS wins:
-        // recovery-saved values only fill an empty VendorDb connection string and never override.
-        var explicitRuntime = currentConfiguration["ConnectionStrings:VendorDb"];
-        if (!string.IsNullOrWhiteSpace(explicitRuntime))
-        {
-            configurationBuilder.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["ConnectionStrings:VendorDb"] = explicitRuntime
-            });
-            return;
-        }
-
         try
         {
+            // Explicit operator Runtime configuration ALWAYS wins and is never overwritten by the .dat store.
+            // Migration is handled independently below (when Runtime config was explicit we still check whether
+            // the saved Migration connection matches that effective Runtime target).
+            var explicitRuntime = currentConfiguration["ConnectionStrings:VendorDb"];
+            var hasExplicitRuntime = !string.IsNullOrWhiteSpace(explicitRuntime);
+            var explicitMigration = currentConfiguration[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey];
+            var hasExplicitMigration = !string.IsNullOrWhiteSpace(explicitMigration);
+
+            if (hasExplicitRuntime && hasExplicitMigration)
+            {
+                ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
+                return;
+            }
+
             var services = new ServiceCollection();
             services.AddLogging();
             var dataProtection = services.AddDataProtection()
                 .SetApplicationName("Faranou.Vendor.ControlPlane");
 
             var keyDirectory = currentConfiguration["DataProtection:KeysDirectory"];
-            if (!string.IsNullOrWhiteSpace(keyDirectory) && Path.IsPathFullyQualified(keyDirectory))
+            if (!string.IsNullOrWhiteSpace(keyDirectory))
             {
-                dataProtection.PersistKeysToFileSystem(new DirectoryInfo(Path.GetFullPath(keyDirectory)));
+                if (environment?.IsProduction() == true && !Path.IsPathFullyQualified(keyDirectory))
+                {
+                    Console.Error.WriteLine(
+                        "Vendor database recovery saved connections were not loaded: DataProtection:KeysDirectory must be a fully qualified path in Production.");
+                    ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
+                    return;
+                }
+
+                var fullKeyDirectory = Path.GetFullPath(keyDirectory);
+                Directory.CreateDirectory(fullKeyDirectory);
+                dataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullKeyDirectory));
             }
 
             await using var provider = services.BuildServiceProvider();
             using var scope = provider.CreateScope();
             var protectorProvider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-            var store = new DatabaseRecoveryStore(protectorProvider, currentConfiguration);
+            var store = new DatabaseRecoveryStore(
+                protectorProvider,
+                currentConfiguration,
+                (environment as IWebHostEnvironment)?.WebRootPath,
+                environment?.ContentRootPath);
             var saved = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
 
-            if (saved is null)
+            string? effectiveRuntime = hasExplicitRuntime ? explicitRuntime : saved?.RuntimeConnection;
+            if (string.IsNullOrWhiteSpace(effectiveRuntime))
             {
+                // Nothing to load from recovery; keep whatever explicit value exists.
+                ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(saved.RuntimeConnection))
+            var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            if (!hasExplicitRuntime && !string.IsNullOrWhiteSpace(saved?.RuntimeConnection))
             {
-                return;
+                values["ConnectionStrings:VendorDb"] = saved.RuntimeConnection;
             }
 
-            configurationBuilder.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            if (!hasExplicitMigration &&
+                !string.IsNullOrWhiteSpace(saved?.MigrationConnection) &&
+                DatabaseRecoveryStore.TargetsSameDatabase(effectiveRuntime, saved.MigrationConnection))
             {
-                ["ConnectionStrings:VendorDb"] = saved.RuntimeConnection
-            });
+                values[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] =
+                    saved.MigrationConnection;
+            }
 
-            if (!string.IsNullOrWhiteSpace(saved.MigrationConnection) &&
-                string.IsNullOrWhiteSpace(currentConfiguration[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey]) &&
-                DatabaseRecoveryStore.TargetsSameDatabase(saved.RuntimeConnection, saved.MigrationConnection))
+            // Always carry explicit Runtime/Migration keys onto configurationBuilder as well (callers that pass a
+            // separate IConfigurationBuilder vs IConfiguration, like Program's ConfigurationManager or tests, must
+            // see explicit values preserved and never blanked by this in-memory source).
+            ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
+            if (values.Count > 0)
             {
-                configurationBuilder.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = saved.MigrationConnection
-                });
+                configurationBuilder.AddInMemoryCollection(values);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Console.Error.WriteLine(
                 $"Vendor database recovery saved connections could not be loaded at startup ({exception.GetType().Name}); startup continues.");
+        }
+    }
+
+    private static void ReassertExplicit(
+        IConfigurationBuilder configurationBuilder,
+        string? explicitRuntime,
+        string? explicitMigration)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(explicitRuntime))
+        {
+            values["ConnectionStrings:VendorDb"] = explicitRuntime;
+        }
+
+        if (!string.IsNullOrWhiteSpace(explicitMigration))
+        {
+            values[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = explicitMigration;
+        }
+
+        if (values.Count > 0)
+        {
+            configurationBuilder.AddInMemoryCollection(values);
         }
     }
 }

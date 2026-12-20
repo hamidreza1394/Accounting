@@ -67,7 +67,9 @@ public sealed class DatabaseRecoveryHttpRouteTests
         Assert.Equal(HttpStatusCode.OK, localStatus.StatusCode);
         Assert.Equal("no-store", localStatus.Headers.CacheControl?.ToString());
         using var statusDoc = JsonDocument.Parse(await localStatus.Content.ReadAsStringAsync());
-        Assert.Equal(4, statusDoc.RootElement.EnumerateObject().Count());
+        Assert.Equal(6, statusDoc.RootElement.EnumerateObject().Count());
+        Assert.False(statusDoc.RootElement.GetProperty("storeUnreadable").GetBoolean());
+        Assert.True(statusDoc.RootElement.GetProperty("revision").GetInt64() >= 0);
         Assert.False(statusDoc.RootElement.GetProperty("hasSavedConnection").GetBoolean());
         Assert.False(statusDoc.RootElement.GetProperty("hasSavedMigrationConnection").GetBoolean());
         Assert.True(statusDoc.RootElement.GetProperty("readable").GetBoolean());

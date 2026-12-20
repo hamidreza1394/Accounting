@@ -634,7 +634,10 @@ export default function App() {
           }
         }
       } catch {
-        // If /api/bootstrap/status is unreachable, stay on Sign-In safely.
+        // Keep initial session-check DB failure visible even when bootstrap fails or json() throws.
+        if (active && initialDbFailure) {
+          setDbFailure(initialDbFailure);
+        }
       } finally {
         if (active) {
           setChecking(false);
@@ -662,6 +665,7 @@ export default function App() {
         setStepMode('password');
         setSecondFactorMethod('totp');
         setLoginState('normal');
+        setDbFailure(null);
         setUnauthView('signin');
         setPassword('');
         setCode('');
@@ -864,6 +868,7 @@ export default function App() {
     setBusy(true);
     setLoginState('processing');
     setAlertInfo(null);
+    setDbFailure(null);
     setNotice('');
     try {
       requireWebAuthn();
@@ -931,6 +936,7 @@ export default function App() {
       setAdmin(meData);
     } catch (err) {
       setLoginState('normal');
+      setDbFailure(null);
       setAlertInfo({
         variant: 'error',
         title: 'ورود با کلید عبور انجام نشد',
@@ -1232,6 +1238,7 @@ export default function App() {
       setStepMode('password');
       setSecondFactorMethod('totp');
       setLoginState('normal');
+      setDbFailure(null);
       setPassword('');
       setCode('');
       setRecoveryCodeInput('');
@@ -1325,6 +1332,7 @@ export default function App() {
               setUnauthView('signin');
               setStepMode('password');
               setLoginState('normal');
+              setDbFailure(null);
               setAlertInfo(null);
               setNotice(successNotice);
             }}
@@ -1490,6 +1498,7 @@ export default function App() {
                       onClick={() => {
                         setStepMode('password');
                         setLoginState('normal');
+                        setDbFailure(null);
                         setCode('');
                         setAlertInfo(null);
                         setNotice('');
@@ -1558,7 +1567,7 @@ export default function App() {
                 </>
               )}
 
-              {dbFailure && stepMode === 'password' ? (
+              {dbFailure && stepMode === 'password' && !alertInfo ? (
                 <Suspense fallback={null}>
                   <DatabaseFailurePanel
                     info={dbFailure}
@@ -2133,6 +2142,7 @@ export default function App() {
                 onSignedOut={() => {
                   setAdmin(null);
                   setLoginState('normal');
+                  setDbFailure(null);
                 }}
                 onProfileChanged={async () => {
                   const me = await fetch('/api/auth/me', {

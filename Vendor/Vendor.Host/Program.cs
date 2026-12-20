@@ -117,6 +117,16 @@ if (maintenanceCommandRequested)
         }
     }
 
+    if (databaseCommandRequested)
+    {
+        // Recovery handoff (Issue #1026): database-status (and upgrade-database) can read the saved
+        // recovery target from the protected .dat store when VendorDb is blank (or keep an explicit
+        // VendorDb that already points at the same target). No secret ever goes on the command line;
+        // --expect-server/--expect-database confirm exact target non-interactively.
+        await DatabaseRecoveryStartupConfiguration.ApplyAsync(
+            builder.Configuration, builder.Configuration, CancellationToken.None, builder.Environment);
+    }
+
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
     {
         using var commandLoggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(logging =>
@@ -195,9 +205,9 @@ if (maintenanceCommandRequested)
 }
 
 // بازیابی اتصال دیتابیس (Issue #1026): اتصال‌های ذخیره‌شده با Data Protection فقط زمانی بارگذاری می‌شوند که
-// ConnectionStrings:VendorDb خالی است (پیکربندی صریح اپراتور همیشه برنده است) و فقط در میزبان وب (نه دستورهای نگهداری).
+// ConnectionStrings:VendorDb خالی است (پیکربندی صریح اپراتور همیشه برنده است)؛ در میزبان وب و همچنین در دستورهای نگهداری database-status/upgrade-database.
 // این بارگذاری پیش از بررسی حالت setup-only در Development و پیش از AddVendorPersistence انجام می‌شود.
-await DatabaseRecoveryStartupConfiguration.ApplyAsync(builder.Configuration, builder.Configuration);
+await DatabaseRecoveryStartupConfiguration.ApplyAsync(builder.Configuration, builder.Configuration, environment: builder.Environment);
 
 // Local Development setup is opt-in through the Vendor.Host launch profile. A saved
 // per-user Windows Credential Manager value is loaded only when configuration did not provide one.
@@ -863,7 +873,12 @@ builder.Services.AddSingleton<VendorDevelopmentSetupBootstrapToken>();
 builder.Services.AddSingleton<VendorDevelopmentSetupChallenge>();
 
 // بازیابی اتصال دیتابیس (Issue #1026): وقتی دیتابیس در دسترس نیست checkpoint به تأخیر می‌افتد، اما تغییر تمامیت زنجیره fail-closed می‌ماند.
+builder.Services.AddSingleton<DatabaseRecoveryAuditAdmissionState>();
 builder.Services.AddHostedService<DatabaseRecoveryAuditCheckpointStartupService>();
+if (builder.Environment.IsProduction())
+{
+    builder.Services.AddHostedService<DatabaseRecoveryAuditCheckpointRetryService>();
+}
 
 // D-129: schema-update policy (Development asks for confirmation, Production/Staging update automatically).
 builder.Services.AddSingleton(serviceProvider => VendorSchemaUpdateOptions.Resolve(
@@ -955,6 +970,7 @@ app.UseRateLimiter();
 // D-129/D-135: answer with a clear 503 while the schema is behind the model, not a raw SQL exception. It comes
 // before authentication because validating a session cookie already reads identity and session tables.
 app.UseVendorSchemaGuard();
+app.UseDatabaseRecoveryAuditAdmission();
 app.UseAuthentication();
 
 // A newly bootstrapped administrator may establish an MFA session, but must not use

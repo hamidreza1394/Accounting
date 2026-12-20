@@ -18,6 +18,7 @@ type Overrides = {
   me?: () => unknown;
   bootstrapStatus?: () => unknown;
   password?: () => unknown;
+  status?: () => unknown;
   onPreLoginPost?: (path: string, body: Record<string, unknown>) => { status: number; body: unknown };
 };
 
@@ -62,7 +63,9 @@ function installRouter(overrides: Overrides = {}) {
       return jsonResponse({ requestToken: 'recovery-csrf-token' });
     }
     if (url === '/api/system/database-recovery/status') {
-      return jsonResponse({ hasSavedConnection: false, hasSavedMigrationConnection: false, updatedAtUtc: null, readable: true });
+      return overrides.status
+        ? overrides.status()
+        : jsonResponse({ hasSavedConnection: false, hasSavedMigrationConnection: false, updatedAtUtc: null, readable: true, storeUnreadable: false, revision: 0 });
     }
     if (url.startsWith('/api/system/database-recovery/') && method === 'POST') {
       const path = url.slice('/api/system/database-recovery'.length);
@@ -349,7 +352,7 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     fireEvent.click(saveButton);
     await screen.findByText(/اتصال ذخیره شد و گزارش محلی/);
     expect(seenPosts[1]?.path).toBe('/connection/save');
-    expect(Object.keys(seenPosts[1]!.body).sort()).toEqual(['authMode', 'confirmSave', 'database', 'password', 'server', 'userName']);
+    expect(Object.keys(seenPosts[1]!.body).sort()).toEqual(['authMode', 'confirmSave', 'database', 'password', 'replaceUnreadableStore', 'server', 'userName']);
     expect(seenPosts[1]?.body.confirmSave).toBe(true);
 
     // Step 3: disabled without checkbox
@@ -374,16 +377,17 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
       confirmPrepareMigrationIdentity: true,
     });
 
-    // Step 4: disabled without checkbox, posts only confirmApplyMigrations: true
+    // Step 4: disabled without checkbox (backup checkbox optional client-side; server enforces Mode=Confirm), posts explicit revision
     fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
     const applyButton = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
     expect(applyButton).toBeDisabled();
     clickCheckbox('confirm-apply-migrations');
+    clickCheckbox('confirm-backup-migrations');
     expect(applyButton).toBeEnabled();
     fireEvent.click(applyButton);
     await screen.findByText('Migrationها اعمال شدند.');
     expect(seenPosts[3]?.path).toBe('/migrations/apply');
-    expect(seenPosts[3]?.body).toEqual({ confirmApplyMigrations: true });
+    expect(seenPosts[3]?.body).toEqual({ confirmApplyMigrations: true, backupAcknowledged: true, expectedRevision: 0 });
 
     // All POSTs carried CSRF + console challenge headers; none carried a URL link.
     expect(seenPosts.length).toBe(4);
@@ -411,5 +415,158 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(document.querySelectorAll('a[href]')).toHaveLength(0);
     expect(document.body.textContent).not.toContain(dbPass);
     expect(document.body.textContent).not.toContain(dbaPass);
+  });
+
+
+  it('preserves initial session-check database failure when bootstrap status rejects (thread [7])', async () => {
+    await renderSignIn({
+      me: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      bootstrapStatus: () => {
+        throw new Error('Simulated bootstrap transport failure');
+      },
+    });
+
+    expect(await screen.findByText(STRUCTURED_DB_FAILURE.userMessage)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' })).toBeInTheDocument();
+  });
+
+  it('clears dbFailure when passkey login starts and shows passkey alertInfo instead of stale DB panel (thread [8])', async () => {
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+    });
+    await submitCredentials();
+    await screen.findByText('دیتابیس یا اتصال آن آماده نیست');
+
+    fireEvent.click(screen.getByRole('button', { name: /ورود با کلید عبور/ }));
+
+    expect(await screen.findByText('ورود با کلید عبور انجام نشد')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('دیتابیس یا اتصال آن آماده نیست')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' })).toBeNull();
+  });
+
+  it('clears previous diagnosis at start of retest and when server/database/credentials change (thread [9])', async () => {
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') {
+          return {
+            status: 200,
+            body: {
+              stages: [
+                { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'نشان-نتیجه-تشخیص-فقط-برای-مقصد-اول' },
+                { stage: 'authentication', status: 'failed', code: 'sql_login_failed', message: 'ورود ناموفق' },
+                { stage: 'database_access', status: 'not_reached', code: 'stage_skipped', message: '—' },
+                { stage: 'schema_permissions', status: 'not_reached', code: 'stage_skipped', message: '—' },
+              ],
+              schema: null,
+            },
+          };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+
+    await submitCredentials();
+    fireEvent.click(await screen.findByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' }));
+    await screen.findByRole('heading', { level: 1, name: 'بازیابی اتصال دیتابیس' });
+
+    setValue('diag-database', 'FirstVendorDb');
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای عیب‌یابی چهارمرحله‌ای' }));
+    await screen.findByText('نشان-نتیجه-تشخیص-فقط-برای-مقصد-اول');
+
+    // Editing server invalidates the diagnosis results immediately.
+    setValue('diag-server', 'localhost');
+    setValue('diag-server', '127.0.0.1');
+    expect(screen.queryByText('نشان-نتیجه-تشخیص-فقط-برای-مقصد-اول')).toBeNull();
+
+    // Rerun, then change credentials -> old results disappear too.
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای عیب‌یابی چهارمرحله‌ای' }));
+    await screen.findByText('نشان-نتیجه-تشخیص-فقط-برای-مقصد-اول');
+    setValue('diag-username', 'another_user');
+    expect(screen.queryByText('نشان-نتیجه-تشخیص-فقط-برای-مقصد-اول')).toBeNull();
+  });
+
+  it('reloads /status after runtime save and syncs both saved flags (thread [10])', async () => {
+    let statusState = {
+      hasSavedConnection: false,
+      hasSavedMigrationConnection: true, // Existing migration for DB-A initially
+      updatedAtUtc: null as string | null,
+      readable: true,
+      storeUnreadable: false,
+      revision: 1,
+    };
+    let statusGets = 0;
+    const { calls } = await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse(statusState),
+      onPreLoginPost: (path) => {
+        if (path === '/connection/save') {
+          // Saving Runtime for a different DB-B removed old migration in store; /status reflects that truth.
+          statusState = { ...statusState, hasSavedConnection: true, hasSavedMigrationConnection: false, revision: 2 };
+          return { status: 200, body: { success: true, auditRecorded: true, localAuditRecorded: false, message: 'اتصال Runtime ذخیره شد.' } };
+        }
+        return { status: 404, body: { userMessage: 'ندارد' } };
+      },
+    });
+
+    await submitCredentials();
+    fireEvent.click(await screen.findByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' }));
+    await screen.findByRole('heading', { level: 1, name: 'بازیابی اتصال دیتابیس' });
+    await waitFor(() => expect(calls.filter(c => c.url.includes('/api/system/database-recovery/status')).length).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    clickCheckbox('confirm-save-runtime');
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' }));
+    await screen.findByText('اتصال Runtime ذخیره شد.');
+
+    await waitFor(() => {
+      expect(calls.filter(c => c.url.includes('/api/system/database-recovery/status')).length).toBeGreaterThanOrEqual(2);
+      statusGets = calls.filter(c => c.url.includes('/api/system/database-recovery/status')).length;
+    });
+    expect(statusGets).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    const summary = await screen.findByTestId('saved-status-summary');
+    expect(summary.textContent).toContain('اتصال Runtime ذخیره شده');
+    expect(summary.textContent).toContain('اتصال Migration ذخیره نشده است');
+  });
+
+  it('offers quarantine replacement only when storeUnreadable and gates save on its confirmation (thread [5] UI)', async () => {
+    const seenSaves: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: false,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: false,
+        storeUnreadable: true,
+        revision: 0,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/connection/save') {
+          seenSaves.push(body);
+          return { status: 200, body: { success: true, auditRecorded: false, localAuditRecorded: true, message: 'قرنطینه و ذخیره انجام شد.' } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+
+    await submitCredentials();
+    fireEvent.click(await screen.findByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' }));
+    await screen.findByRole('heading', { level: 1, name: 'بازیابی اتصال دیتابیس' });
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    await waitFor(() => expect(document.getElementById('confirm-replace-unreadable')).not.toBeNull());
+    const saveBtn = screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' });
+    clickCheckbox('confirm-save-runtime');
+    // Even with confirmSave checked, unreadable store requires the extra explicit quarantine checkbox on UI too.
+    expect(saveBtn).toBeDisabled();
+    clickCheckbox('confirm-replace-unreadable');
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+    await screen.findByText('قرنطینه و ذخیره انجام شد.');
+    expect(seenSaves).toHaveLength(1);
+    expect(seenSaves[0]).toMatchObject({ confirmSave: true, replaceUnreadableStore: true });
   });
 });

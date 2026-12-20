@@ -36,7 +36,8 @@ public sealed record SaveRuntimeConnectionRequest(
     string? AuthMode,
     string? UserName,
     string? Password,
-    bool ConfirmSave);
+    bool ConfirmSave,
+    bool ReplaceUnreadableStore = false);
 
 /// <summary>
 /// Input to prepare the separate migration identity (step 3). Setup (DBA) credentials are used ONLY in
@@ -50,10 +51,14 @@ public sealed record PrepareMigrationIdentityRequest(
     bool UseWindowsSetupAuth,
     string? MigrationUserName,
     string? MigrationPassword,
-    bool ConfirmPrepareMigrationIdentity);
+    bool ConfirmPrepareMigrationIdentity,
+    long? ExpectedRevision = null);
 
 /// <summary>Input to apply pending safe migrations from pre-login recovery (step 4).</summary>
-public sealed record ApplyMigrationsRequest(bool ConfirmApplyMigrations);
+public sealed record ApplyMigrationsRequest(
+    bool ConfirmApplyMigrations,
+    bool BackupAcknowledged = false,
+    long? ExpectedRevision = null);
 
 /// <summary>Input for the MFA-admin panel apply endpoint (same confirmation and backup flags as schema panel).</summary>
 public sealed record AdminApplyMigrationsRequest(bool Confirmed, bool BackupAcknowledged);
@@ -63,12 +68,14 @@ public sealed record SaveRuntimeConnectionResponse(
     bool Success,
     bool AuditRecorded,
     bool LocalAuditRecorded,
-    string Message);
+    string Message,
+    long? Revision = null);
 
 /// <summary>Response of preparing migration identity: never contains connection string or password.</summary>
 public sealed record PrepareMigrationIdentityResponse(
     bool Success,
-    string Message);
+    string Message,
+    long? Revision = null);
 
 /// <summary>Response of applying migrations: <see cref="Message"/> is Persian; raw codes are never displayed in UI.</summary>
 public sealed record ApplyMigrationsResponse(
@@ -76,4 +83,5 @@ public sealed record ApplyMigrationsResponse(
     IReadOnlyList<string> Migrations,
     string? ErrorCode,
     bool AuditRecorded,
-    string Message);
+    string Message,
+    bool LocalAuditRecorded = false);

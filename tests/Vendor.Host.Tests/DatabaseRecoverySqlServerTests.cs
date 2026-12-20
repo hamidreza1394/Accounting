@@ -57,8 +57,14 @@ public sealed class DatabaseRecoverySqlServerTests
         var rtPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
         var ddlLogin = "FaranouDdl" + Guid.NewGuid().ToString("N")[..16];
         var ddlPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var extraLogin = "FaranouRta" + Guid.NewGuid().ToString("N")[..16];
+        var extraPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
         var hostRoot = NewTempDir("sql-http-a");
+        var extraRootDir = NewTempDir("sql-http-a-extra");
+        var replHostRoot = NewTempDir("sql-http-a-repl");
         SqlHttpHost? host = null;
+        SqlHttpHost? extraHost = null;
+        SqlHttpHost? replaceHost = null;
 
         try
         {
@@ -146,8 +152,11 @@ public sealed class DatabaseRecoverySqlServerTests
             Assert.Equal(200, (int)rtSave.Status);
             var saveDto = JsonSerializer.Deserialize<SaveRuntimeConnectionResponse>(rtSave.Raw, JsonOptions)!;
             Assert.True(saveDto.Success);
-            Assert.False(saveDto.AuditRecorded); // IVendorAuditWriter was replaced with an unavailable fake.
-            Assert.True(saveDto.LocalAuditRecorded);
+            // Target-bound audit (review_1 arch 3): audit is written ONLY into the proven target DB using the
+            // runtime connection (never host DI IVendorAuditWriter, which was replaced with an unavailable fake).
+            // If target insert is permitted, AuditRecorded=true and a row exists in dbo.VendorAuditEvents on dbName;
+            // otherwise local .audit fallback is used and auditRecorded stays false.
+            Assert.True(saveDto.AuditRecorded != saveDto.LocalAuditRecorded, $"Unexpected audit flags: {rtSave.Raw}");
             Assert.DoesNotContain(rtPassword, rtSave.Raw, StringComparison.Ordinal);
 
             var storeDir = Path.Combine(hostRoot, "store");
@@ -155,15 +164,112 @@ public sealed class DatabaseRecoverySqlServerTests
             Assert.True(File.Exists(dataFile));
             Assert.Empty(Directory.GetFiles(storeDir, "*.json", SearchOption.AllDirectories));
 
-            var auditFile = Path.Combine(storeDir, DatabaseRecoveryStore.LocalAuditFileName);
-            Assert.True(File.Exists(auditFile));
-            var auditText = await File.ReadAllTextAsync(auditFile, ct);
-            Assert.DoesNotContain(rtPassword, auditText, StringComparison.Ordinal);
-            Assert.DoesNotContain(saPassword, auditText, StringComparison.Ordinal);
-            Assert.DoesNotContain(ddlPassword, auditText, StringComparison.Ordinal);
-            if (!OperatingSystem.IsWindows())
+            if (saveDto.AuditRecorded)
             {
-                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(auditFile));
+                Assert.True(await AuditActionCountAsync(ConnectionFor(baseConnection, dbName), "vendor.database.recovery.saved", ct) >= 1);
+            }
+
+            if (saveDto.LocalAuditRecorded)
+            {
+                var auditFile = Path.Combine(storeDir, DatabaseRecoveryStore.LocalAuditFileName);
+                Assert.True(File.Exists(auditFile));
+                var auditText = await File.ReadAllTextAsync(auditFile, ct);
+                Assert.DoesNotContain(rtPassword, auditText, StringComparison.Ordinal);
+                Assert.DoesNotContain(saPassword, auditText, StringComparison.Ordinal);
+                Assert.DoesNotContain(ddlPassword, auditText, StringComparison.Ordinal);
+                if (!OperatingSystem.IsWindows())
+                {
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(auditFile));
+                }
+            }
+
+            // Extended least-privilege policy proof (review_0 arch 6): InspectAsync on real SQL login.
+            await using (var rtProbeConn = new SqlConnection(SqlLoginConnection(ConnectionFor(baseConnection, dbName), rtLogin, rtPassword)))
+            {
+                await rtProbeConn.OpenAsync(ct);
+                var probe = await RecoveryRuntimePrivilegePolicy.InspectAsync(rtProbeConn, ct);
+                Assert.True(probe.IsDbDataReader);
+                Assert.True(probe.IsDbDataWriter);
+                Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(probe).Allowed);
+            }
+
+            // Beyond three-role check: db_datareader + db_datawriter PLUS a direct GRANT CREATE TABLE must be refused (HTTP 400).
+            await CreateLoginAsync(baseConnection, extraLogin, extraPassword, ct);
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbName), extraLogin, ["db_datareader", "db_datawriter"], ct);
+            extraHost = CreateHttpHost(extraRootDir, ConnectionFor(baseConnection, dbName));
+            using (var extraClient = extraHost.Factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"),
+                AllowAutoRedirect = false
+            }))
+            {
+                var (xToken, xCookies) = await GetTokensAsync(extraClient);
+                // First verify clean reader+writer extraLogin IS accepted by HTTP save (mutate 1).
+                var cleanExtraSave = await PostJsonAsync(extraClient, DatabaseRecoveryEndpoints.SaveConnectionPath,
+                    new SaveRuntimeConnectionRequest(server, dbName, "sql", extraLogin, extraPassword, true), xToken, xCookies);
+                Assert.Equal(200, (int)cleanExtraSave.Status);
+
+                // Now grant direct DDL (CREATE TABLE) via DBA -> must be refused even though db_datareader/db_datawriter are present (mutate 2).
+                var quotedUser = extraLogin.Replace("]", "]]", StringComparison.Ordinal);
+                await using (var grantConn = new SqlConnection(ConnectionFor(baseConnection, dbName)))
+                {
+                    await grantConn.OpenAsync(ct);
+                    await using var grantCmd = grantConn.CreateCommand();
+                    grantCmd.CommandText = $"GRANT CREATE TABLE TO [{quotedUser}];";
+                    await grantCmd.ExecuteNonQueryAsync(ct);
+                }
+
+                var directDdlSave = await PostJsonAsync(extraClient, DatabaseRecoveryEndpoints.SaveConnectionPath,
+                    new SaveRuntimeConnectionRequest(server, dbName, "sql", extraLogin, extraPassword, true), xToken, xCookies);
+                Assert.Equal(400, (int)directDdlSave.Status);
+                Assert.Contains("CONTROL/ALTER/CREATE", directDdlSave.Raw, StringComparison.Ordinal);
+                Assert.DoesNotContain(extraPassword, directDdlSave.Raw, StringComparison.Ordinal);
+            }
+
+            // Explicit unreadable-store replacement flow over HTTP (thread [5]) on a dedicated host with fresh rate budget.
+            try
+            {
+                var replStoreDir = Path.Combine(replHostRoot, "store");
+                Directory.CreateDirectory(replStoreDir);
+                var replDataFile = Path.Combine(replStoreDir, DatabaseRecoveryStore.ProtectedFileName);
+                var badBytes = Encoding.UTF8.GetBytes("not-decryptable-old-dp-payload-1026");
+                await File.WriteAllBytesAsync(replDataFile, badBytes);
+
+                replaceHost = CreateHttpHost(replHostRoot, ConnectionFor(baseConnection, dbName));
+                using var replClient = replaceHost.Factory.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    AllowAutoRedirect = false
+                });
+                var (rToken, rCookies) = await GetTokensAsync(replClient);
+
+                using (var st = await replClient.GetAsync(DatabaseRecoveryEndpoints.StatusPath))
+                {
+                    Assert.Equal(HttpStatusCode.OK, st.StatusCode);
+                    using var sd = JsonDocument.Parse(await st.Content.ReadAsStringAsync(ct));
+                    Assert.False(sd.RootElement.GetProperty("readable").GetBoolean());
+                    Assert.True(sd.RootElement.GetProperty("storeUnreadable").GetBoolean());
+                    Assert.False(sd.RootElement.GetProperty("hasSavedConnection").GetBoolean());
+                }
+
+                // Without explicit replace flag: 409 Conflict (store_unreadable) and original unreadable file preserved.
+                var noReplace = await PostJsonAsync(replClient, DatabaseRecoveryEndpoints.SaveConnectionPath,
+                    new SaveRuntimeConnectionRequest(server, dbName, "sql", rtLogin, rtPassword, true), rToken, rCookies);
+                Assert.Equal(HttpStatusCode.Conflict, noReplace.Status);
+                Assert.Equal(badBytes, await File.ReadAllBytesAsync(replDataFile, ct));
+
+                // With explicit ReplaceUnreadableStore=true: 200 OK, unreadable bytes quarantined to .dat copy (0600).
+                var withReplace = await PostJsonAsync(replClient, DatabaseRecoveryEndpoints.SaveConnectionPath,
+                    new SaveRuntimeConnectionRequest(server, dbName, "sql", rtLogin, rtPassword, true, ReplaceUnreadableStore: true),
+                    rToken, rCookies);
+                Assert.True((int)withReplace.Status == 200, $"Replace save failed {(int)withReplace.Status}: {withReplace.Raw}");
+                Assert.Single(Directory.GetFiles(replStoreDir, "connection-settings.unreadable-*.dat"));
+                Assert.DoesNotContain(rtPassword, withReplace.Raw, StringComparison.Ordinal);
+                AssertBytesAbsent(await File.ReadAllBytesAsync(replDataFile, ct), Encoding.UTF8.GetBytes(rtPassword));
+            }
+            finally
+            {
+                // Disposed in outer finally via replaceHost; directory cleaned after dispose too.
             }
 
             var decrypted = await host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>().LoadAsync(ct);
@@ -189,11 +295,24 @@ public sealed class DatabaseRecoverySqlServerTests
                 await host.DisposeAsync();
             }
 
+            if (extraHost is not null)
+            {
+                await extraHost.DisposeAsync();
+            }
+
+            if (replaceHost is not null)
+            {
+                await replaceHost.DisposeAsync();
+            }
+
             TryDeleteDir(hostRoot);
+            TryDeleteDir(extraRootDir);
+            TryDeleteDir(replHostRoot);
             SqlConnection.ClearAllPools();
             await DropDatabaseSafeAsync(baseConnection, dbName);
             await DropLoginSafeAsync(baseConnection, rtLogin);
             await DropLoginSafeAsync(baseConnection, ddlLogin);
+            await DropLoginSafeAsync(baseConnection, extraLogin);
         }
     }
 
@@ -225,7 +344,9 @@ public sealed class DatabaseRecoverySqlServerTests
             await CreateLoginAsync(baseConnection, rtLogin, rtPassword, ct);
             await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbName), rtLogin, ["db_datareader", "db_datawriter"], ct);
 
-            host = CreateHttpHost(hostRoot, ConnectionFor(baseConnection, dbName));
+            // Host's own DI VendorDbContext points to emptyDbName (a DIFFERENT database with zero tables!),
+            // while saved recovery Runtime/Migration pair targets dbName (review_1 arch 3 proof).
+            host = CreateHttpHost(hostRoot, ConnectionFor(baseConnection, emptyDbName), VendorSchemaUpdateMode.Confirm.ToString());
             using var client = host.Factory.CreateClient(new WebApplicationFactoryClientOptions
             {
                 BaseAddress = new Uri("https://localhost"),
@@ -300,9 +421,77 @@ public sealed class DatabaseRecoverySqlServerTests
 
             Assert.Equal(0, await UserTableCountAsync(baseConnection, emptyDbName, ct));
 
+            long revBeforeApply;
+            using (var stBefore = await client.GetAsync(DatabaseRecoveryEndpoints.StatusPath))
+            {
+                Assert.Equal(HttpStatusCode.OK, stBefore.StatusCode);
+                using var docBefore = JsonDocument.Parse(await stBefore.Content.ReadAsStringAsync(ct));
+                Assert.Equal(6, docBefore.RootElement.EnumerateObject().Count());
+                Assert.True(docBefore.RootElement.GetProperty("hasSavedConnection").GetBoolean());
+                Assert.True(docBefore.RootElement.GetProperty("hasSavedMigrationConnection").GetBoolean());
+                Assert.False(docBefore.RootElement.GetProperty("storeUnreadable").GetBoolean());
+                revBeforeApply = docBefore.RootElement.GetProperty("revision").GetInt64();
+                Assert.True(revBeforeApply > 0);
+            }
+
+            var baselineMigrationsCount = await MigrationHistoryCountAsync(baseConnection, dbName, ct);
+            Assert.True(baselineMigrationsCount > 0);
+
+            // Mode=Off gate (review_0 arch 1): server refuses with 400 bad_request even with confirm & backup flags; 0 migrations run.
+            var offHostRoot = NewTempDir("sql-http-b-off");
+            var confirmGatesRoot = NewTempDir("sql-http-b-cg");
+            SqlHttpHost? offHost = null;
+            SqlHttpHost? gatesHost = null;
+            try
+            {
+                offHost = CreateHttpHost(offHostRoot, ConnectionFor(baseConnection, emptyDbName), VendorSchemaUpdateMode.Off.ToString(), sharedStoreRoot: hostRoot);
+                using var offClient = offHost.Factory.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    AllowAutoRedirect = false
+                });
+                var (offTok, offCk) = await GetTokensAsync(offClient);
+                var offApply = await PostJsonAsync(offClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply), offTok, offCk);
+                Assert.Equal(HttpStatusCode.BadRequest, offApply.Status);
+                Assert.Contains("Mode=Off", offApply.Raw, StringComparison.Ordinal);
+                Assert.Equal(baselineMigrationsCount, await MigrationHistoryCountAsync(baseConnection, dbName, ct));
+
+                // Mode=Confirm backup-ack gate + ExpectedRevision binding (review_0 arch 1 & 2), fresh budget on gatesHost.
+                gatesHost = CreateHttpHost(confirmGatesRoot, ConnectionFor(baseConnection, emptyDbName), VendorSchemaUpdateMode.Confirm.ToString(), sharedStoreRoot: hostRoot);
+                using var gatesClient = gatesHost.Factory.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    AllowAutoRedirect = false
+                });
+                var (gTok, gCk) = await GetTokensAsync(gatesClient);
+                var noBackup = await PostJsonAsync(gatesClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: false, ExpectedRevision: revBeforeApply), gTok, gCk);
+                Assert.Equal(HttpStatusCode.BadRequest, noBackup.Status);
+                Assert.Contains("پشتیبان‌گیری", noBackup.Raw, StringComparison.Ordinal);
+
+                var staleRevision = await PostJsonAsync(gatesClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply + 99999), gTok, gCk);
+                Assert.Equal(HttpStatusCode.Conflict, staleRevision.Status);
+
+                // Stale Prepare expectedRevision is refused with 409 BEFORE any SQL runs (thread [6] / review_0 arch 5).
+                var stalePrepare = await PostJsonAsync(gatesClient, DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                    new PrepareMigrationIdentityRequest(server, dbName, null, null, true, null, null, true, ExpectedRevision: revBeforeApply + 88888),
+                    gTok, gCk);
+                Assert.Equal(HttpStatusCode.Conflict, stalePrepare.Status);
+                Assert.Equal(baselineMigrationsCount, await MigrationHistoryCountAsync(baseConnection, dbName, ct));
+            }
+            finally
+            {
+                if (offHost is not null) await offHost.DisposeAsync();
+                if (gatesHost is not null) await gatesHost.DisposeAsync();
+                TryDeleteDir(offHostRoot);
+                TryDeleteDir(confirmGatesRoot);
+            }
+
             // 3) Apply pending SAFE migrations via VendorSchemaService.ApplyAsync with saved separate Migration CS (mutate 3 of 3).
             var apply = await PostJsonAsync(client, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
-                new ApplyMigrationsRequest(true), token, cookies);
+                new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply), token, cookies);
             Assert.True((int)apply.Status == 200, $"Apply failed with {(int)apply.Status}: {apply.Raw}");
             var applyDto = JsonSerializer.Deserialize<ApplyMigrationsResponse>(apply.Raw, JsonOptions)!;
             Assert.Equal(VendorSchemaApplyOutcome.Applied.ToString(), applyDto.Outcome);
@@ -310,6 +499,12 @@ public sealed class DatabaseRecoverySqlServerTests
             Assert.Contains(SafeAfterBaseline2, applyDto.Migrations);
             Assert.Null(applyDto.ErrorCode);
             Assert.False(string.IsNullOrWhiteSpace(applyDto.Message));
+
+            // Item 10 proof: audit for migrations applied on dbName IS recorded in dbName (via migration connection on target DB),
+            // while host DI VendorDbContext points to emptyDbName (no tables at all -> still zero tables afterwards!).
+            Assert.True(applyDto.AuditRecorded);
+            Assert.True(await AuditActionCountAsync(ConnectionFor(baseConnection, dbName), "vendor.schema.migrated", ct) >= 1);
+            Assert.Equal(0, await UserTableCountAsync(baseConnection, emptyDbName, ct));
 
             // After step 4: Runtime is still NOT db_ddladmin, migration login still NOT db_owner and still DENY VIEW ANY DATABASE.
             Assert.Equal(0, await RoleMemberCountAsync(ConnectionFor(baseConnection, dbName), rtLogin, "db_ddladmin", ct));
@@ -416,6 +611,37 @@ public sealed class DatabaseRecoverySqlServerTests
         }
     }
 
+    private static string SqlLoginConnection(string dbConnection, string userId, string pw)
+    {
+        var b = new SqlConnectionStringBuilder(dbConnection)
+        {
+            IntegratedSecurity = false,
+            UserID = userId,
+            Password = pw,
+            Pooling = false
+        };
+        return b.ConnectionString;
+    }
+
+    private static async Task<long> AuditActionCountAsync(string dbConnection, string actionCode, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(dbConnection);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT_BIG(*) FROM [dbo].[VendorAuditEvents] WHERE [ActionCode] = @action";
+        command.Parameters.Add("@action", System.Data.SqlDbType.NVarChar, 100).Value = actionCode;
+        return Convert.ToInt64(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<int> MigrationHistoryCountAsync(string baseConnection, string databaseName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(ConnectionFor(baseConnection, databaseName));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM [dbo].[__EFMigrationsHistory]";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private static async Task<int> RoleMemberCountAsync(string dbConnection, string userName, string roleName, CancellationToken ct)
     {
         await using var connection = new SqlConnection(dbConnection);
@@ -501,9 +727,14 @@ public sealed class DatabaseRecoverySqlServerTests
         }
     }
 
-    private static SqlHttpHost CreateHttpHost(string storeRoot, string hostDbConnection)
+    private static SqlHttpHost CreateHttpHost(
+        string storeRoot,
+        string hostDbConnection,
+        string schemaMode = "Confirm",
+        string? sharedStoreRoot = null)
     {
-        var storeDir = Path.Combine(storeRoot, "store");
+        var effectiveStoreRoot = sharedStoreRoot ?? storeRoot;
+        var storeDir = Path.Combine(effectiveStoreRoot, "store");
         var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(webHost =>
             {
@@ -511,8 +742,9 @@ public sealed class DatabaseRecoverySqlServerTests
                     configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["ConnectionStrings:VendorDb"] = hostDbConnection,
+                        ["SchemaUpdate:Mode"] = schemaMode,
                         [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir,
-                        ["DataProtection:KeysDirectory"] = Path.Combine(storeRoot, "dp-keys")
+                        ["DataProtection:KeysDirectory"] = Path.Combine(effectiveStoreRoot, "dp-keys")
                     }));
                 webHost.ConfigureTestServices(services =>
                 {

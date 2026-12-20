@@ -78,6 +78,7 @@ public static class DatabaseRecoveryEndpoints
             var store = context.RequestServices.GetRequiredService<IDatabaseRecoveryStore>();
             DatabaseRecoveryEnvelope? saved = null;
             var readable = true;
+            var storeUnreadable = false;
             try
             {
                 saved = await store.LoadAsync(context.RequestAborted);
@@ -85,6 +86,7 @@ public static class DatabaseRecoveryEndpoints
             catch (DatabaseRecoveryStoreException storeEx)
             {
                 readable = false;
+                storeUnreadable = storeEx.Code == DatabaseRecoveryStore.UnreadableStoreCode;
                 context.RequestServices.GetRequiredService<ILoggerFactory>()
                     .CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Status")
                     .LogWarning("Recovery store status read failed ({ExceptionType}).", storeEx.GetType().Name);
@@ -95,7 +97,9 @@ public static class DatabaseRecoveryEndpoints
                 hasSavedConnection = !string.IsNullOrWhiteSpace(saved?.RuntimeConnection),
                 hasSavedMigrationConnection = !string.IsNullOrWhiteSpace(saved?.MigrationConnection),
                 updatedAtUtc = saved?.SavedAtUtc,
-                readable
+                readable,
+                storeUnreadable,
+                revision = saved is null ? 0L : DatabaseRecoveryStore.GetRevision(saved)
             });
         })
         .AllowAnonymous()
@@ -209,25 +213,16 @@ public static class DatabaseRecoveryEndpoints
             var runtimeBuilder = RecoveryConnectionStrings.Build(
                 server, database, authMode, body.UserName, body.Password,
                 connectTimeoutSeconds: 10, pooling: true);
+            RecoveryConnectionStrings.ApplyTlsPolicy(runtimeBuilder);
 
             // Prove a fresh, non-pooled connection to the target database and verify least privilege before saving.
             var proofBuilder = new SqlConnectionStringBuilder(runtimeBuilder.ConnectionString) { Pooling = false };
-            int sysadmin = 0, dbOwner = 0, ddlAdmin = 0;
+            RuntimePrivilegeProbe? probe = null;
             try
             {
                 await using var connection = new SqlConnection(proofBuilder.ConnectionString);
                 await connection.OpenAsync(context.RequestAborted);
-                await using var command = connection.CreateCommand();
-                command.CommandTimeout = 10;
-                command.CommandText =
-                    "SELECT CAST(IS_SRVROLEMEMBER('sysadmin') AS int), CAST(IS_MEMBER('db_owner') AS int), CAST(IS_MEMBER('db_ddladmin') AS int)";
-                await using var reader = await command.ExecuteReaderAsync(context.RequestAborted);
-                if (await reader.ReadAsync(context.RequestAborted))
-                {
-                    sysadmin = Convert.ToInt32(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
-                    dbOwner = Convert.ToInt32(reader.GetValue(1), System.Globalization.CultureInfo.InvariantCulture);
-                    ddlAdmin = Convert.ToInt32(reader.GetValue(2), System.Globalization.CultureInfo.InvariantCulture);
-                }
+                probe = await RecoveryRuntimePrivilegePolicy.InspectAsync(connection, context.RequestAborted);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
@@ -247,40 +242,71 @@ public static class DatabaseRecoveryEndpoints
                 return;
             }
 
-            if (sysadmin == 1 || dbOwner == 1 || ddlAdmin == 1)
+            var privilegeCheck = RecoveryRuntimePrivilegePolicy.Evaluate(probe!);
+            if (!privilegeCheck.Allowed)
             {
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
                     context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
-                    "این حساب مجوز مدیریتی (sysadmin، db_owner یا db_ddladmin) دارد و نمی‌تواند به‌عنوان حساب Runtime ذخیره شود. حساب Runtime باید فقط دارای نقش‌های کم‌اختیار db_datareader و db_datawriter (و دسترسی فقط‌افزودنی به لاگ Audit با نقش VendorAuditAppendOnly) باشد؛ مجوز تغییر ساختار DDL فقط روی هویت Migration جداگانه در گام ۳ قرار می‌گیرد.");
+                    privilegeCheck.MessageFa);
                 return;
             }
 
             var store = context.RequestServices.GetRequiredService<IDatabaseRecoveryStore>();
             try
             {
-                // Passes null for migrationConnection so store keeps previous migration CS ONLY when same server/db.
+                // Passes null for migrationConnection so store keeps previous migration CS ONLY when same server/db;
+                // when replacing an explicitly quarantined unreadable store, store drops the old migration CS.
                 await store.SaveRuntimeConnectionAsync(
-                    runtimeBuilder.ConnectionString, migrationConnection: null, context.RequestAborted);
+                    runtimeBuilder.ConnectionString,
+                    migrationConnection: null,
+                    context.RequestAborted,
+                    replaceUnreadableStore: body.ReplaceUnreadableStore);
             }
             catch (DatabaseRecoveryStoreException storeEx)
             {
-                var storeCode = storeEx.Code == "config_invalid" ? ErrorCatalog.ConfigInvalid : ErrorCatalog.FileSystemError;
-                var storeStatus = storeEx.Code == "config_invalid" ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError;
+                if (storeEx.Code == DatabaseRecoveryStore.UnreadableStoreCode)
+                {
+                    await DatabaseRecoveryGuard.WriteRefusalAsync(
+                        context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict,
+                        storeEx.SafeMessageFa + " برای جایگزینی صریح، گزینهٔ جایگزینی فایل غیرقابل‌خواندن را در ویزارد فعال کنید (ارسال ReplaceUnreadableStore=true همراه با ConfirmSave=true).");
+                    return;
+                }
+
+                var storeCode = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? ErrorCatalog.ConfigInvalid : ErrorCatalog.FileSystemError;
+                var storeStatus = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError;
                 await DatabaseRecoveryGuard.WriteRefusalAsync(context, storeCode, storeStatus, storeEx.SafeMessageFa);
                 return;
             }
 
+            long? savedRevision = null;
+            try
+            {
+                var afterSave = await store.LoadAsync(context.RequestAborted);
+                savedRevision = afterSave is null ? null : DatabaseRecoveryStore.GetRevision(afterSave);
+            }
+            catch (DatabaseRecoveryStoreException)
+            {
+                // Saving already verified atomically; revision is informational for subsequent step-4 binding.
+            }
+
+            // Audit is written ONLY into the very target database of this connection (verified by DB_NAME());
+            // if the account lacks INSERT on VendorAuditEvents (for example before DBA grants), it falls back to local .audit.
             var (auditRecorded, localAuditRecorded) = await RecoveryAuditRecorder.TryRecordAsync(
-                context, store, "connection-save", "saved", "vendor.database.recovery.saved");
+                context, store, "connection-save", "saved", "vendor.database.recovery.saved",
+                targetConnectionString: runtimeBuilder.ConnectionString);
+            var quarantineNote = body.ReplaceUnreadableStore
+                ? " اگر پروندهٔ قبلی غیرقابل‌خواندن بود، نسخهٔ آن با نام جایگزین در همان پوشه قرنطینه شد و اتصال Migration قبلی آن حذف شد."
+                : string.Empty;
             var message = (auditRecorded
-                ? "اتصال Runtime رمزنگاری‌شده ذخیره شد و رویداد آن در زنجیرهٔ Audit دیتابیس ثبت شد."
+                ? "اتصال Runtime رمزنگاری‌شده ذخیره شد و رویداد آن در زنجیرهٔ Audit همان دیتابیس مقصد ثبت شد."
                 : localAuditRecorded
-                    ? "اتصال Runtime رمزنگاری‌شده ذخیره شد. ثبت Audit در دیتابیس در دسترس نبود؛ رکورد محلی امنی بدون راز در پروندهٔ .audit کنار فایل بازیابی نوشته شد."
-                    : "اتصال Runtime رمزنگاری‌شده ذخیره شد، اما ثبت Audit (نه در دیتابیس و نه در پروندهٔ محلی) انجام نشد؛ لاگ سرور را بررسی کنید.") +
-                 " برای استفادهٔ دائمی این اتصال جدید توسط نشست اصلی برنامه، پس از اتمام گام ۴ سرویس Vendor را یک بار راه‌اندازی مجدد کنید.";
+                    ? "اتصال Runtime رمزنگاری‌شده ذخیره شد. ثبت Audit در دیتابیس مقصد انجام نشد (دسترسی INSERT روی جدول Audit یا دسترس بودن دیتابیس); رکورد محلی امنی بدون راز در پروندهٔ .audit نوشته شد (auditRecorded=false)."
+                    : "اتصال Runtime رمزنگاری‌شده ذخیره شد، اما ثبت Audit (نه در دیتابیس مقصد و نه در پروندهٔ محلی) انجام نشد؛ لاگ سرور را بررسی کنید.") +
+                 quarantineNote +
+                 " توجه مهم پیکربندی: پیکربندی صریح ConnectionStrings:VendorDb همیشه برنده است؛ اگر در تنظیمات سرویس مقدار صریح VendorDb به مقصد دیگری ست شده باشد، فقط ذخیره و Restart کافی نیست و اپراتور باید آن مقدار صریح را به مقصد درست اصلاح کند یا عمداً خالی/حذف کند تا اتصال فایل بازیابی بارگذاری شود (اتصال Migration ذخیره‌شده هم فقط هنگامی بارگذاری می‌شود که VendorMigrationDb صریح خالی و مقصدش هم‌سرور/هم‌دیتابیس با Runtime فعلی باشد). برای استفادهٔ دائمی توسط نشست اصلی برنامه پس از هماهنگی پیکربندی، سرویس Vendor را یک بار راه‌اندازی مجدد کنید.";
 
             await DatabaseRecoveryGuard.WriteJsonAsync(context,
-                new SaveRuntimeConnectionResponse(true, auditRecorded, localAuditRecorded, message));
+                new SaveRuntimeConnectionResponse(true, auditRecorded, localAuditRecorded, message, savedRevision));
         })
         .AllowAnonymous()
         .RequireRateLimiting(MutateRatePolicy)
@@ -327,8 +353,11 @@ public static class DatabaseRecoveryEndpoints
             }
             catch (DatabaseRecoveryStoreException storeEx)
             {
+                var isUnreadable = storeEx.Code == DatabaseRecoveryStore.UnreadableStoreCode;
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
-                    context, ErrorCatalog.FileSystemError, StatusCodes.Status500InternalServerError, storeEx.SafeMessageFa);
+                    context, isUnreadable ? ErrorCatalog.ConfigInvalid : ErrorCatalog.FileSystemError,
+                    isUnreadable ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError,
+                    storeEx.SafeMessageFa);
                 return;
             }
 
@@ -341,12 +370,23 @@ public static class DatabaseRecoveryEndpoints
             }
 
             var savedRuntime = new SqlConnectionStringBuilder(saved.RuntimeConnection);
-            if (!string.Equals(savedRuntime.DataSource, server, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(savedRuntime.InitialCatalog, database, StringComparison.OrdinalIgnoreCase))
+            var requestedTargetBuilder = new SqlConnectionStringBuilder { DataSource = server, InitialCatalog = database };
+            if (!DatabaseRecoveryStore.TargetsSameDatabase(saved.RuntimeConnection, requestedTargetBuilder.ConnectionString))
             {
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
                     context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
                     "مقصد انتخاب‌شده در این گام با سرور و دیتابیس اتصال Runtime ذخیره‌شده در گام ۲ یکسان نیست؛ همان سرور و دیتابیس را وارد کنید تا هویت Migration روی همان دیتابیس Vendor ساخته شود.");
+                return;
+            }
+
+            // Capture revision and exact Runtime string BEFORE any SQL work (atomic commit precondition for store save).
+            var capturedRuntimeConnection = saved.RuntimeConnection!;
+            var capturedRevision = DatabaseRecoveryStore.GetRevision(saved);
+            if (body.ExpectedRevision.HasValue && body.ExpectedRevision.Value != capturedRevision)
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict,
+                    "نسخهٔ ذخیرهٔ بازیابی (revision) از زمان مرور شما تغییر کرده است؛ قبل از ایجاد تغییر در SQL، وضعیت فعلی را بارگذاری کنید و گام ۳ را با تأیید مجدد تکرار کنید.");
                 return;
             }
 
@@ -378,19 +418,7 @@ public static class DatabaseRecoveryEndpoints
             SqlConnectionStringBuilder setupBuilder;
             if (body.UseWindowsSetupAuth)
             {
-                setupBuilder = new SqlConnectionStringBuilder
-                {
-                    DataSource = server,
-                    InitialCatalog = "master",
-                    IntegratedSecurity = true,
-                    Encrypt = true,
-                    TrustServerCertificate = true,
-                    Pooling = false,
-                    ConnectTimeout = 15,
-                    PersistSecurityInfo = false,
-                    ConnectRetryCount = 0,
-                    ApplicationName = "Faranou Vendor Database Recovery Setup"
-                };
+                setupBuilder = RecoveryConnectionStrings.BuildSetupMaster(server, integratedSecurity: true, userName: null, password: null);
             }
             else
             {
@@ -412,23 +440,12 @@ public static class DatabaseRecoveryEndpoints
                     return;
                 }
 
-                setupBuilder = new SqlConnectionStringBuilder
-                {
-                    DataSource = server,
-                    InitialCatalog = "master",
-                    IntegratedSecurity = false,
-                    UserID = body.SetupUserName!.Trim(),
-                    Password = body.SetupPassword!,
-                    Encrypt = true,
-                    TrustServerCertificate = true,
-                    Pooling = false,
-                    ConnectTimeout = 15,
-                    PersistSecurityInfo = false,
-                    ConnectRetryCount = 0,
-                    ApplicationName = "Faranou Vendor Database Recovery Setup"
-                };
+                setupBuilder = RecoveryConnectionStrings.BuildSetupMaster(
+                    server, integratedSecurity: false, userName: body.SetupUserName, password: body.SetupPassword);
             }
 
+            string preparedMessage = "";
+            long? revisionAfterPrepare = null;
             try
             {
                 // Existing product logic: DDL-capable identity ONLY on target DB, roles db_ddladmin + reader + writer,
@@ -445,7 +462,42 @@ public static class DatabaseRecoveryEndpoints
                 await EnsureDenyViewAnyDatabaseAsync(setupBuilder, loginName, context.RequestAborted);
 
                 // Persist ONLY the verified migration connection string (encrypted inside store); DBA credentials are never kept.
-                await store.SaveMigrationConnectionAsync(result.ConnectionString, context.RequestAborted);
+                // Atomic under store _ioLock: rejects stale revision / changed Runtime / different target DB than current Runtime.
+                try
+                {
+                    await store.SaveMigrationConnectionAsync(
+                        result.ConnectionString,
+                        context.RequestAborted,
+                        expectedRevision: capturedRevision,
+                        expectedRuntimeConnection: capturedRuntimeConnection);
+                }
+                catch (DatabaseRecoveryStoreException storeEx)
+                {
+                    var localAuditOk = await TryAppendReconciliationLocalAuditAsync(store, context);
+                    _ = await RecoveryAuditRecorder.TryRecordTargetOnlyAsync(
+                        context, capturedRuntimeConnection, "vendor.database.recovery.prepare");
+                    var reconciliation = BuildPrepareReconciliationMessage(storeEx, loginName, localAuditOk);
+                    var isRevision = storeEx.Code == DatabaseRecoveryStore.RevisionConflictCode;
+                    var code = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? ErrorCatalog.ConfigInvalid
+                        : isRevision ? ErrorCatalog.ConfigInvalid
+                        : ErrorCatalog.FileSystemError;
+                    var status = isRevision ? StatusCodes.Status409Conflict
+                        : storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? StatusCodes.Status400BadRequest
+                        : StatusCodes.Status500InternalServerError;
+                    await DatabaseRecoveryGuard.WriteRefusalAsync(context, code, status, reconciliation);
+                    return;
+                }
+
+                preparedMessage = result.Message + " اتصال Migration فقط در صورت هم‌مقصدی با Runtime فعلی و خالی بودن VendorMigrationDb صریح پس از Restart بارگذاری می‌شود.";
+                try
+                {
+                    var refreshed = await store.LoadAsync(context.RequestAborted);
+                    revisionAfterPrepare = refreshed is null ? null : DatabaseRecoveryStore.GetRevision(refreshed);
+                }
+                catch (DatabaseRecoveryStoreException)
+                {
+                    // Keep null; UI refreshes /status after this response anyway.
+                }
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
@@ -485,11 +537,15 @@ public static class DatabaseRecoveryEndpoints
             }
 
             _ = await RecoveryAuditRecorder.TryRecordAsync(
-                context, store, "prepare-migration-identity", "succeeded", "vendor.database.recovery.migration");
+                context, store, "prepare-migration-identity", "succeeded", "vendor.database.recovery.migration",
+                targetConnectionString: capturedRuntimeConnection);
 
             await DatabaseRecoveryGuard.WriteJsonAsync(context, new PrepareMigrationIdentityResponse(
                 true,
-                "هویت Migration مجزا روی همان دیتابیس Vendor با نقش‌های db_ddladmin، db_datareader و db_datawriter و محدودیت DENY VIEW ANY DATABASE آماده و اتصال آن رمزنگاری‌شده ذخیره شد؛ حساب Runtime تغییری نکرد."));
+                preparedMessage.Length > 0
+                    ? preparedMessage
+                    : "هویت Migration مجزا روی همان دیتابیس Vendor با نقش‌های db_ddladmin، db_datareader و db_datawriter و محدودیت DENY VIEW ANY DATABASE آماده و اتصال آن رمزنگاری‌شده ذخیره شد؛ حساب Runtime تغییری نکرد.",
+                revisionAfterPrepare));
         })
         .AllowAnonymous()
         .RequireRateLimiting(MutateRatePolicy)
@@ -519,6 +575,23 @@ public static class DatabaseRecoveryEndpoints
                 return;
             }
 
+            var schemaOptions = context.RequestServices.GetRequiredService<VendorSchemaUpdateOptions>();
+            if (schemaOptions.Mode == VendorSchemaUpdateMode.Off)
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.BadRequest, StatusCodes.Status400BadRequest,
+                    "در حالت SchemaUpdate:Mode=Off اعمال Migration از مسیر بازیابی غیرفعال است و هیچ DDL اجرا نمی‌شود؛ این کنترل سمت سرور اعمال می‌شود (تنظیمات استقرار را تغییر ندهید مگر با تصمیم مسئول سیستم و فرایند رسمی DBA).");
+                return;
+            }
+
+            if (schemaOptions.Mode == VendorSchemaUpdateMode.Confirm && !body.BackupAcknowledged)
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.BadRequest, StatusCodes.Status400BadRequest,
+                    "در حالت SchemaUpdate:Mode=Confirm اعمال Migration علاوه بر تأیید صریح (confirmApplyMigrations) نیازمند تأیید پشتیبان‌گیری (backupAcknowledged=true) است؛ گواهی تهیهٔ پشتیبان را فعال کنید (همان قرارداد پنل استاندارد Schema).");
+                return;
+            }
+
             var store = context.RequestServices.GetRequiredService<IDatabaseRecoveryStore>();
             DatabaseRecoveryEnvelope? saved;
             try
@@ -527,8 +600,11 @@ public static class DatabaseRecoveryEndpoints
             }
             catch (DatabaseRecoveryStoreException storeEx)
             {
+                var isUnreadable = storeEx.Code == DatabaseRecoveryStore.UnreadableStoreCode;
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
-                    context, ErrorCatalog.FileSystemError, StatusCodes.Status500InternalServerError, storeEx.SafeMessageFa);
+                    context, isUnreadable ? ErrorCatalog.ConfigInvalid : ErrorCatalog.FileSystemError,
+                    isUnreadable ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError,
+                    storeEx.SafeMessageFa);
                 return;
             }
 
@@ -540,16 +616,45 @@ public static class DatabaseRecoveryEndpoints
                 return;
             }
 
-            var applyResult = await RunPreLoginApplyAsync(context, saved.RuntimeConnection, saved.MigrationConnection);
+            var currentRevision = DatabaseRecoveryStore.GetRevision(saved);
+            if (!body.ExpectedRevision.HasValue || body.ExpectedRevision.Value != currentRevision)
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict,
+                    "تأیید اعمال Migration به نسخهٔ ذخیره‌شدهٔ بازیابی (revision) فعلی گره خورده است؛ نسخه ارسال‌شده ناقص است یا پس از مرور شما تغییر کرده است. وضعیت بازیابی (/status) را تازه‌سازی کنید، مقصد فعلی را دوباره ببینید و صریح تأیید کنید؛ هیچ DDL اجرا نشد.");
+                return;
+            }
+
+            // Apply ONLY the exact connection strings from the verified snapshot (service_broker_guid equality
+            // between these runtime and migration CS is also verified before any DDL inside ApplyAsync).
+            var applyResult = await RunPreLoginApplyAsync(context, saved!.RuntimeConnection!, saved.MigrationConnection!);
             if (applyResult is null)
             {
                 return;
             }
 
-            _ = await RecoveryAuditRecorder.TryRecordAsync(
-                context, store, "apply-migrations", applyResult.Outcome, "vendor.database.recovery.apply");
+            // Recovery attempt audit is also bound to the SAME proven target database (Runtime CS of snapshot),
+            // never to host DI's VendorDbContext. If neither TryAuditAsync nor this write reached target DB,
+            // the local owner-only .audit fallback records it and auditRecorded stays false.
+            var extraAuditNeeded = !applyResult.AuditRecorded || applyResult.Outcome != VendorSchemaApplyOutcome.Applied.ToString();
+            bool localAuditRecorded = applyResult.LocalAuditRecorded;
+            if (extraAuditNeeded)
+            {
+                var (extraDbAudit, localFallback) = await RecoveryAuditRecorder.TryRecordAsync(
+                    context, store, "apply-migrations", applyResult.Outcome, "vendor.database.recovery.apply",
+                    targetConnectionString: saved.RuntimeConnection);
+                localAuditRecorded = localAuditRecorded || localFallback;
+                applyResult = applyResult with { AuditRecorded = applyResult.AuditRecorded || extraDbAudit };
+            }
 
-            await DatabaseRecoveryGuard.WriteJsonAsync(context, applyResult);
+            applyResult = applyResult with { LocalAuditRecorded = !applyResult.AuditRecorded && localAuditRecorded };
+
+            var messageSuffix = applyResult.AuditRecorded
+                ? " (ثبت Audit در همان دیتابیس مقصد تأییدشده انجام شد.)"
+                : localAuditRecorded
+                    ? " (توجه صادقانه: رویداد Audit در دیتابیس مقصد ثبت نشد؛ رکورد محلی امنی بدون راز در پروندهٔ .audit ثبت شد و auditRecorded=false گزارش می‌شود. برای تکمیل دسترسی‌های Audit توسط DBA بخش مجوزهای Audit در README را ببینید.)"
+                    : " (توجه صادقانه: رویداد Audit نه در دیتابیس مقصد و نه در پروندهٔ محلی .audit ثبت نشد؛ auditRecorded=false است.)";
+            await DatabaseRecoveryGuard.WriteJsonAsync(context, applyResult with { Message = applyResult.Message + messageSuffix });
         })
         .AllowAnonymous()
         .RequireRateLimiting(MutateRatePolicy)
@@ -688,12 +793,42 @@ public static class DatabaseRecoveryEndpoints
                 return;
             }
 
+            var adminRequest = BuildAdminDiagnoseRequest(body, server, database, authMode, userName, password);
+            if (!RecoveryInputValidator.TryValidateTrustedTarget(
+                    adminRequest.Server, adminRequest.Database, out _, out _, out var trustedFormatError))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest, trustedFormatError);
+                return;
+            }
+
+            if (!RecoveryInputValidator.TryValidateAuth(
+                    adminRequest.AuthMode, adminRequest.UserName, out _, out var adminAuthError))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest, adminAuthError);
+                return;
+            }
+
+            if (string.Equals(adminRequest.AuthMode, "sql", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrEmpty(adminRequest.Password))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    "برای احراز هویت SQL گذرواژه لازم است؛ گذرواژه در تنظیمات اتصال یا در بدنهٔ درخواست مدیر موجود نیست.");
+                return;
+            }
+
             var diagnoser = context.RequestServices.GetRequiredService<IDatabaseRecoveryDiagnoser>();
             try
             {
+                // trustConfiguredTarget: server/database come ONLY from trusted ConnectionStrings:VendorDb above,
+                // never from body.Server/body.Database, and are NOT restricted to the pre-login local allowlist.
+                // TLS validation for remote targets is still enforced inside RecoveryConnectionStrings.Build.
                 var result = await diagnoser.DiagnoseAsync(
-                    new DatabaseDiagnoseRequest(server, database, authMode, userName, password, null),
-                    context.RequestAborted);
+                    adminRequest,
+                    context.RequestAborted,
+                    trustConfiguredTarget: true);
                 await DatabaseRecoveryGuard.WriteJsonAsync(context, result);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
@@ -714,6 +849,65 @@ public static class DatabaseRecoveryEndpoints
         .DisableAntiforgery();
 
         return endpoints;
+    }
+
+    internal static DatabaseDiagnoseRequest BuildAdminDiagnoseRequest(
+        DatabaseDiagnoseRequest? body,
+        string configuredServer,
+        string configuredDatabase,
+        string authMode,
+        string? userName,
+        string? password)
+    {
+        ArgumentNullException.ThrowIfNull(configuredServer);
+        ArgumentNullException.ThrowIfNull(configuredDatabase);
+        // Deliberately ignore body?.Server and body?.Database: an MFA admin diagnosing the configured target
+        // cannot redirect this check to an arbitrary host via request fields.
+        _ = body;
+        return new DatabaseDiagnoseRequest(configuredServer, configuredDatabase, authMode, userName, password, null);
+    }
+
+    private static string BuildPrepareReconciliationMessage(DatabaseRecoveryStoreException storeEx, string loginName, bool localAuditOk)
+    {
+        var cause = storeEx.Code == DatabaseRecoveryStore.RevisionConflictCode
+            ? "اتصال Runtime ذخیره‌شده در میانهٔ این مرحله تغییر کرده یا با مقصد فعلی هم‌خوان نیست"
+            : "نوشتن پروندهٔ رمزنگاری‌شدهٔ ذخیرهٔ بازیابی روی دیسک ناموفق بود";
+        return
+            $"عملیات ساخت/بازبینی هویت Migration «{loginName}» در SQL Server انجام شد یا بخشی از مجوزهای آن تغییر کرده است، اما ثبت نهایی اتصال Migration در ذخیره‌سازی رمزنگاری‌شده ذخیره نشد ({cause}). این وضعیت پنهان نمی‌شود و به کاربر گزارش نمی‌شود که ذخیره کامل بوده است. " +
+            "مسیر دقیق هماهنگ‌سازی (Reconciliation): " +
+            "۱) مقصد فعلی گام ۲ را با بارگذاری تازهٔ وضعیت (/status) یا فرمان فقط‌گزارش dotnet run --project Vendor/Vendor.Host -- database-status --expect-server=<سرور> --expect-database=<دیتابیس> ببینید (اگر VendorDb صریح در پیکربندی به مقصد دیگری ست است و باید مقصد فایل بازیابی خوانده شود، آن کلید را در همان جلسه خالی/اصلاح کنید). " +
+            $"۲) همین گام ۳ را دوباره با همان نام Login («{loginName}») و همان گذرواژهٔ Migration و تأیید صریح روی مقصد Runtime فعلی اجرا کنید تا اتصال Migration موجود بررسی شود و فقط در صورت هم‌مقصدی با Runtime فعلی و ثبات نسخه (revision) رمزنگاری‌شده ذخیره شود. " +
+            (localAuditOk
+                ? " یک رکورد محلی بدون راز نیز در پروندهٔ .audit بازیابی ثبت شد. "
+                : " توجه: ثبت رکورد محلی .audit نیز ممکن نشد؛ لاگ سرور را بررسی کنید. ") +
+            "گذرواژه‌های DBA یا Migration در هیچ پیامی نوشته نشده‌اند.";
+    }
+
+    private static async Task<bool> TryAppendReconciliationLocalAuditAsync(
+        IDatabaseRecoveryStore store,
+        HttpContext context)
+    {
+        try
+        {
+            await store.AppendLocalAuditAsync(
+                new LocalRecoveryAuditEntry(
+                    DateTimeOffset.UtcNow,
+                    "prepare-migration-identity",
+                    "sql-done-store-save-failed-reconcile-needed",
+                    "local-fallback",
+                    ApiErrorResponses.GetOrCreateCorrelationId(context),
+                    "loopback-recovery"),
+                context.RequestAborted);
+            return true;
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static async Task<ApplyMigrationsResponse?> RunPreLoginApplyAsync(
@@ -783,7 +977,7 @@ public static class DatabaseRecoveryEndpoints
                     ErrorCatalog.DatabaseNotProvenVendor =>
                         " این دیتابیس خالی یا تأییدنشده است و مسیر خودکار/بازیابی هرگز دیتابیس خالی را مقداردهی اولیه نمی‌کند.",
                     ErrorCatalog.DestructiveMigrationRequiresReview =>
-                        " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش database-status را اجرا کنید.",
+                        " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش database-status را در همان مقصد اجرا کنید: dotnet run --project Vendor/Vendor.Host -- database-status --expect-server=<سرور> --expect-database=<دیتابیس> (اگر کلید صریح ConnectionStrings:VendorDb در پیکربندی به مقصد دیگری ست شده باشد، دستور روی آن مقصد دیگر می‌ایستد؛ برای خواندن مقصد فایل بازیابی باید در همان جلسه VendorDb صریح خالی یا هم‌مقصد باشد — هیچ اتصال یا رمزی در خط فرمان قرار ندهید).",
                     _ => string.Empty
                 };
                 return new ApplyMigrationsResponse(
@@ -1072,17 +1266,37 @@ internal static class RecoveryAuditRecorder
         IDatabaseRecoveryStore store,
         string stepName,
         string outcome,
-        string actionCode)
+        string actionCode,
+        string? targetConnectionString = null)
     {
         var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
-        var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
         var loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
         var logger = loggerFactory.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Audit");
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
 
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            if (!string.IsNullOrWhiteSpace(targetConnectionString))
+            {
+                // Proven target-bound write on a standalone context over the recovery/migration target DB:
+                // never resolves host DI IVendorAuditWriter (which writes to host's VendorDbContext DB).
+                await using var targetWriter = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
+                await targetWriter.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        ActorUserId: null,
+                        ActionCode: actionCode,
+                        SubjectType: "DatabaseRecovery",
+                        SubjectId: null,
+                        CorrelationId: correlationId,
+                        MetadataJson: null),
+                    timeout.Token);
+                return (true, false);
+            }
+
+            // Only used when caller has explicitly proven host DB IS the target DB; callers in recovery pass targetConnectionString.
+            var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
             await using var scope = scopeFactory.CreateAsyncScope();
             var auditWriter = scope.ServiceProvider.GetRequiredService<IVendorAuditWriter>();
             await auditWriter.AppendAsync(
@@ -1130,6 +1344,34 @@ internal static class RecoveryAuditRecorder
                 "Local .audit fallback also failed during database recovery ({ExceptionType}).",
                 localException.GetType().FullName);
             return (false, false);
+        }
+    }
+
+    public static async Task<bool> TryRecordTargetOnlyAsync(
+        HttpContext context,
+        string targetConnectionString,
+        string actionCode)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+            await using var writer = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
+            await writer.AppendAsync(
+                new VendorAuditWriteRequest(
+                    ActorUserId: null,
+                    ActionCode: actionCode,
+                    SubjectType: "DatabaseRecovery",
+                    SubjectId: null,
+                    CorrelationId: ApiErrorResponses.GetOrCreateCorrelationId(context),
+                    MetadataJson: null),
+                timeout.Token);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 }
