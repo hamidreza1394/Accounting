@@ -128,7 +128,9 @@ public static class TpmFailureDiagnostics
 /// unauthenticated DA-state read, and the command is refused BEFORE it is sent while the state is
 /// risky; additionally, after an authorization failure the anchor pauses further TPM commands for
 /// <see cref="AuthorizationFailureCooldown"/>. One failed authorization can therefore never escalate
-/// into the lockout through the automatic recovery retries of the store and applier.
+/// into the lockout through the automatic recovery retries of the store and applier. The complete
+/// check-and-authorized-command sequence is serialized process-wide and its gate acquisition is
+/// cancellable: a cancelled caller abandons the wait and never enters TPM execution.
 /// </para>
 /// </summary>
 public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAnchor
@@ -166,10 +168,17 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     private readonly ILogger<Tpm2NvExtendRollbackAnchor> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly string _installationId;
-    private readonly SemaphoreSlim _tpmGate = new(1, 1);
+
+    // The dictionary-attack state is global to the physical TPM, and the pause below only protects the
+    // installation when every adapter instance in this process observes the same serialization: scoped DI
+    // creates one instance per request, so a per-instance gate would let two requests both observe a clear
+    // counter and then race their authorizations. The gate is therefore process-wide and its acquisition is
+    // asynchronous and cancellable — a cancelled caller abandons the wait and NEVER enters TPM execution
+    // (open PR #1015 review finding; regression-tested against the swtpm simulator).
+    private static readonly SemaphoreSlim ProcessTpmCommandGate = new(1, 1);
 
     // Monotonic start of the pause (TimeProvider.GetTimestamp), so a wall-clock correction cannot shorten or
-    // lengthen it. Guarded by _tpmGate.
+    // lengthen it. Guarded by ProcessTpmCommandGate.
     private bool _authorizationPaused;
     private long _authorizationPausedAtTimestamp;
 
@@ -246,10 +255,10 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     }
 
     public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(ReadDigest, "nv_read_digest", cancellationToken);
+            return await ExecuteTpmAsync(ReadDigest, "nv_read_digest", cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
     public Task<string> ExtendAsync(
@@ -267,10 +276,10 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         }
 
         var data = extensionData.ToArray();
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(tpm =>
+            return await ExecuteTpmAsync(tpm =>
             {
                 var index = CreateAuthorizedIndexHandle();
                 try
@@ -298,7 +307,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                 {
                     CryptographicOperations.ZeroMemory(index.Auth);
                 }
-            }, "nv_extend", cancellationToken);
+            }, "nv_extend", cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -458,12 +467,14 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             ? "windows-tbs"
             : $"linux:{_options.LinuxDevicePath}";
 
-    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, string operationName, CancellationToken cancellationToken)
+    private async Task<TResult> ExecuteTpmAsync<TResult>(Func<Tpm2, TResult> operation, string operationName, CancellationToken cancellationToken)
     {
-        // One TPM conversation at a time: callers that arrive while a failing command is in flight wait and then
-        // see the pause below instead of repeating the same failing authorization. The wait honors cancellation,
-        // and a cancelled caller never reaches the device.
-        _tpmGate.Wait(cancellationToken);
+        // One TPM conversation at a time, process-wide: callers that arrive while a failing command is in flight
+        // wait and then see the pause below instead of repeating the same failing authorization. The acquisition
+        // is asynchronous and honours cancellation, so a cancelled waiter abandons the gate instead of running
+        // after it opens; the explicit check below guarantees a caller whose token fires while it was being
+        // scheduled still never reaches the device.
+        await ProcessTpmCommandGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -556,7 +567,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         }
         finally
         {
-            _tpmGate.Release();
+            ProcessTpmCommandGate.Release();
         }
     }
 

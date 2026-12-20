@@ -33,6 +33,13 @@ public sealed class TenantCompanyOwnershipContractTests
 		"VendorOperationalCommandInbox.TenantId",
 	];
 
+	// Core entities whose TenantId is mandatory (non-nullable Guid, FK -> Domain.Tenant, Restrict). The Accounting
+	// scope of an Individual has no Company; its tenant is server-resolved and never stored as null (D-087, D-141).
+	private static readonly string[] CoreRequiredTenantOwnedEntities =
+	[
+		"AccountingScope.TenantId",
+	];
+
 	// Core company-owned/audit entities whose former legacy TenantId/DestinationTenantId columns were renamed to CompanyId/DestinationCompanyId.
 	private static readonly string[] CoreCompanyOwnedColumns =
 	[
@@ -79,7 +86,24 @@ public sealed class TenantCompanyOwnershipContractTests
 		Assert.NotNull(tenantEntity);
 		Assert.Equal("Tenants", tenantEntity!.GetTableName());
 
-		Assert.Equal(CoreTrueTenantOwnedEntities, TenantColumns(context.Model));
+		Assert.Equal(
+			CoreTrueTenantOwnedEntities.Concat(CoreRequiredTenantOwnedEntities).Order(StringComparer.Ordinal),
+			TenantColumns(context.Model));
+
+		foreach (var qualified in CoreRequiredTenantOwnedEntities)
+		{
+			var entityName = qualified.Split('.')[0];
+			var entity = context.Model.GetEntityTypes().Single(e => e.ClrType.Name == entityName);
+			var prop = entity.FindProperty("TenantId");
+			Assert.NotNull(prop);
+			Assert.Equal(typeof(Guid), prop!.ClrType);
+			Assert.False(prop.IsNullable);
+
+			var fk = Assert.Single(entity.GetForeignKeys(), k =>
+				k.Properties.Select(p => p.Name).SequenceEqual(new[] { "TenantId" }));
+			Assert.Equal(typeof(Domain.Tenant), fk.PrincipalEntityType.ClrType);
+			Assert.Equal(DeleteBehavior.Restrict, fk.DeleteBehavior);
+		}
 
 		foreach (var qualified in CoreTrueTenantOwnedEntities)
 		{

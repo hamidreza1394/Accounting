@@ -163,6 +163,7 @@ PROPERTY_CALLS = frozenset(
         "IsUnicode",
         "HasColumnType",
         "HasColumnName",
+        "UseCollation",
     }
 )
 KEY_CALLS = frozenset({"HasName"})
@@ -265,6 +266,9 @@ def parse_generated_model(source: str) -> dict[str, Any]:
                     ),
                     "column_type": optional_string(
                         re.search(r'HasColumnType\("([^"]*)"\)', calls)
+                    ),
+                    "collation": optional_string(
+                        re.search(r'UseCollation\("([^"]*)"\)', calls)
                     ),
                 }
             )
@@ -434,6 +438,7 @@ def normalize_derived_model(model: dict[str, Any]) -> dict[str, Any]:
                     "value_generated": value_generated_on_add(entity, column),
                     "is_row_version": bool(column.get("is_row_version")),
                     "column_type": column["snapshot_column_type"] or column["store_type"],
+                    "collation": column.get("collation"),
                 }
             )
         indexes = [
@@ -827,6 +832,17 @@ def _column_operations(
     for name in sorted(set(target_columns) & set(source_columns)):
         source_column = source_columns[name]
         target_column = target_columns[name]
+        # A collation change of an existing column is a fail-closed refusal, not an AlterColumn:
+        # the generator cannot produce the provider-specific ALTER (a collation change rewrites
+        # the string identity of the column), and silently ignoring it would let a collation-only
+        # drift pass as an empty migration. dotnet-ef migrations add must write and review it.
+        if (source_column.get("collation") or None) != (target_column.get("collation") or None):
+            raise MigrationModelError(
+                f"The collation of the existing column '{target_entity['table']}.{name}' changes "
+                f"from '{source_column.get('collation')}' to '{target_column.get('collation')}' in "
+                "the model; a collation change rewrites the string identity of the column and the "
+                "migration has to be written with 'dotnet ef migrations add'."
+            )
         # The facets are compared by value, not by truthiness: a column type keeps its
         # truthiness when only the length changes ('varchar(44)' -> 'varchar(255)'), and
         # that is exactly the kind of change an 'AlterColumn' has to carry.
