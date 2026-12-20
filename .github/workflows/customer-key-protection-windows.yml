@@ -12,6 +12,7 @@ on:
       - 'Server/Program.cs'
       - 'tests/Template.Tests/Licensing/KeyProtection/**'
       - 'tests/Template.Tests/Licensing/InstallationRegistration/**'
+      - 'tests/Template.Tests/Integration/WindowsCngLicenseInstallationKeyTests.cs'
       - '.github/workflows/customer-key-protection-windows.yml'
   push:
     branches: [main]
@@ -25,6 +26,7 @@ on:
       - 'Server/Program.cs'
       - 'tests/Template.Tests/Licensing/KeyProtection/**'
       - 'tests/Template.Tests/Licensing/InstallationRegistration/**'
+      - 'tests/Template.Tests/Integration/WindowsCngLicenseInstallationKeyTests.cs'
       - '.github/workflows/customer-key-protection-windows.yml'
 
 permissions:
@@ -55,3 +57,12 @@ jobs:
         # The real registry/kernel32 inventory collection and the CNG signing adapter are
         # Windows-only at the mechanism level and are enforced here, never silently skipped.
         run: dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --no-build --filter-class "Template.Tests.Licensing.InstallationRegistration.*"
+      - name: Run the real Windows CNG installation key tests (no skips)
+        shell: pwsh
+        run: |
+          $log = & dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --no-build --filter-class "Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $log
+          if ($code -ne 0) { exit $code }
+          if ($log -notmatch 'Test run summary: Passed!') { throw 'Windows CNG installation key test summary was not found.' }
+          if ($log -notmatch 'skipped:\s*0') { throw 'Windows CNG installation key tests must report zero skipped tests.' }

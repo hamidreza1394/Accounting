@@ -1,5 +1,6 @@
 using Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Xunit;
 
@@ -42,6 +43,7 @@ public sealed class DatabaseModelTests
 		Assert.Equal(
 			new[]
 			{
+				"AccountingScopes",
 				"ApplicationHandlers",
 				"Companies",
 				"CompanyEmployeeAssignments",
@@ -81,6 +83,23 @@ public sealed class DatabaseModelTests
 				"VendorOperationalCommandInbox",
 			},
 			tables);
+	}
+
+	[Fact]
+	public void AccountingScopeReference_UsesOrdinalCompatibleBinaryCollation()
+	{
+		// Column collation is a design-time/migration concern: the read-optimized runtime model
+		// does not carry it, so this assertion reads the design-time model like the other
+		// database-shape assertions (check constraints, database names) do.
+		using var context = CreateContext();
+		var model = context.GetService<IDesignTimeModel>().Model;
+
+		var scope = model.FindEntityType(typeof(Domain.AccountingScope));
+		Assert.NotNull(scope);
+
+		var reference = scope!.FindProperty(nameof(Domain.AccountingScope.ScopeReference));
+		Assert.NotNull(reference);
+		Assert.Equal("Latin1_General_100_BIN2", reference!.GetCollation());
 	}
 
 	[Fact]

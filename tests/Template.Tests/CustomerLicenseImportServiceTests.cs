@@ -60,7 +60,7 @@ public sealed class CustomerLicenseImportServiceTests
     }
 
     [Fact]
-    public async Task ImportAsync_RejectsDifferentEnvelopeAtTheSameSequence()
+    public async Task ImportAsync_SamePayloadWithDifferentSignature_IsAlreadyInstalledReplay_AndPreservesTheStoredImport()
     {
         await using var database = CreateDatabase();
         var identity = AddCurrentIdentity(database);
@@ -77,11 +77,50 @@ public sealed class CustomerLicenseImportServiceTests
         var altered = await service.ImportAsync(
             JsonSerializer.Serialize(alteredEnvelope, JsonOptions), identity.InstallationId, null);
 
+        // The retry identity is the installed signed payload (SHA-256 of PayloadJson + LicenseId + Sequence),
+        // not the outer envelope serialization: the same payload re-delivered with a different (still
+        // validator-accepted) signature is the same installed license. The replay path performs no durable
+        // write, so the first import's signature stays authoritative and the row is not replaced.
         Assert.True(first.Success, first.ErrorCode);
-        Assert.False(altered.Success);
-        Assert.Equal("license_sequence_replay_or_downgrade", altered.ErrorCode);
+        Assert.True(altered.Success, altered.ErrorCode);
+        Assert.True(altered.AlreadyInstalled);
+        Assert.Equal(first.Status, altered.Status);
         Assert.Single(database.InstalledLicenses);
-        Assert.Equal(envelope.SignatureBase64, (await database.InstalledLicenses.SingleAsync()).SignatureBase64);
+        var installed = await database.InstalledLicenses.SingleAsync();
+        Assert.Equal(envelope.SignatureBase64, installed.SignatureBase64);
+        Assert.Equal(envelope.PayloadJson, installed.PayloadJson);
+        Assert.Single(database.SecurityAuditEvents.Where(item => item.EventType == "LicenseImported"));
+    }
+
+    [Fact]
+    public async Task ImportAsync_RejectsADifferentPayloadAtTheSameSequence()
+    {
+        await using var database = CreateDatabase();
+        var identity = AddCurrentIdentity(database);
+        var (envelope, payload) = CreateEnvelope(sequence: 1);
+        // A genuinely different signed payload (different bytes, different digest) at the same sequence is
+        // still a replay-or-downgrade attempt: it must never be accepted as a retry of the current license.
+        var otherPayload = payload with { LicenseKind = LicensePayload.KindTerm };
+        var otherJson = JsonSerializer.Serialize(otherPayload, JsonOptions);
+        var otherEnvelope = envelope with { PayloadJson = otherJson };
+        var validator = new TestValidator(
+            (envelope, LicenseValidationResult.Ok(LicenseStatus.Valid, payload)),
+            (otherEnvelope, LicenseValidationResult.Ok(LicenseStatus.Valid, otherPayload)));
+        var service = CreateService(database, validator, InstallationIdentityProofStatus.Valid);
+
+        var first = await service.ImportAsync(
+            JsonSerializer.Serialize(envelope, JsonOptions), identity.InstallationId, null);
+        var other = await service.ImportAsync(
+            JsonSerializer.Serialize(otherEnvelope, JsonOptions), identity.InstallationId, null);
+
+        Assert.True(first.Success, first.ErrorCode);
+        Assert.False(other.Success);
+        Assert.Equal("license_sequence_replay_or_downgrade", other.ErrorCode);
+        Assert.Single(database.InstalledLicenses);
+        Assert.Equal(envelope.PayloadJson, (await database.InstalledLicenses.SingleAsync()).PayloadJson);
+        Assert.Contains(database.SecurityAuditEvents, item =>
+            item.EventType == "LicenseImportRejected" &&
+            item.DetailsJson!.Contains("license_sequence_replay_or_downgrade", StringComparison.Ordinal));
     }
 
     [Fact]

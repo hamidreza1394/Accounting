@@ -364,5 +364,100 @@ class GeneratedFileParserFailClosedTests(unittest.TestCase):
         self.assertIn("HasColumnName", str(context.exception))
 
 
+class CollationFacetTests(PinnedMappingBase):
+    """UseCollation(...) is a parsed and compared mapping facet, never an ignored call.
+
+    The binary collation of AccountingScopes.ScopeReference is part of the D-141 A2
+    identity contract (SQL Server string identity must match StringComparison.Ordinal),
+    so the guards must see the facet: it is carried into the derived model, and a
+    collation change in a configuration is a detected model change, not silence.
+    """
+
+    SCOPE_CONFIGURATION = os.path.join(
+        "Infrastructure", "Persistence", "Configurations", "AccountingScopeConfiguration.cs"
+    )
+    COLLATION_CALL = '.UseCollation("Latin1_General_100_BIN2")'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        with open(os.path.join(cls.root, cls.SCOPE_CONFIGURATION), encoding="utf-8") as file:
+            cls._scope_original = file.read()
+
+    def tearDown(self):
+        self.write_scope_configuration(self._scope_original)
+        super().tearDown()
+
+    def write_scope_configuration(self, text):
+        with open(os.path.join(self.root, self.SCOPE_CONFIGURATION), "w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+
+    def scope_reference_column(self):
+        model = ef_model.derive_model(self.root)
+        entity = next(item for item in model["entities"] if item["table"] == "AccountingScopes")
+        return next(column for column in entity["columns"] if column["name"] == "ScopeReference")
+
+    def test_collation_is_parsed_into_the_derived_model(self):
+        self.assertEqual("Latin1_General_100_BIN2", self.scope_reference_column()["collation"])
+
+    def test_a_collation_change_is_a_detected_model_change(self):
+        original = self._scope_original
+        mutated = original.replace(self.COLLATION_CALL, '.UseCollation("SQL_Latin1_General_CP1_CI_AS")', 1)
+        self.assertNotEqual(original, mutated)
+        self.write_scope_configuration(mutated)
+
+        self.assertEqual("SQL_Latin1_General_CP1_CI_AS", self.scope_reference_column()["collation"])
+
+        # The committed snapshot/designer no longer match the model; verify_migration_model.py
+        # is the fail-closed guard for the EF-generated artifacts (--check intentionally skips
+        # them for migrations written by the EF tools).
+        code, output = self.run_guard("verify_migration_model.py")
+        self.assertNotEqual(0, code, output)
+
+    def test_removing_the_collation_call_is_a_detected_model_change(self):
+        original = self._scope_original
+        mutated = original.replace(self.COLLATION_CALL, "", 1)
+        self.assertNotEqual(original, mutated)
+        self.write_scope_configuration(mutated)
+
+        self.assertIsNone(self.scope_reference_column()["collation"])
+
+        code, output = self.run_guard("verify_migration_model.py")
+        self.assertNotEqual(0, code, output)
+
+    def test_a_repeated_use_collation_call_is_rejected(self):
+        original = self._scope_original
+        mutated = original.replace(
+            self.COLLATION_CALL,
+            self.COLLATION_CALL + '\n            .UseCollation("SQL_Latin1_General_CP1_CI_AS")',
+            1,
+        )
+        self.assertNotEqual(original, mutated)
+        self.write_scope_configuration(mutated)
+
+        # A mid-chain collation change can never be silently reduced to its first value:
+        # the parser refuses the repeated call instead of modeling an arbitrary one.
+        with self.assertRaises(ef_model.ModelExtractionError) as context:
+            ef_model.derive_model(self.root)
+        self.assertIn("UseCollation", str(context.exception))
+
+    def test_a_collation_change_of_an_existing_column_refuses_the_generated_migration(self):
+        # The AccountingScopes table is new, so its collation travels with the added column.
+        # The fail-closed path this test pins is an EXISTING table's column: adding a collation
+        # to the Code column of CompanyRoles must refuse the generated migration instead of
+        # silently producing no operation (an empty migration would hide the identity change).
+        self.mutate_configuration(
+            CODE_LINE,
+            'builder.Property(x => x.Code).HasMaxLength(80).IsUnicode(false).IsRequired()'
+            '.UseCollation("Latin1_General_100_BIN2");',
+        )
+        mutated = mm.normalize_derived_model(ef_model.derive_model(self.root))
+        baseline = mm.normalize_derived_model(self.baseline)
+
+        with self.assertRaises(mm.MigrationModelError) as context:
+            mm.compute_operations(baseline, mutated)
+        self.assertIn("collation", str(context.exception).lower())
+
+
 if __name__ == "__main__":
     unittest.main()

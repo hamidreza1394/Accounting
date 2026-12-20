@@ -86,3 +86,9 @@
 - رفتار «رد پیش از ارسال» وابسته به خواندن TPM_PT با GetCapability است؛ روی هر TPM 2.0 منطبق این خواص الزامی‌اند. اگر TPMPa غیرمعمول مانع خواندن شود، رفتار fail-closed است (بدون شکست امنیتی).
 - گام preflight متنیِ tpm2-tools را grep می‌کند (0x14A یا واژهٔ uninitialized)؛ اگر نسخهٔ آیندهٔ ابزار متن را تغییر دهد، گام با متن کامل خطا شکست صریح می‌دهد و متن قابل تنظیم است (شکست fail-closed است، نه عبور).
 - علت واقعی هر شکست اولین‌مرتبهٔ بعدی اکنون از لاگ `ResponseCode` نام برده می‌شود؛ اگر پس از اصلاح provisioning باز هم BAD_AUTH دیده شد، آن شواهد برای پیگیری بعدی ثبت می‌شود.
+
+## به‌روزرسانی PR #1015 (2026-12-20) — gate فرایند-گسترده و لغوپذیر
+
+- پس از ادغام main (ادغام #1014، شامل ترکیب دو لایهٔ containment از #1007/#1009/#1011)، gate فرمان TPM از `SemaphoreSlim` نمونه‌ای به `ProcessTpmCommandGate` فرایند-گسترده تغییر کرد: DI نمونه‌ای per-request می‌سازد و gate نمونه‌ای اجازه می‌داد دو درخواست هر دو شمارندهٔ صفر را ببینند و بعد authorizationهایشان با هم رقابت کند. acquisition با `await WaitAsync(cancellationToken)` لغوپذیر است و پس از دستیابی دوباره `ThrowIfCancellationRequested` اجرا می‌شود؛ درخواست لغوشده هرگز وارد اجرای TPM نمی‌شود (اصلاح Finding باز بازبینی PR #1015).
+- تست‌های رگرسیون swtpm: `ConcurrentAuthFailures_AcrossAdapterInstances_CannotEscalateDictionaryAttackCounter` (شش anchor مستقل هم‌زمان: دقیقاً یک شکست واقعی، پنج رد پیش از ارسال) و `CancelledWhileWaitingForTheProcessGate_NeverEntersTpmExecution` (لغو در حال انتظار روی gate؛ extend لغوشده هرگز به TPM نمی‌رسد؛ شمارندهٔ DA صفر می‌ماند).
+- این gate بین چند فرایند/ماشین توزیع نمی‌شود؛ کنترل TPM همچنان fail-closed است و هیچ سیاست امنیتی کاهش نیافته است.

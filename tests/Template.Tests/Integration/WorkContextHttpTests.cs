@@ -310,7 +310,15 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 
 		Assert.Equal("noCompany", context.GetProperty("entry").GetString());
 		Assert.Equal(0, context.GetProperty("companies").GetArrayLength());
-		Assert.Equal(HttpStatusCode.NotFound, (await SelectAsync(client, Guid.NewGuid(), Guid.NewGuid())).StatusCode);
+		Assert.Equal(JsonValueKind.Null, context.GetProperty("current").ValueKind);
+
+		// Authentication does not create an operational context or confer another user's
+		// company permissions, even if the client knows real company and period identifiers.
+		var (_, otherCompany, otherPeriod) = await UserWithOneOpenPeriodAsync();
+		Assert.Equal(HttpStatusCode.NotFound, (await SelectAsync(client, otherCompany.Id, otherPeriod)).StatusCode);
+		Assert.Equal(JsonValueKind.Null, (await GetContextAsync(client)).GetProperty("current").ValueKind);
+		var permissions = await client.GetFromJsonAsync<JsonElement>("/api/v1/me/permissions");
+		Assert.Equal(JsonValueKind.Null, permissions.GetProperty("company").ValueKind);
 	}
 
 	[Fact]

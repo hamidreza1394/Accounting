@@ -33,6 +33,14 @@ public static class ScopeBindingGuard
 	public const string ConflictCode = "scope_binding_conflict";
 
 	/// <summary>
+	/// Stable error code for a binding refused because the InstallationIdentity is no longer
+	/// <see cref="InstallationIdentity.StateCurrent"/> at the durable write boundary (retired or
+	/// reactivation required). Unlike a conflict, the same request CAN succeed later: only a valid,
+	/// current identity can own a scope binding (re-activation makes the installation bindable again).
+	/// </summary>
+	public const string IdentityNotCurrentCode = "installation_identity_not_current";
+
+	/// <summary>
 	/// Decides whether <paramref name="incoming"/> may be bound given what is already stored for the same scope
 	/// reference (<paramref name="existing"/>, null when none). Tenant ids come from the server (never the client);
 	/// when both are known they must be equal.

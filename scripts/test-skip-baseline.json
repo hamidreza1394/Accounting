@@ -4,7 +4,8 @@
     "template": {
       "reports": [
         "Licensing.Contracts.Tests_net10.0_x64.trx",
-        "Template.Tests_net10.0_x64.trx"
+        "Template.Tests_net10.0_x64.trx",
+        "Template.Tests_net10.0_x64-shard2.trx"
       ],
       "skipped": [
         {

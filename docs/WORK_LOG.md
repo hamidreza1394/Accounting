@@ -5166,6 +5166,20 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
 
+## 2026-12-19 — اصلاح شکست `build-and-test` در PR #1015 (AccountingScope A2)
+- **خطا:** سه تست در Job `build-and-test` شکست خورد: `TenantCompanyOwnershipContractTests.TheCoreModel_HasFirstClassTenantAndExplicitTenantAndCompanyColumns` و `DatabaseModelTests.Model_ContainsEveryTableOfTheDomain` (فهرست انتظار مدل با جدول و ستون جدید `AccountingScope.TenantId` به‌روز نشده بود) و `AccountingScopeProvisioningTests.SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow` (`FK_AccountingScopes_Tenants_TenantId`: تست پیش از bind ردیف Tenant نساخته بود).
+- **اصلاح (فقط تست‌ها):** افزودن `AccountingScopes` به فهرست جدول‌ها؛ فهرست جدای `CoreRequiredTenantOwnedEntities` با بررسی `Guid` غیرقابل‌null، FK به `Tenants` و `Restrict` (بدون سست‌کردن قرارداد ستون‌های nullable موجود)؛ ساخت Tenant پیش از bind هم‌زمان در تست SQL Server. کد تولیدی و Migration تغییر نکرد.
+- **اجرا شد:** Build `Template.Tests` (Release) و سه کلاس تست مرتبط: ۲۷ تست، ۰ شکست.
+- **اجرا نشد:** تست SQL Server (`FARANOU_TEST_SQLSERVER` محلی تنظیم نبود و تست در این حالت زود برمی‌گردد)؛ نتیجهٔ واقعی آن از CI.
+
+## 2026-12-19 — PR #1015: اصلاح ۶ نظر باز CodeRabbit (با تأیید مالک)
+- **Migration `AddAccountingScopes` (Down):** پیش از `DropTable`، اگر ردیف `Kind = 2` (Individual) وجود داشته باشد `THROW 51000` رد می‌شود (D-141: بازگشت فقط در نبود Scope فردی)؛ همان guard در `scripts/generate_migrations.py` ثبت شد. در جدول خالی بازگشت ممکن می‌ماند.
+- **`CustomerLicenseImportService`:** مسیر `AlreadyInstalled` نیز پس از commit همان provisioning idempotent را اجرا می‌کند؛ ارسال مجدد همان envelope پس از ثبت Tenant، Scope جاافتاده را کامل می‌کند. تست `IdenticalRetry_AfterTenantRegistration_CompletesTheDeferredScopeProvisioning` اضافه شد.
+- **TPM:** `TpmDaState` فیلد `LockoutIntervalSeconds` (`TPM_PT_LOCKOUT_INTERVAL`، زمان کاهش هر واحد شمارنده) گرفت و در لاگ guard و `LogTpmRejection` گزارش می‌شود؛ `LockoutRecovery` فقط برای `lockoutAuth` ماند. توضیح Handoff اصلاح شد. `InLockoutBit` از bit 4 به bit 9 (`0x200`، طبق TPMA_PERMANENT) اصلاح شد.
+- **تست SQL Server:** `DbContext` و Store جدا برای هر bind و barrier روی خواندن اولیه (تا ایندکس یکتا داور باشد)؛ نام دیتابیس با `SqlConnectionStringBuilder.InitialCatalog`؛ شکست در صورت `FARANOU_REQUIRE_SQLSERVER=1` بدون connection string و `Assert.Skip` صریح در حالت اختیاری؛ حذف دیتابیس موقت در Dispose.
+- **اجرا شد:** Build `Template.Tests` (Release) ۰ خطا؛ کلاس‌های `AccountingScopeProvisioningTests`، `TenantCompanyOwnershipContractTests`، `DatabaseModelTests`، `TpmDictionaryAttackGuardTests`، `CustomerLicenseImportServiceTests` و namespace `Template.Tests.Licensing` بدون شکست؛ `generate_migrations.py --check` و `verify_migration_model.py` (۲۹ migration، Up و Down) پاک.
+- **اجرا نشد:** تست SQL Server واقعی (`FARANOU_TEST_SQLSERVER` محلی نبود → skip)، تست‌های `swtpm` (محلی نصب نیست)، تصحیح bit 9 روی TPM واقعی؛ نتیجهٔ این‌ها از CI.
+
 ## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
 - **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
 - **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
@@ -5278,6 +5292,51 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
 - **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
 
+## 2026-12-19 — PR #1015: اصلاح یافته‌های بازبینی A2 و مرزهای عملیاتی
+- **هویت Scope در SQL Server:** ستون `AccountingScopes.ScopeReference` و ایندکس یکتای آن به `Latin1_General_100_BIN2` مقید شدند تا مقایسهٔ دیتابیس با `StringComparison.Ordinal` در Guard هم‌معنا باشد؛ Migration، Designer و Snapshot همگام شدند. تست مدل collation و تست SQL Server برای دو مرجع صرفاً متفاوت از نظر حروف اضافه شد.
+- **Retry پس از Amendment:** مسیر AlreadyInstalled اکنون Payload معتبر جاری را با `PayloadDigest` و `LicenseId/Sequence` تشخیص می‌دهد، نه با برابری بایت‌به‌بایت JSON بیرونی؛ در نتیجه re-delivery با serialization متفاوت اما Payload امضاشدهٔ یکسان نیز provisioning idempotent را دوباره اجرا می‌کند. ردیف نصب جاری شرط است و Payload قدیمی/منسوخ مجوز provisioning نمی‌گیرد.
+- **لغو پس از Commit:** لغو Scope provisioning پس از Commit فقط Log می‌شود و نتیجهٔ نصب پایدار (از جمله AlreadyInstalled) به caller برمی‌گردد؛ تست رگرسیون لغو در replay و بازیابی با retry بعدی اضافه شد.
+- **رقابت SQL:** Barrier تست SQL Server به `ReaderExecutedAsync` منتقل شد تا هر دو SELECT واقعاً اجرا و نتیجهٔ خالی‌شان دریافت شده باشد، پیش از آنکه هر contender به Insert برسد؛ تست قبلی به‌تنهایی چنین تضمینی نمی‌داد.
+- **TPM:** اجرای کامل هر فرمان درون‌پردازشی با یک قفل static سریالی شد تا check وضعیت DA و فرمان NV مجاز در adapterهای هم‌زمان یک فرایند از هم جدا نشوند. این قفل بین چند فرایند/ماشین توزیع نمی‌شود؛ کنترل TPM همچنان fail-closed است.
+- **Rollout M1:** اصلاحیهٔ عملیاتی D-141 صریحاً اعلام می‌کند Migration نسخهٔ قبلی را حتی پیش از اولین Binding از سرویس‌دهی بازمی‌دارد؛ ارتقا باید با توقف همهٔ نمونه‌های قدیمی انجام شود. Rollback خودکار وجود ندارد و پس از Binding فردی فقط مسیر forward recovery مجاز است؛ SQL Restore به‌تنهایی با TPM Anchor هم‌ترازی را تضمین نمی‌کند.
+- **اعتبارسنجی:** تغییرات کد/تست روی GitHub ثبت شدند؛ Build، تست‌های محلی، SQL Server integration و swtpm پس از آخرین تغییرات هنوز اجرا/تأیید نشده‌اند. فقط CI متصل به SHA نهایی ملاک اعلام سبز بودن خواهد بود.
+
+- **تکمیل آزمون TPM هم‌زمانی:** تست swtpm با شش درخواست هم‌زمان و Authorization نامعتبر اضافه شد؛ انتظار دارد فقط یک درخواست به فرمان مجاز برسد و پنج درخواست دیگر پیش از Authorization توسط DA guard رد شوند. تست در HEAD فعلی هنوز اجرا نشده است.
+
+## 2026-12-20 — PR #1015: ادغام main، رفع تعارض TPM و اصلاح Finding باز Gate لغوپذیر
+
+- **ادغام main (`e15e7239`، شامل ادغام #1014):** تعارض‌های `Tpm2NvExtendRollbackAnchor.cs`، `TpmDictionaryAttackGuardTests.cs`، `Tpm2NvExtendRollbackAnchorSwtpmTests.cs`، handoff TPM و `WORK_LOG.md` حل شدند. نسخهٔ main (ترکیب دو لایهٔ containment از #1007/#1009/#1011: ترم `MaxAuthFail==0` fail-closed و مکث `AuthorizationFailureCooldown` پنج‌دقیقه‌ای) نگه داشته شد؛ نسخهٔ قدیمی‌تر داخل شاخهٔ PR کنار گذاشته شد و `dotnet.yml` پس از ادغام با main یکسان است (هیچ تکرار مرحلهٔ swtpm/preflight رخ نداده است).
+- **Finding باز CodeRabbit (cancellation-aware gate):** gate فرمان TPM از `SemaphoreSlim` نمونه‌ای به `ProcessTpmCommandGate` فرایند-گسترده تغییر کرد؛ acquisition با `await WaitAsync(cancellationToken)` لغوپذیر است و پس از دستیابی دوباره `ThrowIfCancellationRequested` اجرا می‌شود؛ درخواست لغوشده هرگز وارد اجرای TPM نمی‌شود. اجرای کامل check + فرمان + cleanup همچنان سریالی است. `ExecuteTpm` به `ExecuteTpmAsync` (async) تبدیل شد.
+- **تست‌های رگرسیون swtpm:** `ConcurrentAuthFailures_AcrossAdapterInstances_CannotEscalateDictionaryAttackCounter` (شش anchor مستقل هم‌زمان؛ دقیقاً یک شکست واقعی و پنج رد پیش از ارسال با `refused_by_dictionary_attack_guard`) و `CancelledWhileWaitingForTheProcessGate_NeverEntersTpmExecution` (نگه‌داشتن gate با device factory بلاک‌کننده؛ لغو waiter؛ اثبات اینکه extend لغوشده هرگز به TPM نمی‌رسد و شمارندهٔ DA صفر می‌ماند).
+- **اصلاح دو شکست تست در HEAD قبلی:** `DatabaseModelTests.AccountingScopeReference_UsesOrdinalCompatibleBinaryCollation` اکنون collation را از مدل design-time می‌خواند (مدل runtime فاقد آن است)؛ `CustomerLicenseImportServiceTests` به دو تست تفکیک شد: replay همان payload با signature متفاوت = `AlreadyInstalled` بدون هیچ نوشتن durable (row نگه داشته می‌شود)، و payload واقعاً متفاوت در همان sequence همچنان با `license_sequence_replay_or_downgrade` رد می‌شود.
+- **گسترش گارد migration برای `UseCollation`:** parser گارد (fail-closed) اکنون facet `collation` را در مدل مشتق‌شده، Snapshot/Designer و Migration `CreateTable` می‌خواند و مقایسه می‌کند؛ تغییر یا حذف collation در Configuration = تغییر مدل شناسایی‌شده. سه تست mutation برای آن اضافه شد.
+- **اجرا شد:** Build کامل `Template.sln` (Release) با ۰ خطا؛ کل تست‌سویت `Template.sln` بدون SQL Server: ۳۴۵۳ تست — ۳۰۴۷ موفق، ۰ شکست، ۴۰۶ skip صادقانه (SQL Server، swtpm، Windows-only)؛ `verify_migration_model.py` (۲۹ migration) و `generate_migrations.py --check` پاک؛ چهار اسکریپت گارد migration (۹۱ تست) سبز.
+- **اجرا نشد (محدودیت محیط):** تست SQL Server واقعی (`FARANOU_TEST_SQLSERVER`) و تست‌های swtpm — sudo/شبکهٔ apt در محیط توسعه در دسترس نیست؛ این‌ها فقط در CI اجرا می‌شوند و نتیجهٔ آن‌ها از همان‌جا گزارش می‌شود.
+
+## 2026-12-20 — PR #1015: بستن Race Condition هویت نصب در مرز ثبت AccountingScope (مانع Merge بازبینی امنیتی)
+
+- **Root Cause:** `CustomerLicenseImportService.ImportAsync` اعتبار `InstallationIdentity` را درون تراکنش خودش اثبات می‌کند، Commit می‌کند و بعد `ProvisionIndividualScopesQuietlyAsync` را اجرا می‌کند؛ در این فاصله یک Import/Enrollment هم‌زمان می‌تواند همان هویت را به `ReactivationRequired`/`Retired` ببرد و درخواست اول با اثبات قدیمیِ حافظه، Binding پایدار می‌ساخت. `AccountingScopeStore` و `AccountingScopeProvisioner` نیز در نقطهٔ نوشتن، current بودن هویت را دوباره اثبات یا با تغییر وضعیت هماهنگ نمی‌کردند. تمام مسیرهای تغییر وضعیت هویت بازبینی شدند: فقط دو نویسندهٔ وضعیت وجود دارد (مسیر InstallationChanged در Import و مسیر Retirement در `CustomerInstallationIdentityEnrollmentService`)؛ هر دو UPDATE درون تراکنش خودشان هستند و با قفل ردیف با bind هم‌تراز می‌شوند.
+- **راهکار:** قرارداد Port بند ۵ جدید. `AccountingScopeStore.TryBindAsync` پیش‌بررسی idempotent قبلی را نگه می‌دارد؛ برای Insert واقعی روی SQL Server، در یک تراکنش `ReadCommitted` وضعیت هویت با `SELECT ... WITH (UPDLOCK, HOLDLOCK, ROWLOCK)` قفل و دوباره خوانده می‌شود و فقط اگر `Current` باشد، Insert در همان تراکنش Commit می‌شود — هیچ بازهٔ Check-به-Insert باقی نمی‌ماند. هویت غیرcurrent (یا غایب) → `ScopeBindOutcome.IdentityNotCurrent` با کد پایدار `installation_identity_not_current` و بدون هیچ نوشتنی. Deadlock (1205) حداکثر ۳ تلاش بلافصل با خوانش تازه retry می‌شود و شکست نهایی طبق قرارداد quiet به retry بعدی import واگذار می‌شود؛ Cancellation قبل از هر نوشتنی با `OperationCanceledException` تمیز خارج می‌شود.
+- **تست‌ها:** رگرسیون اصلی `SqlServer_IdentityRetiredBetweenImportCommitAndScopeBind_NoBindingIsCreated` (Import A با gate قطعی `TaskCompletionSource` روی `ReaderExecuting` خوانش UPDLOCK متوقف می‌شود؛ B روی DbContext مستقل همان هویت را `ReactivationRequired` و Commit می‌کند؛ سپس A ادامه می‌دهد: نتیجهٔ import پایدار می‌ماند، ردیف Scope صفر) + `SqlServer_IdentityRetiredAfterTheBindingCommitted_KeepsTheBindingAndReplayStaysIdempotent` + `SqlServer_ConcurrentBinds_WithDifferentSubjects_AreOneCreatedOneConflict` + `SqlServer_DeadlockDuringTheGuardedBind_IsRetriedAndCompletes` (adversary `TABLOCKX` و Deadlock واقعی) + تست‌های InMemory رد (Retired/ReactivationRequired/Unknown)، AlreadyBound-بدون-هویت‌سنجی، passthrough پرویژنر و Cancellation. تست‌های قبلی SQL Server با seed هویت هماهنگ شدند.
+- **اثبات قبل از اصلاح:** همین تست رگرسیون با کد پیش از اصلاح (Store بدون guard) روی SQL Server واقعی شکست خورد — `Assert.Equal(0, scopes) → Actual: 1` (Binding با هویت بازنشسته ساخته می‌شد)؛ با اصلاح، همان تست سبز است.
+- **اجرا شد (محلی با SQL Server 2022 واقعی):** `AccountingScopeProvisioningTests` ۱۷/۱۷؛ `CustomerLicenseImportServiceTests` + `TenantCompanyOwnershipContractTests` + `DatabaseModelTests` (مجموعاً ۴۸/۴۸)؛ chunkهای Licensing/TenantValidation/RenameValidation/Architecture (۲۴۳ تست، ۰ شکست)، Integration (۶۵۵ تست، ۰ شکست؛ بدون دو کلاس محیطی) و Root (۲۰۶۷ تست؛ یک flake یک‌بارهٔ `CspReportRateLimitTests` که در اجرای تکراریِ منزوی و زیر بار با این تغییر سبز است و روی SHA پایه هم رفتار یکسان دارد)؛ `Licensing.Contracts.Tests` ۴۶۶/۴۶۶؛ Build کامل `Template.sln` با ۰ خطا؛ `verify_migration_model.py` (۲۹ migration، Up/Down + syntax) و `generate_migrations.py --check` و ۱۰۹ تست گارد migration سبز.
+- **محدودیت محیطی مستند:** دو شکست فقط-محیطی (`IsolatedDatabaseOwnershipTests.Sweep_...` و `DatabaseUpgradeSqlServerTests.OldDatabaseWithoutABackupDecision_...`) روی SHA پایه بدون این تغییر هم تکرار می‌شوند و ربطی به این اصلاح ندارند (تفاوت پردازش فرایند/Backup در محیط توسعه). تست‌های swtpm و Windows-only در این محیط اجرا نمی‌شوند؛ نتیجهٔ نهایی کل سوییت از CI روی SHA نهایی گرفته می‌شود.
+
+
+### 2026-12-20 — Issue #1018: تصمیم Entitlement فردی بدون Company
+- بخش بدون Schema تصمیم ترکیبی ماژول و Feature به `ModuleAccessPolicy` اضافه شد؛ تطبیق Tenant/Installation/binding و نوع Scope پیش از موتورهای لایسنس موجود انجام می‌شود. تصمیم فقط تجاری است و مجوز کاربر یا endpoint ایجاد نمی‌کند.
+- تست‌های مثبت و منفی به `CustomerScopeRuntimeCoreTests` افزوده شد؛ اجرای .NET به علت نبود SDK و محدودیت شبکه ممکن نبود. `python3 scripts/check_static_assets.py` موفق بود.
+- اتصال عملیاتی، منبع عضویت معتبر، ورود، WorkContext، Provisioning، جداسازی داده و E2E همچنان انجام‌نشده‌اند؛ شرح نقطه اتصال و ریسک در `docs/handoffs/ISSUE-1018-individual-entitlement-decision.md` است.
+
+### 2026-12-20 — Issue #1020: نشست کاربر عادی بدون Company
+- جایگزین‌سازی تصادفی `SessionId` در Login حذف شد؛ نتیجه موفق ناقص پیش از صدور cookie رد می‌شود. نشست موجود، مستقل از Company و FiscalPeriod است؛ این تغییر عضویت AccountingScope ایجاد نمی‌کند.
+- آزمون ورود حساب بدون Company/FiscalPeriod، ابطال/نشست کاربر دیگر و رد نتیجه ناقص اضافه شد. بررسی static assets و `git diff --check` موفق؛ اجرای محلی .NET به علت نبود SDK ممکن نبود. CI روی تغییر جدید باید اجرا شود.
+- عضویت فعال Scope، WorkContext حقیقی و جداسازی داده هنوز وابسته به persistence معتبر و انجام‌نشده‌اند؛ جزئیات در handoff #1020 است.
+
+### 2026-12-20 — Issue #1023: شکست cookie و نبود زمینه کاری
+- صدور cookie کاربر عادی پیش از ذخیره نشست انجام می‌شود؛ اگر صدور شکست بخورد نشست، تغییر hash و رکوردهای موفق هنوز نوشته یا برای ذخیره بعدی ثبت نشده‌اند. پس از خطای مراحل بعد، ابطال نشست متعلق به همان کاربر و حذف cookie تلاش می‌شود؛ شکست پایگاه داده برای ابطال یک محدودیت صریح است.
+- تست شکست و ترتیب صدور، و تست HTTP رد انتخاب Company شخص دیگر برای حساب بدون Company اضافه شد؛ Scope حقیقی و membership هنوز عملیاتی نیستند. جزئیات و محدودیت در `docs/handoffs/ISSUE-1023-session-cookie-failure.md`.
+
 ## 2026-12-20 — Gate تعداد Skip و یکدست‌سازی پرچم REQUIRE (بدون شماره Issue)
 - **علت:** بررسی مخزن نشان داد ۳۱۱ فراخوانی `Assert.Skip*` در ۱۰۹ فایل وجود دارد و هفت فایل Vendor نام پرچم اشتباه `FARANOU_REQUIRE_VENDOR_SQLSERVER` را می‌خواندند؛ در CI آن‌ها با نبود SQL Server بی‌صدا Skip می‌شدند.
 - **تغییر:** اصلاح نام پرچم؛ افزودن `check-test-skips.sh` با سقف ۱۶ برای `build-and-test` (از اجرای واقعی CI: ۳۴۴۰ تست، ۱۶ Skip)؛ گزارش Skip برای Vendor؛ بند سیاست Skip برای `qa-engineer` و `code-reviewer`.
@@ -5289,3 +5348,10 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
 - **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
 - Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
+
+### 2026-12-20 — PR #1019: تکمیل و راستی‌آزمایی (#1018، #1020، #1023)
+- main در شاخه ادغام شد (تعارض فقط WORK_LOG). اصلاح: Detach ردیف‌های معلق ورود پس از شکست `SaveChangesAsync` در `AuthenticationService`.
+- تست‌های جدید Entitlement فردی و تست‌های HTTP با cookie واقعی (`IndividualUserSessionHttpTests`). Build موفق؛ `Template.Tests` محلی روی InMemory: ۲۹۹۴ اجرا، ۰ شکست، ۴۰۴ Skip. SQL Server/E2E محلی اجرا نشد؛ مرجع CI. اتصال عملیاتی، Membership، WorkContext فردی و Provisioning همچنان NotImplemented/Blocked. جزئیات: handoffهای #1018، #1020، #1023.
+
+### 2026-12-20 — اجرای موازی تست‌های .NET در CI (بدون شماره Issue)
+- `build-and-test` به دو نیمهٔ موازی (`build-and-test-core`، `test-shard-2`) و تجمیع‌کنندهٔ همنام الزامی تقسیم شد؛ گیت Skip روی مجموع. محلی: افراز کامل و مجموع ۲۹۹۴ تست برابر اجرای کامل؛ SQL Server محلی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-parallel-test-shards.md`.

@@ -64,6 +64,11 @@ fi
 
 echo "Skipped tests: ${total_skipped}${max_skipped:+ (ceiling ${max_skipped})}"
 
+# Lets a CI job hand the count to a later job (the aggregator sums the shards).
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "skipped=${total_skipped}" >> "$GITHUB_OUTPUT"
+fi
+
 if [[ -z "$max_skipped" ]]; then
   echo "::warning title=Skipped-test gate::${total_skipped} skipped tests; no ceiling is set yet (report-only)"
   exit 0
