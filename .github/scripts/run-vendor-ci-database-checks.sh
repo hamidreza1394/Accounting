@@ -41,9 +41,11 @@ case "${1:-}" in
     test_exit_code="${PIPESTATUS[0]}"
     set -e
     if [[ "$test_exit_code" -ne 0 ]]; then
-      grep -E 'failed|Failed|Expected|Actual|Exception|Assert\.|at Faranou\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
-        printf '::error title=VendorTestFailure::%s\n' "$summary_line"
-      done
+      {
+        grep -E 'failed|Failed|Expected|Actual|Exception|Assert\\.|at Faranou\\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
+          printf '::error title=VendorTestFailure::%s\\n' "$summary_line"
+        done
+      } || true
       rm -f "$test_output_file"
       exit "$test_exit_code"
     fi
