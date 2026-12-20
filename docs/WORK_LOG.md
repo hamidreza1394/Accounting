@@ -5277,3 +5277,9 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **مستندات همگام:** `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ و Handoff `ISSUE-UNNUMBERED-feature-entitlement-runtime.md` با همین طراحی نهایی به‌روز شدند.
 - **ادغام main:** `main@4da9dee0` (کامیت‌های #1007/#1009/#1011/#1013) با merge commit وارد شاخه شد؛ تعارض فقط در WORK_LOG بود و به‌صورت الحاقی حل شد. تغییرات TPM/ابطال آفلاین/Vendor UI هیچ فایلی از Access یا قرارداد `ICustomerLicenseRuntimeEvaluator` را تغییر نمی‌دهند و اثر معنایی بر تصمیم Feature ندارند.
 - **اعتبارسنجی:** Build/Templates و CI کامل باید روی SHA نهایی HEAD تأیید شوند؛ نتایج اجراهای قبلی برای این HEAD قابل استناد نیستند.
+
+## 2026-12-20 — سقف زمان Jobهای CI و --no-build در Vendor CI (بدون شماره Issue)
+- **علت:** ۸ Job در `dotnet.yml` و دو Job دیگر سقف زمان نداشتند؛ تست Vendor ساخت تکراری داشت. زمان‌های واقعی اجرای main خوانده شد (مسیر بحرانی: گام Test با ۴۷۷ ثانیه؛ Restore فقط ۷ ثانیه، پس کش NuGet صرفه ندارد).
+- **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
+- **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
