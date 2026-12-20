@@ -157,6 +157,11 @@ jobs:
         run: |
           set -o pipefail
           dotnet test Template.sln --no-build --configuration Release 2>&1 | tee /tmp/dotnet-test.log
+      # A skipped test is not a passed test. Measured on a real run of this job (main@e15e723,
+      # run 50592213638): 3440 tests, 16 skipped on Linux (the Windows-only halves of the paired
+      # OS tests). Any NEW skip fails the job; raise the number only with a written reason.
+      - name: Gate on skipped tests
+        run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log 16
       - name: Trade development launcher tests (PowerShell 7, SQL Server service container)
         shell: pwsh
         env:
@@ -278,10 +283,12 @@ jobs:
         run: ./scripts/tests/publish-output.tests.ps1
       - name: Vendor test script behavior tests
         run: bash scripts/tests/vendor-tests-script.test.sh
+      - name: Skipped-test gate behavior tests
+        run: bash scripts/tests/check-test-skips.test.sh
       - name: Lint the developer scripts
         run: |
-          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh
-          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh
+          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
+          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?
