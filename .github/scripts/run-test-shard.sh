@@ -36,9 +36,12 @@ exe="tests/Template.Tests/bin/Release/net10.0/Template.Tests"
 
 # Every test project that Template.sln builds must be known here. Project paths are read from
 # the solution entries themselves (the second quoted field), without any restriction on the
-# characters of the directory or file name; backslashes and leading ./ segments are normalized
+# characters of the directory or file name; backslashes, ./ and ../ segments are normalized
 # before the comparison.
-unknown="$(grep -E '^Project\(' Template.sln | grep -oE '"[^"]*\.csproj"' | tr -d '"' | sed -E -e 's#\\#/#g' -e 's#^(\./)+##' \
+# Paths are normalized lexically (realpath -m -s: "./" and "dir/../" segments are resolved, no
+# symlink is followed) relative to the repository root before the tests/ filter is applied.
+unknown="$(grep -E '^Project\(' Template.sln | grep -oE '"[^"]*\.csproj"' | tr -d '"' | sed -E 's#\\#/#g' \
+  | while IFS= read -r sln_path; do realpath -m -s --relative-to=. -- "$sln_path"; done \
   | grep -iE '^tests/' | sort -u \
   | grep -vxF -e "$main_project" "${extra_projects[@]/#/-e}" || true)"
 if [[ -n "$unknown" ]]; then

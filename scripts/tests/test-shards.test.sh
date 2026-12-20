@@ -87,6 +87,10 @@ write_sln '.\tests\New.Tests\New.Tests.csproj'
 expect unknown_project_dot_backslash_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
 write_sln './tests/New.Tests/New.Tests.csproj'
 expect unknown_project_dot_slash_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln 'src/../tests/New.Tests/New.Tests.csproj'
+expect unknown_project_dotdot_fails 1 in_fake_repo bash "$shard_script" 1 2 --list
+write_sln 'tests\\Template.Tests\\..\\Template.Tests\\Template.Tests.csproj'
+expect known_project_with_dotdot_passes 0 in_fake_repo bash "$shard_script" 1 2 --list
 write_sln
 write_exe Template.Tests.A 'Template.Tests.آزمون'
 out_all="$(in_fake_repo bash "$shard_script" 1 1 --list)"
