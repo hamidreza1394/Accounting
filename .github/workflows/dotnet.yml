@@ -241,6 +241,12 @@ jobs:
       # number only with a written reason.
       - name: Gate on skipped tests
         run: bash .github/scripts/check-test-skips.sh /tmp/dotnet-test.log 16
+      - name: Gate on skipped-test identities
+        run: |
+          python3 scripts/check_test_skip_identities.py \
+            --baseline scripts/test-skip-baseline.json \
+            --suite template \
+            --trx-dir /tmp/template-test-results
       - name: Publish the failure details
         if: failure()
         run: |
@@ -312,10 +318,13 @@ jobs:
         run: bash scripts/tests/check-test-skips.test.sh
       - name: Vendor CI TRX reporting behavior tests
         run: bash scripts/tests/run-vendor-ci-database-checks.test.sh
+      - name: Skipped-test identity gate tests
+        run: python3 -m unittest scripts.tests.test_check_test_skip_identities -v
       - name: Lint the developer scripts
         run: |
           bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
           shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh scripts/tests/run-vendor-ci-database-checks.test.sh .github/scripts/run-vendor-ci-database-checks.sh .github/scripts/check-test-skips.sh scripts/tests/check-test-skips.test.sh
+          python3 -m py_compile scripts/check_test_skip_identities.py scripts/tests/test_check_test_skip_identities.py
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?
