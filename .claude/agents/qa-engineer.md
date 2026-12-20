@@ -33,7 +33,8 @@ cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm 
 
 ## سیاست Skip (الزامی)
 - Skip شدن تست «موفق» نیست. هر Skip را بر اساس دلیل دسته‌بندی کن: نبود SQL Server، نبود SoftHSM/swtpm، سیستم‌عامل (نیمهٔ ویندوزی/غیرویندوزی)، اجرا با root.
-- هر تست دارای `Assert.Skip*` باید در CI با پرچم `FARANO(U)_REQUIRE_*` به شکست تبدیل شود؛ نام پرچم باید دقیقاً همانی باشد که در Workflow ست می‌شود (`FARANOU_REQUIRE_SQLSERVER`، `FARANO_REQUIRE_VENDOR_SQLSERVER`، `FARANO_REQUIRE_PKCS11`). تست Skip‌دار بدون گارد یا با نام پرچم اشتباه را در گزارش بیاور.
+- Skip به‌دلیل **زیرساخت‌ی که Job CI باید فراهم کند** (SQL Server، SoftHSM2، swtpm) باید با پرچم `FARANO(U)_REQUIRE_*` در CI به شکست تبدیل شود؛ نام پرچم باید دقیقاً همانی باشد که Workflow ست می‌کند (`FARANOU_REQUIRE_SQLSERVER`، `FARANO_REQUIRE_VENDOR_SQLSERVER`، `FARANO_REQUIRE_PKCS11`). تست دارای چنین Skip بدون گارد یا با نام پرچم اشتباه را در گزارش بیاور.
+- Skip **مخصوص سیستم‌عامل** (مثل نیمهٔ ویندوزی یا غیرویندوزی تست‌های `WindowsCng*`) مورد انتظار است و نباید به شکست تبدیل شود؛ آن را جدا گزارش کن و بررسی کن نیمهٔ دیگر در Job سیستم‌عامل مربوط (Windows) واقعاً اجرا می‌شود.
 - Gate تعداد Skip در `.github/scripts/check-test-skips.sh` اجرا می‌شود؛ سقف را فقط با دلیل مکتوب بالا ببر و هرگز برای «سبز کردن» CI تست را Skip نکن.
 
 ## خروجی
