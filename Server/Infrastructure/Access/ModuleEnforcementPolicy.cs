@@ -294,8 +294,13 @@ public static class ModuleAccessPolicy
         CancellationToken cancellationToken)
     {
         var moduleDecision = await moduleTask;
-        if (!moduleDecision.Allowed || string.IsNullOrWhiteSpace(request.FeatureCode))
+        if (!moduleDecision.Allowed || request.FeatureCode is null)
             return moduleDecision;
+
+        // Null means the caller requested module-only access. A supplied but blank feature code is
+        // a malformed requirement and must fail closed rather than silently downgrading to module-only.
+        if (string.IsNullOrWhiteSpace(request.FeatureCode))
+            return CompanyModuleRuntimeAccessDecision.Deny("feature_code_invalid");
 
         return await activation.EvaluateFeatureAccessAsync(
             request.CompanyId,
