@@ -35,7 +35,7 @@ case "${1:-}" in
     export FARANOU_TEST_SQLSERVER="$customer_tests_db"
     test_output_file="$(mktemp)"
     set +e
-    dotnet test Vendor.sln --configuration Release | tee "$test_output_file"
+    dotnet test Vendor.sln --no-build --configuration Release | tee "$test_output_file"
     test_exit_code="${PIPESTATUS[0]}"
     set -e
     if [[ "$test_exit_code" -ne 0 ]]; then

@@ -5284,3 +5284,8 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **اجرا شد:** تست رفتاری Gate، اجرای Gate روی لاگ واقعی `Licensing.Contracts.Tests`، Build پروژهٔ `Vendor.Host.Tests`، shellcheck، hygiene، `git diff --check`.
 - **اجرا نشد:** `dotnet test` کامل Template.sln و Vendor.sln (نیاز به SQL Server/SoftHSM در محیط نبود)؛ نتیجهٔ CI روی PR باید تأیید کند.
 - Handoff: `docs/handoffs/ISSUE-UNNUMBERED-test-skip-gate.md`.
+## 2026-12-20 — سقف زمان Jobهای CI و --no-build در Vendor CI (بدون شماره Issue)
+- **علت:** ۸ Job در `dotnet.yml` و دو Job دیگر سقف زمان نداشتند؛ تست Vendor ساخت تکراری داشت. زمان‌های واقعی اجرای main خوانده شد (مسیر بحرانی: گام Test با ۴۷۷ ثانیه؛ Restore فقط ۷ ثانیه، پس کش NuGet صرفه ندارد).
+- **تغییر:** `timeout-minutes` بر پایهٔ زمان واقعی؛ `dotnet test Vendor.sln --no-build`.
+- **اجرا شد:** بارگذاری YAML، hygiene، shellcheck، `git diff --check`. **اجرا نشد:** Vendor CI (نیاز به SQL Server/SoftHSM)؛ CI همین PR باید تأیید کند.
+- Handoff: `docs/handoffs/ISSUE-UNNUMBERED-ci-job-timeouts.md`.
