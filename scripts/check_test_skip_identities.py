@@ -171,6 +171,8 @@ def evaluate_suite(suite: str, baseline: dict, trx_dir: Path) -> list[str]:
 
     actual_ids: set[str] = set()
     for name in expected_files:
+        if Path(name).name != name or not name.endswith(".trx"):
+            continue
         path = trx_dir / name
         if not path.is_file():
             continue
