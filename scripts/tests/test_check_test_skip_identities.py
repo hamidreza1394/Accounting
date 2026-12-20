@@ -128,6 +128,18 @@ class SkipIdentityGateTests(unittest.TestCase):
     def test_missing_report_fails(self):
         self.assertTrue(any("missing TRX report" in e for e in self.evaluate()))
 
+    def test_inconsistent_counters_fail(self):
+        path = self.write_report([(self.old[0], self.old[1], "NotExecuted")])
+        tree = ET.parse(path)
+        counters = tree.getroot().find("t:ResultSummary/t:Counters", {"t": NS})
+        counters.set("executed", "0")
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+        self.assertTrue(any("counters are incomplete" in e for e in self.evaluate()))
+
+    def test_failed_outcome_in_completed_report_fails(self):
+        self.write_report([(self.old[0], self.old[1], "Failed")])
+        self.assertTrue(any("unexpected test outcome" in e for e in self.evaluate()))
+
     def test_unexpected_report_fails(self):
         self.write_report([(self.old[0], self.old[1], "NotExecuted")])
         (self.trx_dir / "Unexpected_net10.0_x64.trx").write_bytes(
