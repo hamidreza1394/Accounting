@@ -154,13 +154,15 @@ jobs:
       # silently skipping on runners without the binary. No kernel module is needed.
       - name: Install swtpm for the TPM socket integration tests
         run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
+      - name: Prepare TRX results directory
+        run: mkdir -p /tmp/template-test-results
       - name: Test
         env:
           FARANOU_TEST_SQLSERVER: Server=localhost,1433;Database=FaranouTests;User Id=sa;Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
           FARANOU_REQUIRE_SQLSERVER: '1'
         run: |
           set -o pipefail
-          dotnet test Template.sln --no-build --configuration Release 2>&1 | tee /tmp/dotnet-test.log
+          dotnet test Template.sln --no-build --configuration Release -- --report-trx --results-directory /tmp/template-test-results 2>&1 | tee /tmp/dotnet-test.log
       - name: Trade development launcher tests (PowerShell 7, SQL Server service container)
         shell: pwsh
         env:
@@ -185,6 +187,21 @@ jobs:
           if [ -n "$first" ]; then
             echo "::error title=First failure details::$(sed -n "${first},$((first + 40))p" /tmp/dotnet-test.clean.log | tr '\n' '~' | cut -c1-6000)"
           fi
+      - name: Verify individual TRX reports were produced
+        if: success()
+        run: |
+          reports="$(find /tmp/template-test-results -type f -name '*.trx' -print -quit)"
+          test -n "$reports" || { echo 'No TRX report was produced by the Template test applications.' >&2; exit 1; }
+          count="$(find /tmp/template-test-results -type f -name '*.trx' | wc -l)"
+          echo "Produced ${count} Template TRX report(s)."
+      - name: Upload Template TRX reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: template-test-results-${{ github.sha }}
+          path: /tmp/template-test-results/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
       - name: Report the test totals
         if: always()
         run: |
