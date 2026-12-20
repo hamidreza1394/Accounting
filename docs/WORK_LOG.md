@@ -5282,3 +5282,8 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - بخش بدون Schema تصمیم ترکیبی ماژول و Feature به `ModuleAccessPolicy` اضافه شد؛ تطبیق Tenant/Installation/binding و نوع Scope پیش از موتورهای لایسنس موجود انجام می‌شود. تصمیم فقط تجاری است و مجوز کاربر یا endpoint ایجاد نمی‌کند.
 - تست‌های مثبت و منفی به `CustomerScopeRuntimeCoreTests` افزوده شد؛ اجرای .NET به علت نبود SDK و محدودیت شبکه ممکن نبود. `python3 scripts/check_static_assets.py` موفق بود.
 - اتصال عملیاتی، منبع عضویت معتبر، ورود، WorkContext، Provisioning، جداسازی داده و E2E همچنان انجام‌نشده‌اند؛ شرح نقطه اتصال و ریسک در `docs/handoffs/ISSUE-1018-individual-entitlement-decision.md` است.
+
+### 2026-12-20 — Issue #1020: نشست کاربر عادی بدون Company
+- جایگزین‌سازی تصادفی `SessionId` در Login حذف شد؛ نتیجه موفق ناقص پیش از صدور cookie رد می‌شود. نشست موجود، مستقل از Company و FiscalPeriod است؛ این تغییر عضویت AccountingScope ایجاد نمی‌کند.
+- آزمون ورود حساب بدون Company/FiscalPeriod، ابطال/نشست کاربر دیگر و رد نتیجه ناقص اضافه شد. بررسی static assets و `git diff --check` موفق؛ اجرای محلی .NET به علت نبود SDK ممکن نبود. CI روی تغییر جدید باید اجرا شود.
+- عضویت فعال Scope، WorkContext حقیقی و جداسازی داده هنوز وابسته به persistence معتبر و انجام‌نشده‌اند؛ جزئیات در handoff #1020 است.

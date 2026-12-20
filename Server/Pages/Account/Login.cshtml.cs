@@ -505,7 +505,15 @@ namespace Server.Pages.Security
 				return new System.Security.Claims.ClaimsPrincipal(identity: claimsIdentity);
 			}
 
-			var user = loginResult.User!;
+			// A normal identity is tied to a persisted server-side session, not to a
+			// company or fiscal period. Never manufacture a replacement identifier if
+			// the authentication service returns an incomplete success result.
+			if (loginResult.User is not { } user || user.Id == System.Guid.Empty ||
+				loginResult.SessionId is not { } sessionId || sessionId == System.Guid.Empty ||
+				string.IsNullOrWhiteSpace(loginResult.CredentialStamp))
+			{
+				throw new System.InvalidOperationException("A successful user sign-in requires a user, credential stamp and server-side session.");
+			}
 
 			claims.Add(item: new System.Security.Claims.Claim
 				(type: System.Security.Claims.ClaimTypes.Name, value: user.Username!));
@@ -539,8 +547,7 @@ namespace Server.Pages.Security
 			// device's access on its next request.
 			claims.Add(item: new System.Security.Claims.Claim
 				(type: Infrastructure.Tenancy.WorkContextCookie.SessionIdClaimType,
-				value: loginResult.SessionId?.ToString()
-					?? System.Guid.NewGuid().ToString()));
+				value: sessionId.ToString()));
 
 			// The stable identifier of the verified account. Every server-side access
 			// decision (for example the company access of the API) resolves the

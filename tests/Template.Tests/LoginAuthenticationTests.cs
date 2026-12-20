@@ -986,6 +986,72 @@ public sealed class LoginAuthenticationTests
 	}
 
 	[Fact]
+	public async Task NoCompanyOrFiscalPeriod_CredentialsIssueARealRevocableUserSession()
+	{
+		using var harness = new Harness();
+		var user = harness.AddUser("independent-user", harness.PasswordHashService.Hash("Correct-Password-1"));
+		var model = harness.CreateModel("independent-user", "Correct-Password-1");
+
+		Assert.Empty(harness.Database.Companies);
+		Assert.Empty(harness.Database.FiscalPeriods);
+		Assert.Empty(harness.Database.UserCompanyMemberships);
+		Assert.IsType<RedirectResult>(await model.OnPostAsync());
+
+		var principal = Assert.IsType<ClaimsPrincipal>(harness.Authentication.Principal);
+		var session = Assert.Single(harness.Database.UserSessions);
+		Assert.Equal(user.Id, session.UserId);
+		Assert.NotEqual(Guid.Empty, session.Id);
+		Assert.Equal(session.Id, Infrastructure.Tenancy.WorkContextCookie.GetSessionId(principal));
+		Assert.Empty(principal.FindAll("CompanyId"));
+		Assert.Empty(principal.FindAll("FiscalPeriodId"));
+		Assert.Empty(principal.FindAll("TenantId"));
+		Assert.Empty(principal.FindAll("ScopeId"));
+
+		using var services = new ServiceCollection()
+			.AddSingleton(harness.Database)
+			.BuildServiceProvider();
+		Assert.True(await Infrastructure.Security.SessionValidator.IsSessionValidAsync(principal, services, default));
+
+		// A session belonging to someone else, or one revoked after login, is never valid.
+		session.UserId = Guid.NewGuid();
+		await harness.Database.SaveChangesAsync();
+		Assert.False(await Infrastructure.Security.SessionValidator.IsSessionValidAsync(principal, services, default));
+		session.UserId = user.Id;
+		session.RevokedAtUtc = DateTime.UtcNow;
+		session.RevocationReasonCode = "self_revoked";
+		await harness.Database.SaveChangesAsync();
+		Assert.False(await Infrastructure.Security.SessionValidator.IsSessionValidAsync(principal, services, default));
+	}
+
+	[Theory]
+	[InlineData("missing-user")]
+	[InlineData("empty-user")]
+	[InlineData("missing-session")]
+	[InlineData("empty-session")]
+	[InlineData("missing-stamp")]
+	public void IncompleteSuccessfulUserResult_CannotBuildAPrincipal(string invalidPart)
+	{
+		using var harness = new Harness();
+		var user = new Domain.User("incomplete-user@example.test") { Username = "incomplete-user" };
+		if (invalidPart == "empty-user")
+			user.SetId(Guid.Empty);
+		var result = new Infrastructure.Security.LoginResult
+		{
+			Outcome = Infrastructure.Security.LoginOutcome.Succeeded,
+			User = invalidPart == "missing-user" ? null : user,
+			SessionId = invalidPart == "missing-session" ? null : invalidPart == "empty-session" ? Guid.Empty : Guid.NewGuid(),
+			CredentialStamp = invalidPart == "missing-stamp" ? null : "stamp",
+		};
+		var method = typeof(Server.Pages.Security.LoginModel).GetMethod("BuildClaimsPrincipal",
+			System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+		var exception = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+			method.Invoke(harness.CreateModel(username: "incomplete-user"), [result]));
+		Assert.IsType<InvalidOperationException>(exception.InnerException);
+		Assert.Equal(0, harness.Authentication.SignInCount);
+	}
+
+	[Fact]
 	public async Task SuccessfulSignIn_IssuesTheUserIdentifier_AndNoCompanyClaims()
 	{
 		using var harness = new Harness();
