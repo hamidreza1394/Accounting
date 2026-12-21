@@ -33,16 +33,19 @@ public static class DatabaseRecoveryStartupConfiguration
         ArgumentNullException.ThrowIfNull(configurationBuilder);
         ArgumentNullException.ThrowIfNull(currentConfiguration);
 
+        var explicitRuntime = currentConfiguration["ConnectionStrings:VendorDb"];
+        var hasExplicitRuntime = !string.IsNullOrWhiteSpace(explicitRuntime);
+        var explicitMigration = currentConfiguration[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey];
+        var hasExplicitMigration = !string.IsNullOrWhiteSpace(explicitMigration);
+
+        // Explicit operator values ALWAYS win and are re-asserted BEFORE any fallible recovery work (Data Protection
+        // setup, store file reads, decryption/Unprotect) onto configurationBuilder as well — so callers passing
+        // separate IConfigurationBuilder vs IConfiguration never lose explicit VendorDb / VendorMigrationDb even
+        // when loading fails. ReassertExplicit only writes non-blank explicit keys and never blanks stored values.
+        ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
+
         try
         {
-            // Explicit operator Runtime configuration ALWAYS wins and is never overwritten by the .dat store.
-            // Migration is handled independently below (when Runtime config was explicit we still check whether
-            // the saved Migration connection matches that effective Runtime target).
-            var explicitRuntime = currentConfiguration["ConnectionStrings:VendorDb"];
-            var hasExplicitRuntime = !string.IsNullOrWhiteSpace(explicitRuntime);
-            var explicitMigration = currentConfiguration[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey];
-            var hasExplicitMigration = !string.IsNullOrWhiteSpace(explicitMigration);
-
             if (hasExplicitRuntime && hasExplicitMigration)
             {
                 ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
@@ -113,6 +116,8 @@ public static class DatabaseRecoveryStartupConfiguration
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // Defensive guarantee on store corruption, Data Protection failure or file read error.
+            ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
             Console.Error.WriteLine(
                 $"Vendor database recovery saved connections could not be loaded at startup ({exception.GetType().Name}); startup continues.");
         }
