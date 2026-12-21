@@ -10,8 +10,9 @@ namespace Faranou.Vendor.Host.Authorization;
 /// <summary>
 /// Periodically verifies the full chain and advances the independent checkpoint.
 /// Failures are visible through the audit-checkpoint health endpoint and never trigger a local fallback.
-/// Every integrity failure (<see cref="VendorAuditChainIntegrityException"/>) from this worker also calls
-/// <see cref="DatabaseRecoveryAuditAdmissionState.MarkIntegrityFailure"/> on the shared singleton admission state,
+/// Chain integrity failures from this worker (after ONE fresh SQL snapshot re-read for the transient
+/// <c>audit-database-behind-checkpoint</c> skew condition) call <see cref="DatabaseRecoveryAuditAdmissionState.MarkIntegrityFailure"/>
+/// on the shared singleton admission state,
 /// so the Production fail-closed latch stays closed until an authorized restart after database remediation and
 /// can never be reopened by an overlapping <see cref="DatabaseRecoveryAuditCheckpointRetryService"/> verification.
 /// Ordinary SQL availability failures are treated as deferral/retry, never as chain tampering.
@@ -96,16 +97,9 @@ public sealed class VendorAuditCheckpointBackgroundService : BackgroundService
     {
         try
         {
-            if (_checkpointOperation is not null)
-            {
-                await _checkpointOperation(cancellationToken);
-            }
-            else
-            {
-                await using var scope = _scopeFactory!.CreateAsyncScope();
-                var checkpointService = scope.ServiceProvider.GetRequiredService<VendorAuditCheckpointService>();
-                await checkpointService.CreateCheckpointAsync(cancellationToken);
-            }
+            await VendorAuditCheckpointIntegrityGuard.ExecuteWithSnapshotRecheckAsync(
+                ExecuteCheckpointOperationOnceAsync,
+                cancellationToken).ConfigureAwait(false);
 
             _healthState.MarkSuccess(_timeProvider.GetUtcNow());
         }
@@ -138,5 +132,60 @@ public sealed class VendorAuditCheckpointBackgroundService : BackgroundService
                 "Vendor audit checkpoint verification/advance failed. FailureType={FailureType}.",
                 exception.GetType().Name);
         }
+    }
+
+    private async Task ExecuteCheckpointOperationOnceAsync(CancellationToken cancellationToken)
+    {
+        if (_checkpointOperation is not null)
+        {
+            await _checkpointOperation(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // A brand-new DI scope per attempt guarantees a fresh VendorDbContext whose AsNoTracking() query
+        // re-reads the current SQL audit events from SQL Server (never a cached EF snapshot).
+        await using var scope = _scopeFactory!.CreateAsyncScope();
+        var checkpointService = scope.ServiceProvider.GetRequiredService<VendorAuditCheckpointService>();
+        await checkpointService.CreateCheckpointAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Applies the same chain-integrity verification policy to every non-startup checkpoint worker in the Host
+/// (periodic <see cref="VendorAuditCheckpointBackgroundService"/> and <c>DatabaseRecoveryAuditCheckpointRetryService</c>)
+/// without modifying the protected persistence checkpoint primitive.
+/// </summary>
+internal static class VendorAuditCheckpointIntegrityGuard
+{
+    internal const string DatabaseBehindCheckpointFailureCode = "audit-database-behind-checkpoint";
+
+    /// <summary>
+    /// Runs one checkpoint operation. ONLY when it fails with <c>audit-database-behind-checkpoint</c> — the benign
+    /// interleaving where SQL events and checkpoint store reads saw different points in time because another writer
+    /// appended an event and advanced the checkpoint between them — does it run ONE fresh SQL re-read verification.
+    /// Any VendorAuditChainIntegrityException thrown by that fresh re-read (persistent divergence) or any other
+    /// integrity FailureCode immediately propagates to the caller's integrity catch (sticky fail-closed latch).
+    /// SQL availability errors on either attempt also flow to the caller's SQL deferral catch, never integrity latch.
+    /// </summary>
+    internal static async Task ExecuteWithSnapshotRecheckAsync(
+        Func<CancellationToken, Task> checkpointOperation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(checkpointOperation);
+
+        try
+        {
+            await checkpointOperation(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        catch (VendorAuditChainIntegrityException exception) when (
+            !cancellationToken.IsCancellationRequested &&
+            string.Equals(exception.FailureCode, DatabaseBehindCheckpointFailureCode, StringComparison.Ordinal))
+        {
+            // Intentionally fall through to ONE fresh SQL snapshot verification below.
+        }
+
+        // Runs OUTSIDE the catch block above so any failure on this fresh verification reaches the caller's own catch blocks.
+        await checkpointOperation(cancellationToken).ConfigureAwait(false);
     }
 }

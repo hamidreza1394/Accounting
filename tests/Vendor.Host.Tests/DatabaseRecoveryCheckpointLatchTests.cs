@@ -299,6 +299,228 @@ public sealed class DatabaseRecoveryCheckpointLatchTests
     }
 
     [Fact]
+    public async Task PeriodicWorker_BenignBehindCheckpointSkew_ReReadsFreshSqlSnapshotAndNeverLatches()
+    {
+        var root = NewTempDir("bg-behind-recheck");
+        try
+        {
+            var runtimeCs = "Server=localhost,1;Initial Catalog=VendorRecheckDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            var prodEnv = new TestHostEnvironment(Environments.Production, Path.Combine(root, "content"));
+
+            var attempts = 0;
+            var worker = new VendorAuditCheckpointBackgroundService(
+                health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+                _ =>
+                {
+                    attempts++;
+                    if (attempts == 1)
+                    {
+                        // Simulates TOCTOU: SQL read saw N events, then another writer advanced checkpoint store to N+1.
+                        throw new VendorAuditChainIntegrityException("audit-database-behind-checkpoint");
+                    }
+
+                    // Fresh SQL read on second attempt now sees N+1 events and matching checkpoint.
+                    return Task.CompletedTask;
+                });
+
+            await using var app = await StartAdmissionHostAsync(prodEnv, cfg, admission);
+            using var client = app.GetTestClient();
+
+            await worker.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, attempts);
+            Assert.False(admission.HasIntegrityFailure);
+            Assert.False(admission.RequiresAuditVerification);
+            Assert.False(admission.IsNormalTrafficBlocked(runtimeCs));
+            Assert.Null(health.Snapshot().LastFailureType);
+
+            using var okResponse = await client.GetAsync("/api/customers");
+            Assert.Equal(HttpStatusCode.OK, okResponse.StatusCode);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task PeriodicWorker_PersistentBehindCheckpointAfterFreshRecheck_StillLatchesIntegrityClosed()
+    {
+        var root = NewTempDir("bg-behind-persist");
+        try
+        {
+            var runtimeCs = "Server=localhost,1;Initial Catalog=VendorPersistDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            var prodEnv = new TestHostEnvironment(Environments.Production, Path.Combine(root, "content"));
+
+            var attempts = 0;
+            var worker = new VendorAuditCheckpointBackgroundService(
+                health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+                _ =>
+                {
+                    Interlocked.Increment(ref attempts);
+                    throw new VendorAuditChainIntegrityException("audit-database-behind-checkpoint");
+                });
+
+            await using var app = await StartAdmissionHostAsync(prodEnv, cfg, admission);
+            using var client = app.GetTestClient();
+
+            await worker.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, attempts);
+            Assert.True(admission.HasIntegrityFailure);
+            Assert.True(admission.RequiresAuditVerification);
+            Assert.Equal(typeof(VendorAuditChainIntegrityException).Name, health.Snapshot().LastFailureType);
+            await AssertNormalRouteBlocked503Async(client);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task PeriodicWorker_OtherChainIntegrityFailureCodes_LatchImmediatelyWithoutRetryAndKeepProductionClosed()
+    {
+        var root = NewTempDir("bg-real-chain-latch");
+        try
+        {
+            var runtimeCs = "Server=localhost,1;Initial Catalog=VendorChainTamperDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            var prodEnv = new TestHostEnvironment(Environments.Production, Path.Combine(root, "content"));
+
+            string[] realChainFailures =
+            [
+                "checkpoint-head-not-in-current-chain",
+                "invalid-independent-checkpoint",
+                "hash-chain-mismatch"
+            ];
+            foreach (var code in realChainFailures)
+            {
+                var localAdmission = new DatabaseRecoveryAuditAdmissionState();
+                var localHealth = new VendorAuditCheckpointHealthState();
+                var attempts = 0;
+                var worker = new VendorAuditCheckpointBackgroundService(
+                    localHealth, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, localAdmission,
+                    _ =>
+                    {
+                        attempts++;
+                        throw new VendorAuditChainIntegrityException(code);
+                    });
+
+                await worker.RunOnceAsync(TestContext.Current.CancellationToken);
+
+                Assert.Equal(1, attempts); // NO retry on real chain divergence codes!
+                Assert.True(localAdmission.HasIntegrityFailure);
+                Assert.True(localAdmission.RequiresAuditVerification);
+                localAdmission.MarkVerified();
+                Assert.True(localAdmission.RequiresAuditVerification);
+            }
+
+            admission.MarkIntegrityFailure();
+            await using var app = await StartAdmissionHostAsync(prodEnv, cfg, admission);
+            using var client = app.GetTestClient();
+            await AssertNormalRouteBlocked503Async(client);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task RecheckDuringSqlOutage_DefersWithoutLatch_AndRetryServiceAppliesSameFreshRecheckPolicy()
+    {
+        // Part A: Second-pass SQL Server outage during periodic worker re-read -> MarkDeferred, NO integrity latch.
+        var root = NewTempDir("bg-recheck-sql-down");
+        try
+        {
+            var runtimeCs = "Server=localhost,1;Initial Catalog=VendorSqlRecheckDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            var attempts = 0;
+            var sqlError = DatabaseRecoveryUnitTests.CreateSqlException(53, "sql server offline during recheck");
+            var worker = new VendorAuditCheckpointBackgroundService(
+                health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+                _ =>
+                {
+                    attempts++;
+                    if (attempts == 1)
+                    {
+                        throw new VendorAuditChainIntegrityException("audit-database-behind-checkpoint");
+                    }
+
+                    return Task.FromException(sqlError);
+                });
+
+            await worker.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, attempts);
+            Assert.False(admission.HasIntegrityFailure);
+            Assert.True(admission.RequiresAuditVerification); // Deferred due to SQL outage, not tampered chain.
+
+            // Part B: Retry service uses the exact same policy — benign skew re-reads and clears deferral on fresh read.
+            var retryAdmission = new DatabaseRecoveryAuditAdmissionState();
+            retryAdmission.MarkDeferred();
+            var retryHealth = new VendorAuditCheckpointHealthState();
+            var retryAttempts = 0;
+            var retryService = new DatabaseRecoveryAuditCheckpointRetryService(
+                null!, retryHealth, TimeProvider.System, cfg, retryAdmission,
+                NullLogger<DatabaseRecoveryAuditCheckpointRetryService>.Instance,
+                TimeSpan.FromMinutes(5),
+                _ =>
+                {
+                    retryAttempts++;
+                    if (retryAttempts == 1)
+                    {
+                        throw new VendorAuditChainIntegrityException("audit-database-behind-checkpoint");
+                    }
+
+                    return Task.CompletedTask;
+                });
+
+            await retryService.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, retryAttempts);
+            Assert.False(retryAdmission.HasIntegrityFailure);
+            Assert.False(retryAdmission.RequiresAuditVerification);
+
+            // Part C: Retry service also latches permanently when fresh re-read still reports audit-database-behind-checkpoint.
+            var strictAdmission = new DatabaseRecoveryAuditAdmissionState();
+            strictAdmission.MarkDeferred();
+            var strictHealth = new VendorAuditCheckpointHealthState();
+            var strictAttempts = 0;
+            var strictRetry = new DatabaseRecoveryAuditCheckpointRetryService(
+                null!, strictHealth, TimeProvider.System, cfg, strictAdmission,
+                NullLogger<DatabaseRecoveryAuditCheckpointRetryService>.Instance,
+                TimeSpan.FromMinutes(5),
+                _ =>
+                {
+                    strictAttempts++;
+                    throw new VendorAuditChainIntegrityException("audit-database-behind-checkpoint");
+                });
+
+            await strictRetry.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, strictAttempts);
+            Assert.True(strictAdmission.HasIntegrityFailure);
+            Assert.True(strictAdmission.RequiresAuditVerification);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
     public void HostedServiceRegistrationInProgramOrderResolvesAdmissionSingleton()
     {
         // Mirrors Program.cs: AddHostedService<VendorAuditCheckpointBackgroundService>() appears BEFORE

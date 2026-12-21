@@ -167,16 +167,9 @@ internal sealed class DatabaseRecoveryAuditCheckpointRetryService : BackgroundSe
 
         try
         {
-            if (_checkpointOperation is not null)
-            {
-                await _checkpointOperation(cancellationToken);
-            }
-            else
-            {
-                await using var scope = _scopeFactory!.CreateAsyncScope();
-                var checkpointService = scope.ServiceProvider.GetRequiredService<VendorAuditCheckpointService>();
-                await checkpointService.CreateCheckpointAsync(cancellationToken);
-            }
+            await VendorAuditCheckpointIntegrityGuard.ExecuteWithSnapshotRecheckAsync(
+                ExecuteCheckpointOperationOnceAsync,
+                cancellationToken).ConfigureAwait(false);
 
             _healthState.MarkSuccess(_timeProvider.GetUtcNow());
             _admissionState.MarkVerified();
@@ -209,6 +202,19 @@ internal sealed class DatabaseRecoveryAuditCheckpointRetryService : BackgroundSe
                 "Non-SQL error during deferred audit-checkpoint verification ({ExceptionType}); normal data admission stays closed (fail-closed).",
                 exception.GetType().Name);
         }
+    }
+
+    private async Task ExecuteCheckpointOperationOnceAsync(CancellationToken cancellationToken)
+    {
+        if (_checkpointOperation is not null)
+        {
+            await _checkpointOperation(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await using var scope = _scopeFactory!.CreateAsyncScope();
+        var checkpointService = scope.ServiceProvider.GetRequiredService<VendorAuditCheckpointService>();
+        await checkpointService.CreateCheckpointAsync(cancellationToken).ConfigureAwait(false);
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => RunLoopAsync(stoppingToken);
