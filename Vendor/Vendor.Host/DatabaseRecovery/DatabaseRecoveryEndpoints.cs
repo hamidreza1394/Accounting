@@ -274,6 +274,13 @@ public static class DatabaseRecoveryEndpoints
                     return;
                 }
 
+                if (storeEx.Code == DatabaseRecoveryStore.RevisionConflictCode)
+                {
+                    await DatabaseRecoveryGuard.WriteRefusalAsync(
+                        context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict, storeEx.SafeMessageFa);
+                    return;
+                }
+
                 var storeCode = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? ErrorCatalog.ConfigInvalid : ErrorCatalog.FileSystemError;
                 var storeStatus = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError;
                 await DatabaseRecoveryGuard.WriteRefusalAsync(context, storeCode, storeStatus, storeEx.SafeMessageFa);
