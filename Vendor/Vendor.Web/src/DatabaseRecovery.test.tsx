@@ -144,6 +144,72 @@ afterEach(() => {
 });
 
 describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () => {
+  function defaultDiagnoseBody(marker: string) {
+    return {
+      stages: [
+        { stage: 'network', status: 'succeeded', code: 'network_ok', message: marker },
+        { stage: 'authentication', status: 'succeeded', code: 'auth_ok', message: 'احراز هویت SQL موفق بود.' },
+        { stage: 'database_access', status: 'succeeded', code: 'db_ok', message: 'دسترسی به دیتابیس تأیید شد.' },
+        { stage: 'schema_permissions', status: 'succeeded', code: 'schema_ok', message: 'بررسی مجوزها انجام شد.', ddlCapable: false },
+      ],
+      schema: { state: 'Current', appliedCount: 10, pendingCount: 0, reviewRequiredCount: 0 },
+    };
+  }
+
+  async function openRecoveryWizard() {
+    await submitCredentials();
+    fireEvent.click(await screen.findByRole('button', { name: 'باز کردن ویزارد بازیابی اتصال دیتابیس' }));
+    await screen.findByRole('heading', { level: 1, name: 'بازیابی اتصال دیتابیس' });
+    await waitFor(() => expect(screen.queryByText(/در حال باز کردن ویزارد/)).toBeNull());
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+
+  async function diagnoseTarget(targetServer: string, targetDb: string) {
+    const diagsBefore = recoveryPostCount('/diagnose');
+    setValue('diag-server', targetServer);
+    setValue('diag-database', targetDb);
+    setValue('diag-username', 'vendor_rt');
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای عیب‌یابی چهارمرحله‌ای' }));
+    await waitFor(() => expect(recoveryPostCount('/diagnose')).toBe(diagsBefore + 1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'اجرای عیب‌یابی چهارمرحله‌ای' })).toBeEnabled());
+  }
+
+  function ensureChecked(id: string) {
+    if (!inputById(id).checked) clickCheckbox(id);
+  }
+
+  function recoveryPostCount(path: string) {
+    const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    return calls.filter(c => String(c[0]) === `/api/system/database-recovery${path}` && (c[1] as RequestInit | undefined)?.method === 'POST').length;
+  }
+
+  async function saveRuntimeAndExpect(message: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    ensureChecked('confirm-save-runtime');
+    const savesBefore = recoveryPostCount('/connection/save');
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' }));
+    await waitFor(() => expect(recoveryPostCount('/connection/save')).toBe(savesBefore + 1));
+    await screen.findByText(message);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' })).toBeEnabled());
+  }
+
+  async function diagnoseAndSave(targetServer: string, targetDb: string, expectedSaveMessage: string) {
+    await diagnoseTarget(targetServer, targetDb);
+    await saveRuntimeAndExpect(expectedSaveMessage);
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+  }
+
+  async function prepareOnce(expectedPrepareMessage: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepButton = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepButton).toBeEnabled();
+    const prepsBefore = recoveryPostCount('/migration-identity/prepare');
+    fireEvent.click(prepButton);
+    await waitFor(() => expect(recoveryPostCount('/migration-identity/prepare')).toBe(prepsBefore + 1));
+    await screen.findByText(expectedPrepareMessage);
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+  }
   it('shows curated code, Persian message, action and correlationId on real DB sign-in failure and opens the lazy wizard on click', async () => {
     const { calls } = await renderSignIn({
       password: () => jsonResponse({ ...STRUCTURED_DB_FAILURE, detail: 'SQL Server raw message must never appear' }, 503, { 'X-Correlation-Id': 'corr-1026-header' }),
@@ -282,9 +348,18 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     const dbPass = 'DbRuntimePassword_1026!';
     const dbaPass = 'TempDbaPassword_1026!';
     const seenPosts: Array<{ path: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
+    let mockRevision = 0;
 
     await renderSignIn({
       password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: mockRevision >= 1,
+        hasSavedMigrationConnection: mockRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: mockRevision,
+      }),
       onPreLoginPost: (path, body) => {
         seenPosts.push({ path, body, headers: {} });
         if (path === '/diagnose') {
@@ -302,10 +377,12 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
           };
         }
         if (path === '/connection/save') {
-          return { status: 200, body: { success: true, auditRecorded: false, localAuditRecorded: true, message: 'اتصال ذخیره شد و گزارش محلی در فایل .audit ثبت گردید.' } };
+          mockRevision = 1;
+          return { status: 200, body: { success: true, auditRecorded: false, localAuditRecorded: true, message: 'اتصال ذخیره شد و گزارش محلی در فایل .audit ثبت گردید.', revision: mockRevision } };
         }
         if (path === '/migration-identity/prepare') {
-          return { status: 200, body: { success: true, message: 'هویت Migration آماده شد.' } };
+          mockRevision = 2;
+          return { status: 200, body: { success: true, message: 'هویت Migration آماده شد.', revision: mockRevision } };
         }
         if (path === '/migrations/apply') {
           return { status: 200, body: { outcome: 'Applied', migrations: ['m1', 'm2'], errorCode: null, auditRecorded: true, message: 'Migrationها اعمال شدند.' } };
@@ -375,9 +452,12 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
       useWindowsSetupAuth: false,
       migrationUserName: 'vendor_migrator',
       confirmPrepareMigrationIdentity: true,
+      expectedRevision: 1,
     });
 
-    // Step 4: disabled without checkbox (backup checkbox optional client-side; server enforces Mode=Confirm), posts explicit revision
+    expect(seenPosts[2]?.body.expectedRevision).toBe(1);
+
+    // Step 4: disabled without checkbox (backup checkbox optional client-side; server enforces Mode=Confirm), posts NEW committed revision + matching target
     fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
     const applyButton = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
     expect(applyButton).toBeDisabled();
@@ -387,7 +467,14 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     fireEvent.click(applyButton);
     await screen.findByText('Migrationها اعمال شدند.');
     expect(seenPosts[3]?.path).toBe('/migrations/apply');
-    expect(seenPosts[3]?.body).toEqual({ confirmApplyMigrations: true, backupAcknowledged: true, expectedRevision: 0 });
+    expect(seenPosts[3]?.body).toEqual({
+      server: 'localhost',
+      database: 'FaranouVendor',
+      confirmApplyMigrations: true,
+      backupAcknowledged: true,
+      expectedRevision: 2,
+    });
+    expect(seenPosts[3]?.body.expectedRevision).not.toBe(0);
 
     // All POSTs carried CSRF + console challenge headers; none carried a URL link.
     expect(seenPosts.length).toBe(4);
@@ -503,7 +590,7 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
         if (path === '/connection/save') {
           // Saving Runtime for a different DB-B removed old migration in store; /status reflects that truth.
           statusState = { ...statusState, hasSavedConnection: true, hasSavedMigrationConnection: false, revision: 2 };
-          return { status: 200, body: { success: true, auditRecorded: true, localAuditRecorded: false, message: 'اتصال Runtime ذخیره شد.' } };
+          return { status: 200, body: { success: true, auditRecorded: true, localAuditRecorded: false, message: 'اتصال Runtime ذخیره شد.', revision: 2 } };
         }
         return { status: 404, body: { userMessage: 'ندارد' } };
       },
@@ -568,5 +655,594 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     await screen.findByText('قرنطینه و ذخیره انجام شد.');
     expect(seenSaves).toHaveLength(1);
     expect(seenSaves[0]).toMatchObject({ confirmSave: true, replaceUnreadableStore: true });
+  });
+
+  it('never binds the store revision from /status to uncommitted inputs for another target even after Diagnose (B)', async () => {
+    const prepPosts: Record<string, unknown>[] = [];
+    const applyPosts: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: true,
+        hasSavedMigrationConnection: true,
+        updatedAtUtc: '2026-12-20T10:00:00Z',
+        readable: true,
+        storeUnreadable: false,
+        revision: 7,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') {
+          return { status: 200, body: defaultDiagnoseBody('تشخیص مقصد A برای آزمون') };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepPosts.push(body);
+          return { status: 200, body: { success: true, message: 'نباید اجرا شود', revision: 8 } };
+        }
+        if (path === '/migrations/apply') {
+          applyPosts.push(body);
+          return { status: 200, body: { outcome: 'Applied', migrations: [], errorCode: null, auditRecorded: true, message: 'نباید اجرا شود' } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+    await openRecoveryWizard();
+
+    await diagnoseTarget('sql-target-a.example', 'VendorA');
+    await screen.findByText('تشخیص مقصد A برای آزمون');
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepButton = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepButton).toBeDisabled();
+    fireEvent.click(prepButton);
+    expect(prepPosts).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    const applyButton = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
+    expect(applyButton).toBeDisabled();
+    fireEvent.click(applyButton);
+    expect(applyPosts).toHaveLength(0);
+  });
+
+  it('invalidates diagnosis, snapshot and prior confirmations when Server or Database changes after review (B)', async () => {
+    let storeRevision = 0;
+    const prepPosts: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('نشان-عیب‌یابی-مقصد-الف') };
+        if (path === '/connection/save') {
+          storeRevision += 1;
+          return { status: 200, body: { success: true, auditRecorded: true, localAuditRecorded: true, message: 'ذخیرهٔ مقصد الف انجام شد.', revision: storeRevision } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepPosts.push(body);
+          return { status: 200, body: { success: true, message: 'نباید آماده شود', revision: storeRevision } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+
+    setValue('diag-server', 'sql-a.example');
+    setValue('diag-database', 'DbA');
+    setValue('diag-username', 'rt_user');
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای عیب‌یابی چهارمرحله‌ای' }));
+    await screen.findByText('نشان-عیب‌یابی-مقصد-الف');
+
+    // Change Database right after Diagnose invalidates diagnosis immediately.
+    setValue('diag-database', 'DbB');
+    expect(screen.queryByText('نشان-عیب‌یابی-مقصد-الف')).toBeNull();
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+
+    // Back to target A and Save so a real snapshot exists, then change Server in Step 2.
+    await diagnoseTarget('sql-a.example', 'DbA');
+    await screen.findByText('نشان-عیب‌یابی-مقصد-الف');
+
+    await saveRuntimeAndExpect('ذخیرهٔ مقصد الف انجام شد.');
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeEnabled();
+
+    // Change target Server in Step 2 form -> invalidates snapshot + confirmation; Prepare stays disabled even if re-checked.
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به گام ۲' }));
+    setValue('save-server', 'sql-other.example');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    expect(inputById('confirm-prepare-migration').checked).toBe(false);
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    ensureChecked('confirm-prepare-migration');
+    const prepAfter = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepAfter).toBeDisabled();
+    fireEvent.click(prepAfter);
+    expect(prepPosts).toHaveLength(0);
+  });
+
+  it('rejects applying on a new target after Prepare in the browser and executes zero Apply requests (B)', async () => {
+    let storeRevision = 0;
+    const prepBodies: Record<string, unknown>[] = [];
+    const applyBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: storeRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی-مقصد-A-موفق') };
+        if (path === '/connection/save') {
+          storeRevision += 1;
+          return { status: 200, body: { success: true, message: 'Runtime A ذخیره شد.', revision: storeRevision } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          storeRevision += 1;
+          return { status: 200, body: { success: true, message: 'هویت Migration A آماده شد.', revision: storeRevision } };
+        }
+        if (path === '/migrations/apply') {
+          applyBodies.push(body);
+          return { status: 200, body: { outcome: 'Applied', migrations: ['m1'], errorCode: null, auditRecorded: true, message: 'DDL اجرا شد!' } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbOriginal', 'Runtime A ذخیره شد.');
+    await prepareOnce('هویت Migration A آماده شد.');
+    expect(prepBodies).toHaveLength(1);
+    expect(prepBodies[0]).toMatchObject({ server: 'sql-a.example', database: 'DbOriginal', expectedRevision: 1 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    ensureChecked('confirm-backup-migrations');
+    expect(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' })).toBeEnabled();
+
+    // Between Prepare and Apply the user switches target database in Step 3.
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به گام ۳' }));
+    setValue('prep-database', 'DbTamperedOther');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+
+    expect(inputById('confirm-apply-migrations').checked).toBe(false);
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    ensureChecked('confirm-apply-migrations');
+    const applyAfter = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
+    expect(applyAfter).toBeDisabled();
+    fireEvent.click(applyAfter);
+    expect(applyBodies).toHaveLength(0);
+  });
+
+  it('invalidates prior confirmations when refresh sees another writer revision and never adopts it later (B)', async () => {
+    let statusRevision = 1;
+    const prepBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: true,
+        hasSavedMigrationConnection: statusRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: statusRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص-برای-مقصد-اول-الف') };
+        if (path === '/connection/save') {
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ A انجام شد.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          return { status: 200, body: { success: true, message: 'نباید انجام شود', revision: 100 } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbA', 'ذخیرهٔ A انجام شد.');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeEnabled();
+
+    // Another writer (wizard for database B) changed store revision to 42; user clicks تازه‌سازی وضعیت.
+    statusRevision = 42;
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await screen.findByTestId('status-refresh-alert');
+
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(inputById('confirm-prepare-migration').checked).toBe(false);
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('42');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('1');
+
+    // Even a second successful refresh (still revision 42) and re-checking confirmation must NOT silently bind 42.
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false'));
+    ensureChecked('confirm-prepare-migration');
+    const prepBtn = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepBtn).toBeDisabled();
+    fireEvent.click(prepBtn);
+    expect(prepBodies).toHaveLength(0);
+  });
+
+  it('keeps dependent ops disabled after failed /status following Save and recovers via GET-only refresh (F)', async () => {
+    let statusFailureMode: 'none' | 'http500' = 'none';
+    let storeRevision = 0;
+    let statusGetCount = 0;
+    const prepBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => {
+        statusGetCount += 1;
+        if (statusFailureMode === 'http500') {
+          return jsonResponse({ userMessage: 'خطای موقت خواندن پرونده وضعیت' }, 500);
+        }
+        return jsonResponse({
+          hasSavedConnection: storeRevision >= 1,
+          hasSavedMigrationConnection: storeRevision >= 2,
+          updatedAtUtc: null,
+          readable: true,
+          storeUnreadable: false,
+          revision: storeRevision,
+        });
+      },
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی برای F پس از ذخیره') };
+        if (path === '/connection/save') {
+          storeRevision = 4;
+          statusFailureMode = 'http500';
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ Runtime برای سناریوی F موفق بود.', revision: 4 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          storeRevision = 5;
+          return { status: 200, body: { success: true, message: 'هویت بعد از بازیابی آماده شد.', revision: 5 } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseTarget('sql-a.example', 'DbA');
+    await screen.findByText('عیب‌یابی برای F پس از ذخیره');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    ensureChecked('confirm-save-runtime');
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' }));
+
+    await screen.findByText('ذخیرهٔ Runtime برای سناریوی F موفق بود.');
+    await screen.findByTestId('status-refresh-alert');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('/status');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('ذخیره');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    await waitFor(() => expect(statusGetCount).toBeGreaterThanOrEqual(2));
+    const statusGetsBeforeFirstRetry = statusGetCount;
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepBtn = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepBtn).toBeDisabled();
+    fireEvent.click(prepBtn);
+    expect(prepBodies).toHaveLength(0);
+
+    // Retry 1: still failing -> no POSTs and still disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(statusGetCount).toBeGreaterThanOrEqual(statusGetsBeforeFirstRetry + 1));
+    expect(prepBodies).toHaveLength(0);
+    expect(prepBtn).toBeDisabled();
+
+    // Retry 2: succeeds with matching revision 4 -> re-enables without resending Save POST.
+    statusFailureMode = 'none';
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+    expect(screen.queryByTestId('status-refresh-alert')).toBeNull();
+    expect(prepBodies).toHaveLength(0); // nothing mutating replayed by refresh
+
+    expect(prepBtn).toBeEnabled();
+    fireEvent.click(prepBtn);
+    await screen.findByText('هویت بعد از بازیابی آماده شد.');
+    expect(prepBodies).toHaveLength(1);
+    expect(prepBodies[0]).toMatchObject({ server: 'sql-a.example', database: 'DbA', expectedRevision: 4 });
+  });
+
+  it('keeps Apply disabled after transport failure of /status following Prepare and retries /status only (F)', async () => {
+    let throwOnStatus = false;
+    let statusGets = 0;
+    const prepBodies: Record<string, unknown>[] = [];
+    const applyBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => {
+        statusGets += 1;
+        if (throwOnStatus) throw new Error('Simulated transport drop on /status');
+        return jsonResponse({
+          hasSavedConnection: true,
+          hasSavedMigrationConnection: prepBodies.length >= 1,
+          updatedAtUtc: null,
+          readable: true,
+          storeUnreadable: false,
+          revision: prepBodies.length >= 1 ? 2 : 1,
+        });
+      },
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی F بعد از Prepare') };
+        if (path === '/connection/save') {
+          return { status: 200, body: { success: true, message: 'ذخیره گام ۲ در F موفق بود.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          throwOnStatus = true;
+          return { status: 200, body: { success: true, message: 'آماده‌سازی Migration در F انجام شد.', revision: 2 } };
+        }
+        if (path === '/migrations/apply') {
+          applyBodies.push(body);
+          return { status: 200, body: { outcome: 'Applied', migrations: ['x'], errorCode: null, auditRecorded: true, message: 'اعمال درست با نسخه جدید انجام شد' } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbA', 'ذخیره گام ۲ در F موفق بود.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' }));
+    await screen.findByText('آماده‌سازی Migration در F انجام شد.');
+    expect(prepBodies).toHaveLength(1);
+    expect(prepBodies[0]?.expectedRevision).toBe(1);
+
+    await screen.findByTestId('status-refresh-alert');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('آماده‌سازی');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('/status');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    ensureChecked('confirm-backup-migrations');
+    const applyBtn = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
+    expect(applyBtn).toBeDisabled();
+    fireEvent.click(applyBtn);
+    expect(applyBodies).toHaveLength(0);
+
+    // Retry 1 still fails (transport error) -> no POST, no stale revision sent.
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(statusGets).toBeGreaterThanOrEqual(4));
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(applyBodies).toHaveLength(0);
+    expect(prepBodies).toHaveLength(1);
+
+    // Now /status recovers with revision 2 (our own committed Prepare revision); GET only, no mutating replay.
+    throwOnStatus = false;
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+    expect(prepBodies).toHaveLength(1);
+    expect(applyBodies).toHaveLength(0);
+
+    expect(applyBtn).toBeEnabled();
+    fireEvent.click(applyBtn);
+    await screen.findByText('اعمال درست با نسخه جدید انجام شد');
+    expect(applyBodies).toHaveLength(1);
+    expect(applyBodies[0]).toMatchObject({
+      server: 'sql-a.example',
+      database: 'DbA',
+      confirmApplyMigrations: true,
+      expectedRevision: 2,
+    });
+  });
+
+  it('does not bind a newer store revision from a recovered /status retry until target is reviewed and saved again (F)', async () => {
+    let failNextStatus = false;
+    let storeRevision = 1;
+    const prepBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => {
+        if (failNextStatus) return jsonResponse({ userMessage: 'status down' }, 503);
+        return jsonResponse({
+          hasSavedConnection: true,
+          hasSavedMigrationConnection: false,
+          updatedAtUtc: null,
+          readable: true,
+          storeUnreadable: false,
+          revision: storeRevision,
+        });
+      },
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص تکراری برای بازبینی مقصد') };
+        if (path === '/connection/save') {
+          storeRevision += 1;
+          if (storeRevision === 2) failNextStatus = true;
+          return { status: 200, body: { success: true, message: 'ذخیره Runtime با نسخه جدید', revision: storeRevision } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          return { status: 200, body: { success: true, message: 'آماده‌سازی بعد از مرور تازه انجام شد', revision: storeRevision } };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseTarget('sql-a.example', 'DbA');
+    await saveRuntimeAndExpect('ذخیره Runtime با نسخه جدید'); // rev becomes 2, post-save /status 503 fails.
+
+    await screen.findByTestId('status-refresh-alert');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+
+    // Store revision is now 9 from someone else; retry succeeds with rev 9 (!= own commit 2).
+    failNextStatus = false;
+    storeRevision = 9;
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await waitFor(() => expect(screen.getByTestId('status-refresh-alert').textContent ?? '').toContain('9'));
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepBtn = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepBtn).toBeDisabled();
+    fireEvent.click(prepBtn);
+    expect(prepBodies).toHaveLength(0);
+
+    // Proper path: review (Diagnose) target A again + Save target A -> binds own committed revision (10), not 9.
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به گام ۲' }));
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به گام ۱' }));
+    await diagnoseTarget('sql-a.example', 'DbA');
+    await screen.findByText('تشخیص تکراری برای بازبینی مقصد');
+    await saveRuntimeAndExpect('ذخیره Runtime با نسخه جدید');
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepFresh = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepFresh).toBeEnabled();
+    fireEvent.click(prepFresh);
+    await screen.findByText('آماده‌سازی بعد از مرور تازه انجام شد');
+    expect(prepBodies).toHaveLength(1);
+    expect(prepBodies[0]).toMatchObject({ expectedRevision: 10, server: 'sql-a.example', database: 'DbA' });
+  });
+
+  it('handles 409 conflict on Apply without blind retry, clears snapshot and requires renewed review (F)', async () => {
+    let storeRevision = 1;
+    const applyBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: true,
+        hasSavedMigrationConnection: storeRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای 409 اعمال') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیره برای تست 409 اعمال', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          storeRevision = 2;
+          return { status: 200, body: { success: true, message: 'آماده‌سازی برای تست 409 اعمال', revision: 2 } };
+        }
+        if (path === '/migrations/apply') {
+          applyBodies.push(body);
+          storeRevision = 7; // another writer moved store to 7 concurrently
+          return {
+            status: 409,
+            body: {
+              title: 'تعارض نسخه',
+              status: 409,
+              detail: 'revision_conflict',
+              errorCode: 'config_invalid',
+              category: 'Recovery',
+              severity: 'Warning',
+              userMessage: 'نسخهٔ مخزن بازیابی با درخواست شما هماهنگ نیست.',
+              suggestedAction: 'وضعیت را تازه کنید.',
+              correlationId: 'corr-409-apply',
+              isRetryable: false,
+              timestamp: '2026-12-20T00:00:00Z',
+              source: 'Vendor',
+            },
+          };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbA', 'ذخیره برای تست 409 اعمال');
+    await prepareOnce('آماده‌سازی برای تست 409 اعمال');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    const applyBtn = screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' });
+    expect(applyBtn).toBeEnabled();
+    fireEvent.click(applyBtn);
+
+    await screen.findByTestId('status-refresh-alert');
+    expect(applyBodies).toHaveLength(1);
+    expect(applyBodies[0]).toMatchObject({ server: 'sql-a.example', database: 'DbA', expectedRevision: 2 });
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('هیچ DDL اجرا نشد');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(inputById('confirm-apply-migrations').checked).toBe(false);
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(applyBodies).toHaveLength(1);
+
+    // Refreshing /status reads rev 7 via GET only; must not silently adopt 7 or resend Apply.
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await screen.findByText(/وضعیت از .*status خوانده شد/);
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    ensureChecked('confirm-apply-migrations');
+    expect(applyBtn).toBeDisabled();
+    fireEvent.click(applyBtn);
+    expect(applyBodies).toHaveLength(1);
+  });
+
+  it('handles 409 conflict on Prepare by invalidating stale revision and keeping ops disabled (F)', async () => {
+    let storeRevision = 1;
+    const prepBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: true,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای 409 آماده‌سازی') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیره برای تست 409 آماده‌سازی', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          return {
+            status: 409,
+            body: {
+              status: 409,
+              errorCode: 'config_invalid',
+              userMessage: 'نسخهٔ مخزن بازیابی تغییر کرده است.',
+            },
+          };
+        }
+        return { status: 400, body: { userMessage: 'ندارد' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbA', 'ذخیره برای تست 409 آماده‌سازی');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    const prepBtn = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepBtn).toBeEnabled();
+    fireEvent.click(prepBtn);
+
+    await screen.findByText('نسخهٔ مخزن بازیابی تغییر کرده است.');
+    expect(prepBodies).toHaveLength(1);
+    expect(prepBodies[0]).toMatchObject({ expectedRevision: 1, server: 'sql-a.example', database: 'DbA' });
+    await screen.findByTestId('status-refresh-alert');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('409');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(inputById('confirm-prepare-migration').checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت (/status)' }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(prepBtn).toBeDisabled();
+    fireEvent.click(prepBtn);
+    expect(prepBodies).toHaveLength(1);
   });
 });

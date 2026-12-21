@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   CheckboxField,
@@ -147,6 +147,14 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     migrations: string[];
   } | null>(null);
 
+  // Snapshot reviewed for an exact (server, database) target and bound to its committed revision.
+  const [diagnosedTarget, setDiagnosedTarget] = useState<{ server: string; database: string } | null>(null);
+  const [reviewedSnapshot, setReviewedSnapshot] = useState<{ server: string; database: string; revision: number } | null>(null);
+  const [statusStale, setStatusStale] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<Feedback | null>(null);
+  const committedTargetRef = useRef<{ server: string; database: string; revision: number } | null>(null);
+  const inputVersionRef = useRef(0);
+
   // On explicit user opening of the wizard ONLY: fetch antiforgery token and saved-connection flags.
   useEffect(() => {
     let active = true;
@@ -204,29 +212,147 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     };
   }, []);
 
-  async function refreshStatus(): Promise<void> {
+  type RefreshTrigger = 'mount' | 'diagnose' | 'save' | 'prepare' | 'manual';
+
+  function statusRefreshFailureText(after: RefreshTrigger): string {
+    if (after === 'save') {
+      return 'اتصال Runtime ذخیره شد، اما خواندن وضعیت (/status) پس از ذخیره ناموفق بود؛ بنابراین snapshot این مقصد با نسخهٔ تازه تأیید نشده است. تا بازخوانی موفق /status و تأیید نسخه، گزینه‌های وابسته (آماده‌سازی و اعمال Migration) غیرفعال هستند و هیچ نسخهٔ قدیمی ارسال نمی‌شود؛ برای تلاش مجدد فقط خواندن وضعیت، دکمهٔ «تازه‌سازی وضعیت (/status)» را بزنید.';
+    }
+    if (after === 'prepare') {
+      return 'هویت Migration آماده شد، اما خواندن وضعیت (/status) پس از آماده‌سازی ناموفق بود؛ نسخهٔ جدید تأیید نشده و ارسال درخواست با نسخهٔ قبلی (revision قبلی) ممنوع است. آماده‌سازی و اعمال Migration تا بازخوانی موفق /status غیرفعال‌اند؛ دکمهٔ «تازه‌سازی وضعیت (/status)» فقط /status را می‌خواند و درخواست آماده‌سازی یا اعمال را تکرار نمی‌کند.';
+    }
+    return 'خواندن وضعیت بازیابی (/status) ناموفق بود (پاسخ غیرموفق یا قطع ارتباط)؛ وضعیت فعلی مخزن و نسخهٔ revision تأییدشده نیست. تا بازخوانی موفق /status، گام‌های وابسته به نسخه (آماده‌سازی و اعمال Migration) غیرفعال می‌مانند؛ با دکمهٔ «تازه‌سازی وضعیت (/status)» فقط وضعیت خوانده می‌شود.';
+  }
+
+  async function refreshStatus(options: { after?: RefreshTrigger; inputVersion?: number } = {}): Promise<boolean> {
+    const after = options.after ?? 'manual';
+    const clearDependentState = () => {
+      setReviewedSnapshot(null);
+      setConfirmPrepare(false);
+      setConfirmApply(false);
+    };
+
     try {
       const statusResponse = await fetch(`${BASE_PATH}/status`, {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
       });
-      if (statusResponse.ok) {
-        const data = (await statusResponse.json()) as SavedStatus;
-        setSavedStatus(data);
-        setMigrationSaved(data.hasSavedMigrationConnection === true);
-        if (data.hasSavedConnection !== undefined) setRuntimeSaved(data.hasSavedConnection === true);
+      if (!statusResponse.ok) {
+        setReviewedSnapshot(null);
+        setStatusStale(true);
+        setStatusNotice({ variant: 'error', text: statusRefreshFailureText(after) });
+        return false;
       }
+
+      const data = (await readJsonBody(statusResponse)) as SavedStatus;
+      if (typeof data.revision !== 'number' || !Number.isFinite(data.revision) || data.revision < 0) {
+        setReviewedSnapshot(null);
+        setStatusStale(true);
+        setStatusNotice({ variant: 'warning', text: statusRefreshFailureText(after) });
+        return false;
+      }
+
+      // Sync informative saved flags (thread [10]); NEVER bind data.revision to uncommitted inputs.
+      setSavedStatus(data);
+      setMigrationSaved(data.hasSavedMigrationConnection === true);
+      if (data.hasSavedConnection !== undefined) setRuntimeSaved(data.hasSavedConnection === true);
+
+      if (options.inputVersion !== undefined && inputVersionRef.current !== options.inputVersion) {
+        return false;
+      }
+
+      if (data.readable === false) {
+        committedTargetRef.current = null;
+        clearDependentState();
+        setStatusStale(true);
+        setStatusNotice({
+          variant: 'warning',
+          text: 'پروندهٔ ذخیرهٔ بازیابی خوانا نیست (readable=false)؛ snapshot قابل اعتمادی وجود ندارد و گام‌های ۳ و ۴ غیرفعال‌اند.',
+        });
+        return false;
+      }
+
+      const committed = committedTargetRef.current;
+      if (committed === null) {
+        // Only a snapshot bound to THIS wizard's own verified Save/Prepare commit may unlock Prepare/Apply.
+        // /status alone carries no target identity (6 non-secret fields only), so its revision is NEVER adopted here.
+        setReviewedSnapshot(null);
+        setStatusStale(false);
+        if (after === 'manual') {
+          setStatusNotice({
+            variant: 'info',
+            text: 'وضعیت از /status خوانده شد، اما این ویزارد هیچ نسخهٔ ذخیره/آماده‌شدهٔ تأییدشده‌ای برای مقصد فعلی ندارد و revision مخزن بدون مرور و ذخیرهٔ این مقصد به آن نسبت داده نمی‌شود. برای فعال شدن گام‌های ۳ و ۴، مقصد را در همین فرم عیب‌یابی و در گام ۲ ذخیره کنید.',
+          });
+        } else if (after !== 'mount') {
+          setStatusNotice(null);
+        }
+        return false;
+      }
+
+      const inputsStillMatchCommitted = server.trim() === committed.server && database.trim() === committed.database;
+      if (!inputsStillMatchCommitted) {
+        committedTargetRef.current = null;
+        clearDependentState();
+        setDiagnosis(null);
+        setDiagnosedTarget(null);
+        setStatusStale(false);
+        setStatusNotice({
+          variant: 'warning',
+          text: 'مقصد (Server/Database) با مقصدی که ذخیره و مرور شده است یکسان نیست؛ snapshot و تأییدهای قبلی باطل شدند. مقصد موردنظر را دوباره عیب‌یابی و ذخیره کنید.',
+        });
+        return false;
+      }
+
+      if (data.revision !== committed.revision || (after === 'save' && data.hasSavedConnection !== true)) {
+        // Store moved on (e.g., another wizard wrote a different target B). Invalidate instead of adopting its revision.
+        committedTargetRef.current = null;
+        clearDependentState();
+        setDiagnosis(null);
+        setDiagnosedTarget(null);
+        setStatusStale(false);
+        setStatusNotice({
+          variant: 'warning',
+          text: `نسخهٔ مخزن بازیابی (${data.revision}) با نسخهٔ ثبت‌شده توسط همین نشست (${committed.revision}) یکسان نیست؛ ممکن است ویزارد یا فرایند دیگری مقصد دیگری را ذخیره کرده باشد. snapshot و تأییدهای قبلی باطل شدند و revision مخزن بدون مرور به این مقصد نسبت داده نمی‌شود. لطفاً مقصد موردنظر را دوباره عیب‌یابی و در گام ۲ ذخیره کنید و تأییدهای جدید را فعال کنید.`,
+        });
+        return false;
+      }
+
+      setReviewedSnapshot({ server: committed.server, database: committed.database, revision: data.revision });
+      setStatusStale(false);
+      setStatusNotice(null);
+      return true;
     } catch {
-      // Non-fatal: keep last known status notice; user sees server message too.
+      setReviewedSnapshot(null);
+      setStatusStale(true);
+      setStatusNotice({ variant: 'error', text: statusRefreshFailureText(after) });
+      return false;
+    }
+  }
+
+  async function runManualStatusRefresh() {
+    setBusy(true);
+    try {
+      await refreshStatus({ after: 'manual' });
+    } finally {
+      setBusy(false);
     }
   }
 
   function clearStaleDiagnosis() {
+    inputVersionRef.current += 1;
+    committedTargetRef.current = null;
     setDiagnosis(null);
     setDiagnoseFeedback(null);
+    setDiagnosedTarget(null);
+    setReviewedSnapshot(null);
+    setStatusStale(false);
+    setStatusNotice(null);
+    setConfirmSave(false);
+    setConfirmPrepare(false);
+    setConfirmApply(false);
+    setApplySummary(null);
   }
-
   async function postPreLogin(path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
     const response = await fetch(`${BASE_PATH}${path}`, {
       method: 'POST',
@@ -244,18 +370,26 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   }
 
   async function runDiagnose() {
+    const startInputVersion = inputVersionRef.current;
+    const targetServer = server.trim();
+    const targetDatabase = database.trim();
     setBusy(true);
     setDiagnosis(null);
     setDiagnoseFeedback(null);
+    setDiagnosedTarget(null);
+    setReviewedSnapshot(null);
     try {
       const { ok, data } = await postPreLogin('/diagnose', {
-        server: server.trim(),
-        database: database.trim(),
+        server: targetServer,
+        database: targetDatabase,
         authMode,
         userName: authMode === 'sql' ? userName.trim() : null,
         password: authMode === 'sql' ? password : null,
         runtimeUserName: userName.trim() || null,
       });
+      if (inputVersionRef.current !== startInputVersion) {
+        return;
+      }
       if (!ok) {
         setDiagnoseFeedback({
           variant: 'error',
@@ -290,6 +424,11 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         };
       }
       setDiagnosis({ stages, schema });
+      setDiagnosedTarget({ server: targetServer, database: targetDatabase });
+      await refreshStatus({
+        after: 'diagnose',
+        inputVersion: startInputVersion,
+      });
     } catch {
       setDiagnoseFeedback({
         variant: 'error',
@@ -301,12 +440,14 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   }
 
   async function saveRuntimeConnection() {
+    const saveServer = server.trim();
+    const saveDb = database.trim();
     setBusy(true);
     setSaveFeedback(null);
     try {
       const { ok, data } = await postPreLogin('/connection/save', {
-        server: server.trim(),
-        database: database.trim(),
+        server: saveServer,
+        database: saveDb,
         authMode,
         userName: authMode === 'sql' ? userName.trim() : null,
         password: authMode === 'sql' ? password : null,
@@ -323,7 +464,10 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       const message = typeof data.message === 'string' ? data.message : 'اتصال Runtime ذخیره شد.';
       setSaveFeedback({ variant: 'success', text: message });
       setReplaceUnreadableStore(false);
-      await refreshStatus();
+      committedTargetRef.current = typeof data.revision === 'number' && Number.isFinite(data.revision)
+        ? { server: saveServer, database: saveDb, revision: data.revision }
+        : null;
+      await refreshStatus({ after: 'save' });
     } catch {
       setSaveFeedback({ variant: 'error', text: 'ذخیرهٔ اتصال Runtime به علت قطع ارتباط با فرایند محلی انجام نشد.' });
     } finally {
@@ -332,30 +476,55 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   }
 
   async function prepareMigrationIdentity() {
+    if (!hasValidSnapshot || reviewedSnapshot === null) {
+      setPrepareFeedback({
+        variant: 'error',
+        text: 'برای آماده‌سازی هویت Migration ابتدا همان مقصد (Server/Database) را عیب‌یابی و ذخیره کنید و وضعیت بازیابی (/status) را با موفقیت تازه‌سازی کنید تا snapshot و نسخه (revision) معتبر داشته باشید؛ هیچ درخواستی با نسخهٔ قدیمی ارسال نشد.',
+      });
+      return;
+    }
+    const targetServer = reviewedSnapshot.server;
+    const targetDatabase = reviewedSnapshot.database;
     setBusy(true);
     setPrepareFeedback(null);
     try {
-      const { ok, data } = await postPreLogin('/migration-identity/prepare', {
-        server: server.trim(),
-        database: database.trim(),
+      const { ok, status, data } = await postPreLogin('/migration-identity/prepare', {
+        server: targetServer,
+        database: targetDatabase,
         setupUserName: useWindowsSetupAuth ? null : setupUserName.trim(),
         setupPassword: useWindowsSetupAuth ? null : setupPassword,
         useWindowsSetupAuth,
         migrationUserName: migrationUserName.trim() || null,
         migrationPassword: migrationPassword.length > 0 ? migrationPassword : null,
         confirmPrepareMigrationIdentity: confirmPrepare,
-        expectedRevision: typeof savedStatus?.revision === 'number' ? savedStatus.revision : null,
+        expectedRevision: reviewedSnapshot.revision,
       });
       if (!ok) {
         setPrepareFeedback({
           variant: 'error',
           text: persianUserMessage(data, 'هویت Migration آماده نشد؛ توضیح فارسی سرور و گام ۲ (ذخیرهٔ اتصال Runtime) را بررسی کنید.'),
         });
+        if (status === 409) {
+          committedTargetRef.current = null;
+          setReviewedSnapshot(null);
+          setDiagnosis(null);
+          setDiagnosedTarget(null);
+          setConfirmPrepare(false);
+          setConfirmApply(false);
+          setStatusStale(false);
+          setStatusNotice({
+            variant: 'warning',
+            text: 'درخواست آماده‌سازی به دلیل تغییر نسخه یا مغایرت مقصد با مخزن (409) رد شد؛ نسخهٔ قبلی باطل شد و snapshot همین مقصد حذف شد. برای خواندن وضعیت تازه دکمهٔ «تازه‌سازی وضعیت (/status)» را بزنید و سپس مقصد را دوباره عیب‌یابی، ذخیره و تأیید کنید؛ هیچ تغییری با نسخهٔ قدیمی اعمال نشد.',
+          });
+        }
         return;
       }
       const message = typeof data.message === 'string' ? data.message : 'هویت Migration آماده شد.';
       setPrepareFeedback({ variant: 'success', text: message });
-      await refreshStatus();
+      committedTargetRef.current = typeof data.revision === 'number' && Number.isFinite(data.revision)
+        ? { server: targetServer, database: targetDatabase, revision: data.revision }
+        : null;
+      await refreshStatus({ after: 'prepare' });
     } catch {
       setPrepareFeedback({ variant: 'error', text: 'آماده‌سازی هویت Migration به علت قطع ارتباط محلی متوقف شد.' });
     } finally {
@@ -364,20 +533,41 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   }
 
   async function applyMigrations() {
+    if (!hasValidSnapshot || reviewedSnapshot === null) {
+      setApplyFeedback({
+        variant: 'error',
+        text: 'برای اعمال Migration باید snapshot معتبر و تازه‌سازی‌شدهٔ همین مقصد (Server/Database و نسخهٔ revision) در دسترس باشد؛ هیچ درخواستی ارسال نشد.',
+      });
+      return;
+    }
     setBusy(true);
     setApplyFeedback(null);
     setApplySummary(null);
     try {
-      const { ok, data } = await postPreLogin('/migrations/apply', {
+      const { ok, status, data } = await postPreLogin('/migrations/apply', {
+        server: reviewedSnapshot.server,
+        database: reviewedSnapshot.database,
         confirmApplyMigrations: confirmApply,
         backupAcknowledged,
-        expectedRevision: typeof savedStatus?.revision === 'number' ? savedStatus.revision : 0,
+        expectedRevision: reviewedSnapshot.revision,
       });
       if (!ok) {
         setApplyFeedback({
           variant: 'error',
           text: persianUserMessage(data, 'اعمال Migration رد شد یا انجام نشد؛ اتصال Runtime و هویت Migration ذخیره‌شده را در گام‌های ۲ و ۳ بررسی کنید.'),
         });
+        if (status === 409) {
+          committedTargetRef.current = null;
+          setReviewedSnapshot(null);
+          setDiagnosis(null);
+          setDiagnosedTarget(null);
+          setConfirmApply(false);
+          setStatusStale(false);
+          setStatusNotice({
+            variant: 'warning',
+            text: 'درخواست اعمال Migration به دلیل مغایرت نسخه (revision) یا مقصد با مخزن ذخیره‌شده (409) رد شد و هیچ DDL اجرا نشد؛ درخواست اعمال به‌طور خودکار تکرار نشد. snapshot و تأیید اعمال باطل شدند. برای ادامه وضعیت (/status) را با دکمهٔ «تازه‌سازی وضعیت (/status)» بازخوانی کنید و مقصد را دوباره عیب‌یابی، ذخیره و با تأیید تازه مرور کنید.',
+          });
+        }
         return;
       }
       const outcome = typeof data.outcome === 'string' ? data.outcome : '';
@@ -398,6 +588,17 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       setBusy(false);
     }
   }
+
+  const hasValidSnapshot =
+    reviewedSnapshot !== null &&
+    !statusStale &&
+    diagnosis !== null &&
+    diagnosedTarget !== null &&
+    reviewedSnapshot.server === server.trim() &&
+    reviewedSnapshot.database === database.trim() &&
+    diagnosedTarget.server === reviewedSnapshot.server &&
+    diagnosedTarget.database === reviewedSnapshot.database &&
+    reviewedSnapshot.revision >= 0;
 
   let stepBody: ReactNode;
   if (step === 1) {
@@ -703,7 +904,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           onCheckedChange={setConfirmPrepare}
           label="تأیید صریح می‌دهم که هویت Migration با مجوزهای محدود روی همین دیتابیس آماده شود"
         />
-        <Button type="button" className="w-full" onClick={prepareMigrationIdentity} disabled={busy || !confirmPrepare}>
+        <Button type="button" className="w-full" onClick={prepareMigrationIdentity} disabled={busy || !confirmPrepare || !hasValidSnapshot}>
           {busy ? 'در حال آماده‌سازی هویت Migration…' : 'آماده‌سازی هویت Migration'}
         </Button>
         {prepareFeedback ? <InlineAlert variant={prepareFeedback.variant}>{prepareFeedback.text}</InlineAlert> : null}
@@ -775,7 +976,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           onCheckedChange={setConfirmApply}
           label="تأیید می‌کنم فقط Migrationهای ایمن مجاز طبق قواعد VendorSchemaService اعمال شوند"
         />
-        <Button type="button" className="w-full" onClick={applyMigrations} disabled={busy || !confirmApply}>
+        <Button type="button" className="w-full" onClick={applyMigrations} disabled={busy || !confirmApply || !hasValidSnapshot}>
           {busy ? 'در حال بررسی مقصد و اعمال Migration…' : 'اعمال Migrationهای مجاز'}
         </Button>
         {applyFeedback ? <InlineAlert variant={applyFeedback.variant}>{applyFeedback.text}</InlineAlert> : null}
@@ -844,6 +1045,22 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
             toggleLabelHide="پنهان کردن چالش کنسول"
           />
         </FormField>
+
+        <div className="space-y-2 rounded-md bg-slate-50 p-3" data-testid="recovery-snapshot-panel">
+          <p className="text-xs leading-6 text-slate-700" data-testid="reviewed-snapshot-state" data-valid={hasValidSnapshot ? 'true' : 'false'}>
+            {hasValidSnapshot && reviewedSnapshot
+              ? `اسنپ‌شات مرورشده و تأییدشده فعال است: مقصد ${reviewedSnapshot.server} / ${reviewedSnapshot.database} با نسخهٔ ${reviewedSnapshot.revision}.`
+              : 'اسنپ‌شات معتبر برای این مقصد فعال نیست؛ تا عیب‌یابی و تازه‌سازی موفق وضعیت، گام‌های ۳ و ۴ اجرا نمی‌شوند.'}
+          </p>
+          {statusNotice ? (
+            <div data-testid="status-refresh-alert">
+              <InlineAlert variant={statusNotice.variant}>{statusNotice.text}</InlineAlert>
+            </div>
+          ) : null}
+          <Button type="button" variant="outline" onClick={runManualStatusRefresh} disabled={busy} data-testid="refresh-status-button">
+            تازه‌سازی وضعیت (/status)
+          </Button>
+        </div>
 
         <WizardStepper steps={STEPS} currentStep={step} />
         {stepBody}
