@@ -1195,6 +1195,38 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
+    public async Task PipelineStopsBeforeApplyingMigrations_WhenMigrationLoginRotationExclusivityVisibilityIsNotProven()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var ct = TestContext.Current.CancellationToken;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+
+        // Create a product-owned marker-owned Migration login mapped in ForeignDatabaseName -> NOT exclusive to DatabaseName!
+        await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, ct);
+        Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        Assert.False(await fixture.DatabaseExistsAsync(fixture.DatabaseName)); // Target DatabaseName not created/migrated yet!
+
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: null); // No supplied password -> EnsureAsync would need exclusive-rotation branch.
+        var logger = new RecordingLogger();
+        var outcome = await VendorDevelopmentDatabaseProvisioning.RunAsync(
+            request, logger, canSaveConnection: false, [], ct);
+
+        Assert.False(outcome.Success);
+        var states = States(outcome);
+        Assert.Equal("failed", states["migrate"]); // Failed BEFORE Stage 5 migration step!
+        Assert.False(await fixture.HasMigrationsHistoryAsync(fixture.DatabaseName)); // __EFMigrationsHistory never created!
+        Assert.Equal(0, await fixture.UserTableCountAsync(fixture.DatabaseName)); // Zero migration tables applied!
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, password)); // Existing password was NOT rotated!
+        Assert.Contains("Migration", outcome.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly()
     {
         var fixture = await ProvisioningFixture.OpenAsync();

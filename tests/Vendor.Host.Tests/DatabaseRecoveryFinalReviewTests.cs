@@ -469,6 +469,201 @@ public sealed class DatabaseRecoveryFinalReviewTests
         }
     }
 
+    [Fact]
+    public async Task ApplySchema_AdmissionPredicateIsRecheckedBeforeDdlInsideLock_AndStartedMigrationsFinish()
+    {
+        var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
+        var state1 = new SharedMigrationState();
+        var allowStart1 = true;
+        using (var service1 = new GuardedVendorSchemaService(
+            scopeFactory,
+            state1,
+            beforeDdl: _ =>
+            {
+                // Simulates admission getting latched right at the pre-DDL hook inside ProcessApplyLock.
+                allowStart1 = false;
+                return Task.CompletedTask;
+            }))
+        {
+            var refused = await service1.ApplyAsync(
+                "startup-auto", null, TestContext.Current.CancellationToken,
+                canStartMigration: () => allowStart1);
+            Assert.Equal(VendorSchemaApplyOutcome.Refused, refused.Outcome);
+            Assert.Equal(VendorSchemaService.AuditCheckpointNotVerifiedCode, refused.ErrorCode);
+            Assert.Equal(0, state1.MigrateCount); // Zero DDL executed!
+        }
+
+        // Once MigrateAsync has started (predicate was true at boundary), flipping admission later does not abandon DDL halfway.
+        var state2 = new SharedMigrationState();
+        var allowStart2 = true;
+        state2.OnMigrateStarted = () => { allowStart2 = false; };
+        using (var service2 = new GuardedVendorSchemaService(scopeFactory, state2, beforeDdl: null))
+        {
+            var applied = await service2.ApplyAsync(
+                "startup-auto", null, TestContext.Current.CancellationToken,
+                canStartMigration: () => allowStart2);
+            Assert.False(allowStart2);
+            Assert.Equal(VendorSchemaApplyOutcome.Applied, applied.Outcome);
+            Assert.Equal(1, state2.MigrateCount);
+            Assert.True(state2.Completed);
+        }
+    }
+
+    [Fact]
+    public async Task StartupSchemaService_DoesNotStartDdlWhenIntegrityLatchHappensDuringEnforceStatusRead()
+    {
+        var admission = new DatabaseRecoveryAuditAdmissionState();
+        // Admission is healthy at DatabaseRecoverySchemaStartupService entry, then latches during EnforceAsync GetStatusAsync read:
+        var state = new SharedMigrationState();
+        var schema = new GuardedVendorSchemaService(
+            new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            state,
+            beforeDdl: null,
+            onReadStatus: () => admission.MarkIntegrityFailure(),
+            mode: VendorSchemaUpdateMode.Auto);
+
+        var hostService = new DatabaseRecoverySchemaStartupService(
+            schema,
+            NullLogger<DatabaseRecoverySchemaStartupService>.Instance,
+            policy: null,
+            delay: null,
+            admissionState: admission);
+
+        await hostService.RunAsync(TestContext.Current.CancellationToken);
+        Assert.True(admission.HasIntegrityFailure);
+        Assert.Equal(0, state.MigrateCount);
+    }
+
+    [Fact]
+    public async Task VendorSchemaStartupEnforce_DeferredByAdmissionReturnsBeforeAnyStatusQuery()
+    {
+        var schema = new CountingUpToDateSchemaService();
+        var result = await Faranou.Vendor.Host.Schema.VendorSchemaStartup.EnforceAsync(
+            schema,
+            NullLogger.Instance,
+            TestContext.Current.CancellationToken,
+            policy: new VendorSchemaStartupPolicy(2, TimeSpan.Zero, TimeSpan.Zero),
+            delay: (_, _) => Task.CompletedTask,
+            canStartMigration: () => false);
+        Assert.Equal(VendorSchemaStartupResult.DeferredByAdmission, result);
+        Assert.Equal(0, schema.ReadCount);
+    }
+
+    [Fact]
+    public void HandoffCommand_UsesRecoveryTargetOnlyForPreLoginAndQuotesSpecialServerAndDatabaseNames()
+    {
+        Assert.Equal(
+            "dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server=localhost --expect-database=VendorDb",
+            DatabaseRecoveryEndpoints.BuildDatabaseStatusCommand("localhost", "VendorDb", useRecoveryStoreTarget: true));
+
+        var special = DatabaseRecoveryEndpoints.BuildDatabaseStatusCommand("localhost\\SQLEXPRESS", "Vendor Db", useRecoveryStoreTarget: true);
+        Assert.Contains("database-status --use-recovery-target", special, StringComparison.Ordinal);
+        Assert.Contains("--expect-server='localhost\\SQLEXPRESS'", special, StringComparison.Ordinal);
+        Assert.Contains("--expect-database='Vendor Db'", special, StringComparison.Ordinal);
+
+        var singleQuote = DatabaseRecoveryEndpoints.BuildDatabaseStatusCommand("localhost", "Db'O", useRecoveryStoreTarget: false);
+        Assert.DoesNotContain("--use-recovery-target", singleQuote, StringComparison.Ordinal);
+        Assert.Contains("--expect-database='Db'\\''O'", singleQuote, StringComparison.Ordinal);
+
+        var refusedResult = new VendorSchemaApplyResult(
+            VendorSchemaApplyOutcome.Refused, [], ErrorCatalog.DestructiveMigrationRequiresReview);
+
+        var adminMsg = DatabaseRecoveryEndpoints.MapApplyResult(
+            refusedResult, fromPreLogin: false, reviewedServer: "cfg-host", reviewedDatabase: "CfgDb").Message;
+        Assert.DoesNotContain("--use-recovery-target", adminMsg, StringComparison.Ordinal);
+        Assert.Contains("--expect-server=cfg-host", adminMsg, StringComparison.Ordinal);
+        Assert.Contains("--expect-database=CfgDb", adminMsg, StringComparison.Ordinal);
+
+        var preLoginMsg = DatabaseRecoveryEndpoints.MapApplyResult(
+            refusedResult, fromPreLogin: true, reviewedServer: "localhost", reviewedDatabase: "RecDb").Message;
+        Assert.Contains("database-status --use-recovery-target", preLoginMsg, StringComparison.Ordinal);
+        Assert.Contains("--expect-server=localhost", preLoginMsg, StringComparison.Ordinal);
+        Assert.Contains("--expect-database=RecDb", preLoginMsg, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StartupLoader_MarksStoreLoadedMigrationOnlyWhenItLoadedIt_NotForExternalConfigEvenWhenIdenticalString()
+    {
+        var root = NewTempDir("store-src-marker");
+        try
+        {
+            var keysDir = Path.Combine(root, "keys");
+            var storeDir = Path.Combine(root, "store");
+            Directory.CreateDirectory(keysDir);
+            var savedRt = BuildSqlCs("localhost", "VendorDb", "saved_rt", "SavedRt-Pass-12345");
+            var savedMig = BuildSqlCs("localhost", "VendorDb", "saved_mig", "SavedMig-Pass-12345");
+            using (var dp = BuildDataProtection(keysDir))
+            {
+                var writerStore = new DatabaseRecoveryStore(
+                    dp.GetRequiredService<IDataProtectionProvider>(),
+                    new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir
+                    }).Build());
+                await writerStore.SaveRuntimeConnectionAsync(savedRt, savedMig, TestContext.Current.CancellationToken);
+            }
+
+            var env = new FakeHostEnvironment(Environments.Staging, Path.Combine(root, "content"));
+
+            // Case A: loader fills VendorMigrationDb from .dat -> co-located source marker is "true".
+            var cmStore = new ConfigurationManager();
+            cmStore.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir,
+                ["DataProtection:KeysDirectory"] = keysDir,
+                ["ConnectionStrings:VendorDb"] = ""
+            });
+            await DatabaseRecoveryStartupConfiguration.ApplyAsync(cmStore, cmStore, TestContext.Current.CancellationToken, env);
+            Assert.Equal(savedMig, cmStore[VendorSchemaUpdateOptions.MigrationConnectionKey]);
+            Assert.Equal("true", cmStore[DatabaseRecoveryStartupConfiguration.StoreLoadedMigrationSourceKey]);
+
+            // Case B: external configuration explicitly sets VendorMigrationDb (same string value!) before ApplyAsync ->
+            // loader does NOT mark it as store-loaded even though string equals savedMig.
+            var cmExternal = new ConfigurationManager();
+            cmExternal.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir,
+                ["DataProtection:KeysDirectory"] = keysDir,
+                ["ConnectionStrings:VendorDb"] = savedRt,
+                [VendorSchemaUpdateOptions.MigrationConnectionKey] = savedMig
+            });
+            await DatabaseRecoveryStartupConfiguration.ApplyAsync(cmExternal, cmExternal, TestContext.Current.CancellationToken, env);
+            Assert.Equal(savedMig, cmExternal[VendorSchemaUpdateOptions.MigrationConnectionKey]);
+            Assert.Null(cmExternal[DatabaseRecoveryStartupConfiguration.StoreLoadedMigrationSourceKey]);
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
+
+    [Fact]
+    public async Task RecoveryTargetHandoff_KeysDirectoryPointingToExistingFile_ReturnsFalseWithoutThrowingIOException()
+    {
+        var root = NewTempDir("keydir-is-file");
+        try
+        {
+            var keyFile = Path.Combine(root, "not-a-directory.dat");
+            await File.WriteAllTextAsync(keyFile, "existing regular file");
+            var cm = new ConfigurationManager();
+            cm.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["DataProtection:KeysDirectory"] = keyFile,
+                [DatabaseRecoveryStore.StoreDirectoryConfigKey] = Path.Combine(root, "store"),
+                ["ConnectionStrings:VendorDb"] = "Server=explicit.test;Database=OtherDb;"
+            });
+            var prodEnv = new FakeHostEnvironment(Environments.Production, Path.Combine(root, "content"));
+            var ok = await DatabaseRecoveryStartupConfiguration.ApplyRecoveryStoreTargetAsync(
+                cm, TestContext.Current.CancellationToken, prodEnv);
+            Assert.False(ok);
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
+
     // ================= helpers =================
 
     private static string BuildSqlCs(string dataSource, string catalog, string user, string password) => new SqlConnectionStringBuilder
@@ -580,6 +775,8 @@ public sealed class DatabaseRecoveryFinalReviewTests
         public int MigrateCount => Volatile.Read(ref _migrateCount);
         public int MaxConcurrentMigrators => Volatile.Read(ref _maxConcurrent);
 
+        public Action? OnMigrateStarted;
+
         public async Task RunMigrateAsync()
         {
             var active = Interlocked.Increment(ref _activeMigrators);
@@ -592,6 +789,7 @@ public sealed class DatabaseRecoveryFinalReviewTests
 
             try
             {
+                OnMigrateStarted?.Invoke();
                 await Task.Delay(TimeSpan.FromMilliseconds(120));
                 Completed = true;
                 Interlocked.Increment(ref _migrateCount);
@@ -606,19 +804,24 @@ public sealed class DatabaseRecoveryFinalReviewTests
     private sealed class GuardedVendorSchemaService(
         IServiceScopeFactory scopeFactory,
         SharedMigrationState state,
-        Func<CancellationToken, Task>? beforeDdl) : VendorSchemaService(
+        Func<CancellationToken, Task>? beforeDdl,
+        Action? onReadStatus = null,
+        VendorSchemaUpdateMode mode = VendorSchemaUpdateMode.Confirm) : VendorSchemaService(
         scopeFactory,
         new ConfigurationBuilder().Build(),
-        new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Confirm),
+        new VendorSchemaUpdateOptions(mode),
         TimeProvider.System,
         NullLogger<VendorSchemaService>.Instance)
     {
         private readonly FakeMigrationTarget _target = new(state);
 
-        protected internal override Task<VendorSchemaStatus> ReadStatusAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(state.Completed
+        protected internal override Task<VendorSchemaStatus> ReadStatusAsync(CancellationToken cancellationToken)
+        {
+            onReadStatus?.Invoke();
+            return Task.FromResult(state.Completed
                 ? new VendorSchemaStatus(VendorSchemaState.UpToDate, [], 2)
                 : new VendorSchemaStatus(VendorSchemaState.UpdateRequired, ["m1"], 1));
+        }
 
         protected internal override Task<IVendorMigrationTarget> OpenMigrationTargetAsync(
             string? migrationConnection,
