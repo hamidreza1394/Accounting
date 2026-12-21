@@ -564,7 +564,7 @@ public sealed class DatabaseRecoveryFinalReviewTests
 
         var singleQuote = DatabaseRecoveryEndpoints.BuildDatabaseStatusCommand("localhost", "Db'O", useRecoveryStoreTarget: false);
         Assert.DoesNotContain("--use-recovery-target", singleQuote, StringComparison.Ordinal);
-        Assert.Contains("--expect-database='Db'\\''O'", singleQuote, StringComparison.Ordinal);
+        Assert.Contains(@"--expect-database='Db'\''O'", singleQuote, StringComparison.Ordinal);
 
         var refusedResult = new VendorSchemaApplyResult(
             VendorSchemaApplyOutcome.Refused, [], ErrorCatalog.DestructiveMigrationRequiresReview);
