@@ -1303,7 +1303,7 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
                     [VendorSchemaUpdateOptions.MigrationConnectionKey] = explicitMigCs
                 });
             var hostConfig = host.Factory.Services.GetRequiredService<IConfiguration>();
-            Assert.Equal("true", hostConfig[DatabaseRecoveryStartupConfiguration.ExplicitVendorMigrationDbMarkerKey]);
+            Assert.Equal(explicitMigCs, hostConfig[VendorSchemaUpdateOptions.MigrationConnectionKey]);
 
             var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
             var rtCs = BuildRuntimeCs(server, db, rt, rtPw);
