@@ -1203,6 +1203,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         var ct = TestContext.Current.CancellationToken;
         var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
 
+        // ForeignDatabaseName must exist first so EnsureAsync can create its DB user on that other online DB:
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
         // Create a product-owned marker-owned Migration login mapped in ForeignDatabaseName -> NOT exclusive to DatabaseName!
         await VendorDevelopmentMigrationIdentity.EnsureAsync(
             fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, ct);
