@@ -34,13 +34,15 @@ public sealed record LocalRecoveryAuditEntry(
 
 internal interface IDatabaseRecoveryStore
 {
-    Task SaveRuntimeConnectionAsync(
+    /// <summary>Saves Runtime atomically and returns the exact Revision of the envelope written under <c>_ioLock</c>.</summary>
+    Task<long> SaveRuntimeConnectionAsync(
         string runtimeConnection,
         string? migrationConnection,
         CancellationToken cancellationToken,
         bool replaceUnreadableStore = false);
 
-    Task SaveMigrationConnectionAsync(
+    /// <summary>Saves Migration atomically and returns the exact Revision of the envelope written under <c>_ioLock</c>.</summary>
+    Task<long> SaveMigrationConnectionAsync(
         string migrationConnection,
         CancellationToken cancellationToken,
         long? expectedRevision = null,
@@ -155,7 +157,7 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
     private static long NextRevision(DatabaseRecoveryEnvelope? existing) =>
         Math.Max((existing is null ? 0L : GetRevision(existing)) + 1L, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-    public async Task SaveRuntimeConnectionAsync(
+    public async Task<long> SaveRuntimeConnectionAsync(
         string runtimeConnection,
         string? migrationConnection,
         CancellationToken cancellationToken,
@@ -192,6 +194,8 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
 
             var envelope = new DatabaseRecoveryEnvelope(1, runtimeConnection, keepMigration, DateTimeOffset.UtcNow, NextRevision(existing));
             await WriteEnvelopeCoreAsync(envelope, cancellationToken);
+            // Return the committed revision of THIS envelope while still inside _ioLock; never re-read via LoadAsync.
+            return GetRevision(envelope);
         }
         finally
         {
@@ -199,7 +203,7 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         }
     }
 
-    public async Task SaveMigrationConnectionAsync(
+    public async Task<long> SaveMigrationConnectionAsync(
         string migrationConnection,
         CancellationToken cancellationToken,
         long? expectedRevision = null,
@@ -242,6 +246,8 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
                 DateTimeOffset.UtcNow,
                 NextRevision(existing));
             await WriteEnvelopeCoreAsync(envelope, cancellationToken);
+            // Return the committed revision of THIS envelope while still inside _ioLock; never re-read via LoadAsync.
+            return GetRevision(envelope);
         }
         finally
         {

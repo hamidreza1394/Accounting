@@ -252,11 +252,13 @@ public static class DatabaseRecoveryEndpoints
             }
 
             var store = context.RequestServices.GetRequiredService<IDatabaseRecoveryStore>();
+            long savedRevision;
             try
             {
                 // Passes null for migrationConnection so store keeps previous migration CS ONLY when same server/db;
                 // when replacing an explicitly quarantined unreadable store, store drops the old migration CS.
-                await store.SaveRuntimeConnectionAsync(
+                // Revision is returned atomically by SaveRuntimeConnectionAsync under _ioLock for THIS exact envelope.
+                savedRevision = await store.SaveRuntimeConnectionAsync(
                     runtimeBuilder.ConnectionString,
                     migrationConnection: null,
                     context.RequestAborted,
@@ -276,17 +278,6 @@ public static class DatabaseRecoveryEndpoints
                 var storeStatus = storeEx.Code == DatabaseRecoveryStore.ConfigInvalidCode ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError;
                 await DatabaseRecoveryGuard.WriteRefusalAsync(context, storeCode, storeStatus, storeEx.SafeMessageFa);
                 return;
-            }
-
-            long? savedRevision = null;
-            try
-            {
-                var afterSave = await store.LoadAsync(context.RequestAborted);
-                savedRevision = afterSave is null ? null : DatabaseRecoveryStore.GetRevision(afterSave);
-            }
-            catch (DatabaseRecoveryStoreException)
-            {
-                // Saving already verified atomically; revision is informational for subsequent step-4 binding.
             }
 
             // Audit is written ONLY into the very target database of this connection (verified by DB_NAME());
@@ -445,7 +436,7 @@ public static class DatabaseRecoveryEndpoints
             }
 
             string preparedMessage = "";
-            long? revisionAfterPrepare = null;
+            long revisionAfterPrepare = 0;
             try
             {
                 // Existing product logic: DDL-capable identity ONLY on target DB, roles db_ddladmin + reader + writer,
@@ -465,7 +456,7 @@ public static class DatabaseRecoveryEndpoints
                 // Atomic under store _ioLock: rejects stale revision / changed Runtime / different target DB than current Runtime.
                 try
                 {
-                    await store.SaveMigrationConnectionAsync(
+                    revisionAfterPrepare = await store.SaveMigrationConnectionAsync(
                         result.ConnectionString,
                         context.RequestAborted,
                         expectedRevision: capturedRevision,
@@ -489,15 +480,6 @@ public static class DatabaseRecoveryEndpoints
                 }
 
                 preparedMessage = result.Message + " اتصال Migration فقط در صورت هم‌مقصدی با Runtime فعلی و خالی بودن VendorMigrationDb صریح پس از Restart بارگذاری می‌شود.";
-                try
-                {
-                    var refreshed = await store.LoadAsync(context.RequestAborted);
-                    revisionAfterPrepare = refreshed is null ? null : DatabaseRecoveryStore.GetRevision(refreshed);
-                }
-                catch (DatabaseRecoveryStoreException)
-                {
-                    // Keep null; UI refreshes /status after this response anyway.
-                }
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
