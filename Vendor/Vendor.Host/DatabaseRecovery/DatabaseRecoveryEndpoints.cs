@@ -59,19 +59,24 @@ public static class DatabaseRecoveryEndpoints
 
     private sealed class PreLoginApplySnapshotChangedException : Exception;
 
-    private static SemaphoreSlim GetPrepareGate(IConfiguration configuration, string fallbackKey)
+    private static SemaphoreSlim GetPrepareGate(IConfiguration configuration) =>
+        PrepareGates.GetOrAdd(ResolvePrepareGateKey(configuration), static _ => new SemaphoreSlim(1, 1));
+
+    /// <summary>
+    /// Resolves the Prepare serialization key from the store directory path only. When store directory resolution fails,
+    /// returns a fixed non-secret constant key — NEVER a connection string (which could contain a SQL password in static keys).
+    /// </summary>
+    internal static string ResolvePrepareGateKey(IConfiguration configuration)
     {
-        string key;
+        ArgumentNullException.ThrowIfNull(configuration);
         try
         {
-            key = Path.GetFullPath(DatabaseRecoveryStore.ResolveStoreDirectory(configuration));
+            return Path.GetFullPath(DatabaseRecoveryStore.ResolveStoreDirectory(configuration));
         }
         catch (Exception)
         {
-            key = fallbackKey;
+            return "__faranou_database_recovery_store_gate_fallback__";
         }
-
-        return PrepareGates.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
     }
 
     public static IEndpointRouteBuilder MapDatabaseRecoveryEndpoints(this IEndpointRouteBuilder endpoints)
@@ -499,7 +504,7 @@ public static class DatabaseRecoveryEndpoints
 
             // Serialize Prepare per recovery store directory, and RE-VERIFY revision + Runtime AFTER acquiring the lock
             // and BEFORE any SQL so a losing concurrent Prepare never touches SQL logins with a stale snapshot.
-            var prepareGate = GetPrepareGate(configuration, capturedRuntimeConnection);
+            var prepareGate = GetPrepareGate(configuration);
             await prepareGate.WaitAsync(context.RequestAborted);
             try
             {

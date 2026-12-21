@@ -99,6 +99,36 @@ internal sealed class TargetAuditScopeFactory(
 
     public IServiceScope CreateScope() => new TargetAuditScope(_innerFactory.CreateScope(), _auditConnectionString, _timeProvider);
 
+    /// <summary>Disposes writer via try/finally so the inner DI scope is always disposed even if writer disposal throws.</summary>
+    internal static void DisposeSyncSafely(IAsyncDisposable writer, Action disposeInner)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(disposeInner);
+        try
+        {
+            writer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            disposeInner();
+        }
+    }
+
+    /// <summary>Async counterpart of <see cref="DisposeSyncSafely"/> (inner DI scope disposal guaranteed in finally).</summary>
+    internal static async ValueTask DisposeAsyncSafelyAsync(IAsyncDisposable writer, Func<ValueTask> disposeInnerAsync)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(disposeInnerAsync);
+        try
+        {
+            await writer.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            await disposeInnerAsync().ConfigureAwait(false);
+        }
+    }
+
     private sealed class TargetAuditScope : IServiceScope, IAsyncDisposable
     {
         private readonly IServiceScope _innerScope;
@@ -119,15 +149,18 @@ internal sealed class TargetAuditScopeFactory(
         {
             if (_disposed) return;
             _disposed = true;
-            _auditWriter.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            _innerScope.Dispose();
+            TargetAuditScopeFactory.DisposeSyncSafely(_auditWriter, () => _innerScope.Dispose());
         }
 
         public async ValueTask DisposeAsync()
         {
             if (_disposed) return;
             _disposed = true;
-            await _auditWriter.DisposeAsync();
+            await TargetAuditScopeFactory.DisposeAsyncSafelyAsync(_auditWriter, DisposeInnerScopeAsync);
+        }
+
+        private async ValueTask DisposeInnerScopeAsync()
+        {
             if (_innerScope is IAsyncDisposable asyncDisposable)
             {
                 await asyncDisposable.DisposeAsync();

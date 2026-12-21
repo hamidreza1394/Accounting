@@ -5461,3 +5461,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 C# build/tests & SQL Server tests are Not Verified locally
 
   نتایج `Vendor CI`، `.NET CI`، `Semgrep` و `CodeQL` فقط پس از push نهایی روی SHA نهایی از GitHub خوانده می‌شوند. Agent ادغام نمی‌کند و Issue #1026 باز می‌ماند.
+
+
+- یادداشت شمارشی تکمیلی (پس از پاسخ به ۲ نخ تازهٔ `codeant-ai` دربارهٔ کلید قفل Prepare و `Dispose` اسکوپ): ۲ تست غیرSQL `[Fact]` دیگر با **۰ `Assert.Skip`** به فایل `DatabaseRecoveryFinalReviewTests.cs` اضافه شد تا تعداد آن فایل از ۱۴ به **۱۶ `[Fact]`** و مجموع موردهای غیرSQL در فایل‌های `DatabaseRecovery*.cs` از ۱۰۶ به **۱۰۸ مورد در ۸۰ متد** (مجموع کل آن فایل‌ها **۱۲۳ مورد در ۹۵ متد** شامل ۱۵ تست واقعی SQL بازیابی) برسد؛ به علاوهٔ آن ۱ تست SQL تازه در `VendorDevelopmentDatabaseProvisioningSqlServerTests.cs` نیز همان قبلی است (یعنی مجموع تست‌های اضافه‌شدهٔ این مأموریت نسبت به `45c56cf` ۲۰ مورد جدید است: ۱۶ غیرSQL و ۴ تست SQL واقعی — هیچ حذف یا Skip!). کامیت‌های جدید `23d121f` (تست) پیش از کامیت کد تولیدی قرار دارد و همه با یک push معمولی push می‌شوند. 
+
+C# build/tests & SQL Server tests are Not Verified locally
