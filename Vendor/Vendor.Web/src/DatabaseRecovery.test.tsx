@@ -1379,4 +1379,102 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     }]);
     expect(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' })).toBeDisabled();
   });
+
+  it('removes the Windows setup-auth option and always sends SQL DBA auth with a clear required note (thread #27)', async () => {
+    let storeRevision = 0;
+    const prepBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: storeRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی SQL برای تست احراز هویت موفق بود') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ Runtime برای تست SQL auth انجام شد.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          prepBodies.push(body);
+          storeRevision = 2;
+          return { status: 200, body: { success: true, message: 'هویت Migration با SQL DBA آماده شد.', revision: 2 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('localhost', 'VendorDb', 'ذخیرهٔ Runtime برای تست SQL auth انجام شد.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+
+    expect(document.getElementById('prep-use-windows-auth')).toBeNull();
+    expect(screen.queryByLabelText(/احراز هویت یکپارچه ویندوز/)).toBeNull();
+    expect(document.body.textContent).not.toContain('اتصال موقت مدیریتی به master با احراز هویت یکپارچه ویندوز');
+
+    expect(inputById('prep-setup-user')).toBeEnabled();
+    expect(inputById('prep-setup-password')).toBeEnabled();
+    const note = screen.getByTestId('sql-setup-auth-required-note');
+    expect(note.textContent).toContain('SQL');
+    expect(note.textContent).toContain('DBA');
+    expect(note.textContent).toContain('گذرواژه');
+    expect(note.textContent).toMatch(/ویندوز/);
+
+    setValue('prep-setup-user', 'sql_dba_setup');
+    setValue('prep-setup-password', 'dba-setup-password-strong-123!');
+    ensureChecked('confirm-prepare-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' }));
+
+    await waitFor(() => expect(prepBodies).toHaveLength(1));
+    expect(prepBodies[0]).toMatchObject({
+      server: 'localhost',
+      database: 'VendorDb',
+      setupUserName: 'sql_dba_setup',
+      setupPassword: 'dba-setup-password-strong-123!',
+      useWindowsSetupAuth: false,
+      confirmPrepareMigrationIdentity: true,
+    });
+    expect(prepBodies[0]!['useWindowsSetupAuth']).toBe(false);
+  });
+
+  it('gives database-status --use-recovery-target bound to reviewed target and explains Production DataProtection requirement (B7)', async () => {
+    let storeRevision = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی مقصد handoff') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ Runtime برای handoff انجام شد.', revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('localhost', 'VendorRecHandoffDb', 'ذخیرهٔ Runtime برای handoff انجام شد.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+
+    const command = await screen.findByTestId('db-status-handoff-command');
+    expect(command.textContent?.trim()).toBe(
+      'dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server=localhost --expect-database=VendorRecHandoffDb',
+    );
+    const note = screen.getByTestId('db-status-handoff-note');
+    expect(note.textContent).toContain('VendorDb');
+    expect(note.textContent).toContain('DataProtection:KeysDirectory');
+    expect(note.textContent).toContain('مسیر کامل');
+  });
 });
