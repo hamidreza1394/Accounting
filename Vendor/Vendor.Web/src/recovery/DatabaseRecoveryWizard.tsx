@@ -129,7 +129,6 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
   const [runtimeSaved, setRuntimeSaved] = useState(false);
   const [replaceUnreadableStore, setReplaceUnreadableStore] = useState(false);
 
-  const [useWindowsSetupAuth, setUseWindowsSetupAuth] = useState(false);
   const [setupUserName, setSetupUserName] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   const [migrationUserName, setMigrationUserName] = useState('');
@@ -496,9 +495,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       const { ok, status, data } = await postPreLogin('/migration-identity/prepare', {
         server: targetServer,
         database: targetDatabase,
-        setupUserName: useWindowsSetupAuth ? null : setupUserName.trim(),
-        setupPassword: useWindowsSetupAuth ? null : setupPassword,
-        useWindowsSetupAuth,
+        setupUserName: setupUserName.trim(),
+        setupPassword,
+        useWindowsSetupAuth: false,
         migrationUserName: migrationUserName.trim() || null,
         migrationPassword: migrationPassword.length > 0 ? migrationPassword : null,
         confirmPrepareMigrationIdentity: confirmPrepare,
@@ -874,35 +873,35 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
             <TextInput dir="ltr" value={database} onChange={event => { clearStaleDiagnosis(); setDatabase(event.target.value); }} disabled={busy} />
           </FormField>
         </div>
-        <CheckboxField
-          id="prep-use-windows-auth"
-          checked={useWindowsSetupAuth}
-          onCheckedChange={setUseWindowsSetupAuth}
-          label="اتصال موقت مدیریتی به master با احراز هویت یکپارچه ویندوز (حساب جاری سرویس)"
-        />
-        {!useWindowsSetupAuth ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <FormField id="prep-setup-user" label="نام کاربری مدیر موقت SQL (DBA)">
-              <TextInput
-                dir="ltr"
-                autoComplete="off"
-                value={setupUserName}
-                onChange={event => setSetupUserName(event.target.value)}
-                disabled={busy}
-              />
-            </FormField>
-            <FormField id="prep-setup-password" label="گذرواژه مدیر موقت SQL (ذخیره نمی‌شود)">
-              <PasswordInput
-                autoComplete="off"
-                value={setupPassword}
-                onChange={event => setSetupPassword(event.target.value)}
-                toggleLabelShow="نمایش گذرواژه مدیر موقت"
-                toggleLabelHide="پنهان کردن گذرواژه مدیر موقت"
-                disabled={busy}
-              />
-            </FormField>
-          </div>
-        ) : null}
+        <div data-testid="sql-setup-auth-required-note" className="rounded-md bg-sky-50 p-3 text-xs leading-6 text-sky-950">
+          <p>
+            <strong>الزام احراز هویت SQL برای مدیر (DBA):</strong> آماده‌سازی هویت Migration در این پنل فقط با نام کاربری و گذرواژهٔ یک حساب مدیریتی SQL (DBA) انجام می‌شود؛ نام کاربری SQL مدیر و گذرواژهٔ مدیر هر دو الزامی هستند.
+          </p>
+          <p>
+            این پنل از احراز هویت یکپارچهٔ ویندوز (حساب سرویس ویندوز) پشتیبانی نمی‌کند و گزینه‌ای برای آن ارائه نمی‌دهد تا هویت Migration حتماً یک Login نام‌دار مجزا از Runtime باشد. گذرواژهٔ مدیر فقط برای این اتصال موقت به <code dir="ltr">master</code> استفاده می‌شود و هرگز در مخزن بازیابی ذخیره نمی‌شود.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField id="prep-setup-user" label="نام کاربری مدیر SQL (DBA — الزامی)" required>
+            <TextInput
+              dir="ltr"
+              autoComplete="off"
+              value={setupUserName}
+              onChange={event => setSetupUserName(event.target.value)}
+              disabled={busy}
+            />
+          </FormField>
+          <FormField id="prep-setup-password" label="گذرواژه مدیر SQL (ذخیره نمی‌شود — الزامی)" required>
+            <PasswordInput
+              autoComplete="off"
+              value={setupPassword}
+              onChange={event => setSetupPassword(event.target.value)}
+              toggleLabelShow="نمایش گذرواژه مدیر موقت"
+              toggleLabelHide="پنهان کردن گذرواژه مدیر موقت"
+              disabled={busy}
+            />
+          </FormField>
+        </div>
         <FormField
           id="prep-migration-user"
           label="نام Login برای هویت Migration (اختیاری)"
@@ -961,12 +960,15 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           هستند و دیتابیس در وضعیت <code dir="ltr">UpdateRequired</code> قرار دارد. اتصال DDL هرگز با حساب Runtime انجام نمی‌شود.
         </p>
         <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs leading-6 text-amber-950">
-          <p>
+          <p data-testid="db-status-handoff-note">
             وضعیت <code dir="ltr">ReviewRequired</code> و دیتابیس خالی یا تأییدنشده (<code dir="ltr">Unsafe</code>) هرگز توسط{' '}
-            <code dir="ltr">ApplyAsync</code> اعمال نمی‌شوند. در این حالت‌ها پیام فارسی رد شدن را ببینید و برای بازبینی دستی DBA از
-            فرمان <code dir="ltr">database-status</code> روی همان مقصد استفاده کنید. اگر در تنظیمات سرویس{' '}
-            <code dir="ltr">ConnectionStrings:VendorDb</code> صریح به مقصد دیگری ست شده باشد، دستور روی آن مقصد می‌ماند؛ برای خواندن
-            دقیق مقصد ذخیره‌شدهٔ بازیابی در همان ترمینال مقدار صریح <code dir="ltr">VendorDb</code> را خالی کنید یا به همان مقصد بدهید.
+            <code dir="ltr">ApplyAsync</code> اعمال نمی‌شوند. برای بازبینی دستی DBA فرمان زیر با گزینهٔ{' '}
+            <code dir="ltr">--use-recovery-target</code> را در ترمینال سرور اجرا کنید: این گزینه باعث می‌شود دستور فقط‌گزارش اتصال Runtime مقصد بازیابی را از مخزن رمزنگاری‌شدهٔ بازیابی بخواند و بررسی کند، حتی اگر{' '}
+            <code dir="ltr">VendorDb</code> (<code dir="ltr">ConnectionStrings:VendorDb</code>) صریح محیط به مقصد دیگری اشاره کند (اولویت صریح محیط فقط برای این اجرای دستور نادیده گرفته می‌شود و بدون خالی کردن پیکربندی سرویس یا گذاشتن رمز در خط فرمان انجام می‌شود؛ اگر با{' '}
+            <code dir="ltr">--expect-server</code> و <code dir="ltr">--expect-database</code> ناهماهنگی داشت، پیش از باز کردن اتصال SQL با کد خروج ۵ می‌ایستد).
+            توجه محیط Production: باید پیش از اجرای این فرمان (و پیش از Restart سرویس) متغیر{' '}
+            <code dir="ltr">FARANO_VENDOR_DataProtection__KeysDirectory</code> (<code dir="ltr">DataProtection:KeysDirectory</code>) به یک{' '}
+            <strong>مسیر کامل و قطعی</strong> (fully qualified و پایدار) روی کلیدهای همان سرویس اشاره کند؛ فقط بارگذار استور در این حالت بدون پرتاب استثنا رد می‌شود، اما خود فرمان <code dir="ltr">database-status</code> و میزبان Production در محیط Production از راه‌اندازی رد می‌شوند.
           </p>
           <p>
             برای نصب اولیهٔ یک دیتابیس خالی فقط از فرایند رسمی Setup یا اجرای رسمی EF توسط DBA استفاده کنید:
@@ -985,9 +987,11 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           </p>
         ) : null}
         <p className="text-xs leading-6 text-slate-600">
-          فرمان فقط‌گزارش برای بررسی مقصد دقیق (بدون گذاشتن رمز در خط فرمان):
+          فرمان فقط‌گزارش برای بررسی مقصد بازیابی ذخیره‌شده (بدون گذاشتن رمز در خط فرمان و با قفل تطبیق سرور/دیتابیس مرورشده):
           <br />
-          <code dir="ltr">dotnet run --project Vendor/Vendor.Host -- database-status --expect-server=SQL_SERVER --expect-database=DB_NAME</code>
+          <code dir="ltr" data-testid="db-status-handoff-command">
+            {`dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server=${reviewedSnapshot?.server ?? (server.trim() || 'SQL_SERVER')} --expect-database=${reviewedSnapshot?.database ?? (database.trim() || 'DB_NAME')}`}
+          </code>
         </p>
         <p className="text-xs leading-6 text-slate-600">
           کنترل سمت سرور <code dir="ltr">SchemaUpdate:Mode</code>: در حالت <code dir="ltr">Off</code> اعمال از این مسیر رد می‌شود؛ در حالت{' '}
