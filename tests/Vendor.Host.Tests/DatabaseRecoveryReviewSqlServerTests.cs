@@ -863,7 +863,7 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
             using (var doc = JsonDocument.Parse(refused.Raw))
             {
-                Assert.Equal(ErrorCatalog.ConfigInvalid, doc.RootElement.GetProperty("errorCode").GetString());
+                Assert.Equal("config_invalid", doc.RootElement.GetProperty("errorCode").GetString());
                 var msg = doc.RootElement.GetProperty("userMessage").GetString()!;
                 Assert.Contains("service_broker_guid", msg, StringComparison.Ordinal);
                 Assert.Contains("هیچ تغییر یا DDL در SQL اجرا نشد", msg, StringComparison.Ordinal);
