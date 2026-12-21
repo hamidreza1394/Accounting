@@ -664,6 +664,74 @@ public sealed class DatabaseRecoveryFinalReviewTests
         }
     }
 
+    [Fact]
+    public void PrepareGate_ResolutionFailure_UsesConstantFallbackKey_NeverStoresRuntimeConnectionStringOrPassword()
+    {
+        const string passwordCanary = "SuperSecret-Pw-CANARY-1026-NeverKey";
+        var explicitCs = "Server=localhost;Database=VendorDb;User Id=sa;Password=" + passwordCanary + ";";
+        var badCfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:VendorDb"] = explicitCs,
+            // Relative StoreDirectory makes ResolveStoreDirectory throw config_invalid -> fallback branch runs:
+            [DatabaseRecoveryStore.StoreDirectoryConfigKey] = "relative-store-subdir"
+        }).Build();
+
+        var key1 = DatabaseRecoveryEndpoints.ResolvePrepareGateKey(badCfg);
+        var key2 = DatabaseRecoveryEndpoints.ResolvePrepareGateKey(badCfg);
+
+        Assert.False(string.IsNullOrWhiteSpace(key1));
+        Assert.Equal(key1, key2);
+        Assert.NotEqual(explicitCs, key1);
+        Assert.DoesNotContain(passwordCanary, key1, StringComparison.Ordinal);
+        Assert.DoesNotContain("Password", key1, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task TargetAuditScopeDisposalHelpers_AlwaysDisposeInnerScope_EvenWhenWriterDisposeThrows()
+    {
+        var innerDisposedCount = 0;
+        void DisposeInner() => innerDisposedCount++;
+
+        // Sync path: writer dispose throws -> inner scope must still be disposed via finally and original fault surfaces.
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            TargetAuditScopeFactory.DisposeSyncSafely(
+                new ThrowingAsyncDisposable(() => throw new InvalidOperationException("writer-dispose-failed")),
+                DisposeInner));
+        Assert.Equal("writer-dispose-failed", ex.Message);
+        Assert.Equal(1, innerDisposedCount);
+
+        // Async path: same guarantee.
+        var innerAsyncDisposed = 0;
+        ValueTask DisposeInnerAsync()
+        {
+            innerAsyncDisposed++;
+            return ValueTask.CompletedTask;
+        }
+
+        var asyncEx = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await TargetAuditScopeFactory.DisposeAsyncSafelyAsync(
+                new ThrowingAsyncDisposable(() => throw new InvalidOperationException("writer-async-dispose-failed")),
+                DisposeInnerAsync));
+        Assert.Equal("writer-async-dispose-failed", asyncEx.Message);
+        Assert.Equal(1, innerAsyncDisposed);
+
+        // Healthy writer path disposes inner scope once too.
+        var okInner = 0;
+        await TargetAuditScopeFactory.DisposeAsyncSafelyAsync(
+            new ThrowingAsyncDisposable(() => { }),
+            () => { okInner++; return ValueTask.CompletedTask; });
+        Assert.Equal(1, okInner);
+    }
+
+    private sealed class ThrowingAsyncDisposable(Action onDispose) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            onDispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     // ================= helpers =================
 
     private static string BuildSqlCs(string dataSource, string catalog, string user, string password) => new SqlConnectionStringBuilder
