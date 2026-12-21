@@ -3,9 +3,12 @@ using Microsoft.Data.SqlClient;
 namespace Faranou.Vendor.Host.DatabaseRecovery;
 
 /// <summary>
-/// Snapshot of the connected Runtime login's effective privileges (membership including nested database roles,
-/// and effective permissions via <c>sys.fn_my_permissions</c> which also includes direct grants and role-inherited grants).
-/// Contains only static role and permission names (never secrets, never exception messages).
+/// Snapshot of the connected Runtime login's effective privileges: membership in privileged server/database roles,
+/// effective server- and database-scope permissions via <c>sys.fn_my_permissions</c>, and elevated permissions granted
+/// (non-DENY) at schema (<c>sys.database_permissions.class = 3</c>) or object/column (<c>class = 1</c>) scope in
+/// <c>sys.database_permissions</c> to the current principal, <c>public</c>, or database roles the principal belongs to
+/// (surfaced as permission names inside <see cref="DatabasePermissions"/>).
+/// Contains only role and permission names (never object contents, secrets, or exception messages).
 /// </summary>
 internal sealed record RuntimePrivilegeProbe(
     IReadOnlyList<string> PrivilegedServerRoles,
@@ -22,13 +25,22 @@ internal sealed record RuntimePrivilegeProbe(
 ///   db_owner/db_ddladmin/db_securityadmin/db_accessadmin/db_backupoperator.
 /// - Refuses effective DDL/control/backup permissions from sys.fn_my_permissions at database and server scope
 ///   (covers direct GRANTs, database roles and nested roles — sys.fn_my_permissions evaluates effective access).
+/// - Refuses granted (non-DENY) elevated permissions at schema or object/column scope in sys.database_permissions
+///   (CONTROL, ALTER, TAKE OWNERSHIP, ALTER ANY ..., CREATE ...) held by the current user, public, or roles they belong to.
 /// - Requires positive data read AND write access (db_datareader or SELECT permission; db_datawriter or INSERT+UPDATE permissions).
 ///
-/// Honest scope/limitation (documented in D-145 addendum and Vendor/README.md):
-/// This proves effective privileges readable by SQL Server's own metadata functions for the connected principal.
-/// It does not execute schema changes and does not require the optional DBA script
-/// <c>scripts/sql/vendor-audit-runtime-permissions.sql</c> to have already run: until a DBA runs that script once,
-/// audit writes can use the local owner-only .audit fallback with auditRecorded=false (D-145 risk #3).
+/// Honest scope vs DBA script (documented in README/handoff and append-only ADR addendum):
+/// What the probe PROVES is only the privilege boundary above for the connected Runtime login at enrollment time.
+/// What the probe DOES NOT PROVE is that <c>dbo.VendorAuditEvents</c> is append-only (protected against UPDATE/DELETE by the
+/// Runtime principal): plain <c>db_datawriter</c> (which the probe allows and requires for write access) already grants
+/// INSERT and also UPDATE/DELETE on user tables including <c>dbo.VendorAuditEvents</c>. Append-only audit enforcement is
+/// established ONLY by the DBA running <c>scripts/sql/vendor-audit-runtime-permissions.sql</c> once on the target DB via
+/// sqlcmd AFTER <c>dbo.VendorAuditEvents</c> exists: it creates role <c>VendorAuditAppendOnly</c>, adds Runtime to it, grants
+/// SELECT, INSERT on <c>dbo.VendorAuditEvents</c> and sets <c>DENY UPDATE, DELETE, ALTER</c> on that table to that role
+/// (DENY overrides db_datawriter's implicit UPDATE/DELETE on the audit table; DENY rows are never treated as grants by the probe).
+/// The probe neither runs nor requires that script. If audit INSERT into target DB is unavailable (e.g. a more restrictive
+/// custom account lacking INSERT on the audit table, unreachable table, or DB_NAME mismatch), recovery audit writes honestly
+/// report <c>auditRecorded=false</c> and use the local owner-only <c>.audit</c> fallback when that succeeds.
 /// </summary>
 internal static class RecoveryRuntimePrivilegePolicy
 {
@@ -56,7 +68,7 @@ internal static class RecoveryRuntimePrivilegePolicy
     ];
 
     public static string LeastPrivilegeGuidance =>
-        "حساب Runtime باید کم‌اختیار باشد: بدون نقش‌های مدیریتی سرور (مثل sysadmin/securityadmin/serveradmin) و بدون نقش‌های db_owner، db_ddladmin، db_securityadmin، db_accessadmin و بدون مجوزهای DDL/CONTROL/CREATE؛ فقط با دسترسی خواندن و نوشتن داده (نقش‌های db_datareader و db_datawriter و طبق نیاز اجرای یک‌بارهٔ DBA از اسکریپت scripts/sql/vendor-audit-runtime-permissions.sql نقش فقط‌افزودنی Audit برای VendorAuditAppendOnly).";
+        "حساب Runtime باید کم‌اختیار باشد: بدون نقش‌های مدیریتی سرور (مثل sysadmin/securityadmin/serveradmin) و بدون نقش‌های db_owner، db_ddladmin، db_securityadmin، db_accessadmin و بدون مجوزهای DDL/CONTROL/CREATE (در سطح سرور، دیتابیس، اسکیما یا آبجکت‌ها/جدول‌ها)؛ فقط با دسترسی خواندن و نوشتن داده (نقش‌های db_datareader و db_datawriter). توجه: پروب فقط مرز مجوزهای بالا را اثبات می‌کند و خودش تضمین نمی‌کند که دسترسی Audit فقط‌افزودنی (append-only) شده است؛ append-only شدن واقعی جدول dbo.VendorAuditEvents فقط با اجرای یک‌بارهٔ اسکریپت DBA یعنی scripts/sql/vendor-audit-runtime-permissions.sql توسط DBA پس از ساخته‌شدن جدول Audit (که نقش VendorAuditAppendOnly را با GRANT SELECT, INSERT و DENY UPDATE, DELETE, ALTER می‌سازد) تأمین می‌شود.";
 
     public static async Task<RuntimePrivilegeProbe> InspectAsync(
         SqlConnection openConnection,
@@ -185,6 +197,21 @@ internal static class RecoveryRuntimePrivilegePolicy
             UNION ALL
             SELECT N'server_perm', CONVERT(nvarchar(128), p.permission_name)
             FROM sys.fn_my_permissions(NULL, N'SERVER') AS p
+            UNION ALL
+            -- Elevated schema (class=3) and object/column (class=1) grants that sys.fn_my_permissions(NULL, N'DATABASE')
+            -- does not report: CONTROL / ALTER / TAKE OWNERSHIP / ALTER ANY ... / CREATE ... granted (G or W, never DENY)
+            -- to this database user directly, to public, or to a role it belongs to. Fixed literals only; no user input.
+            SELECT DISTINCT N'db_perm', CONVERT(nvarchar(128), dp.permission_name)
+            FROM sys.database_permissions AS dp
+            INNER JOIN sys.database_principals AS g ON g.principal_id = dp.grantee_principal_id
+            WHERE dp.class IN (3, 1)
+              AND dp.state IN (N'G', N'W')
+              AND (dp.permission_name IN (N'CONTROL', N'ALTER', N'TAKE OWNERSHIP')
+                   OR dp.permission_name LIKE N'ALTER ANY %'
+                   OR dp.permission_name LIKE N'CREATE %')
+              AND (dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+                   OR g.name = N'public'
+                   OR (g.type IN (N'R', N'A') AND IS_MEMBER(g.name) = 1))
             UNION ALL
             SELECT N'reader', N'db_datareader' WHERE IS_MEMBER('db_datareader') = 1
             UNION ALL

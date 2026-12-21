@@ -1251,4 +1251,132 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     fireEvent.click(prepBtn);
     expect(prepBodies).toHaveLength(1);
   });
+
+  it('scopes the never-stored-on-disk statement to the temporary DBA password and explains encrypted Runtime/Migration storage', async () => {
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+    });
+    await openRecoveryWizard();
+
+    const note = screen.getByTestId('step1-password-storage-note').textContent ?? '';
+    expect(note).toContain('گذرواژهٔ موقت DBA');
+    expect(note).toContain('Data Protection');
+    expect(note).toContain('connection-settings.dat');
+    expect(note).toContain('اتصال Runtime');
+    expect(note).toContain('اتصال Migration');
+    expect(note).toContain('localStorage');
+    expect(document.body.textContent).not.toContain('گذرواژه‌ها فقط در حافظهٔ مرورگر و حافظهٔ همین پروسهٔ در حال اجرای سرور می‌مانند و روی دیسک');
+  });
+
+  it('treats omitted restartTargetUnchanged in Apply response as unchanged (backward compatible)', async () => {
+    let storeRevision = 0;
+    const applyBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: storeRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای تست پیش‌فرض Restart') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ Runtime پیش‌فرض انجام شد.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          storeRevision = 2;
+          return { status: 200, body: { success: true, message: 'آماده‌سازی Migration پیش‌فرض انجام شد.', revision: 2 } };
+        }
+        if (path === '/migrations/apply') {
+          applyBodies.push({});
+          return { status: 200, body: { outcome: 'Applied', migrations: ['m1'], errorCode: null, auditRecorded: true, message: 'Migrationهای مقصد مرورشده اعمال شدند و مقصد ثابت مانده است.' } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbReviewedOnly', 'ذخیرهٔ Runtime پیش‌فرض انجام شد.');
+    await prepareOnce('آماده‌سازی Migration پیش‌فرض انجام شد.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' }));
+
+    await screen.findByText('Migrationهای مقصد مرورشده اعمال شدند و مقصد ثابت مانده است.');
+    expect(applyBodies).toHaveLength(1);
+    expect(screen.queryByTestId('restart-target-changed-warning')).toBeNull();
+  });
+
+  it('shows restart-target-changed warning naming the new restart destination instead of ready-to-restart success when Runtime changed during Apply', async () => {
+    let storeRevision = 0;
+    const applyBodies: Record<string, unknown>[] = [];
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: true,
+        hasSavedMigrationConnection: storeRevision >= 2,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path, body) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای تغییر مقصد Restart') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ مقصد اول برای Restart انجام شد.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          storeRevision = 2;
+          return { status: 200, body: { success: true, message: 'هویت Migration برای مقصد اول آماده شد.', revision: 2 } };
+        }
+        if (path === '/migrations/apply') {
+          applyBodies.push(body);
+          storeRevision = 3;
+          return {
+            status: 200,
+            body: {
+              outcome: 'Applied',
+              migrations: ['20261208000000_VendorV3SubjectEntitlements'],
+              errorCode: null,
+              auditRecorded: true,
+              localAuditRecorded: false,
+              restartTargetUnchanged: false,
+              currentRevision: 3,
+              restartTargetServer: 'sql-b.example',
+              restartTargetDatabase: 'DbConcurrentNew',
+              message: 'Migrationهای مجاز روی مقصد تأییدشده اعمال شدند. هشدار: مقصد فعلی برای Restart دیتابیس DbConcurrentNew روی sql-b.example است که توسط این Apply آماده نشده است.'
+            },
+          };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a.example', 'DbOriginalReviewed', 'ذخیرهٔ مقصد اول برای Restart انجام شد.');
+    await prepareOnce('هویت Migration برای مقصد اول آماده شد.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-apply-migrations');
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' }));
+
+    const warning = await screen.findByTestId('restart-target-changed-warning');
+    expect(warning.textContent).toContain('DbConcurrentNew');
+    expect(warning.textContent).toContain('sql-b.example');
+    expect(warning.textContent).toContain('تأیید نمی‌کند');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(inputById('confirm-apply-migrations').checked).toBe(false);
+    expect(applyBodies).toEqual([{
+      server: 'sql-a.example',
+      database: 'DbOriginalReviewed',
+      confirmApplyMigrations: true,
+      backupAcknowledged: false,
+      expectedRevision: 2,
+    }]);
+    expect(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' })).toBeDisabled();
+  });
 });

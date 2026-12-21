@@ -259,15 +259,16 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
     {
         var directory = ResolveDirectoryChecked();
         var path = Path.Combine(directory, ProtectedFileName);
-        if (!File.Exists(path))
-        {
-            return;
-        }
 
         byte[] originalBytes;
         try
         {
             originalBytes = await File.ReadAllBytesAsync(path, cancellationToken);
+        }
+        catch (FileNotFoundException)
+        {
+            // Only an actually missing file (FileNotFoundException) is "nothing to quarantine"; I/O or ACL errors throw below.
+            return;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -424,10 +425,6 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         }
 
         var path = Path.Combine(directory, ProtectedFileName);
-        if (!File.Exists(path))
-        {
-            return null;
-        }
 
         try
         {
@@ -443,6 +440,12 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
             }
 
             return envelope;
+        }
+        catch (FileNotFoundException)
+        {
+            // FileNotFoundException is derived from IOException: it MUST be caught before the I/O failure filter so a
+            // genuinely absent store reads as "no saved connection yet", while ACL/I-O errors never masquerade as null.
+            return null;
         }
         catch (DatabaseRecoveryStoreException)
         {
@@ -481,10 +484,11 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
         byte[]? previousBytes = null;
         try
         {
-            if (File.Exists(targetPath))
-            {
-                previousBytes = await File.ReadAllBytesAsync(targetPath, cancellationToken);
-            }
+            previousBytes = await File.ReadAllBytesAsync(targetPath, cancellationToken);
+        }
+        catch (FileNotFoundException)
+        {
+            previousBytes = null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -520,7 +524,7 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
                 {
                     await WriteAtomicOwnerOnlyAsync(targetPath, directory, previousBytes, CancellationToken.None);
                 }
-                else if (File.Exists(targetPath))
+                else
                 {
                     File.Delete(targetPath);
                 }

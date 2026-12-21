@@ -145,6 +145,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     outcome: string;
     errorCode: string | null;
     migrations: string[];
+    restartTargetUnchanged: boolean;
+    restartTargetServer: string | null;
+    restartTargetDatabase: string | null;
   } | null>(null);
 
   // Snapshot reviewed for an exact (server, database) target and bound to its committed revision.
@@ -578,14 +581,30 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       const migrations = Array.isArray(data.migrations)
         ? data.migrations.filter((item): item is string => typeof item === 'string')
         : [];
+      // Older responses / tests omit restartTargetUnchanged; missing means unchanged (default true on server record).
+      const restartTargetUnchanged = data.restartTargetUnchanged !== false;
+      const restartTargetServer = typeof data.restartTargetServer === 'string' ? data.restartTargetServer : null;
+      const restartTargetDatabase = typeof data.restartTargetDatabase === 'string' ? data.restartTargetDatabase : null;
       setApplySummary({
         outcome,
         errorCode: typeof data.errorCode === 'string' ? data.errorCode : null,
         migrations,
+        restartTargetUnchanged,
+        restartTargetServer,
+        restartTargetDatabase,
       });
       const message = typeof data.message === 'string' ? data.message : 'نتیجهٔ اجرای اعمال Migration دریافت شد.';
       const positive = outcome === 'Applied' || outcome === 'NothingToDo';
-      setApplyFeedback({ variant: positive ? 'success' : 'warning', text: message });
+      if (!restartTargetUnchanged) {
+        // SQL outcome on the old reviewed DB stays truthful, but this is NOT restart readiness for the new store target.
+        committedTargetRef.current = null;
+        setReviewedSnapshot(null);
+        setConfirmApply(false);
+        setBackupAcknowledged(false);
+        setApplyFeedback({ variant: 'warning', text: message });
+      } else {
+        setApplyFeedback({ variant: positive ? 'success' : 'warning', text: message });
+      }
     } catch {
       setApplyFeedback({ variant: 'error', text: 'فرایند اعمال Migration به علت قطع ارتباط محلی کامل گزارش نشد.' });
     } finally {
@@ -723,7 +742,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
             هشدار DBA: اسکریپت مربوط به شناسه <code dir="ltr">20261128161909</code> حاوی SQL دستی و غیرتراکنشی در تاریخچهٔ پروژه
             است؛ اجرای اسکریپت‌های دستی خارج از فرایند رسمی EF توسط DBA باید با بررسی کامل گام‌به‌گام و پشتیبان پیش از تغییر انجام شود.
           </p>
-          <p>گذرواژه‌ها فقط در حافظهٔ مرورگر و حافظهٔ همین پروسهٔ در حال اجرای سرور می‌مانند و روی دیسک یا حافظهٔ مرورگر ذخیره نمی‌شوند.</p>
+          <p data-testid="step1-password-storage-note">
+            فقط <strong>گذرواژهٔ موقت DBA</strong> (که در گام ۳ برای آماده‌سازی هویت Migration وارد می‌کنید) موقتاً و فقط برای همان اجرا در حافظهٔ مرورگر و حافظهٔ همین پروسهٔ سرور باقی می‌ماند و هرگز روی دیسک ذخیره نمی‌شود، لاگ نمی‌شود و به مرورگر برگردانده نمی‌شود. برخلاف آن، <strong>اتصال Runtime</strong> (گام ۲) و پس از گام ۳ <strong>اتصال Migration و گذرواژهٔ آن</strong> برای استفادهٔ پروسهٔ سرویس پس از Restart با رمزنگاری ASP.NET Core Data Protection در پروندهٔ باینری <code dir="ltr">connection-settings.dat</code> روی دیسک ذخیره می‌شوند (متن باز روی دیسک نوشته نمی‌شود و هیچ‌یک از این موارد نیز در <code dir="ltr">localStorage</code> یا <code dir="ltr">sessionStorage</code> مرورگر ذخیره نمی‌شوند).
+          </p>
         </div>
 
         <div className="flex justify-end">
@@ -882,11 +903,15 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
             </FormField>
           </div>
         ) : null}
-        <FormField id="prep-migration-user" label="نام Login برای هویت Migration" hint="باید با نام کاربری حساب Runtime فرق داشته باشد">
+        <FormField
+          id="prep-migration-user"
+          label="نام Login برای هویت Migration (اختیاری)"
+          hint="خالی بگذارید تا نام Login اختصاصی همین دیتابیس به‌صورت قطعی ساخته شود تا با دیتابیس دیگری روی همین سرور SQL به اشتراک گذاشته نشود؛ باید با نام حساب Runtime متفاوت باشد"
+        >
           <TextInput
             dir="ltr"
             autoComplete="off"
-            placeholder="FaranouVendorMigrator"
+            placeholder="خالی = Login اختصاصی این دیتابیس (FaranouVendorMigrator_...)"
             value={migrationUserName}
             onChange={event => setMigrationUserName(event.target.value)}
             disabled={busy}
@@ -984,6 +1009,23 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           {busy ? 'در حال بررسی مقصد و اعمال Migration…' : 'اعمال Migrationهای مجاز'}
         </Button>
         {applyFeedback ? <InlineAlert variant={applyFeedback.variant}>{applyFeedback.text}</InlineAlert> : null}
+        {applySummary && !applySummary.restartTargetUnchanged ? (
+          <div
+            role="alert"
+            data-testid="restart-target-changed-warning"
+            className="rounded border border-amber-300 bg-amber-50 p-3 text-sm leading-7 text-amber-950"
+          >
+            <p className="font-semibold">
+              هشدار: مقصد اتصال Runtime ذخیره‌شده برای Restart در میانهٔ اعمال Migration تغییر کرده است؛ این اجرا آمادگی مقصد جدید را برای Restart تأیید نمی‌کند.
+            </p>
+            <p>
+              عملیات SQL فقط برای دیتابیس مرورشدهٔ قبلی اجرا یا بررسی شد و هرگز روی مقصد جدیدی اعمال نشد. مقصد فعلی ذخیره‌شده برای بارگذاری پس از Restart: سرور{' '}
+              <code dir="ltr">{applySummary.restartTargetServer ?? 'نامشخص'}</code> و دیتابیس{' '}
+              <code dir="ltr">{applySummary.restartTargetDatabase ?? 'نامشخص'}</code>.
+              {' '}پیش از Restart سرویس اصلی، این مقصد جدید را در گام‌های ۲ تا ۴ ویزارد دوباره عیب‌یابی، ذخیره، مرور و (در صورت نیاز) روی همان مقصد جدید اعمال Migration کنید. اتصال صریح <code dir="ltr">ConnectionStrings:VendorDb</code> در تنظیمات نیز همچنان اولویت دارد.
+            </p>
+          </div>
+        ) : null}
         {applySummary ? (
           <div className="rounded bg-slate-50 p-3 text-xs text-slate-700">
             نتیجه:{' '}
@@ -994,6 +1036,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
                 : applySummary.outcome === 'Refused'
                   ? 'رد شد (بازبینی یا اجرای دستی لازم است)'
                   : 'ناموفق'}
+            {!applySummary.restartTargetUnchanged ? (
+              <p className="mt-1 font-semibold text-amber-900">این نتیجه فقط برای مقصد مرورشدهٔ قبلی صادق است و به معنای آمادگی مقصد فعلی برای Restart نیست.</p>
+            ) : null}
             {applySummary.errorCode ? (
               <span>
                 {' '} — کد: <code dir="ltr" className="font-mono">{applySummary.errorCode}</code>

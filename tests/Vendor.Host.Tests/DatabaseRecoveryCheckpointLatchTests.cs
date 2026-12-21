@@ -1,4 +1,11 @@
 using System.Net;
+using System.Security.Claims;
+using Faranou.Vendor.Host.Authentication;
+using Faranou.Vendor.Host.Signing;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Text.Json;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.DatabaseRecovery;
@@ -616,6 +623,285 @@ public sealed class DatabaseRecoveryCheckpointLatchTests
         var hosted = Assert.Single(provider.GetServices<IHostedService>().OfType<VendorAuditCheckpointBackgroundService>());
         Assert.NotNull(hosted);
         Assert.Same(admission, provider.GetRequiredService<DatabaseRecoveryAuditAdmissionState>());
+    }
+
+    [Fact]
+    public async Task AuditCheckpointHealthCheck_RemainsUnhealthyAfterIntegrityLatch_EvenAfterLaterSuccessAndMarkVerified()
+    {
+        var health = new VendorAuditCheckpointHealthState();
+        var admission = new DatabaseRecoveryAuditAdmissionState();
+        var healthCheck = new VendorAuditCheckpointHealthCheck(
+            health, Options.Create(new VendorAuditCheckpointOptions()), TimeProvider.System);
+        var context = new HealthCheckContext();
+
+        // Before any integrity failure, healthy verification is reported Healthy and a transient failure clears on success.
+        health.MarkSuccess(DateTimeOffset.UtcNow);
+        Assert.Equal(HealthStatus.Healthy, (await healthCheck.CheckHealthAsync(context)).Status);
+
+        health.MarkFailure("SqlTimeoutTransient");
+        Assert.Equal(HealthStatus.Unhealthy, (await healthCheck.CheckHealthAsync(context)).Status);
+        health.MarkSuccess(DateTimeOffset.UtcNow);
+        Assert.Equal(HealthStatus.Healthy, (await healthCheck.CheckHealthAsync(context)).Status);
+
+        // Integrity latch closes BOTH admission and health state inside their own locks.
+        health.MarkIntegrityFailure(typeof(VendorAuditChainIntegrityException).Name);
+        admission.MarkIntegrityFailure();
+
+        // Later successful verifications / MarkSuccess / MarkVerified cannot clear latched failure state.
+        health.MarkSuccess(DateTimeOffset.UtcNow.AddMinutes(1));
+        admission.MarkVerified();
+
+        Assert.True(admission.HasIntegrityFailure);
+        Assert.True(admission.RequiresAuditVerification);
+        Assert.True(admission.IsNormalTrafficBlocked("Server=localhost;Database=VendorDb;Integrated Security=true"));
+        Assert.NotNull(health.Snapshot().LastFailureType);
+        Assert.Equal(HealthStatus.Unhealthy, (await healthCheck.CheckHealthAsync(context)).Status);
+    }
+
+    [Fact]
+    public async Task SystemReadinessEndpoint_ReportsNotHealthyAndAuditSinkDegradedAfterIntegrityLatch()
+    {
+        var root = NewTempDir("readiness-latch");
+        try
+        {
+            var runtimeCs = "Server=localhost;Initial Catalog=VendorReadinessDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            admission.MarkDeferred();
+
+            // 1) Health check + real /api/admin/system-readiness JSON after integrity latch (and later MarkSuccess/MarkVerified).
+            //    (UseDatabaseRecoveryAuditAdmission is intentionally not mounted on this probe host because its purpose
+            //     is blocking guarded /api/* routes — including /api/admin/* — with 503; that middleware is asserted below.)
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                EnvironmentName = Environments.Production,
+                ApplicationName = typeof(DatabaseRecoveryCheckpointLatchTests).Assembly.GetName().Name,
+                ContentRootPath = Path.GetTempPath()
+            });
+            builder.WebHost.UseTestServer();
+            builder.Configuration.Sources.Clear();
+            builder.Configuration.AddConfiguration(cfg);
+
+            builder.Services.AddLogging();
+            builder.Services.AddRouting();
+            builder.Services.AddOptions();
+            builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+            builder.Services.AddSingleton(health);
+            builder.Services.AddSingleton(admission);
+            builder.Services.Configure<VendorAuditCheckpointOptions>(_ => { });
+            builder.Services.AddHealthChecks().AddCheck<VendorAuditCheckpointHealthCheck>(
+                "vendor-audit-checkpoint",
+                tags: new[] { "audit-checkpoint", "ready" });
+
+            builder.Services.AddSingleton<ILicenseSigningProvider, UnavailableLicenseSigningProvider>();
+            builder.Services.AddSingleton<IProvisioningSigningProvider, UnavailableProvisioningSigningProvider>();
+            builder.Services.AddSingleton<IOfflineRevocationSigningProvider, UnavailableOfflineRevocationSigningProvider>();
+            builder.Services.AddSingleton<IOperationalCommandSigningProvider, UnavailableOperationalCommandSigningProvider>();
+            builder.Services.AddSingleton(new OperationalCommandSigningTrustStore(Array.Empty<OperationalCommandSigningTrustedKeyOptions>()));
+            builder.Services.AddSingleton(VendorProvisioningCompanyReferenceGate.Disabled);
+            builder.Services.AddSingleton<IVendorEmailSender, UnconfiguredVendorEmailSender>();
+
+            builder.Services.AddAuthentication("ReadinessTest")
+                .AddScheme<AuthenticationSchemeOptions, ReadinessAllowAllAuthHandler>("ReadinessTest", _ => { });
+            builder.Services.AddAuthorization(options =>
+            {
+                options.AddPolicy(
+                    VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.AuditRead),
+                    policy => policy.RequireAuthenticatedUser());
+            });
+
+            await using var reportApp = builder.Build();
+            reportApp.UseRouting();
+            reportApp.UseAuthentication();
+            reportApp.UseAuthorization();
+            reportApp.MapVendorSystemReadinessEndpoints();
+            await reportApp.StartAsync();
+
+            using var client = reportApp.GetTestClient();
+
+            health.MarkSuccess(DateTimeOffset.UtcNow);
+            admission.MarkVerified();
+            using (var healthyResp = await client.GetAsync("/api/admin/system-readiness"))
+            {
+                Assert.Equal(HttpStatusCode.OK, healthyResp.StatusCode);
+                using var healthyDoc = JsonDocument.Parse(await healthyResp.Content.ReadAsStringAsync());
+                Assert.Equal("Healthy", healthyDoc.RootElement.GetProperty("overallHealth").GetString());
+            }
+
+            health.MarkIntegrityFailure(typeof(VendorAuditChainIntegrityException).Name);
+            admission.MarkIntegrityFailure();
+            health.MarkSuccess(DateTimeOffset.UtcNow.AddMinutes(1));
+            admission.MarkVerified();
+
+            using var response = await client.GetAsync("/api/admin/system-readiness");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("Unhealthy", doc.RootElement.GetProperty("overallHealth").GetString());
+            Assert.NotEqual("Healthy", doc.RootElement.GetProperty("overallHealth").GetString());
+            var sink = Assert.Single(
+                doc.RootElement.GetProperty("subsystems").EnumerateArray(),
+                s => s.GetProperty("code").GetString() == "audit_checkpoint_sink");
+            Assert.Equal("Degraded", sink.GetProperty("status").GetString());
+            Assert.NotEqual("Ready", sink.GetProperty("status").GetString());
+            Assert.NotEqual("OperationalPending", sink.GetProperty("status").GetString());
+
+            // 2) Production admission middleware on the same latched admission state blocks guarded normal routes (503)
+            //    while recovery endpoints under /api/system stay reachable.
+            await using var guardApp = await StartAdmissionHostAsync(
+                new TestHostEnvironment(Environments.Production, Path.Combine(root, "content")), cfg, admission);
+            using var guardClient = guardApp.GetTestClient();
+            await AssertNormalRouteBlocked503Async(guardClient);
+            using var statusResp = await guardClient.GetAsync(DatabaseRecoveryEndpoints.StatusPath);
+            Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task RetryLoop_StopsProbingAfterIntegrityLatch_WhileConcurrentPeriodicSuccessCannotRestoreHealth()
+    {
+        var root = NewTempDir("loop-latch-concurrency");
+        try
+        {
+            var runtimeCs = "Server=localhost;Initial Catalog=VendorLoopLatchDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            admission.MarkDeferred();
+            var healthCheck = new VendorAuditCheckpointHealthCheck(
+                health, Options.Create(new VendorAuditCheckpointOptions()), TimeProvider.System);
+
+            // mode: 0 = transient SQL outage, 1 = checkpoint verification succeeds, 2 = chain integrity failure.
+            var mode = 0;
+            var retryProbes = 0;
+
+            Task SharedProbeAsync(CancellationToken ct)
+            {
+                return Volatile.Read(ref mode) switch
+                {
+                    0 => Task.FromException(DatabaseRecoveryUnitTests.CreateSqlException(53, "transient SQL outage canary")),
+                    2 => Task.FromException(new VendorAuditChainIntegrityException("checkpoint-head-not-in-current-chain")),
+                    _ => Task.CompletedTask
+                };
+            }
+
+            var periodicWorker = new VendorAuditCheckpointBackgroundService(
+                health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+                async ct => { await SharedProbeAsync(ct); });
+            var retryService = new DatabaseRecoveryAuditCheckpointRetryService(
+                null!, health, TimeProvider.System, cfg, admission,
+                NullLogger<DatabaseRecoveryAuditCheckpointRetryService>.Instance,
+                TimeSpan.FromMilliseconds(25),
+                async ct =>
+                {
+                    Interlocked.Increment(ref retryProbes);
+                    await SharedProbeAsync(ct);
+                });
+
+            // Phase 1: transient SQL failures NEVER latch integrity and later success recovers health & admission.
+            Volatile.Write(ref mode, 0);
+            await retryService.RunOnceAsync(TestContext.Current.CancellationToken);
+            await periodicWorker.RunOnceAsync(TestContext.Current.CancellationToken);
+            Assert.False(admission.HasIntegrityFailure);
+            Assert.True(admission.RequiresAuditVerification);
+            Assert.Equal(HealthStatus.Unhealthy, (await healthCheck.CheckHealthAsync(new HealthCheckContext())).Status);
+
+            Volatile.Write(ref mode, 1);
+            await retryService.RunOnceAsync(TestContext.Current.CancellationToken);
+            Assert.False(admission.HasIntegrityFailure);
+            Assert.False(admission.RequiresAuditVerification);
+            Assert.Equal(HealthStatus.Healthy, (await healthCheck.CheckHealthAsync(new HealthCheckContext())).Status);
+
+            // Phase 2: re-arm deferral, run retry loop and periodic ticks CONCURRENTLY with transient SQL errors (no latch),
+            // then inject integrity failure -> latch both health & admission, then switch probes to succeed forever.
+            admission.MarkDeferred();
+            Volatile.Write(ref mode, 0);
+            using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var retryLoop = retryService.RunLoopAsync(loopCts.Token);
+            var periodicLoop = Task.Run(async () =>
+            {
+                while (!loopCts.IsCancellationRequested)
+                {
+                    await periodicWorker.RunOnceAsync(loopCts.Token);
+                    try
+                    {
+                        await Task.Delay(30, loopCts.Token);
+                    }
+                    catch (OperationCanceledException) when (loopCts.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                }
+            }, loopCts.Token);
+
+            try
+            {
+                await Task.Delay(160, loopCts.Token);
+                Assert.False(admission.HasIntegrityFailure); // transient SQL failures never latch
+
+                Volatile.Write(ref mode, 2);
+                var latchDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (!admission.HasIntegrityFailure && DateTime.UtcNow < latchDeadline)
+                {
+                    await Task.Delay(20, TestContext.Current.CancellationToken);
+                }
+
+                Assert.True(admission.HasIntegrityFailure);
+                Assert.True(admission.RequiresAuditVerification);
+                Assert.False(retryService.ShouldAttemptNow());
+                Assert.NotNull(health.Snapshot().LastFailureType);
+
+                // Switch probes to succeed: concurrent periodic ticks keep calling MarkSuccess repeatedly!
+                Volatile.Write(ref mode, 1);
+                health.MarkSuccess(DateTimeOffset.UtcNow);
+                admission.MarkVerified();
+                // Absorb any straggler probe already inside ExecuteCheckpointOperationOnceAsync before latch.
+                await Task.Delay(80, TestContext.Current.CancellationToken);
+                var probesAtLatch = Volatile.Read(ref retryProbes);
+                await Task.Delay(250, TestContext.Current.CancellationToken);
+
+                Assert.Equal(probesAtLatch, Volatile.Read(ref retryProbes)); // zero retries after latch!
+                Assert.False(retryService.ShouldAttemptNow());
+                Assert.True(admission.HasIntegrityFailure);
+                Assert.True(admission.RequiresAuditVerification);
+                Assert.NotNull(health.Snapshot().LastFailureType);
+                Assert.Equal(HealthStatus.Unhealthy, (await healthCheck.CheckHealthAsync(new HealthCheckContext())).Status);
+
+                await using var guardHost = await StartAdmissionHostAsync(
+                    new TestHostEnvironment(Environments.Production, Path.Combine(root, "content")), cfg, admission);
+                using var httpClient = guardHost.GetTestClient();
+                await AssertNormalRouteBlocked503Async(httpClient);
+            }
+            finally
+            {
+                loopCts.Cancel();
+                try { await Task.WhenAll(retryLoop, periodicLoop); }
+                catch (OperationCanceledException) { }
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    public sealed class ReadinessAllowAllAuthHandler(
+        Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
+        Microsoft.Extensions.Logging.ILoggerFactory logger,
+        System.Text.Encodings.Web.UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var identity = new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString("N"))], "ReadinessTest");
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), "ReadinessTest");
+            return Task.FromResult(AuthenticateResult.Success(ticket));
+        }
     }
 
     private static IConfiguration BuildConfig(string runtimeCs, string root) =>

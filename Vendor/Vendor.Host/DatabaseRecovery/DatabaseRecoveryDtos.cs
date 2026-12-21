@@ -83,11 +83,20 @@ public sealed record PrepareMigrationIdentityResponse(
     string Message,
     long? Revision = null);
 
-/// <summary>Response of applying migrations: <see cref="Message"/> is Persian; raw codes are never displayed in UI.</summary>
+/// <summary>
+/// Response of applying migrations: <see cref="Outcome"/> is the truthful SQL apply result on the reviewed target
+/// (e.g. Applied), <see cref="Message"/> is Persian and never contains secrets, and <see cref="RestartTargetUnchanged"/>
+/// reports whether the saved Runtime/revision after the operation still matches the reviewed Runtime/revision that was
+/// applied. When false, this run does NOT certify the target a later process restart would load.
+/// </summary>
 public sealed record ApplyMigrationsResponse(
     string Outcome,
     IReadOnlyList<string> Migrations,
     string? ErrorCode,
     bool AuditRecorded,
     string Message,
-    bool LocalAuditRecorded = false);
+    bool LocalAuditRecorded = false,
+    bool RestartTargetUnchanged = true,
+    long? CurrentRevision = null,
+    string? RestartTargetServer = null,
+    string? RestartTargetDatabase = null);

@@ -171,13 +171,18 @@ public sealed class DatabaseRecoveryReviewFixTests
             var loadEx = await Assert.ThrowsAsync<DatabaseRecoveryStoreException>(() =>
                 ioStore.LoadAsync(TestContext.Current.CancellationToken));
             Assert.Equal(DatabaseRecoveryStore.FileSystemCode, loadEx.Code);
+            Assert.NotEqual(DatabaseRecoveryStore.UnreadableStoreCode, loadEx.Code);
 
             var saveEx = await Assert.ThrowsAsync<DatabaseRecoveryStoreException>(() =>
                 ioStore.SaveRuntimeConnectionAsync(
                     LocalConnection("localhost", "AnyDb"), null,
                     TestContext.Current.CancellationToken, replaceUnreadableStore: true));
             Assert.Equal(DatabaseRecoveryStore.FileSystemCode, saveEx.Code);
+            Assert.NotEqual(DatabaseRecoveryStore.UnreadableStoreCode, saveEx.Code);
             Assert.Equal("sentinel", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(fileInsteadOfDir)));
+            Assert.Empty(Directory.GetFiles(root, "*.unreadable-*.dat", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(root, "*.json", SearchOption.AllDirectories));
+            Assert.False(File.Exists(Path.Combine(fileInsteadOfDir, DatabaseRecoveryStore.ProtectedFileName)));
 
             // Case B: relative StoreDirectory is config_invalid and is NEVER treated as an unreadable store.
             var badConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -190,6 +195,91 @@ public sealed class DatabaseRecoveryReviewFixTests
                     LocalConnection("localhost", "AnyDb"), null,
                     TestContext.Current.CancellationToken, replaceUnreadableStore: true));
             Assert.Equal(DatabaseRecoveryStore.ConfigInvalidCode, cfgEx.Code);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Store_MissingFileOnlyReadsNull_WhileDirectoryAtConnectionSettingsPathThrowsFileSystemErrorAndNeverQuarantines()
+    {
+        var root = NewTempDir("store-file-vs-dir");
+        try
+        {
+            using var dp = BuildDataProtection(Path.Combine(root, "keys"));
+            var provider = dp.GetRequiredService<IDataProtectionProvider>();
+            var storeDir = Path.Combine(root, "store");
+            var store = new DatabaseRecoveryStore(
+                provider,
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir
+                }).Build());
+            var ct = TestContext.Current.CancellationToken;
+
+            // Genuinely absent connection-settings.dat (FileNotFoundException) IS "nothing saved yet" (null).
+            Assert.Null(await store.LoadAsync(ct));
+
+            // Replace the missing file path with a DIRECTORY named connection-settings.dat. Opening a directory for
+            // reading/writing fails with IOException / UnauthorizedAccessException (never FileNotFoundException).
+            var datPath = Path.Combine(storeDir, DatabaseRecoveryStore.ProtectedFileName);
+            Directory.CreateDirectory(datPath);
+
+            var loadEx = await Assert.ThrowsAsync<DatabaseRecoveryStoreException>(() => store.LoadAsync(ct));
+            Assert.Equal(DatabaseRecoveryStore.FileSystemCode, loadEx.Code);
+            Assert.NotEqual(DatabaseRecoveryStore.UnreadableStoreCode, loadEx.Code);
+
+            var saveEx = await Assert.ThrowsAsync<DatabaseRecoveryStoreException>(() =>
+                store.SaveRuntimeConnectionAsync(LocalConnection("localhost", "AnyDb"), null, ct, replaceUnreadableStore: true));
+            Assert.Equal(DatabaseRecoveryStore.FileSystemCode, saveEx.Code);
+
+            Assert.True(Directory.Exists(datPath));
+            Assert.Empty(Directory.GetFiles(storeDir, "*.unreadable-*.dat", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(storeDir, "*.json", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Store_FirstWriteFailureRollsBackToMissingAndLoadReturnsNullWithoutFileNotFoundExceptionCrash()
+    {
+        var root = NewTempDir("store-rollback-missing");
+        try
+        {
+            using var dp = BuildDataProtection(Path.Combine(root, "keys"));
+            var provider = dp.GetRequiredService<IDataProtectionProvider>();
+            var storeDir = Path.Combine(root, "store");
+            var store = new DatabaseRecoveryStore(
+                provider,
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir
+                }).Build());
+            var ct = TestContext.Current.CancellationToken;
+            Assert.Null(await store.LoadAsync(ct));
+
+            // First write fails after File.Move (previousBytes was null from FileNotFoundException): rollback deletes
+            // the new target file; a subsequent LoadAsync must again see missing-file (null), not file_system_error.
+            store.AfterWriteBeforeVerifyForTests = static (_, _) =>
+                throw new IOException("simulated-first-write-verify-failure");
+            try
+            {
+                var ex = await Assert.ThrowsAsync<DatabaseRecoveryStoreException>(() =>
+                    store.SaveRuntimeConnectionAsync(LocalConnection("localhost", "AnyDb"), null, ct));
+                Assert.Equal(DatabaseRecoveryStore.FileSystemCode, ex.Code);
+            }
+            finally
+            {
+                store.AfterWriteBeforeVerifyForTests = null;
+            }
+
+            Assert.False(File.Exists(Path.Combine(storeDir, DatabaseRecoveryStore.ProtectedFileName)));
+            Assert.Null(await store.LoadAsync(ct));
         }
         finally
         {
@@ -491,6 +581,34 @@ public sealed class DatabaseRecoveryReviewFixTests
 
         Assert.Contains("IS_SRVROLEMEMBER", RecoveryRuntimePrivilegePolicy.BuildProbeSql(), StringComparison.Ordinal);
         Assert.Contains("sys.fn_my_permissions", RecoveryRuntimePrivilegePolicy.BuildProbeSql(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RuntimePrivilegeProbe_QueriesSchemaAndObjectPermissions_AndRejectsElevatedGrantsWithoutBreakingReaderWriter()
+    {
+        var sql = RecoveryRuntimePrivilegePolicy.BuildProbeSql();
+        Assert.Contains("IS_SRVROLEMEMBER", sql, StringComparison.Ordinal);
+        Assert.Contains("sys.fn_my_permissions", sql, StringComparison.Ordinal);
+        Assert.Contains("sys.database_permissions", sql, StringComparison.Ordinal);
+        Assert.Contains("dp.class IN (3, 1)", sql, StringComparison.Ordinal);
+        Assert.Contains("dp.state IN (N'G', N'W')", sql, StringComparison.Ordinal);
+        Assert.Contains("DATABASE_PRINCIPAL_ID()", sql, StringComparison.Ordinal);
+        Assert.Contains("N'CONTROL'", sql, StringComparison.Ordinal);
+        Assert.Contains("N'TAKE OWNERSHIP'", sql, StringComparison.Ordinal);
+
+        // Plain db_datareader + db_datawriter probe rows (DatabasePermissions SELECT/INSERT/UPDATE, reader/writer flags)
+        // remain allowed without requiring DENY UPDATE on the audit table or VendorAuditAppendOnly membership.
+        var clean = new RuntimePrivilegeProbe([], [], ["SELECT", "INSERT", "UPDATE"], [], true, true);
+        Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(clean).Allowed);
+
+        // Elevated schema/object grants surfaced into DatabasePermissions are refused even when data read/write is fine.
+        foreach (var elevated in new[] { "CONTROL", "ALTER", "TAKE OWNERSHIP", "ALTER ANY SCHEMA", "CREATE TABLE", "CREATE PROCEDURE" })
+        {
+            var probe = clean with { DatabasePermissions = ["SELECT", "INSERT", "UPDATE", elevated] };
+            var verdict = RecoveryRuntimePrivilegePolicy.Evaluate(probe);
+            Assert.False(verdict.Allowed);
+            Assert.Contains("CONTROL/ALTER/CREATE", verdict.MessageFa, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
