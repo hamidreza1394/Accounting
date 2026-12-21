@@ -232,9 +232,15 @@ internal static class RecoveryRuntimePrivilegePolicy
     private static bool IsForbiddenServerPermission(string permission)
     {
         var p = permission.Trim();
+        // Server-scope elevated admin/DDL/impersonation/backup/restore grants (direct GRANTs not covered by the role checks
+        // or fn_my_permissions role-permission membership). Default public server grants such as CONNECT SQL and
+        // VIEW ANY DATABASE do NOT start with these prefixes and remain allowed for least-privilege Runtime.
         return p.StartsWith("CONTROL", StringComparison.OrdinalIgnoreCase) ||
                p.StartsWith("ALTER ANY ", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(p, "ALTER SERVER ROLE", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(p, "CREATE LOGIN", StringComparison.OrdinalIgnoreCase);
+               p.StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase) ||
+               p.StartsWith("IMPERSONATE ", StringComparison.OrdinalIgnoreCase) ||
+               p.StartsWith("BACKUP ", StringComparison.OrdinalIgnoreCase) ||
+               p.StartsWith("RESTORE ", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(p, "ALTER SERVER ROLE", StringComparison.OrdinalIgnoreCase);
     }
 }
