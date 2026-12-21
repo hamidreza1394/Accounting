@@ -135,7 +135,7 @@ if (maintenanceCommandRequested)
                 loadedRecoveryTarget = await DatabaseRecoveryStartupConfiguration.ApplyRecoveryStoreTargetAsync(
                     builder.Configuration, CancellationToken.None, builder.Environment);
             }
-            catch (DatabaseRecoveryStoreException)
+            catch (Exception exception) when (exception is DatabaseRecoveryStoreException or IOException or UnauthorizedAccessException)
             {
                 loadedRecoveryTarget = false;
             }

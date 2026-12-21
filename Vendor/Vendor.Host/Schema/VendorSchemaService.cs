@@ -120,6 +120,9 @@ public class VendorSchemaService(
 
     public VendorSchemaUpdateOptions Options => options;
 
+    /// <summary>Process-wide gate shared with recovery store commits so wizard saves cannot commit mid-pre-DDL window.</summary>
+    internal static SemaphoreSlim SchemaApplyDecisionLock => ProcessApplyLock;
+
     public void Dispose()
     {
         GC.SuppressFinalize(this);
@@ -181,11 +184,17 @@ public class VendorSchemaService(
     public async Task<VendorSchemaApplyResult> ApplyAsync(
         string trigger,
         Guid? actorUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool>? canStartMigration = null)
     {
         await ProcessApplyLock.WaitAsync(cancellationToken);
         try
         {
+            if (canStartMigration is not null && !canStartMigration())
+            {
+                return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], AuditCheckpointNotVerifiedCode);
+            }
+
             var status = await GetStatusAsync(allowCached: false, cancellationToken);
             if (status.State == VendorSchemaState.UpToDate)
             {
@@ -266,6 +275,13 @@ public class VendorSchemaService(
                 // process-wide Apply lock and BEFORE any DDL runs. Default is a no-op for host callers.
                 await CheckBeforeMigrationDdlAsync(cancellationToken);
 
+                // Re-check admission right before MigrateAsync while still holding ProcessApplyLock. Once MigrateAsync starts,
+                // it is never cancelled and runs to completion (MigrateAsync below takes no token).
+                if (canStartMigration is not null && !canStartMigration())
+                {
+                    return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], AuditCheckpointNotVerifiedCode);
+                }
+
                 var applied = targetStatus.Pending.ToArray();
                 try
                 {
@@ -338,6 +354,7 @@ public class VendorSchemaService(
     private const int MigrationCommandTimeoutSeconds = 600;
 
     public const string MigrationTargetUnavailableCode = "migration_target_unavailable";
+    public const string AuditCheckpointNotVerifiedCode = "audit_checkpoint_not_verified";
     public const string MigrationTargetUnprovenCode = "migration_target_unproven";
     public const string MigrationTargetMismatchCode = "migration_target_mismatch";
 

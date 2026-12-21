@@ -291,11 +291,13 @@ public static class DatabaseRecoveryEndpoints
                 // Passes null for migrationConnection so store keeps previous migration CS ONLY when same server/db;
                 // when replacing an explicitly quarantined unreadable store, store drops the old migration CS.
                 // Revision is returned atomically by SaveRuntimeConnectionAsync under _ioLock for THIS exact envelope.
-                savedRevision = await store.SaveRuntimeConnectionAsync(
-                    runtimeBuilder.ConnectionString,
-                    migrationConnection: null,
-                    context.RequestAborted,
-                    replaceUnreadableStore: body.ReplaceUnreadableStore);
+                savedRevision = await RunWithSchemaApplyLockAsync(
+                    () => store.SaveRuntimeConnectionAsync(
+                        runtimeBuilder.ConnectionString,
+                        migrationConnection: null,
+                        context.RequestAborted,
+                        replaceUnreadableStore: body.ReplaceUnreadableStore),
+                    context.RequestAborted);
             }
             catch (DatabaseRecoveryStoreException storeEx)
             {
@@ -560,12 +562,14 @@ public static class DatabaseRecoveryEndpoints
                 try
                 {
                     var configuredExplicitMigration = configuration[VendorSchemaUpdateOptions.MigrationConnectionKey];
-                    // Treat configuration VendorMigrationDb as an external explicit credential unless it is literally the
-                    // value already stored in .dat (that case came from store load and is governed by store revision semantics).
-                    // Evaluated here at request time under prepareGate so late configuration sources are respected too.
+                    // Track configuration origin via explicit non-secret flag written ONLY when ApplyAsync itself filled
+                    // VendorMigrationDb from the .dat store (never infer origin from comparing connection-string strings!).
+                    var loadedFromStoreIntoConfig = string.Equals(
+                        configuration[DatabaseRecoveryStartupConfiguration.StoreLoadedMigrationSourceKey],
+                        "true",
+                        StringComparison.Ordinal);
                     var hasExternalExplicitMigration = !string.IsNullOrWhiteSpace(configuredExplicitMigration) &&
-                        (string.IsNullOrWhiteSpace(lockedSaved.MigrationConnection) ||
-                         !string.Equals(configuredExplicitMigration, lockedSaved.MigrationConnection, StringComparison.Ordinal));
+                        !loadedFromStoreIntoConfig;
 
                     // Existing product logic: DDL-capable identity ONLY on target DB, roles db_ddladmin + reader + writer,
                     // refuses sysadmin / db_owner / db_securityadmin / db_accessadmin, ownership marker, rollback of fresh login on failure.
@@ -597,11 +601,13 @@ public static class DatabaseRecoveryEndpoints
                     // Atomic under store _ioLock: rejects stale revision / changed Runtime / different target DB than current Runtime.
                     try
                     {
-                        revisionAfterPrepare = await store.SaveMigrationConnectionAsync(
-                            result.ConnectionString,
-                            context.RequestAborted,
-                            expectedRevision: capturedRevision,
-                            expectedRuntimeConnection: capturedRuntimeConnection);
+                        revisionAfterPrepare = await RunWithSchemaApplyLockAsync(
+                            () => store.SaveMigrationConnectionAsync(
+                                result.ConnectionString,
+                                context.RequestAborted,
+                                expectedRevision: capturedRevision,
+                                expectedRuntimeConnection: capturedRuntimeConnection),
+                            context.RequestAborted);
                     }
                     catch (DatabaseRecoveryStoreException storeEx)
                     {
@@ -984,7 +990,25 @@ public static class DatabaseRecoveryEndpoints
                 ? id
                 : null;
             var result = await service.ApplyAsync("database-recovery-admin", actorUserId, context.RequestAborted);
-            await DatabaseRecoveryGuard.WriteJsonAsync(context, MapApplyResult(result));
+            var adminConfig = context.RequestServices.GetRequiredService<IConfiguration>();
+            string? adminVendorServer = null;
+            string? adminVendorDatabase = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(adminConfig["ConnectionStrings:VendorDb"]))
+                {
+                    var adminRtBuilder = new SqlConnectionStringBuilder(adminConfig["ConnectionStrings:VendorDb"]);
+                    adminVendorServer = adminRtBuilder.DataSource;
+                    adminVendorDatabase = adminRtBuilder.InitialCatalog;
+                }
+            }
+            catch (ArgumentException)
+            {
+                // Fall back to generic configured-VendorDb guidance below without host/database names.
+            }
+
+            await DatabaseRecoveryGuard.WriteJsonAsync(context, MapApplyResult(
+                result, fromPreLogin: false, reviewedServer: adminVendorServer, reviewedDatabase: adminVendorDatabase));
         })
         .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.AdministratorsManage))
         .DisableAntiforgery();
@@ -1144,7 +1168,7 @@ public static class DatabaseRecoveryEndpoints
             $"۱) DBA وضعیت Login «{loginName}» را در SQL Server روی همان سرور اصلی «{server}» (دیتابیس کاربری اصلی «{database}») با ابزارهای مدیریتی بررسی کند و مطمئن شود حساب Runtime قبلی هنوز به همین دیتابیس «{database}» متصل است؛ اگر گذرواژهٔ تازه تولیدشده ثبت نشده و گذرواژهٔ قبلی هم اعتبار ندارد، DBA باید گذرواژهٔ این Login را از طریق ابزار مدیریتی SQL روی همان سرور اصلی بازنشانی کند یا گذرواژهٔ شناخته‌شدهٔ جدید را داشته باشد. " +
             $"۲) ابتدا با بارگذاری وضعیت بازیابی (/status) بررسی کنید اتصال Runtime ذخیره‌شده در مخزن بازیابی هنوز به همان مقصد اصلی ({server} / {database}) اشاره دارد. فقط وقتی Runtime ذخیره‌شده همچنان همین مقصد اصلی «{server}» و «{database}» است، گام ۳ (prepare) را دوباره با نسخهٔ (revision) تازه از /status و با همان نام Login «{loginName}» (با گذرواژهٔ معتبر شناخته‌شده، یا بدون گذرواژهٔ ورودی فقط برای Login انحصاریِ همین دیتابیس تا چرخش امن رمزنگاری‌شده ذخیره شود) تکرار کنید تا اتصال Migration فقط روی مقصد اصلی «{server}» / «{database}» در مخزن ثبت شود. هرگز اثرات SQL این مرحله را به یک دیتابیس دیگری که ممکن است بعداً در گام ۲ ذخیره شده نسبت ندهید. " +
             " توجه مهم هماهنگی: تکرار یا موفقیت بازیابی روی مقصد جدید (سرور یا دیتابیس دیگری که بعداً در Runtime ذخیره شده) آثار SQL این مرحله را روی مقصد اصلی اصلاح نمی‌کند؛ DBA باید مستقیماً وضعیت Login و گذرواژهٔ آن را روی سرور و دیتابیس اصلی بالا اصلاح کند. " +
-            $"برای بررسی فقط‌خواندنی وضعیت ساختار مقصد بازیابی ذخیره‌شده در مخزن از فرمان زیر استفاده کنید (گزینهٔ --use-recovery-target مقصد واقعی بازیابی را از مخزن می‌خواند نه Runtime صریح متفاوت محیط را؛ فقط وقتی Runtime مخزن همچنان همان مقصد اصلی است این فرمان آن را می‌خواند): dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server={server} --expect-database={database} " +
+            $"برای بررسی فقط‌خواندنی وضعیت ساختار مقصد بازیابی ذخیره‌شده در مخزن از فرمان زیر استفاده کنید (گزینهٔ --use-recovery-target مقصد واقعی بازیابی را از مخزن می‌خواند نه Runtime صریح متفاوت محیط را؛ فقط وقتی Runtime مخزن همچنان همان مقصد اصلی است این فرمان آن را می‌خواند): {BuildDatabaseStatusCommand(server, database, useRecoveryStoreTarget: true)} " +
             (localAuditOk
                 ? " یک رکورد محلی بدون راز با علامت نیازمند هماهنگی در پروندهٔ .audit بازیابی ثبت شد. "
                 : " توجه: ثبت رکورد محلی .audit نیز ممکن نشد؛ لاگ سرور را بررسی کنید. ") +
@@ -1319,7 +1343,41 @@ public static class DatabaseRecoveryEndpoints
         }
     }
 
-    private static ApplyMigrationsResponse MapApplyResult(
+    /// <summary>
+    /// Builds a copy-pasteable read-only database-status command for bash/POSIX shells: only pre-login recovery handoff uses
+    /// --use-recovery-target; admin guidance inspects configured VendorDb. Target values with spaces/backslashes/quotes are
+    /// single-quoted with proper ''' escaping so the shell never splits or strips them.
+    /// </summary>
+    internal static string BuildDatabaseStatusCommand(string server, string database, bool useRecoveryStoreTarget) =>
+        "dotnet run --project Vendor/Vendor.Host -- database-status" +
+        (useRecoveryStoreTarget ? " --use-recovery-target" : string.Empty) +
+        " --expect-server=" + QuotePosixShellArg(server) +
+        " --expect-database=" + QuotePosixShellArg(database);
+
+    private static string QuotePosixShellArg(string value)
+    {
+        if (!string.IsNullOrEmpty(value) && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+        {
+            return value;
+        }
+
+        return "'" + (value ?? string.Empty).Replace("'", "'\''", StringComparison.Ordinal) + "'";
+    }
+
+    private static async Task<T> RunWithSchemaApplyLockAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        await VendorSchemaService.SchemaApplyDecisionLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            VendorSchemaService.SchemaApplyDecisionLock.Release();
+        }
+    }
+
+    internal static ApplyMigrationsResponse MapApplyResult(
         VendorSchemaApplyResult result,
         bool fromPreLogin = false,
         string? reviewedServer = null,
@@ -1352,11 +1410,17 @@ public static class DatabaseRecoveryEndpoints
                     ErrorCatalog.DatabaseNotProvenVendor =>
                         " این دیتابیس خالی یا تأییدنشده است و مسیر خودکار/بازیابی هرگز دیتابیس خالی را مقداردهی اولیه نمی‌کند.",
                     ErrorCatalog.DestructiveMigrationRequiresReview =>
-                        " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش زیر را روی همان مقصد بازیابی اجرا کنید: dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target" +
-                        (string.IsNullOrWhiteSpace(reviewedServer) || string.IsNullOrWhiteSpace(reviewedDatabase)
-                            ? string.Empty
-                            : $" --expect-server={reviewedServer} --expect-database={reviewedDatabase}") +
-                        " (گزینهٔ --use-recovery-target باعث می‌شود فرمان اتصال Runtime ذخیره‌شده در مخزن بازیابی را بخواند و بررسی کند، نه اتصال صریح متفاوت ConnectionStrings:VendorDb؛ با توقف Refused و کد خروج ۵ پیش از باز کردن هر اتصال SQL در صورت ناهماهنگی --expect-* و بدون گذاشتن رمز در خط فرمان. در Production باید پیش از اجرای فرمان یا Restart، مسیر کامل و قطعی (fully qualified) برای DataProtection:KeysDirectory تنظیم شده باشد، در غیر این صورت خود فرمان یا میزبان Production متوقف می‌شود.)",
+                        fromPreLogin
+                            ? " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش زیر را روی همان مقصد بازیابی اجرا کنید: " +
+                              (!string.IsNullOrWhiteSpace(reviewedServer) && !string.IsNullOrWhiteSpace(reviewedDatabase)
+                                  ? BuildDatabaseStatusCommand(reviewedServer, reviewedDatabase, useRecoveryStoreTarget: true)
+                                  : "dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target") +
+                              " (گزینهٔ --use-recovery-target باعث می‌شود فرمان اتصال Runtime ذخیره‌شده در مخزن بازیابی را بخواند و بررسی کند، نه اتصال صریح متفاوت ConnectionStrings:VendorDb؛ با توقف Refused و کد خروج ۵ پیش از باز کردن هر اتصال SQL در صورت ناهماهنگی --expect-* و بدون گذاشتن رمز در خط فرمان. در Production باید پیش از اجرای فرمان یا Restart، مسیر کامل و قطعی (fully qualified) برای DataProtection:KeysDirectory تنظیم شده باشد، در غیر این صورت خود فرمان یا میزبان Production متوقف می‌شود.)"
+                            : " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش زیر را روی اتصال پیکربندی‌شدهٔ همین میزبان (ConnectionStrings:VendorDb) اجرا کنید: " +
+                              (!string.IsNullOrWhiteSpace(reviewedServer) && !string.IsNullOrWhiteSpace(reviewedDatabase)
+                                  ? BuildDatabaseStatusCommand(reviewedServer, reviewedDatabase, useRecoveryStoreTarget: false)
+                                  : "dotnet run --project Vendor/Vendor.Host -- database-status") +
+                              " (در این مسیر فرمان روی اتصال Runtime پیکربندی‌شدهٔ فعلی میزبان کار می‌کند، نه مخزن بازیابی؛ گارد --expect-* مقصد پیکربندی‌شده را پیش از هر اتصال SQL بررسی می‌کند و هیچ رمز یا رشتهٔ اتصال کاملی در خط فرمان قرار نمی‌گیرد.)",
                     _ => string.Empty
                 };
                 return new ApplyMigrationsResponse(

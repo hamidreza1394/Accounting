@@ -98,8 +98,8 @@ internal static class VendorDevelopmentMigrationIdentity
         // When an external explicit ConnectionStrings:VendorMigrationDb uses this SQL login on this server, its configured
         // password in this process cannot be updated by writing to the recovery store (explicit wins on restart). Rotation of
         // that login would therefore break the winning explicit credential -> reuse its working password or refuse rotation.
-        var (explicitLoginOnThisServer, explicitLoginPassword) =
-            ReadExplicitMigrationLoginOnTargetServer(explicitMigrationConnectionString, target, loginName);
+        var (explicitLoginNeedsProtection, explicitLoginPassword) =
+            ReadExplicitMigrationLoginProtection(explicitMigrationConnectionString, loginName);
 
         var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
         {
@@ -115,7 +115,7 @@ internal static class VendorDevelopmentMigrationIdentity
         string? password = suppliedPassword;
         if (!loginExists)
         {
-            if (explicitLoginOnThisServer)
+            if (explicitLoginNeedsProtection)
             {
                 if (string.IsNullOrEmpty(explicitLoginPassword) ||
                     (!string.IsNullOrEmpty(password) && !string.Equals(password, explicitLoginPassword, StringComparison.Ordinal)))
@@ -228,7 +228,7 @@ internal static class VendorDevelopmentMigrationIdentity
             }
             else if (await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken))
             {
-                if (explicitLoginOnThisServer)
+                if (explicitLoginNeedsProtection)
                 {
                     throw new VendorMigrationIdentityException(
                         $"اتصال صریح VendorMigrationDb در این سرویس روی همین سرور SQL از Login «{loginName}» استفاده می‌کند و گذرواژهٔ ثبت‌شده در آن (یا در مخزن بازیابی) با SQL تأیید نشد. چرخش گذرواژه با ALTER LOGIN انجام نشد تا اعتبارنامهٔ صریح برنده پس از Restart خراب نشود؛ گذرواژهٔ فعلی صحیح Login را در migrationPassword بدهید تا پس از اثبات اتصال بدون تغییر گذرواژه استفاده شود، یا تنظیم صریح را با DBA هماهنگ کنید. پیش از هر تغییر گذرواژه در SQL متوقف شد.");
@@ -652,9 +652,8 @@ internal static class VendorDevelopmentMigrationIdentity
         return await command.ExecuteScalarAsync(cancellationToken) is int count && count > 0;
     }
 
-    private static (bool UsesThisLoginOnServer, string? Password) ReadExplicitMigrationLoginOnTargetServer(
+    private static (bool ExplicitLoginNeedsProtection, string? Password) ReadExplicitMigrationLoginProtection(
         string? explicitMigrationConnectionString,
-        SqlConnectionStringBuilder target,
         string loginName)
     {
         if (string.IsNullOrWhiteSpace(explicitMigrationConnectionString))
@@ -665,10 +664,12 @@ internal static class VendorDevelopmentMigrationIdentity
         try
         {
             var configured = new SqlConnectionStringBuilder(explicitMigrationConnectionString);
-            var matches = !configured.IntegratedSecurity &&
-                          string.Equals(configured.UserID, loginName, StringComparison.OrdinalIgnoreCase) &&
-                          string.Equals(configured.DataSource, target.DataSource, StringComparison.OrdinalIgnoreCase);
-            if (!matches)
+            // Match by explicit SQL login identity (UserID), NOT DataSource text: two different DataSource strings
+            // (e.g. localhost vs 127.0.0.1 or an alias name) can reach the same SQL instance and share one server login.
+            // Reuse of the password is still proven by an actual connection attempt to the target before it is stored.
+            var userMatches = !configured.IntegratedSecurity &&
+                              string.Equals(configured.UserID, loginName, StringComparison.OrdinalIgnoreCase);
+            if (!userMatches)
             {
                 return (false, null);
             }
@@ -679,6 +680,40 @@ internal static class VendorDevelopmentMigrationIdentity
         {
             return (false, null);
         }
+    }
+
+    /// <summary>
+    /// Read-only check used by Development pipeline BEFORE applying migrations: returns true ONLY when calling EnsureAsync
+    /// without suppliedPassword and with this savedConnectionString on an existing login would reach its product-owned
+    /// password-rotation branch (where exclusivity/visibility must be proven). Never rotates or modifies SQL state.
+    /// </summary>
+    internal static async Task<bool> WouldRequirePasswordRotationAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        string database,
+        string loginName,
+        string? suppliedPassword,
+        string? savedConnectionString,
+        CancellationToken cancellationToken)
+    {
+        var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
+        var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+        {
+            command.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.server_principals WHERE name = @login AND type = 'S'";
+            command.Parameters.Add(Param("@login", loginName));
+        }) > 0;
+
+        if (!loginExists || !string.IsNullOrEmpty(suppliedPassword))
+        {
+            return false;
+        }
+
+        if (TryReadSavedPassword(savedConnectionString, target, loginName) is { } savedPassword &&
+            await CanConnectAsync(BuildConnection(target, loginName, savedPassword, catalog: "master"), cancellationToken))
+        {
+            return false;
+        }
+
+        return await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken);
     }
 
     private static string? TryReadSavedPassword(string? savedConnectionString, SqlConnectionStringBuilder target, string loginName)

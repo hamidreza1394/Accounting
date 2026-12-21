@@ -286,7 +286,14 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
                     return;
                 }
             }
-            var result = await VendorSchemaStartup.EnforceAsync(_service, _logger, stoppingToken, _policy, _delay);
+            var result = await VendorSchemaStartup.EnforceAsync(
+                _service,
+                _logger,
+                stoppingToken,
+                _policy,
+                _delay,
+                canStartMigration: () => _admissionState is null ||
+                    (!_admissionState.RequiresAuditVerification && !_admissionState.HasIntegrityFailure));
             switch (result)
             {
                 case VendorSchemaStartupResult.Unavailable:
@@ -300,6 +307,10 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
                 case VendorSchemaStartupResult.Blocked:
                     _logger.LogWarning(
                         "دیتابیس Vendor نیازمند بازبینی دستی یا بررسی اصالت است و هرگز خودکار به‌روزرسانی نمی‌شود؛ سرویس فعال باقی می‌ماند.");
+                    break;
+                case VendorSchemaStartupResult.DeferredByAdmission:
+                    _logger.LogWarning(
+                        "اجرای خودکار Migration در پس‌زمینه به علت تعليق هنوز در جریان یا لچ تمامیت بررسی Checkpoint مستقل پیش از شروع DDL متوقف شد؛ هیچ DDL جدیدی آغاز نشد و مسیرهای بازیابی در دسترس باقی مانند.");
                     break;
             }
         }

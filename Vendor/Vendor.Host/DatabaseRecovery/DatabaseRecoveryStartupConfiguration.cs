@@ -24,6 +24,13 @@ namespace Faranou.Vendor.Host.DatabaseRecovery;
 /// </summary>
 public static class DatabaseRecoveryStartupConfiguration
 {
+    /// <summary>
+    /// Non-secret marker ("true") written ONLY inside the same in-memory values dictionary that fills
+    /// ConnectionStrings:VendorMigrationDb from the protected .dat store (never written for external explicit config,
+    /// even if the explicit value text happens to equal the store string).
+    /// </summary>
+    internal const string StoreLoadedMigrationSourceKey = "DatabaseRecovery:StoreLoadedMigrationSource";
+
     public static async Task ApplyAsync(
         IConfigurationBuilder configurationBuilder,
         IConfiguration currentConfiguration,
@@ -106,6 +113,7 @@ public static class DatabaseRecoveryStartupConfiguration
             {
                 values[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] =
                     saved.MigrationConnection;
+                values[StoreLoadedMigrationSourceKey] = "true";
             }
 
             // Always carry explicit Runtime/Migration keys onto configurationBuilder as well (callers that pass a
@@ -149,40 +157,50 @@ public static class DatabaseRecoveryStartupConfiguration
             return false;
         }
 
-        var services = new ServiceCollection();
-        services.AddLogging();
-        var dataProtection = services.AddDataProtection()
-            .SetApplicationName("Faranou.Vendor.ControlPlane");
-        if (!string.IsNullOrWhiteSpace(keyDirectory))
+        try
         {
-            var fullKeyDirectory = Path.GetFullPath(keyDirectory);
-            Directory.CreateDirectory(fullKeyDirectory);
-            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullKeyDirectory));
-        }
+            var services = new ServiceCollection();
+            services.AddLogging();
+            var dataProtection = services.AddDataProtection()
+                .SetApplicationName("Faranou.Vendor.ControlPlane");
+            if (!string.IsNullOrWhiteSpace(keyDirectory))
+            {
+                var fullKeyDirectory = Path.GetFullPath(keyDirectory);
+                Directory.CreateDirectory(fullKeyDirectory);
+                dataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullKeyDirectory));
+            }
 
-        await using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var protectorProvider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-        var store = new DatabaseRecoveryStore(
-            protectorProvider,
-            configurationManager,
-            (environment as IWebHostEnvironment)?.WebRootPath,
-            environment?.ContentRootPath);
-        var saved = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(saved?.RuntimeConnection))
+            await using var provider = services.BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            var protectorProvider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+            var store = new DatabaseRecoveryStore(
+                protectorProvider,
+                configurationManager,
+                (environment as IWebHostEnvironment)?.WebRootPath,
+                environment?.ContentRootPath);
+            var saved = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(saved?.RuntimeConnection))
+            {
+                return false;
+            }
+
+            var runtimeConnection = saved.RuntimeConnection;
+            var migrationConnection = !string.IsNullOrWhiteSpace(saved.MigrationConnection) &&
+                                      DatabaseRecoveryStore.TargetsSameDatabase(runtimeConnection, saved.MigrationConnection)
+                ? saved.MigrationConnection
+                : null;
+
+            configurationManager["ConnectionStrings:VendorDb"] = runtimeConnection;
+            configurationManager[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = migrationConnection;
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // Key directory path names an existing regular file, is not writable, or denied by ACL -> controlled false outcome.
+            Console.Error.WriteLine(
+                "Recovery store target was not loaded because the Data Protection key directory could not be created or accessed (type " + exception.GetType().Name + ").");
             return false;
         }
-
-        var runtimeConnection = saved.RuntimeConnection;
-        var migrationConnection = !string.IsNullOrWhiteSpace(saved.MigrationConnection) &&
-                                  DatabaseRecoveryStore.TargetsSameDatabase(runtimeConnection, saved.MigrationConnection)
-            ? saved.MigrationConnection
-            : null;
-
-        configurationManager["ConnectionStrings:VendorDb"] = runtimeConnection;
-        configurationManager[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = migrationConnection;
-        return true;
     }
 
     private static void ReassertExplicit(

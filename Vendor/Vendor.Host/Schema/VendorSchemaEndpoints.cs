@@ -293,6 +293,11 @@ public enum VendorSchemaStartupResult
     /// missing configuration). Neither retrying nor restarting helps, so nothing is retried and the host is not stopped.
     /// </summary>
     Misconfigured,
+    /// <summary>
+    /// Normal startup Auto migration was not started because independent audit-checkpoint admission is deferred or latched.
+    /// Nothing was applied and the host stays alive for recovery.
+    /// </summary>
+    DeferredByAdmission,
 }
 
 /// <summary>Bounded exponential backoff used when the database is unreachable at startup.</summary>
@@ -317,7 +322,8 @@ public static class VendorSchemaStartup
         ILogger logger,
         CancellationToken cancellationToken,
         VendorSchemaStartupPolicy? policy = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<bool>? canStartMigration = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(logger);
@@ -330,6 +336,11 @@ public static class VendorSchemaStartup
         delay ??= Task.Delay;
         for (var attempt = 1; ; attempt++)
         {
+            if (canStartMigration is not null && !canStartMigration())
+            {
+                return VendorSchemaStartupResult.DeferredByAdmission;
+            }
+
             var status = await service.GetStatusAsync(allowCached: false, cancellationToken);
             if (status is { State: VendorSchemaState.Unavailable, Permanent: true })
             {
@@ -345,11 +356,16 @@ public static class VendorSchemaStartup
                 {
                     // The outcome is also kept on the service: a failure does not stop the host, it makes the
                     // schema guard answer 503 with a clear message instead of raw SQL errors.
-                    var result = await service.ApplyAsync("startup-auto", null, cancellationToken);
+                    var result = await service.ApplyAsync("startup-auto", null, cancellationToken, canStartMigration);
                     logger.LogWarning("نتیجه به‌روزرسانی خودکار دیتابیس Vendor: {Outcome} ({Code}).", result.Outcome, result.ErrorCode);
                     if (result.Outcome is VendorSchemaApplyOutcome.Applied or VendorSchemaApplyOutcome.NothingToDo)
                     {
                         return VendorSchemaStartupResult.Applied;
+                    }
+
+                    if (string.Equals(result.ErrorCode, VendorSchemaService.AuditCheckpointNotVerifiedCode, StringComparison.Ordinal))
+                    {
+                        return VendorSchemaStartupResult.DeferredByAdmission;
                     }
 
                     // Only "could not reach the target" is retried; a refusal for safety reasons or a failed
