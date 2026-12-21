@@ -550,7 +550,7 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             // Between Apply finishing on dbA and post-Apply store reload, saved Runtime target changes to emptyDb.
             var rtCsForEmpty = new SqlConnectionStringBuilder(rtCsA) { InitialCatalog = emptyDb }.ConnectionString;
             var hookCalls = 0;
-            DatabaseRecoveryEndpoints.AfterPreLoginApplyBeforeStoreReloadForTests = async HttpContext _ =>
+            DatabaseRecoveryEndpoints.AfterPreLoginApplyBeforeStoreReloadForTests = async (HttpContext _) =>
             {
                 Interlocked.Increment(ref hookCalls);
                 await store.SaveRuntimeConnectionAsync(rtCsForEmpty, null, CancellationToken.None);
