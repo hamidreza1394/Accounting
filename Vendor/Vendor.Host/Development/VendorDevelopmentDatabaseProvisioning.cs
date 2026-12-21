@@ -409,7 +409,9 @@ internal static class VendorDevelopmentDatabaseProvisioning
         // rotate an existing product-owned Migration login password (no proven password supplied/reused), require cross-DB
         // exclusivity and complete principal visibility NOW so refusal never happens only after schema migrations ran.
         // Read-only check (never rotates); EnsureAsync's authoritative guard at rotation time is also kept intact.
-        if (provisionMigrationIdentity)
+        // Only before runs that would actually apply schema changes (fresh DB or pending migrations); on an already
+        // up-to-date database Stage 5 applies nothing so Stage 6 identity guards run in their original order.
+        if (provisionMigrationIdentity && (!inspection.DatabaseExists || inspection.PendingMigrationsCount > 0))
         {
             try
             {

@@ -1361,7 +1361,7 @@ public static class DatabaseRecoveryEndpoints
             return value;
         }
 
-        return "'" + (value ?? string.Empty).Replace("'", "'\''", StringComparison.Ordinal) + "'";
+        return "'" + value.Replace("'", @"'\''", StringComparison.Ordinal) + "'";
     }
 
     private static async Task<T> RunWithSchemaApplyLockAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
