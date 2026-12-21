@@ -80,6 +80,13 @@ function schemaStateLabel(state: string): string {
   }
 }
 
+function formatPosixShellArg(value: string): string {
+  if (value.length > 0 && /^[A-Za-z0-9_.-]+$/.test(value)) {
+    return value;
+  }
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 async function readJsonBody(response: Response): Promise<Record<string, unknown>> {
   try {
     const body: unknown = await response.json();
@@ -473,7 +480,18 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         : null;
       await refreshStatus({ after: 'save' });
     } catch {
-      setSaveFeedback({ variant: 'error', text: 'ذخیرهٔ اتصال Runtime به علت قطع ارتباط با فرایند محلی انجام نشد.' });
+      // Server may have committed .dat before the HTTP response was lost: never claim "was not saved".
+      committedTargetRef.current = null;
+      setReviewedSnapshot(null);
+      setConfirmSave(false);
+      setConfirmPrepare(false);
+      setConfirmApply(false);
+      setBackupAcknowledged(false);
+      setStatusStale(true);
+      setSaveFeedback({
+        variant: 'error',
+        text: `نتیجهٔ ذخیرهٔ اتصال Runtime مشخص نیست؛ پاسخ سرویس در حین بازگشت گم شد و ممکن است اتصال در مخزن ذخیره شده باشد. در صورت نبودن اتصال صریح VendorDb ممکن است Restart اتصال ذخیره‌شده را بارگذاری کند، اما این را مدرک موفقیت نگیرید و نه فرض بر عدم ذخیره کنید؛ پیش از ادامه باید مقصد ذخیره‌شدهٔ «${saveDb}» (روی سرور «${saveServer}») هم‌تراز شود: دکمهٔ «تازه‌سازی وضعیت (/status)» را بزنید، مقصد فعلی مخزن را بررسی و دوباره مرور و تأیید کنید.`,
+      });
     } finally {
       setBusy(false);
     }
@@ -531,7 +549,20 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         : null;
       await refreshStatus({ after: 'prepare' });
     } catch {
-      setPrepareFeedback({ variant: 'error', text: 'آماده‌سازی هویت Migration به علت قطع ارتباط محلی متوقف شد.' });
+      // Cancellation/disconnect after SQL side effects cannot be assumed clean: warn about SQL changes & unsaved password and invalidate snapshot.
+      committedTargetRef.current = null;
+      setReviewedSnapshot(null);
+      setDiagnosis(null);
+      setDiagnosedTarget(null);
+      setConfirmSave(false);
+      setConfirmPrepare(false);
+      setConfirmApply(false);
+      setBackupAcknowledged(false);
+      setStatusStale(true);
+      setPrepareFeedback({
+        variant: 'error',
+        text: `ارتباط در میانهٔ آماده‌سازی قطع شد یا درخواست لغو شد. تغییرهای SQL ممکن است انجام شده باشند ولی گذرواژهٔ تولیدشده یا چرخانده‌شده در مخزن ذخیره نشده باشد. پیش از هر تلاش مجدد از DBA بخواهید وضعیت Login و گذرواژهٔ Migration را روی مقصد مرورشدهٔ اولیه «${targetDatabase}» (سرور «${targetServer}») بررسی و هماهنگ کند؛ بازیابی روی مقصد دیگر آن را اصلاح نمی‌کند. سپس وضعیت (/status) را تازه‌سازی کنید و مقصد را دوباره مرور و تأیید کنید.`,
+      });
     } finally {
       setBusy(false);
     }
@@ -990,7 +1021,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           فرمان فقط‌گزارش برای بررسی مقصد بازیابی ذخیره‌شده (بدون گذاشتن رمز در خط فرمان و با قفل تطبیق سرور/دیتابیس مرورشده):
           <br />
           <code dir="ltr" data-testid="db-status-handoff-command">
-            {`dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server=${reviewedSnapshot?.server ?? (server.trim() || 'SQL_SERVER')} --expect-database=${reviewedSnapshot?.database ?? (database.trim() || 'DB_NAME')}`}
+            {`dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server=${formatPosixShellArg(reviewedSnapshot?.server ?? (server.trim() || 'SQL_SERVER'))} --expect-database=${formatPosixShellArg(reviewedSnapshot?.database ?? (database.trim() || 'DB_NAME'))}`}
           </code>
         </p>
         <p className="text-xs leading-6 text-slate-600">
