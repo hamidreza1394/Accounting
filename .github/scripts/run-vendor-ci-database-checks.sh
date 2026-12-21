@@ -41,69 +41,11 @@ case "${1:-}" in
     test_exit_code="${PIPESTATUS[0]}"
     set -e
     if [[ "$test_exit_code" -ne 0 ]]; then
-      python3 - "$test_output_file" "$test_results_directory" <<'PY' || true
-import re
-import sys
-from pathlib import Path
-
-import defusedxml.ElementTree as ET
-
-TRX_NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-out_file, results_dir = sys.argv[1], sys.argv[2]
-
-blocks = []
-for trx_path in sorted(Path(results_dir).rglob("*.trx")):
-    try:
-        root = ET.parse(trx_path).getroot()
-    except Exception:
-        continue
-    for res in root.findall("t:Results/t:UnitTestResult", TRX_NS):
-        if res.attrib.get("outcome") != "Failed":
-            continue
-        msg_parts, stk_parts = [], []
-        for el in res.iter():
-            tag = el.tag.rsplit("}", 1)[-1]
-            txt = ANSI_RE.sub("", el.text or "").strip()
-            if not txt:
-                continue
-            if tag == "Message":
-                msg_parts.append(txt)
-            elif tag == "StackTrace":
-                stk_parts.append(txt)
-        msg = "\n".join(dict.fromkeys(msg_parts))[:9000]
-        stk = "\n".join(dict.fromkeys(stk_parts))[:4000]
-        name = res.attrib.get("testName", "<unknown>")
-        block = f"{name}\n{msg}\n{stk}"[:14000]
-        blocks.append(block)
-
-# Fallback to raw console output if TRX files are missing or have no Failed results.
-if not blocks:
-    lines = []
-    for ln in Path(out_file).read_text(encoding="utf-8", errors="replace").splitlines():
-        ln = ANSI_RE.sub("", ln)
-        if re.search(r"failed|Failed|Expected|Actual|Exception|Assert\.|at Faranou\.", ln):
-            lines.append(ln.strip())
-    chunks = "\n".join(lines)
-    blocks = [chunks[i:i + 35000] for i in range(0, min(len(chunks), 280000), 35000)] or ["Vendor tests failed with empty TRX failure list."]
-
-batches = []
-cur = ""
-for b in blocks:
-    candidate = (cur + "\n=====\n" + b) if cur else b
-    if cur and len(candidate.encode("utf-8")) > 38000:
-        batches.append(cur)
-        cur = b
-    else:
-        cur = candidate
-if cur:
-    batches.append(cur)
-
-# Emit at most 8 error annotations to stay under GitHub's per-job failure-annotation cap (10).
-for i, batch in enumerate(batches[:8], 1):
-    safe = batch.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-    print(f"::error title=VendorTestFailure({i}/{min(len(batches), 8)})::{safe}")
-PY
+      {
+        grep -E 'failed|Failed|Expected|Actual|Exception|Assert\.|at Faranou\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
+          printf '::error title=VendorTestFailure::%s\n' "$summary_line"
+        done
+      } || true
       rm -f "$test_output_file"
       exit "$test_exit_code"
     fi

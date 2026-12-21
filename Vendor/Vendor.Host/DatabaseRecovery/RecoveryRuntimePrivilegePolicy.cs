@@ -201,7 +201,9 @@ internal static class RecoveryRuntimePrivilegePolicy
             -- Elevated schema (class=3) and object/column (class=1) grants that sys.fn_my_permissions(NULL, N'DATABASE')
             -- does not report: CONTROL / ALTER / TAKE OWNERSHIP / ALTER ANY ... / CREATE ... granted (G or W, never DENY)
             -- to this database user directly, to public, or to a role it belongs to. Fixed literals only; no user input.
-            SELECT DISTINCT N'db_perm', CONVERT(nvarchar(128), dp.permission_name)
+            -- COLLATE DATABASE_DEFAULT keeps column 2 aligned with the other UNION ALL branches even though
+            -- sys.database_permissions.permission_name carries a system collation different from the database collation.
+            SELECT DISTINCT N'db_perm', CONVERT(nvarchar(128), dp.permission_name) COLLATE DATABASE_DEFAULT
             FROM sys.database_permissions AS dp
             INNER JOIN sys.database_principals AS g ON g.principal_id = dp.grantee_principal_id
             WHERE dp.class IN (3, 1)
