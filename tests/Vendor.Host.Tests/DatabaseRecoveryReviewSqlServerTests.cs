@@ -24,13 +24,16 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Non-skipping SQL Server integration tests for the review round 1028 follow-up items (§1 per-database default
-/// Prepare login + shared-login rotation guard + saved InitialCatalog password-reuse binding; §2 per-store Prepare
-/// serialization/recheck and post-SQL store failure reconciliation; §3 truthful RestartTargetUnchanged after Apply;
-/// §5 effective schema/object grant probe vs db_datareader/db_datawriter and DBA append-only script honesty).
-/// Never skips: when FARANO_VENDOR_TEST_SQLSERVER is unset each test returns early (Passed), while
-/// FARANO_REQUIRE_VENDOR_SQLSERVER=1 fails explicitly. Hook tests run in VendorDevelopmentDatabaseSequential
-/// (DisableParallelization=true) and always reset the static test hook to null in finally.
+/// SQL Server integration tests for the review round 1028 follow-up items (plus 1 non-SQL helper-policy unit test
+/// SqlAvailabilityHelper_... that never skips). Ten SQL integration tests (the 7 RecoverySql_* methods above plus
+/// RecoverySql_PrepareProvesSavedRuntimeIdentity..., RecoverySql_ApplyPostReloadFailure... and
+/// RecoverySql_ExclusivityRequiresPrincipalVisibility...) run on real SQL Server whenever FARANO_VENDOR_TEST_SQLSERVER
+/// is set (Vendor CI exports both variables). If FARANO_VENDOR_TEST_SQLSERVER is empty and SQL is required
+/// (VendorSqlServerRequirement.IsRequired, set by Vendor CI), TryGetBaseConnection fails with Assert.Fail; if it is
+/// empty and SQL is NOT required, TryGetBaseConnection throws an explicit dynamic-skip outcome so tests never report a fake Passed.
+/// SQL tests are method-named RecoverySql_* and the unit test explicitly tests helper branches without SQL via
+/// the pure overload TryGetBaseConnection(string?, bool, out string) and catches SkipException itself.
+/// Hook tests run in VendorDevelopmentDatabaseSequential (DisableParallelization=true) and reset hooks in finally.
 /// </summary>
 [Collection("VendorDevelopmentDatabaseSequential")]
 public sealed class DatabaseRecoveryReviewSqlServerTests
@@ -757,18 +760,438 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
         }
     }
 
-    // ----- SQL & HTTP helpers (non-skipping) -----
-
-    private static bool TryGetBaseConnection(out string baseConnection)
+    [Fact]
+    public void SqlAvailabilityHelper_ReportsSkipOrRequiredFailureInsteadOfSilentPass_WhenSqlMissing()
     {
-        baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER") ?? string.Empty;
+        // Non-SQL unit test (never skips itself): exercises the explicit pure overload on TryGetBaseConnection
+        // with literal arguments so environment variables are never read or mutated in this test.
+        var presentCs = "Server=127.0.0.1;Database=UnitOnlyDb;User ID=sa;Connect Timeout=1";
+        Assert.True(TryGetBaseConnection(presentCs, requiredMode: true, out var presentRequired));
+        Assert.Equal(presentCs, presentRequired);
+        Assert.True(TryGetBaseConnection(presentCs, requiredMode: false, out var presentOptional));
+        Assert.Equal(presentCs, presentOptional);
+
+        Exception? optionalMissingOutcome = null;
+        try
+        {
+            _ = TryGetBaseConnection("  ", requiredMode: false, out _);
+        }
+        catch (Exception ex)
+        {
+            optionalMissingOutcome = ex;
+        }
+        Assert.NotNull(optionalMissingOutcome);
+        Assert.IsType<Xunit.Sdk.SkipException>(optionalMissingOutcome);
+        Assert.True(
+            optionalMissingOutcome.Message.StartsWith("$XunitDynamicSkip$", StringComparison.Ordinal),
+            "Missing optional SQL must throw an xUnit dynamic-skip exception marked with $XunitDynamicSkip$.");
+        Assert.Contains("FARANO_VENDOR_TEST_SQLSERVER", optionalMissingOutcome.Message, StringComparison.Ordinal);
+
+        Exception? requiredMissingOutcome = null;
+        try
+        {
+            _ = TryGetBaseConnection(null, requiredMode: true, out _);
+        }
+        catch (Exception ex)
+        {
+            requiredMissingOutcome = ex;
+        }
+        Assert.NotNull(requiredMissingOutcome);
+        Assert.IsType<Xunit.Sdk.FailException>(requiredMissingOutcome);
+        Assert.True(
+            !requiredMissingOutcome.Message.StartsWith("$XunitDynamicSkip$", StringComparison.Ordinal),
+            "Missing required SQL must fail explicitly, never throw a skip exception.");
+        Assert.Contains("FARANO_VENDOR_TEST_SQLSERVER", requiredMissingOutcome.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RecoverySql_PrepareProvesSavedRuntimeIdentityBeforeGrant_RefusesUnprovenRuntimeAndAllowsSameDb()
+    {
+        if (!TryGetBaseConnection(out var baseConnection)) return;
+        var ct = TestContext.Current.CancellationToken;
+        var saBuilder = new SqlConnectionStringBuilder(baseConnection);
+        var server = saBuilder.DataSource;
+        var saUser = saBuilder.UserID;
+        var saPassword = saBuilder.Password;
+
+        var db = "FaranouDbIdent" + Guid.NewGuid().ToString("N")[..16];
+        var rt = "FaranouRtIdent" + Guid.NewGuid().ToString("N")[..12];
+        var rtPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var wrongRtPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        Assert.NotEqual(rtPw, wrongRtPw);
+        var migLogin = "MigIdentLogin" + Guid.NewGuid().ToString("N")[..14];
+        var migPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var hostRoot = NewTempDir("sql-prepare-db-identity");
+        SqlHttpHost? host = null;
+        try
+        {
+            await CreateDatabaseAsync(baseConnection, db, ct);
+            await CreateLoginAsync(baseConnection, rt, rtPw, ct);
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, db), rt, ["db_datareader", "db_datawriter"], ct);
+            // Like a real hardened Runtime identity: DENY VIEW ANY DATABASE on the saved Runtime login.
+            await ExecuteDbSqlAsync(MasterConnection(baseConnection), "DENY VIEW ANY DATABASE TO " + QuoteIdent(rt) + ";", ct);
+            Assert.False(await CanConnectWithPasswordAsync(baseConnection, db, rt, wrongRtPw, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, rt, rtPw, ct));
+
+            host = CreateHttpHost(hostRoot, ConnectionFor(baseConnection, db));
+            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            // Saved Runtime has matching CS target strings (server + db) but credentials that cannot open db on SQL!
+            // Store Save does not connect to SQL; old Prepare only compared CS names and ran EnsureAsync on DBA setup CS.
+            var badRtCs = new SqlConnectionStringBuilder(BuildRuntimeCs(server, db, rt, wrongRtPw))
+            {
+                ConnectTimeout = 10,
+                Pooling = false
+            }.ConnectionString;
+            var revBad = await store.SaveRuntimeConnectionAsync(badRtCs, null, ct);
+            var beforeRefusalBytes = await File.ReadAllBytesAsync(
+                Path.Combine(hostRoot, "store", DatabaseRecoveryStore.ProtectedFileName), ct);
+
+            using var client = host.Factory.CreateClient(ClientOptions());
+            var (token, cookies) = await GetTokensAsync(client);
+
+            // bodyDb uses different letter casing from saved InitialCatalog so case-insensitive TargetsSameDatabase passes.
+            var bodyDb = db.ToUpperInvariant();
+            Assert.True(DatabaseRecoveryStore.TargetsSameDatabase(
+                badRtCs, new SqlConnectionStringBuilder { DataSource = server, InitialCatalog = bodyDb }.ConnectionString));
+
+            var refused = await PostJsonAsync(
+                client,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, bodyDb, saUser, saPassword, false, migLogin, migPw, true, ExpectedRevision: revBad),
+                token,
+                cookies);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
+            using (var doc = JsonDocument.Parse(refused.Raw))
+            {
+                Assert.Equal(ErrorCatalog.ConfigInvalid, doc.RootElement.GetProperty("errorCode").GetString());
+                var msg = doc.RootElement.GetProperty("userMessage").GetString()!;
+                Assert.Contains("service_broker_guid", msg, StringComparison.Ordinal);
+                Assert.Contains("هیچ تغییر یا DDL در SQL اجرا نشد", msg, StringComparison.Ordinal);
+            }
+            Assert.DoesNotContain(migPw, refused.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrongRtPw, refused.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(saPassword, refused.Raw, StringComparison.Ordinal);
+
+            // Zero SQL side effects: login never created, store .dat bytes and revision untouched.
+            Assert.Equal(0, await ServerPrincipalCountAsync(baseConnection, migLogin, ct));
+            Assert.Equal(beforeRefusalBytes, await File.ReadAllBytesAsync(
+                Path.Combine(hostRoot, "store", DatabaseRecoveryStore.ProtectedFileName), ct));
+            var afterRefusal = await store.LoadAsync(ct);
+            Assert.NotNull(afterRefusal);
+            Assert.Null(afterRefusal!.MigrationConnection);
+            Assert.Equal(revBad, DatabaseRecoveryStore.GetRevision(afterRefusal));
+
+            // Positive control: valid saved Runtime on the same real database (even with case-varied request Database name)
+            // has the same service_broker_guid as the DBA target DB -> Prepare succeeds normally (2nd and last mutate POST).
+            var goodRtCs = BuildRuntimeCs(server, db, rt, rtPw);
+            var revGood = await store.SaveRuntimeConnectionAsync(goodRtCs, null, ct);
+            var prepared = await PostJsonAsync(
+                client,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, bodyDb, saUser, saPassword, false, migLogin, migPw, true, ExpectedRevision: revGood),
+                token,
+                cookies);
+            Assert.True(prepared.Status == HttpStatusCode.OK, $"Prepare failed on matching real DB: {(int)prepared.Status} {prepared.Raw}");
+            var afterPrepare = await store.LoadAsync(ct);
+            Assert.NotNull(afterPrepare?.MigrationConnection);
+            var migBuilder = new SqlConnectionStringBuilder(afterPrepare!.MigrationConnection!) { Pooling = false };
+            Assert.True(string.Equals(migLogin, migBuilder.UserID, StringComparison.OrdinalIgnoreCase));
+            Assert.True(string.Equals(db, migBuilder.InitialCatalog, StringComparison.OrdinalIgnoreCase));
+            Assert.False(migBuilder.IntegratedSecurity);
+            Assert.True(await DenyViewAnyDatabaseCountAsync(baseConnection, migLogin, ct) >= 1);
+            Assert.True(await DbUserCountAsync(baseConnection, db, migLogin, ct) >= 1);
+        }
+        finally
+        {
+            if (host is not null) await host.DisposeAsync();
+            SqlConnection.ClearAllPools();
+            await DropDatabaseSafeAsync(baseConnection, db);
+            await DropLoginSafeAsync(baseConnection, rt);
+            await DropLoginSafeAsync(baseConnection, migLogin);
+            TryDeleteDir(hostRoot);
+        }
+    }
+
+    [Fact]
+    public async Task RecoverySql_ApplyPostReloadFailure_NullsRestartTargetFieldsAndKeepsReviewedDbOutcome()
+    {
+        if (!TryGetBaseConnection(out var baseConnection)) return;
+        var ct = TestContext.Current.CancellationToken;
+        var saBuilder = new SqlConnectionStringBuilder(baseConnection);
+        var server = saBuilder.DataSource;
+        var saUser = saBuilder.UserID;
+        var saPassword = saBuilder.Password;
+
+        var dbA = "FaranouDbRf" + Guid.NewGuid().ToString("N")[..20];
+        var rt = "FaranouRtRf" + Guid.NewGuid().ToString("N")[..12];
+        var rtPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var migLogin = "MigApplyRf" + Guid.NewGuid().ToString("N")[..14];
+        var migPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var storeRoot = NewTempDir("sql-apply-reload-fail");
+        var control = new MigrationSaveFaultControl();
+        SqlHttpHost? host = null;
+        try
+        {
+            await CreateDatabaseAsync(baseConnection, dbA, ct);
+            await MigrateToBaselineAsync(ConnectionFor(baseConnection, dbA), ct);
+            var baselineHistoryCount = await MigrationHistoryCountAsync(baseConnection, dbA, ct);
+            Assert.True(baselineHistoryCount > 0);
+
+            await CreateLoginAsync(baseConnection, rt, rtPw, ct);
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbA), rt, ["db_datareader", "db_datawriter"], ct);
+
+            host = CreateHttpHost(storeRoot, ConnectionFor(baseConnection, dbA), configureTestServices: services =>
+            {
+                services.RemoveAll<IDatabaseRecoveryStore>();
+                services.AddSingleton<IDatabaseRecoveryStore>(sp => new FaultInjectionStore(sp, control));
+            });
+            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            var revRuntime = await store.SaveRuntimeConnectionAsync(BuildRuntimeCs(server, dbA, rt, rtPw), null, ct);
+            using var client = host.Factory.CreateClient(ClientOptions());
+            var (token, cookies) = await GetTokensAsync(client);
+
+            // Prepare (mutate POST 1 of 2) saves the DDL-capable migration credential on dbA.
+            var prep = await PostJsonAsync(
+                client,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, dbA, saUser, saPassword, false, migLogin, migPw, true, ExpectedRevision: revRuntime),
+                token,
+                cookies);
+            Assert.True(prep.Status == HttpStatusCode.OK, $"Prepare failed: {(int)prep.Status} {prep.Raw}");
+            var afterPrep = await store.LoadAsync(ct);
+            Assert.NotNull(afterPrep?.MigrationConnection);
+            var revisionBeforeApply = DatabaseRecoveryStore.GetRevision(afterPrep!);
+
+            // Fail ONLY post-Apply store.LoadAsync (hook runs after SQL Apply, right before post-Apply reload).
+            var hookCalls = 0;
+            DatabaseRecoveryEndpoints.AfterPreLoginApplyBeforeStoreReloadForTests = _ =>
+            {
+                Interlocked.Increment(ref hookCalls);
+                control.FailLoad = true;
+                return Task.CompletedTask;
+            };
+
+            (HttpStatusCode Status, string Raw) apply;
+            try
+            {
+                apply = await PostJsonAsync(
+                    client,
+                    DatabaseRecoveryEndpoints.ApplyMigrationsPath,
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revisionBeforeApply, Server: server, Database: dbA),
+                    token,
+                    cookies);
+            }
+            finally
+            {
+                DatabaseRecoveryEndpoints.AfterPreLoginApplyBeforeStoreReloadForTests = null;
+                control.FailLoad = false;
+            }
+
+            Assert.True(apply.Status == HttpStatusCode.OK, $"Apply failed: {(int)apply.Status} {apply.Raw}");
+            Assert.Equal(1, Volatile.Read(ref hookCalls));
+            var dto = JsonSerializer.Deserialize<ApplyMigrationsResponse>(apply.Raw, JsonOptions)!;
+            Assert.Equal(VendorSchemaApplyOutcome.Applied.ToString(), dto.Outcome);
+            Assert.Contains(SafeAfterBaseline1, dto.Migrations);
+            Assert.Null(dto.ErrorCode);
+            Assert.False(dto.RestartTargetUnchanged);
+            Assert.Null(dto.CurrentRevision);
+            Assert.Null(dto.RestartTargetServer);
+            Assert.Null(dto.RestartTargetDatabase);
+            Assert.Contains(dbA, dto.Message, StringComparison.Ordinal);
+            Assert.Contains("مقصد فعلی ذخیره‌شده", dto.Message, StringComparison.Ordinal);
+            Assert.Contains("قابل اثبات نیست", dto.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(migPw, apply.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(saPassword, apply.Raw, StringComparison.Ordinal);
+
+            // SQL DDL did run on reviewed dbA, while store itself was NOT mutated during the failure window.
+            Assert.True(await MigrationHistoryCountAsync(baseConnection, dbA, ct) > baselineHistoryCount);
+            var storedNow = await store.LoadAsync(ct);
+            Assert.NotNull(storedNow?.RuntimeConnection);
+            Assert.Equal(revisionBeforeApply, DatabaseRecoveryStore.GetRevision(storedNow!));
+            Assert.Equal(dbA, new SqlConnectionStringBuilder(storedNow!.RuntimeConnection!).InitialCatalog);
+        }
+        finally
+        {
+            DatabaseRecoveryEndpoints.AfterPreLoginApplyBeforeStoreReloadForTests = null;
+            control.FailLoad = false;
+            if (host is not null) await host.DisposeAsync();
+            SqlConnection.ClearAllPools();
+            await DropDatabaseSafeAsync(baseConnection, dbA);
+            await DropLoginSafeAsync(baseConnection, rt);
+            await DropLoginSafeAsync(baseConnection, migLogin);
+            TryDeleteDir(storeRoot);
+        }
+    }
+
+    [Fact]
+    public async Task RecoverySql_ExclusivityRequiresPrincipalVisibility_BeforeZeroCountIsTrusted()
+    {
+        if (!TryGetBaseConnection(out var baseConnection)) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        var dbA = "FaranouExclA" + Guid.NewGuid().ToString("N")[..18];
+        var dbB = "FaranouExclB" + Guid.NewGuid().ToString("N")[..18];
+        var mgrLogin = "ExclMgr_" + Guid.NewGuid().ToString("N")[..16];
+        var mgrPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var sharedLogin = "SharedExcl_" + Guid.NewGuid().ToString("N")[..16];
+        var sharedPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+
+        var saMasterBuilder = new SqlConnectionStringBuilder(MasterConnection(baseConnection)) { Pooling = false };
+        var mgrMasterBuilder = new SqlConnectionStringBuilder(MasterConnection(baseConnection))
+        {
+            IntegratedSecurity = false,
+            UserID = mgrLogin,
+            Password = mgrPw,
+            Pooling = false
+        };
+
+        var preexistingOtherDbs = new List<string>();
+        try
+        {
+            await CreateDatabaseAsync(baseConnection, dbA, ct);
+            await CreateDatabaseAsync(baseConnection, dbB, ct);
+            await CreateLoginAsync(baseConnection, mgrLogin, mgrPw, ct);
+            await CreateLoginAsync(baseConnection, sharedLogin, sharedPw, ct);
+
+            // Non-sysadmin mgrLogin with VIEW ANY DATABASE (server scope) and a public-only user in EVERY online
+            // non-target user DB that exists at setup time (CONNECT access everywhere so old code can query without
+            // 916, but lacking ALTER ANY USER and database VIEW DEFINITION in every non-target DB).
+            await ExecuteDbSqlAsync(MasterConnection(baseConnection), "GRANT VIEW ANY DATABASE TO " + QuoteIdent(mgrLogin) + ";", ct);
+            await using (var listConn = new SqlConnection(MasterConnection(baseConnection)))
+            {
+                await listConn.OpenAsync(ct);
+                await using var listCmd = listConn.CreateCommand();
+                listCmd.CommandText = "SELECT d.name FROM sys.databases d WHERE d.database_id > 4 AND d.state = 0 AND d.database_id <> DB_ID(@targetDb) ORDER BY d.database_id";
+                listCmd.Parameters.Add(new SqlParameter("@targetDb", SqlDbType.NVarChar, 128) { Value = dbA });
+                await using var reader = await listCmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    preexistingOtherDbs.Add(reader.GetString(0));
+                }
+            }
+            Assert.Contains(dbB, preexistingOtherDbs);
+            foreach (var otherDb in preexistingOtherDbs)
+            {
+                await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, otherDb), mgrLogin, Array.Empty<string>(), ct);
+            }
+
+            // Let mgrLogin resolve sharedLogin's server login SID (server-level LOGIN visibility is NOT database user visibility).
+            await ExecuteDbSqlAsync(
+                MasterConnection(baseConnection),
+                "GRANT VIEW DEFINITION ON LOGIN::" + QuoteIdent(sharedLogin) + " TO " + QuoteIdent(mgrLogin) + ";",
+                ct);
+
+            // sharedLogin is mapped ONLY in target dbA right now (and must NOT prevent exclusivity when target excluded).
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbA), sharedLogin, Array.Empty<string>(), ct);
+            Assert.Equal(1, await DbUserCountAsync(baseConnection, dbA, sharedLogin, ct));
+            Assert.True(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                saMasterBuilder, dbA, sharedLogin, ct));
+
+            // Map sharedLogin into dbB too: sysadmin control sees it and refuses; mgrLogin cannot see its row in dbB.
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbB), sharedLogin, Array.Empty<string>(), ct);
+            Assert.Equal(1, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+            Assert.False(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                saMasterBuilder, dbA, sharedLogin, ct));
+
+            var premiseWithMapping = await ReadMgrDbPrincipalPremiseAsync(baseConnection, dbB, mgrLogin, mgrPw, sharedLogin, ct);
+            Assert.Equal(1, premiseWithMapping.SidResolved);
+            Assert.Equal(0, premiseWithMapping.Sysadmin);
+            Assert.Equal(0, premiseWithMapping.AlterAnyUser);
+            Assert.Equal(0, premiseWithMapping.ViewDefinition);
+            Assert.Equal(0L, premiseWithMapping.VisibleCount); // Hidden row proves zero-count is NOT proof of exclusivity!
+
+            Assert.False(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                mgrMasterBuilder, dbA, sharedLogin, ct));
+
+            // Remove dbB mapping: raw count is genuinely 0 for everyone, sa sees exclusive, yet mgrLogin STILL fails closed
+            // because principal visibility is unproven in dbB and other non-target online user DBs.
+            await ExecuteDbSqlAsync(ConnectionFor(baseConnection, dbB), "DROP USER " + QuoteIdent(sharedLogin) + ";", ct);
+            Assert.Equal(0, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+            var premiseWithoutMapping = await ReadMgrDbPrincipalPremiseAsync(baseConnection, dbB, mgrLogin, mgrPw, sharedLogin, ct);
+            Assert.Equal(0, premiseWithoutMapping.AlterAnyUser);
+            Assert.Equal(0L, premiseWithoutMapping.VisibleCount);
+            Assert.True(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                saMasterBuilder, dbA, sharedLogin, ct));
+            Assert.False(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                mgrMasterBuilder, dbA, sharedLogin, ct));
+
+            // Master enumeration gate (VIEW ANY DATABASE) is still retained.
+            await ExecuteDbSqlAsync(MasterConnection(baseConnection), "DENY VIEW ANY DATABASE TO " + QuoteIdent(mgrLogin) + ";", ct);
+            Assert.False(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                mgrMasterBuilder, dbA, sharedLogin, ct));
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            await DropDatabaseSafeAsync(baseConnection, dbA);
+            await DropDatabaseSafeAsync(baseConnection, dbB);
+            foreach (var otherDb in preexistingOtherDbs)
+            {
+                if (!string.Equals(otherDb, dbB, StringComparison.Ordinal))
+                {
+                    await DropDbUserSafeAsync(baseConnection, otherDb, mgrLogin);
+                }
+            }
+            SqlConnection.ClearAllPools();
+            await DropLoginSafeAsync(baseConnection, mgrLogin);
+            await DropLoginSafeAsync(baseConnection, sharedLogin);
+        }
+    }
+
+    private static async Task<(int SidResolved, int Sysadmin, int AlterAnyUser, int ViewDefinition, long VisibleCount)> ReadMgrDbPrincipalPremiseAsync(
+        string baseConnection, string databaseName, string mgrLogin, string mgrPw, string sharedLogin, CancellationToken ct)
+    {
+        var cs = new SqlConnectionStringBuilder(ConnectionFor(baseConnection, databaseName))
+        {
+            IntegratedSecurity = false,
+            UserID = mgrLogin,
+            Password = mgrPw,
+            Pooling = false
+        }.ConnectionString;
+        await using var connection = new SqlConnection(cs);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 30;
+        command.CommandText = """
+            DECLARE @sid varbinary(85) = (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S');
+            SELECT
+                CASE WHEN @sid IS NULL THEN -1 ELSE 1 END,
+                CONVERT(int, IS_SRVROLEMEMBER('sysadmin')),
+                ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'ALTER ANY USER'), -1),
+                ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION'), -1),
+                CASE WHEN @sid IS NULL THEN CAST(-1 AS bigint)
+                     ELSE (SELECT COUNT_BIG(*) FROM sys.database_principals WHERE sid = @sid) END;
+            """;
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = sharedLogin });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        Assert.True(await reader.ReadAsync(ct));
+        return (
+            Convert.ToInt32(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt32(reader.GetValue(1), System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt32(reader.GetValue(2), System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt32(reader.GetValue(3), System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt64(reader.GetValue(4), System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    // ----- SQL & HTTP helpers (SQL helpers report explicit Skip when SQL is optional and absent) -----
+
+    private static bool TryGetBaseConnection(out string baseConnection) =>
+        TryGetBaseConnection(
+            Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER"),
+            VendorSqlServerRequirement.IsRequired,
+            out baseConnection);
+
+    private static bool TryGetBaseConnection(string? connectionString, bool requiredMode, out string baseConnection)
+    {
+        baseConnection = connectionString ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(baseConnection)) return true;
-        if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+        if (requiredMode)
         {
             Assert.Fail("FARANO_REQUIRE_VENDOR_SQLSERVER=1 requires FARANO_VENDOR_TEST_SQLSERVER for Issue #1026 recovery SQL tests.");
         }
 
-        // Counted as Passed (never skipped -> never increases notExecuted or skip identity set).
+        // Report an honest Skipped outcome when SQL is missing and optional — never return as a fake Passed.
+        Assert.Skip("FARANO_VENDOR_TEST_SQLSERVER is not configured; SQL Server integration test skipped (not passed).");
         return false;
     }
 
@@ -1006,6 +1429,24 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
         }
     }
 
+    private static async Task DropDbUserSafeAsync(string baseConnection, string databaseName, string userName)
+    {
+        try
+        {
+            await using var connection = new SqlConnection(ConnectionFor(baseConnection, databaseName));
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandTimeout = 30;
+            command.CommandText = "IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @u) BEGIN DECLARE @sql nvarchar(max) = N'DROP USER ' + QUOTENAME(@u); EXEC sys.sp_executesql @sql; END";
+            command.Parameters.Add(new SqlParameter("@u", SqlDbType.NVarChar, 128) { Value = userName });
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (SqlException)
+        {
+            // Best-effort cleanup only.
+        }
+    }
+
     private static SqlHttpHost CreateHttpHost(
         string storeRoot,
         string hostDbConnection,
@@ -1110,6 +1551,7 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
     private sealed class MigrationSaveFaultControl
     {
         public bool FailMigrationSave;
+        public bool FailLoad;
     }
 
     private sealed class FaultInjectionStore(IServiceProvider services, MigrationSaveFaultControl control) : IDatabaseRecoveryStore
@@ -1135,8 +1577,15 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             return _inner.SaveMigrationConnectionAsync(migrationConnection, cancellationToken, expectedRevision, expectedRuntimeConnection);
         }
 
-        public Task<DatabaseRecoveryEnvelope?> LoadAsync(CancellationToken cancellationToken) =>
-            _inner.LoadAsync(cancellationToken);
+        public Task<DatabaseRecoveryEnvelope?> LoadAsync(CancellationToken cancellationToken)
+        {
+            if (control.FailLoad)
+            {
+                throw new DatabaseRecoveryStoreException(DatabaseRecoveryStore.FileSystemCode, "شبیه‌سازی خطای بازخوانی استور پس از Apply برای تست.");
+            }
+
+            return _inner.LoadAsync(cancellationToken);
+        }
 
         public Task AppendLocalAuditAsync(LocalRecoveryAuditEntry entry, CancellationToken cancellationToken) =>
             _inner.AppendLocalAuditAsync(entry, cancellationToken);

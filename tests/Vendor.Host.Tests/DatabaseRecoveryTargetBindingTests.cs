@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Faranou.Vendor.Host.DatabaseRecovery;
 using Faranou.Vendor.Host.Errors;
+using Faranou.Vendor.Host.Schema;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -180,6 +181,62 @@ public sealed class DatabaseRecoveryTargetBindingTests
         {
             TryDelete(root);
         }
+    }
+
+    [Fact]
+    public async Task Prepare_WindowsSetupAuthWithMatchingTarget_RejectsBeforeAnySqlAndKeepsStore()
+    {
+        var root = NewTempDir("prepare-windows-auth-refused");
+        try
+        {
+            await using var factory = CreateFactory(root);
+            using var client = CreateClient(factory);
+            var store = factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            // Seed Runtime directly in the store (non-connecting localhost CS; zero HTTP /connection/save budget used).
+            await store.SaveRuntimeConnectionAsync(LocalConnection("localhost", "IntPrepDb"), migrationConnection: null, CancellationToken.None);
+            var (token, cookies) = await GetTokensAsync(client);
+            var rev = DatabaseRecoveryStore.GetRevision((await store.LoadAsync(CancellationToken.None))!);
+            var beforeBytes = await File.ReadAllBytesAsync(DataFilePath(root));
+
+            // Matching target and current revision: UseWindowsSetupAuth=true on HTTP Prepare must be refused BEFORE
+            // EnsureAsync / its Integrated fallback / server-level DENY on a possibly non-existent SQL login.
+            var refused = await PostAsync(client, DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(
+                    "localhost", "IntPrepDb", null, null, true, "MigIntOnlyLogin1", null, true, ExpectedRevision: rev),
+                token, cookies);
+            AssertRefusal(refused, HttpStatusCode.BadRequest, ErrorCatalog.ConfigInvalid, "احراز هویت ویندوزی");
+            Assert.DoesNotContain("Password=", refused.Raw, StringComparison.OrdinalIgnoreCase);
+
+            Assert.Equal(beforeBytes, await File.ReadAllBytesAsync(DataFilePath(root)));
+            var after = await store.LoadAsync(CancellationToken.None);
+            Assert.Null(after?.MigrationConnection);
+            Assert.Equal(rev, DatabaseRecoveryStore.GetRevision(after!));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void MatchesProvenDatabaseIdentity_RequiresTwoProvenIdenticalBrokerGuids_EvenWhenTargetsSameDatabasePasses()
+    {
+        var csUpper = new SqlConnectionStringBuilder(LocalConnection("localhost", "VendorDb")).ConnectionString;
+        var csLower = new SqlConnectionStringBuilder(LocalConnection("localhost", "vendordb")).ConnectionString;
+        // Existing CS-name comparison stays case-insensitive by design and is NOT changed by this fix.
+        Assert.True(DatabaseRecoveryStore.TargetsSameDatabase(csUpper, csLower));
+
+        var brokerGuid = Guid.NewGuid().ToString("D");
+        var runtimeIdentity = new VendorDatabaseIdentity("SQLINSTANCE", "VendorDb", brokerGuid);
+        var sameDbIdentity = new VendorDatabaseIdentity("SQLINSTANCE", "VendorDb", brokerGuid.ToUpperInvariant());
+        var differentDbIdentity = new VendorDatabaseIdentity("SQLINSTANCE", "vendordb", Guid.NewGuid().ToString("D"));
+
+        Assert.True(DatabaseRecoveryEndpoints.MatchesProvenDatabaseIdentity(runtimeIdentity, sameDbIdentity));
+        Assert.False(DatabaseRecoveryEndpoints.MatchesProvenDatabaseIdentity(runtimeIdentity, differentDbIdentity));
+        Assert.False(DatabaseRecoveryEndpoints.MatchesProvenDatabaseIdentity(runtimeIdentity, null));
+        Assert.False(DatabaseRecoveryEndpoints.MatchesProvenDatabaseIdentity(null, runtimeIdentity));
+        Assert.False(DatabaseRecoveryEndpoints.MatchesProvenDatabaseIdentity(
+            new VendorDatabaseIdentity("", "VendorDb", brokerGuid), runtimeIdentity));
     }
 
     private static async Task SeedRuntimeAndMigrationAsync(
