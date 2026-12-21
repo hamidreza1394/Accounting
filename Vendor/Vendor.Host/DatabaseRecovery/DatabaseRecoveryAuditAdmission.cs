@@ -146,14 +146,16 @@ internal sealed class DatabaseRecoveryAuditCheckpointRetryService : BackgroundSe
     }
 
     internal bool ShouldAttemptNow() =>
+        !_admissionState.HasIntegrityFailure &&
         _admissionState.RequiresAuditVerification &&
         !string.IsNullOrWhiteSpace(_configuration?["ConnectionStrings:VendorDb"]);
 
     /// <summary>One non-throwing verification attempt used by ExecuteAsync and unit tests.</summary>
     internal async Task RunOnceAsync(CancellationToken cancellationToken)
     {
-        if (!_admissionState.RequiresAuditVerification)
+        if (_admissionState.HasIntegrityFailure || !_admissionState.RequiresAuditVerification)
         {
+            // Once integrity is latched, no further retries can reopen admission (only authorized restart after remediation).
             return;
         }
 
@@ -180,7 +182,7 @@ internal sealed class DatabaseRecoveryAuditCheckpointRetryService : BackgroundSe
         }
         catch (VendorAuditChainIntegrityException integrityException)
         {
-            _healthState.MarkFailure(integrityException.GetType().Name);
+            _healthState.MarkIntegrityFailure(integrityException.GetType().Name);
             _admissionState.MarkIntegrityFailure();
             _logger.LogCritical(
                 "Integrity failure while verifying deferred Production audit chain ({ExceptionType}); normal data admission remains closed.",

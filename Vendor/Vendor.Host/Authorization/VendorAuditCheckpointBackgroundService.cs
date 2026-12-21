@@ -109,8 +109,8 @@ public sealed class VendorAuditCheckpointBackgroundService : BackgroundService
         }
         catch (VendorAuditChainIntegrityException integrityException)
         {
-            // Chain tampering from ANY checkpoint worker latches normal-traffic admission closed (sticky until restart).
-            _healthState.MarkFailure(integrityException.GetType().Name);
+            // Chain tampering from ANY checkpoint worker latches admission and health closed (sticky until restart).
+            _healthState.MarkIntegrityFailure(integrityException.GetType().Name);
             _admissionState?.MarkIntegrityFailure();
             _logger.LogCritical(
                 "Vendor audit checkpoint integrity failure ({ExceptionType}); recovery admission latch closed until authorized restart.",

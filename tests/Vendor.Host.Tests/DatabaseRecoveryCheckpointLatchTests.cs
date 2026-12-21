@@ -76,7 +76,9 @@ public sealed class DatabaseRecoveryCheckpointLatchTests
             Assert.True(admission.IsNormalTrafficBlocked(runtimeCs));
             Assert.Equal(typeof(VendorAuditChainIntegrityException).Name, health.Snapshot().LastFailureType);
 
-            // Even though admission already required verification, MarkVerified on retry or direct call stays a no-op.
+            // Once integrity latched, retry guards (ShouldAttemptNow / RunOnceAsync) stop further recovery attempts,
+            // and direct MarkVerified stays a no-op.
+            Assert.False(retryService.ShouldAttemptNow());
             await retryService.RunOnceAsync(TestContext.Current.CancellationToken);
             Assert.True(admission.RequiresAuditVerification);
             Assert.True(admission.HasIntegrityFailure);
@@ -513,6 +515,82 @@ public sealed class DatabaseRecoveryCheckpointLatchTests
             Assert.Equal(2, strictAttempts);
             Assert.True(strictAdmission.HasIntegrityFailure);
             Assert.True(strictAdmission.RequiresAuditVerification);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task HealthStateIntegrityLatch_KeepsFailureVisibleAfterLaterHealthyTicksAndReadinessSnapshot()
+    {
+        var health = new VendorAuditCheckpointHealthState();
+        var admission = new DatabaseRecoveryAuditAdmissionState();
+        admission.MarkDeferred();
+
+        // Integrity failure occurs (via periodic worker latching both admission and health state).
+        var tamperWorker = new VendorAuditCheckpointBackgroundService(
+            health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+            _ => throw new VendorAuditChainIntegrityException("checkpoint-head-not-in-current-chain"));
+        await tamperWorker.RunOnceAsync(TestContext.Current.CancellationToken);
+        Assert.True(admission.HasIntegrityFailure);
+        Assert.Equal(typeof(VendorAuditChainIntegrityException).Name, health.Snapshot().LastFailureType);
+
+        // Later periodic ticks succeed (e.g., transient chain read after restart attempt without process restart):
+        // health state stays latched in its own lock so readiness/health never report healthy while routes return 503.
+        var healthyWorker = new VendorAuditCheckpointBackgroundService(
+            health, TimeProvider.System, NullLogger<VendorAuditCheckpointBackgroundService>.Instance, admission,
+            _ => Task.CompletedTask);
+        await healthyWorker.RunOnceAsync(TestContext.Current.CancellationToken);
+        health.MarkSuccess(DateTimeOffset.UtcNow.AddMinutes(5));
+        admission.MarkVerified();
+
+        Assert.True(admission.HasIntegrityFailure);
+        Assert.True(admission.RequiresAuditVerification);
+        Assert.True(admission.IsNormalTrafficBlocked("Server=localhost;Database=VendorDb"));
+        Assert.Equal(typeof(VendorAuditChainIntegrityException).Name, health.Snapshot().LastFailureType);
+
+        // Non-latching MarkFailure / MarkSuccess behaviour remains normal on an untouched health state.
+        var normalHealth = new VendorAuditCheckpointHealthState();
+        normalHealth.MarkFailure("TransientSqlError");
+        Assert.NotNull(normalHealth.Snapshot().LastFailureType);
+        normalHealth.MarkSuccess(DateTimeOffset.UtcNow);
+        Assert.Null(normalHealth.Snapshot().LastFailureType);
+    }
+
+    [Fact]
+    public async Task RetryService_NeverRunsProbesOnceIntegrityFailureLatched_EvenIfCalledDirectly()
+    {
+        var root = NewTempDir("retry-stops-on-latch");
+        try
+        {
+            var runtimeCs = "Server=localhost,1;Initial Catalog=VendorRetryLatchDb;Integrated Security=True;TrustServerCertificate=True";
+            var cfg = BuildConfig(runtimeCs, root);
+            var health = new VendorAuditCheckpointHealthState();
+            var admission = new DatabaseRecoveryAuditAdmissionState();
+            admission.MarkDeferred();
+
+            var probes = 0;
+            var retryService = new DatabaseRecoveryAuditCheckpointRetryService(
+                null!, health, TimeProvider.System, cfg, admission,
+                NullLogger<DatabaseRecoveryAuditCheckpointRetryService>.Instance,
+                TimeSpan.FromMinutes(5),
+                _ =>
+                {
+                    probes++;
+                    return Task.CompletedTask;
+                });
+
+            Assert.True(retryService.ShouldAttemptNow());
+
+            admission.MarkIntegrityFailure();
+            Assert.False(retryService.ShouldAttemptNow());
+            await retryService.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, probes); // Zero SQL/table scans after integrity latch!
+            Assert.True(admission.RequiresAuditVerification);
+            Assert.True(admission.HasIntegrityFailure);
         }
         finally
         {
