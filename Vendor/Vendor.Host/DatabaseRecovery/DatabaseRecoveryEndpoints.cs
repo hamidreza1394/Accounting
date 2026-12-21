@@ -5,6 +5,7 @@ using System.Text.Json;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Errors;
 using Faranou.Vendor.Host.Schema;
+using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
@@ -446,34 +447,37 @@ public static class DatabaseRecoveryEndpoints
                 }
             }
 
-            SqlConnectionStringBuilder setupBuilder;
             if (body.UseWindowsSetupAuth)
             {
-                setupBuilder = RecoveryConnectionStrings.BuildSetupMaster(server, integratedSecurity: true, userName: null, password: null);
+                // HTTP recovery Prepare requires a named SQL DBA setup account: refuse Windows setup auth up front
+                // so the Development integrated fallback in EnsureAsync can never be reached from this HTTP route
+                // (keeping the Development caller's own fallback untouched). No SQL connection is attempted here.
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    "آماده‌سازی هویت Migration در پنل بازیابی فقط با احراز هویت SQL (setupUserName و setupPassword برای حساب مدیریتی DBA) انجام می‌شود و از احراز هویت ویندوزی (useWindowsSetupAuth) پشتیبانی نمی‌کند؛ این محدودیت از بازگشت ضمنی به هویت ویندوزی یکپارچه و اجرای DENY VIEW ANY DATABASE روی Login ساخته‌نشده جلوگیری می‌کند. پیش از اجرای هر دستور SQL متوقف شد؛ هیچ تغییر یا DDL در SQL اجرا نشد.");
+                return;
             }
-            else
+
+            if (!RecoveryInputValidator.TryValidateAuth(
+                    "sql", body.SetupUserName, out _, out var setupUserError))
             {
-                if (!RecoveryInputValidator.TryValidateAuth(
-                        "sql", body.SetupUserName, out _, out var setupUserError))
-                {
-                    await DatabaseRecoveryGuard.WriteRefusalAsync(
-                        context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest, setupUserError);
-                    return;
-                }
-
-                if (!RecoveryInputValidator.TryValidatePassword(body.SetupPassword, out var setupPasswordError))
-                {
-                    await DatabaseRecoveryGuard.WriteRefusalAsync(
-                        context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
-                        string.IsNullOrEmpty(body.SetupPassword)
-                            ? "برای اتصال مدیریتی DBA با نام کاربری SQL، گذرواژهٔ DBA الزامی است (گذرواژه هرگز ذخیره نمی‌شود)."
-                            : setupPasswordError);
-                    return;
-                }
-
-                setupBuilder = RecoveryConnectionStrings.BuildSetupMaster(
-                    server, integratedSecurity: false, userName: body.SetupUserName, password: body.SetupPassword);
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest, setupUserError);
+                return;
             }
+
+            if (!RecoveryInputValidator.TryValidatePassword(body.SetupPassword, out var setupPasswordError))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    string.IsNullOrEmpty(body.SetupPassword)
+                        ? "برای اتصال مدیریتی DBA با نام کاربری SQL، گذرواژهٔ DBA الزامی است (گذرواژه هرگز ذخیره نمی‌شود)."
+                        : setupPasswordError);
+                return;
+            }
+
+            var setupBuilder = RecoveryConnectionStrings.BuildSetupMaster(
+                server, integratedSecurity: false, userName: body.SetupUserName, password: body.SetupPassword);
 
             // Serialize Prepare per recovery store directory, and RE-VERIFY revision + Runtime AFTER acquiring the lock
             // and BEFORE any SQL so a losing concurrent Prepare never touches SQL logins with a stale snapshot.
@@ -508,6 +512,32 @@ public static class DatabaseRecoveryEndpoints
                     return;
                 }
 
+                // Real SQL identity proof BEFORE EnsureAsync (and therefore BEFORE any role grant / user DDL):
+                // TargetsSameDatabase compares connection-string DataSource/InitialCatalog OrdinalIgnoreCase, which
+                // cannot tell apart two distinct databases named VendorDb vs vendordb on a case-sensitive SQL collation.
+                // Compare what SQL Server itself reports on each opened connection (ServerName, DB_NAME(), service_broker_guid).
+                var targetIdentityBuilder = new SqlConnectionStringBuilder(setupBuilder.ConnectionString)
+                {
+                    InitialCatalog = database,
+                    Pooling = false
+                };
+                var savedRuntimeIdentity = await ReadSqlConnectionIdentityAsync(
+                    lockedSaved.RuntimeConnection!, context.RequestAborted);
+                var targetSqlIdentity = await ReadSqlConnectionIdentityAsync(
+                    targetIdentityBuilder.ConnectionString, context.RequestAborted);
+                if (!MatchesProvenDatabaseIdentity(savedRuntimeIdentity, targetSqlIdentity))
+                {
+                    context.RequestServices.GetService<ILoggerFactory>()
+                        ?.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Prepare")
+                        .LogWarning(
+                            "Prepare refused before EnsureAsync: SQL database identity unproven or mismatched between saved Runtime and setup target (RuntimeProven={RuntimeProven}, TargetProven={TargetProven}).",
+                            savedRuntimeIdentity is { IsProven: true }, targetSqlIdentity is { IsProven: true });
+                    await DatabaseRecoveryGuard.WriteRefusalAsync(
+                        context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                        "هویت واقعی دیتابیس گزارش‌شده توسط خود SQL Server (service_broker_guid، DB_NAME و SERVERPROPERTY('ServerName')) برای اتصال Runtime ذخیره‌شده و دیتابیس مقصد مدیریتی پیش از اعطای هرگونه مجوز یکسان اثبات نشد؛ ممکن است نام‌ها فقط در بزرگی حروف تفاوت داشته باشند اما در collation حساس به بزرگی حروف دو دیتابیس متفاوت باشند یا یکی از دو اتصال باز نشود. هیچ تغییر یا DDL در SQL اجرا نشد و هیچ Login یا کاربر دیتابیسی ساخته یا تغییر نداد و مخزن بازیابی هم تغییر نکرد؛ اتصال Runtime گام ۲ و مقصد را اصلاح و دوباره مرور کنید.");
+                    return;
+                }
+
                 string preparedMessage = "";
                 long revisionAfterPrepare = 0;
                 var sqlIdentityEnsured = false;
@@ -524,7 +554,17 @@ public static class DatabaseRecoveryEndpoints
                         savedConnectionString: lockedSaved.MigrationConnection);
                     sqlIdentityEnsured = true;
 
-                    // Guarantee DENY VIEW ANY DATABASE also for reused (not freshly created) logins, using master-scoped DBA connection.
+                    // HTTP recovery never adopts an integrated Windows identity fallback as its migration credential;
+                    // refuse before the login-specific DENY step so DENY VIEW ANY DATABASE is never run on a non-existent login.
+                    if (result.UsesIntegratedSecurity)
+                    {
+                        await DatabaseRecoveryGuard.WriteRefusalAsync(
+                            context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                            "نتیجهٔ آماده‌سازی به جای Login اختصاصی SQL از هویت ویندوزی یکپارچه (احراز هویت ویندوزی) استفاده کرد؛ پنل بازیابی اتصال Migration مبتنی بر هویت یکپارچه ویندوز را نمی‌پذیرد و DENY VIEW ANY DATABASE روی Login داده‌شده اجرا نمی‌شود.");
+                        return;
+                    }
+
+                    // Guarantee DENY VIEW ANY DATABASE only for a named SQL Login (runs only when !result.UsesIntegratedSecurity).
                     await EnsureDenyViewAnyDatabaseAsync(setupBuilder, loginName, context.RequestAborted);
 
                     // Persist ONLY the verified migration connection string (encrypted inside store); DBA credentials are never kept.
@@ -776,6 +816,7 @@ public static class DatabaseRecoveryEndpoints
             // restart-ready. SQL Outcome stays truthful for the reviewed DB; RestartTargetUnchanged=false tells the UI
             // and operator that the destination a later restart loads was NOT certified by this Apply.
             bool restartTargetUnchanged = true;
+            bool restartTargetReloadFailed = false;
             long? currentRevisionAfterApply = revisionBeforeApply;
             string? restartServer = requestedServer;
             string? restartDatabase = requestedDatabase;
@@ -804,6 +845,10 @@ public static class DatabaseRecoveryEndpoints
                     ?.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Apply")
                     .LogWarning("Post-apply recovery store reload failed ({ExceptionType}).", reloadException.GetType().FullName);
                 restartTargetUnchanged = false;
+                restartTargetReloadFailed = true;
+                currentRevisionAfterApply = null;
+                restartServer = null;
+                restartDatabase = null;
             }
 
             var appliedDbBuilder = new SqlConnectionStringBuilder(applyRuntimeConnection);
@@ -811,6 +856,17 @@ public static class DatabaseRecoveryEndpoints
             {
                 restartCheckNote =
                     $" مقصد اتصال Runtime ذخیره‌شده پس از پایان Apply نیز دوباره خوانده و بررسی شد و همان مقصد مرورشده ({appliedDbBuilder.InitialCatalog} روی {appliedDbBuilder.DataSource}، نسخهٔ {currentRevisionAfterApply}) باقی مانده است.";
+            }
+            else if (restartTargetReloadFailed)
+            {
+                // Reload itself failed -> post-Restart target and current store revision are UNKNOWN (null in DTO),
+                // never claim reviewed server/database from before the reload as the verified current store state.
+                // Outcome and Migrations stay truthful for the reviewed SQL database only. Distinct from the branch
+                // below where reload SUCCEEDED and reported a DIFFERENT stored target (RestartTarget* non-null).
+                restartCheckNote =
+                    $" نتیجهٔ SQL در Outcome (مثل Applied) فقط دربارهٔ دیتابیس مرورشدهٔ اولیه ({appliedDbBuilder.InitialCatalog} روی سرور {appliedDbBuilder.DataSource}) صادق است؛ Migrationهای این عملیات فقط روی همان مقصد مرورشده اجرا یا ارزیابی شدند و هیچ دیتابیس دیگری توسط این Apply تغییر نکرد. " +
+                    $"اما بازخوانی مخزن بازیابی پس از پایان Apply شکست خورد؛ بنابراین مقصد فعلی ذخیره‌شده برای Restart (Restart target) و نسخهٔ فعلی مخزن (CurrentRevision) از وضعیت قابل خواندن نیستند و در پاسخ عمداً نامشخص (null) گزارش می‌شوند و RestartTargetUnchanged هم false است. " +
+                    "تطابق مقصد فعلی ذخیره‌شده با مقصد مرورشده قابل اثبات نیست؛ قبل از اتکا به Restart سرویس اصلی یا هر اقدام جدید، وضعیت بازیابی را از مسیر فقط‌خواندنی (/status) تازه‌سازی کنید، مقصد Runtime فعلی در مخزن را بررسی و در صورت نیاز مراحل مرور را تکرار کنید (پاسخ مکرر Apply روی دیتابیس متفاوت مجاز نیست مگر با مرور تازهٔ همان مقصد). همچنین کلیدهای صریح ConnectionStrings:VendorDb و VendorMigrationDb در پیکربندی مقدار همیشه برنده را در ذهن داشته باشید.";
             }
             else
             {
@@ -1188,6 +1244,46 @@ public static class DatabaseRecoveryEndpoints
                     result.AuditRecorded,
                     failure.UserMessage);
             }
+        }
+    }
+
+    /// <summary>
+    /// Compares identities reported by SQL Server itself (never connection-string names). Both must be proven
+    /// (ServerName, DB_NAME() and service_broker_guid non-empty); ServerName and service_broker_guid compare
+    /// case-insensitively while <c>DB_NAME()</c> compares Ordinal so case-only distinct DB names on a case-sensitive
+    /// collation can never match. (On case-insensitive collation <c>DB_NAME()</c> returns the same stored catalog name
+    /// for both connections.)
+    /// </summary>
+    internal static bool MatchesProvenDatabaseIdentity(VendorDatabaseIdentity? first, VendorDatabaseIdentity? second) =>
+        first is { IsProven: true } &&
+        second is { IsProven: true } &&
+        string.Equals(first.ServerName, second.ServerName, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(first.DatabaseName, second.DatabaseName, StringComparison.Ordinal) &&
+        string.Equals(first.BrokerGuid, second.BrokerGuid, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Opens a fresh standalone <see cref="VendorDbContext"/> on the exact explicit connection string and reads identity
+    /// via EfVendorMigrationTarget.ReadIdentityAsync (same literal query
+    /// <c>SERVERPROPERTY('ServerName')</c>, <c>DB_NAME()</c> and <c>service_broker_guid</c> for <c>DB_ID()</c> — works under
+    /// <c>DENY VIEW ANY DATABASE</c>). Returns <c>null</c> (unproven) on any open/read failure except caller cancellation.
+    /// </summary>
+    private static async Task<VendorDatabaseIdentity?> ReadSqlConnectionIdentityAsync(
+        string connectionString,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var options = RecoveryDbContextOptions.Create(connectionString, commandTimeoutSeconds: 30);
+            await using var db = new VendorDbContext(options);
+            return await EfVendorMigrationTarget.ReadIdentityAsync(db, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

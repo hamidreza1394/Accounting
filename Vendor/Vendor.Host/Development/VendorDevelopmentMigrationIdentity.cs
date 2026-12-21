@@ -644,13 +644,20 @@ internal static class VendorDevelopmentMigrationIdentity
 
     /// <summary>
     /// Proves that a marker-owned login has NO database user (any user name mapped to its SID) in any OTHER online user
-    /// database on this SQL Server instance before its server-wide password is rotated. Returns false (ambiguous) when
-    /// the DBA connection cannot see the complete list of databases (VIEW ANY DATABASE not proven) or when another online
-    /// database cannot be queried. OFFLINE/non-user databases are ignored (state = 0, database_id &gt; 4) so an unrelated
-    /// offline database never blocks rotation. Checked by login SID, not user display name, so differently named users
-    /// mapped to the same login are also detected. SQL text is a fixed literal; inputs travel only as parameters.
+    /// database on this SQL Server instance before its server-wide password is rotated. Zero rows in
+    /// <c>sys.database_principals</c> are accepted as proof ONLY when complete visibility of other users' principals
+    /// is proven: the candidate list requires <c>sysadmin</c> or server <c>VIEW ANY DATABASE</c>, and inside EVERY candidate
+    /// online non-target database (excluded by <c>database_id</c> via <c>DB_ID(@targetDb)</c>, never by name collation)
+    /// <c>USE</c> must succeed and the setup identity must be <c>sysadmin</c> or hold database-level <c>ALTER ANY USER</c>.
+    /// Otherwise rows in <c>sys.database_principals</c> are silently filtered out rather than raising an error (or
+    /// three-part <c>USE</c> fails with error 916 when <c>guest</c> has no access), so a filtered zero is NOT proof of exclusivity.
+    /// Returns <c>false</c> (ambiguous -> refuse rotation) on missing visibility, <c>DB_ID</c>/<c>sid</c> not resolvable,
+    /// <c>USE</c> failure, or query error. OFFLINE/non-user databases are ignored (state = 0, database_id &gt; 4).
+    /// Checked by login SID, not user display name. This method NEVER grants <c>ALTER ANY USER</c> or any permission —
+    /// it only checks visibility already held by the DBA-supplied setup identity. SQL text is a fixed literal and
+    /// identifiers are quoted server-side with QUOTENAME; values travel only as parameters.
     /// </summary>
-    private static async Task<bool> IsLoginExclusiveToTargetDatabaseAsync(
+    internal static async Task<bool> IsLoginExclusiveToTargetDatabaseAsync(
         SqlConnectionStringBuilder setupBuilder,
         string targetDatabase,
         string loginName,
@@ -669,7 +676,14 @@ internal static class VendorDevelopmentMigrationIdentity
             command.CommandTimeout = 30;
             command.CommandText = """
                 SET NOCOUNT ON;
-                IF IS_SRVROLEMEMBER('sysadmin') <> 1 AND ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) <> 1
+                IF ISNULL(IS_SRVROLEMEMBER('sysadmin'), 0) <> 1 AND ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) <> 1
+                BEGIN
+                    SELECT CONVERT(bigint, -1);
+                    RETURN;
+                END;
+
+                DECLARE @targetDbId int = DB_ID(@targetDb);
+                IF @targetDbId IS NULL
                 BEGIN
                     SELECT CONVERT(bigint, -1);
                     RETURN;
@@ -683,24 +697,36 @@ internal static class VendorDevelopmentMigrationIdentity
                 END;
 
                 DECLARE @mapped bigint = 0;
+                DECLARE @part bigint = 0;
+                DECLARE @failed bit = 0;
                 DECLARE @db sysname;
+                DECLARE @sql nvarchar(max);
                 DECLARE migExclusivityCur CURSOR LOCAL FAST_FORWARD FOR
                     SELECT d.name FROM sys.databases d
-                    WHERE d.database_id > 4 AND d.state = 0 AND d.name <> @targetDb
+                    WHERE d.database_id > 4 AND d.state = 0 AND d.database_id <> @targetDbId
                     ORDER BY d.database_id;
                 OPEN migExclusivityCur;
                 FETCH NEXT FROM migExclusivityCur INTO @db;
                 WHILE @@FETCH_STATUS = 0
                 BEGIN
-                    DECLARE @sql nvarchar(max) = N'SELECT @cntOut = COUNT_BIG(*) FROM ' + QUOTENAME(@db) + N'.sys.database_principals WHERE sid = @sidFilter;';
-                    DECLARE @part bigint = 0;
-                    EXEC sys.sp_executesql @sql, N'@cntOut bigint OUTPUT, @sidFilter varbinary(85)', @cntOut = @part OUTPUT, @sidFilter = @sid;
-                    SET @mapped = @mapped + @part;
+                    IF @failed = 0
+                    BEGIN
+                        SET @part = -1;
+                        SET @sql = N'USE ' + QUOTENAME(@db) + N'; IF ISNULL(IS_SRVROLEMEMBER(''sysadmin''), 0) <> 1 AND ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), ''DATABASE'', ''ALTER ANY USER''), 0) <> 1 BEGIN SELECT @cntOut = CONVERT(bigint, -1); END ELSE BEGIN SELECT @cntOut = COUNT_BIG(*) FROM sys.database_principals WHERE sid = @sidFilter; END';
+                        BEGIN TRY
+                            EXEC sys.sp_executesql @sql, N'@cntOut bigint OUTPUT, @sidFilter varbinary(85)', @cntOut = @part OUTPUT, @sidFilter = @sid;
+                            IF @part IS NULL OR @part < 0 SET @failed = 1;
+                            ELSE SET @mapped = @mapped + @part;
+                        END TRY
+                        BEGIN CATCH
+                            SET @failed = 1;
+                        END CATCH;
+                    END
                     FETCH NEXT FROM migExclusivityCur INTO @db;
                 END;
                 CLOSE migExclusivityCur;
                 DEALLOCATE migExclusivityCur;
-                SELECT @mapped;
+                IF @failed = 1 SELECT CONVERT(bigint, -1); ELSE SELECT @mapped;
                 """;
             command.Parameters.Add(Param("@login", loginName));
             command.Parameters.Add(Param("@targetDb", targetDatabase));
@@ -708,13 +734,13 @@ internal static class VendorDevelopmentMigrationIdentity
             return result is not null and not DBNull &&
                    Convert.ToInt64(result, System.Globalization.CultureInfo.InvariantCulture) == 0L;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Exclusivity could not be verified (e.g. another online DB refused catalog access): ambiguous -> never rotate.
+            // Exclusivity/visibility could not be verified -> ambiguous -> never rotate.
             Console.Error.WriteLine($"Migration login exclusivity check could not complete ({exception.GetType().Name}); password rotation skipped.");
             return false;
         }
