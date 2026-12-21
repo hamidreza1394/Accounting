@@ -1477,4 +1477,116 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(note.textContent).toContain('DataProtection:KeysDirectory');
     expect(note.textContent).toContain('مسیر کامل');
   });
+
+  it('reports unknown outcome and requires reconciliation when Runtime save response is lost in transport (CR body save minor)', async () => {
+    let storeRevision = 0;
+    let saveCalls = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی برای تست قطع پاسخ ذخیره') };
+        if (path === '/connection/save') {
+          saveCalls += 1;
+          if (saveCalls === 2) throw new Error('simulated lost HTTP response after server-side write');
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ اول موفق شد.', revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('localhost', 'DbSaveLost', 'ذخیرهٔ اول موفق شد.');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'true');
+
+    ensureChecked('confirm-save-runtime');
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' }));
+
+    const warn = await screen.findByText(/نتیجهٔ ذخیرهٔ اتصال Runtime مشخص نیست/);
+    expect(warn.textContent).toContain('VendorDb');
+    expect(warn.textContent).toContain('مقصد');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+  });
+
+  it('invalidates snapshot and warns about possible SQL side effects when Prepare request is interrupted', async () => {
+    let storeRevision = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی برای تست قطع Prepare') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ Runtime برای تست قطع Prepare انجام شد.', revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          throw new Error('simulated client disconnect after SQL login work');
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('localhost', 'DbPrepLost', 'ذخیرهٔ Runtime برای تست قطع Prepare انجام شد.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    setValue('prep-setup-user', 'dba_setup');
+    setValue('prep-setup-password', 'dba-setup-pass-12345');
+    ensureChecked('confirm-prepare-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' }));
+
+    const warn = await screen.findByText(/ممکن است انجام شده باشند/);
+    expect(warn.textContent).toContain('SQL');
+    expect(warn.textContent).toContain('DBA');
+    expect(warn.textContent).toContain('DbPrepLost');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(inputById('confirm-prepare-migration').checked).toBe(false);
+  });
+
+  it('shell-quotes reviewed target values containing backslash or space in handoff command', async () => {
+    let storeRevision = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: storeRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: storeRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('عیب‌یابی برای تست گیومه‌گذاری') };
+        if (path === '/connection/save') {
+          storeRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ مقصد با فاصله و بک‌اسلش انجام شد.', revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('localhost\\SQLEXPRESS', 'Vendor Db', 'ذخیرهٔ مقصد با فاصله و بک‌اسلش انجام شد.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+
+    const command = await screen.findByTestId('db-status-handoff-command');
+    expect(command.textContent).toContain('--use-recovery-target');
+    expect(command.textContent).toContain("--expect-server='localhost\\SQLEXPRESS'");
+    expect(command.textContent).toContain("--expect-database='Vendor Db'");
+  });
 });
