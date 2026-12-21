@@ -560,9 +560,12 @@ public static class DatabaseRecoveryEndpoints
                 try
                 {
                     var configuredExplicitMigration = configuration[VendorSchemaUpdateOptions.MigrationConnectionKey];
-                    var explicitMigrationMarker = configuration[DatabaseRecoveryStartupConfiguration.ExplicitVendorMigrationDbMarkerKey];
-                    var hasExternalExplicitMigration = string.Equals(explicitMigrationMarker, "true", StringComparison.Ordinal) ||
-                        (explicitMigrationMarker is null && !string.IsNullOrWhiteSpace(configuredExplicitMigration));
+                    // Treat configuration VendorMigrationDb as an external explicit credential unless it is literally the
+                    // value already stored in .dat (that case came from store load and is governed by store revision semantics).
+                    // Evaluated here at request time under prepareGate so late configuration sources are respected too.
+                    var hasExternalExplicitMigration = !string.IsNullOrWhiteSpace(configuredExplicitMigration) &&
+                        (string.IsNullOrWhiteSpace(lockedSaved.MigrationConnection) ||
+                         !string.Equals(configuredExplicitMigration, lockedSaved.MigrationConnection, StringComparison.Ordinal));
 
                     // Existing product logic: DDL-capable identity ONLY on target DB, roles db_ddladmin + reader + writer,
                     // refuses sysadmin / db_owner / db_securityadmin / db_accessadmin, ownership marker, rollback of fresh login on failure.

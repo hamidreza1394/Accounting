@@ -24,12 +24,6 @@ namespace Faranou.Vendor.Host.DatabaseRecovery;
 /// </summary>
 public static class DatabaseRecoveryStartupConfiguration
 {
-    /// <summary>
-    /// Non-secret marker ("true"/"false") recording that ConnectionStrings:VendorMigrationDb came from external operator configuration
-    /// (env/appsettings/secrets/Credential Manager) and NOT from this loader reading the protected recovery store into configuration.
-    /// </summary>
-    public const string ExplicitVendorMigrationDbMarkerKey = "DatabaseRecovery:ExplicitVendorMigrationDb";
-
     public static async Task ApplyAsync(
         IConfigurationBuilder configurationBuilder,
         IConfiguration currentConfiguration,
@@ -196,10 +190,7 @@ public static class DatabaseRecoveryStartupConfiguration
         string? explicitRuntime,
         string? explicitMigration)
     {
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-        {
-            [ExplicitVendorMigrationDbMarkerKey] = string.IsNullOrWhiteSpace(explicitMigration) ? "false" : "true"
-        };
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(explicitRuntime))
         {
             values["ConnectionStrings:VendorDb"] = explicitRuntime;

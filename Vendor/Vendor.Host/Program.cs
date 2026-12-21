@@ -1198,8 +1198,7 @@ public partial class Program
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [VendorSchemaUpdateOptions.MigrationConnectionKey] = saved,
-                [DatabaseRecoveryStartupConfiguration.ExplicitVendorMigrationDbMarkerKey] = "true"
+                [VendorSchemaUpdateOptions.MigrationConnectionKey] = saved
             });
         }
     }
