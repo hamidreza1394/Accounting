@@ -373,11 +373,11 @@ public static class DatabaseRecoveryEndpoints
             // Capture revision and exact Runtime string BEFORE any SQL work (atomic commit precondition for store save).
             var capturedRuntimeConnection = saved.RuntimeConnection!;
             var capturedRevision = DatabaseRecoveryStore.GetRevision(saved);
-            if (body.ExpectedRevision.HasValue && body.ExpectedRevision.Value != capturedRevision)
+            if (!body.ExpectedRevision.HasValue || body.ExpectedRevision.Value != capturedRevision)
             {
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
                     context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict,
-                    "نسخهٔ ذخیرهٔ بازیابی (revision) از زمان مرور شما تغییر کرده است؛ قبل از ایجاد تغییر در SQL، وضعیت فعلی را بارگذاری کنید و گام ۳ را با تأیید مجدد تکرار کنید.");
+                    "آماده‌سازی هویت Migration به نسخهٔ ذخیره‌شدهٔ بازیابی (revision) فعلی و مقصد مرورشده گره خورده است؛ نسخهٔ ارسال‌شده (expectedRevision) ناقص یا قدیمی است یا پس از مرور شما تغییر کرده است. وضعیت بازیابی را تازه‌سازی و مقصد را دوباره مرور کنید؛ هیچ تغییر یا DDL در SQL اجرا نشد.");
                 return;
             }
 
@@ -595,6 +595,40 @@ public static class DatabaseRecoveryEndpoints
                 await DatabaseRecoveryGuard.WriteRefusalAsync(
                     context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
                     "برای اعمال Migration از این ویزارد باید ابتدا اتصال Runtime (گام ۲) و اتصال هویت Migration مجزا (گام ۳) در پوشهٔ رمزنگاری‌شده ذخیره شده باشند؛ DDL هرگز با حساب کم‌اختیار Runtime اجرا نمی‌شود.");
+                return;
+            }
+
+            // Independently bind the request's reviewed target (Server + Database) to the stored Runtime/Migration
+            // snapshot on the server (never trust React/browser state alone). Zero DDL on missing/mismatched target.
+            if (string.IsNullOrWhiteSpace(body.Server) || string.IsNullOrWhiteSpace(body.Database))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    "برای اعمال Migration باید سرور (Server) و نام دیتابیس (Database) مقصد مرورشده در این ویزارد ارسال شوند تا با مقصد اتصال‌های ذخیره‌شده بررسی شوند؛ هیچ DDL اجرا نشد.");
+                return;
+            }
+
+            var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
+            if (!RecoveryInputValidator.TryValidateTarget(
+                    body.Server, body.Database, configuration, out var requestedServer, out var requestedDatabase, out var targetError))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest, targetError);
+                return;
+            }
+
+            var requestedTargetConnection = new SqlConnectionStringBuilder
+            {
+                DataSource = requestedServer,
+                InitialCatalog = requestedDatabase
+            }.ConnectionString;
+
+            if (!DatabaseRecoveryStore.TargetsSameDatabase(saved!.RuntimeConnection!, requestedTargetConnection) ||
+                !DatabaseRecoveryStore.TargetsSameDatabase(saved.MigrationConnection!, requestedTargetConnection))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    "مقصد درخواستی (سرور و دیتابیس) با مقصد اتصال Runtime یا Migration ذخیره‌شده در استور بازیابی یکسان نیست؛ اعمال Migration فقط با مقصد مرورشده و اتصال‌های همان مقصد مجاز است. مقصد را دوباره عیب‌یابی و مرور کنید؛ هیچ DDL اجرا نشد.");
                 return;
             }
 

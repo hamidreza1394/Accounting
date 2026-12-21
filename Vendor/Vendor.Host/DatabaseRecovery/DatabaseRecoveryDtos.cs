@@ -54,11 +54,17 @@ public sealed record PrepareMigrationIdentityRequest(
     bool ConfirmPrepareMigrationIdentity,
     long? ExpectedRevision = null);
 
-/// <summary>Input to apply pending safe migrations from pre-login recovery (step 4).</summary>
+/// <summary>
+/// Input to apply pending safe migrations from pre-login recovery (step 4). Bound to the reviewed snapshot:
+/// the server independently requires <paramref name="Server"/> and <paramref name="Database"/> to match the
+/// saved Runtime and Migration targets and <paramref name="ExpectedRevision"/> to match the stored Revision.
+/// </summary>
 public sealed record ApplyMigrationsRequest(
     bool ConfirmApplyMigrations,
     bool BackupAcknowledged = false,
-    long? ExpectedRevision = null);
+    long? ExpectedRevision = null,
+    string? Server = null,
+    string? Database = null);
 
 /// <summary>Input for the MFA-admin panel apply endpoint (same confirmation and backup flags as schema panel).</summary>
 public sealed record AdminApplyMigrationsRequest(bool Confirmed, bool BackupAcknowledged);

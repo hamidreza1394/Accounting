@@ -359,18 +359,29 @@ public sealed class DatabaseRecoverySqlServerTests
                 new SaveRuntimeConnectionRequest(server, dbName, "sql", rtLogin, rtPassword, true), token, cookies);
             Assert.Equal(200, (int)rtSave.Status);
 
+            var rtSaveDto = JsonSerializer.Deserialize<SaveRuntimeConnectionResponse>(rtSave.Raw, JsonOptions)!;
+            Assert.True(rtSaveDto.Revision.HasValue && rtSaveDto.Revision.Value > 0);
+            var revAfterRtSave = rtSaveDto.Revision.Value;
+            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            var envelopeAfterRtSave = await store.LoadAsync(ct);
+            Assert.NotNull(envelopeAfterRtSave);
+            // C (GvF83): /connection/save response revision equals the exact envelope revision committed by that save.
+            Assert.Equal(revAfterRtSave, DatabaseRecoveryStore.GetRevision(envelopeAfterRtSave!));
+
             // 2) Prepare separate Migration identity on the SAME target DB via temp master/DBA connection (mutate 2 of 3).
             // migrationPassword left null -> product generates a random VendorRuntimePassword for the fresh login.
+            // B (GvF9E): Prepare is bound to expectedRevision + target reviewed by the operator.
             var prepare = await PostJsonAsync(client, DatabaseRecoveryEndpoints.PrepareMigrationPath,
-                new PrepareMigrationIdentityRequest(server, dbName, saUser, saPassword, false, migLogin, null, true), token, cookies);
+                new PrepareMigrationIdentityRequest(server, dbName, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: revAfterRtSave), token, cookies);
             Assert.True((int)prepare.Status == 200, $"Prepare failed with {(int)prepare.Status}: {prepare.Raw}");
             var prepareDto = JsonSerializer.Deserialize<PrepareMigrationIdentityResponse>(prepare.Raw, JsonOptions)!;
             Assert.True(prepareDto.Success);
             Assert.DoesNotContain(saPassword, prepare.Raw, StringComparison.Ordinal);
 
-            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
             var envelope = await store.LoadAsync(ct);
             Assert.NotNull(envelope);
+            Assert.True(prepareDto.Revision.HasValue);
+            Assert.Equal(DatabaseRecoveryStore.GetRevision(envelope!), prepareDto.Revision.Value);
             Assert.Equal(rtLogin, new SqlConnectionStringBuilder(envelope!.RuntimeConnection!).UserID); // Runtime unchanged
             Assert.False(string.IsNullOrWhiteSpace(envelope.MigrationConnection));
 
@@ -432,6 +443,7 @@ public sealed class DatabaseRecoverySqlServerTests
                 Assert.False(docBefore.RootElement.GetProperty("storeUnreadable").GetBoolean());
                 revBeforeApply = docBefore.RootElement.GetProperty("revision").GetInt64();
                 Assert.True(revBeforeApply > 0);
+                Assert.Equal(prepareDto.Revision, revBeforeApply);
             }
 
             var baselineMigrationsCount = await MigrationHistoryCountAsync(baseConnection, dbName, ct);
@@ -452,7 +464,7 @@ public sealed class DatabaseRecoverySqlServerTests
                 });
                 var (offTok, offCk) = await GetTokensAsync(offClient);
                 var offApply = await PostJsonAsync(offClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
-                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply), offTok, offCk);
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply, Server: server, Database: dbName), offTok, offCk);
                 Assert.Equal(HttpStatusCode.BadRequest, offApply.Status);
                 Assert.Contains("Mode=Off", offApply.Raw, StringComparison.Ordinal);
                 Assert.Equal(baselineMigrationsCount, await MigrationHistoryCountAsync(baseConnection, dbName, ct));
@@ -466,12 +478,12 @@ public sealed class DatabaseRecoverySqlServerTests
                 });
                 var (gTok, gCk) = await GetTokensAsync(gatesClient);
                 var noBackup = await PostJsonAsync(gatesClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
-                    new ApplyMigrationsRequest(true, BackupAcknowledged: false, ExpectedRevision: revBeforeApply), gTok, gCk);
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: false, ExpectedRevision: revBeforeApply, Server: server, Database: dbName), gTok, gCk);
                 Assert.Equal(HttpStatusCode.BadRequest, noBackup.Status);
                 Assert.Contains("پشتیبان‌گیری", noBackup.Raw, StringComparison.Ordinal);
 
                 var staleRevision = await PostJsonAsync(gatesClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
-                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply + 99999), gTok, gCk);
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply + 99999, Server: server, Database: dbName), gTok, gCk);
                 Assert.Equal(HttpStatusCode.Conflict, staleRevision.Status);
 
                 // Stale Prepare expectedRevision is refused with 409 BEFORE any SQL runs (thread [6] / review_0 arch 5).
@@ -489,9 +501,56 @@ public sealed class DatabaseRecoverySqlServerTests
                 TryDeleteDir(confirmGatesRoot);
             }
 
+            // B (GvF9E): Server independently checks target and snapshot revision — target change between Prepare and
+            // Apply or missing ExpectedRevision refuses with zero DDL and zero created logins, leaving store untouched.
+            var targetGateRoot = NewTempDir("sql-http-b-target-gates");
+            SqlHttpHost? targetGateHost = null;
+            try
+            {
+                targetGateHost = CreateHttpHost(targetGateRoot, ConnectionFor(baseConnection, emptyDbName), VendorSchemaUpdateMode.Confirm.ToString(), sharedStoreRoot: hostRoot);
+                using var tgClient = targetGateHost.Factory.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    AllowAutoRedirect = false
+                });
+                var (tgTok, tgCk) = await GetTokensAsync(tgClient);
+
+                // 1 of 3 mutate budget: target changed between Prepare and Apply (different database on same server).
+                var wrongTargetApply = await PostJsonAsync(tgClient, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
+                    new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply, Server: server, Database: emptyDbName), tgTok, tgCk);
+                Assert.Equal(HttpStatusCode.BadRequest, wrongTargetApply.Status);
+                Assert.Contains("هیچ DDL اجرا نشد", wrongTargetApply.Raw, StringComparison.Ordinal);
+
+                // 2 of 3: Prepare target differs from saved Runtime DB.
+                var wrongTargetPrepare = await PostJsonAsync(tgClient, DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                    new PrepareMigrationIdentityRequest(server, emptyDbName, saUser, saPassword, false, "MustNeverLoginTgt", null, true, ExpectedRevision: revBeforeApply), tgTok, tgCk);
+                Assert.Equal(HttpStatusCode.BadRequest, wrongTargetPrepare.Status);
+
+                // 3 of 3: Prepare without snapshot ExpectedRevision on the real matching target -> 409 BEFORE SQL DDL.
+                var noRevisionPrepareLogin = "FaranouNoSnap" + Guid.NewGuid().ToString("N")[..14];
+                var missingRevPrepare = await PostJsonAsync(tgClient, DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                    new PrepareMigrationIdentityRequest(server, dbName, saUser, saPassword, false, noRevisionPrepareLogin, null, true, ExpectedRevision: null), tgTok, tgCk);
+                Assert.Equal(HttpStatusCode.Conflict, missingRevPrepare.Status);
+
+                // Real SQL Server proof: zero user tables on the other DB, history unchanged on dbName, zero new SQL logins!
+                Assert.Equal(0, await UserTableCountAsync(baseConnection, emptyDbName, ct));
+                Assert.Equal(baselineMigrationsCount, await MigrationHistoryCountAsync(baseConnection, dbName, ct));
+                Assert.Equal(0, await ServerPrincipalCountAsync(baseConnection, noRevisionPrepareLogin, ct));
+                Assert.Equal(0, await ServerPrincipalCountAsync(baseConnection, "MustNeverLoginTgt", ct));
+
+                var storeAfterRefusals = await host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>().LoadAsync(ct);
+                Assert.NotNull(storeAfterRefusals);
+                Assert.Equal(revBeforeApply, DatabaseRecoveryStore.GetRevision(storeAfterRefusals!));
+            }
+            finally
+            {
+                if (targetGateHost is not null) await targetGateHost.DisposeAsync();
+                TryDeleteDir(targetGateRoot);
+            }
+
             // 3) Apply pending SAFE migrations via VendorSchemaService.ApplyAsync with saved separate Migration CS (mutate 3 of 3).
             var apply = await PostJsonAsync(client, DatabaseRecoveryEndpoints.ApplyMigrationsPath,
-                new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply), token, cookies);
+                new ApplyMigrationsRequest(true, BackupAcknowledged: true, ExpectedRevision: revBeforeApply, Server: server, Database: dbName), token, cookies);
             Assert.True((int)apply.Status == 200, $"Apply failed with {(int)apply.Status}: {apply.Raw}");
             var applyDto = JsonSerializer.Deserialize<ApplyMigrationsResponse>(apply.Raw, JsonOptions)!;
             Assert.Equal(VendorSchemaApplyOutcome.Applied.ToString(), applyDto.Outcome);
@@ -666,6 +725,16 @@ public sealed class DatabaseRecoverySqlServerTests
             "SELECT COUNT(*) FROM sys.server_role_members srm " +
             "INNER JOIN sys.server_principals p ON srm.member_principal_id = p.principal_id " +
             "WHERE p.name = @login";
+        command.Parameters.Add("@login", System.Data.SqlDbType.NVarChar, 128).Value = loginName;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<int> ServerPrincipalCountAsync(string baseConnection, string loginName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sys.server_principals WHERE name = @login";
         command.Parameters.Add("@login", System.Data.SqlDbType.NVarChar, 128).Value = loginName;
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
     }
