@@ -811,6 +811,7 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
     ensureChecked('confirm-apply-migrations');
     ensureChecked('confirm-backup-migrations');
+    expect(inputById('confirm-backup-migrations').checked).toBe(true);
     expect(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' })).toBeEnabled();
 
     // Between Prepare and Apply the user switches target database in Step 3.
@@ -818,6 +819,7 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     setValue('prep-database', 'DbTamperedOther');
     fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
 
+    expect(inputById('confirm-backup-migrations').checked).toBe(false); // stale backup acknowledgement cleared for new target
     expect(inputById('confirm-apply-migrations').checked).toBe(false);
     expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
     ensureChecked('confirm-apply-migrations');

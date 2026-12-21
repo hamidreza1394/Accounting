@@ -230,6 +230,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       setReviewedSnapshot(null);
       setConfirmPrepare(false);
       setConfirmApply(false);
+      setBackupAcknowledged(false);
     };
 
     try {
@@ -351,6 +352,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     setConfirmSave(false);
     setConfirmPrepare(false);
     setConfirmApply(false);
+    setBackupAcknowledged(false);
     setApplySummary(null);
   }
   async function postPreLogin(path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
@@ -511,6 +513,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           setDiagnosedTarget(null);
           setConfirmPrepare(false);
           setConfirmApply(false);
+          setBackupAcknowledged(false);
           setStatusStale(false);
           setStatusNotice({
             variant: 'warning',
@@ -562,6 +565,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
           setDiagnosis(null);
           setDiagnosedTarget(null);
           setConfirmApply(false);
+          setBackupAcknowledged(false);
           setStatusStale(false);
           setStatusNotice({
             variant: 'warning',
