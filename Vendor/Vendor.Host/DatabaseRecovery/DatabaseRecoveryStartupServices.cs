@@ -224,11 +224,13 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
     private readonly ILogger<DatabaseRecoverySchemaStartupService> _logger;
     private readonly VendorSchemaStartupPolicy? _policy;
     private readonly Func<TimeSpan, CancellationToken, Task>? _delay;
+    private readonly DatabaseRecoveryAuditAdmissionState? _admissionState;
 
     public DatabaseRecoverySchemaStartupService(
         VendorSchemaService service,
-        ILogger<DatabaseRecoverySchemaStartupService> logger)
-        : this(service, logger, policy: null, delay: null)
+        ILogger<DatabaseRecoverySchemaStartupService> logger,
+        DatabaseRecoveryAuditAdmissionState? admissionState = null)
+        : this(service, logger, policy: null, delay: null, admissionState: admissionState)
     {
     }
 
@@ -236,12 +238,14 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
         VendorSchemaService service,
         ILogger<DatabaseRecoverySchemaStartupService> logger,
         VendorSchemaStartupPolicy? policy = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        DatabaseRecoveryAuditAdmissionState? admissionState = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _policy = policy;
         _delay = delay;
+        _admissionState = admissionState;
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => RunAsync(stoppingToken);
@@ -250,6 +254,38 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
     {
         try
         {
+            // Background normal work gate (Issue #1026 review): never run normal startup migrations (Auto mode) while
+            // independent audit-checkpoint verification is deferred or integrity-latched; recovery endpoints keep running.
+            if (_admissionState is not null && _admissionState.RequiresAuditVerification)
+            {
+                _logger.LogWarning(
+                    "اجرای خودکار Schema در راه‌اندازی تا تأیید موفق Checkpoint مستقل Audit به تأخیر می‌افتد؛ تا آن زمان هیچ Migration خودکار عادی در پس‌زمینه اجرا نمی‌شود.");
+                while (_admissionState.RequiresAuditVerification &&
+                       !_admissionState.HasIntegrityFailure &&
+                       !stoppingToken.IsCancellationRequested)
+                {
+                    if (_delay is not null)
+                    {
+                        await _delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                    }
+                }
+
+                if (_admissionState.HasIntegrityFailure)
+                {
+                    _logger.LogError(
+                        "اجرای Migration عادی در راه‌اندازی به علت لچ خطای تمامیت Audit متوقف شد؛ تا رفع مشکل توسط DBA و راه‌اندازی مجدد مجاز هیچ DDL عادی اجرا نمی‌شود.");
+                    return;
+                }
+
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
             var result = await VendorSchemaStartup.EnforceAsync(_service, _logger, stoppingToken, _policy, _delay);
             switch (result)
             {

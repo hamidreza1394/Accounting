@@ -1,6 +1,7 @@
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Persistence.Auditing;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -67,12 +68,22 @@ public sealed class DatabaseRecoveryAuditAdmissionState
 
 public static class DatabaseRecoveryAuditAdmissionMiddleware
 {
+    /// <summary>
+    /// During Production deferred/latched audit verification ONLY recovery endpoints under
+    /// <see cref="DatabaseRecoveryEndpoints.BasePath"/> and non-<c>/api</c> paths (SPA login/recovery shell and
+    /// <c>/health/*</c> probes which truthfully report Unhealthy checkpoint state) stay reachable.
+    /// ALL other <c>/api/**</c> paths — including <c>/api/auth/*</c>, <c>/api/bootstrap/*</c>, <c>/api/system/schema</c>,
+    /// <c>/api/development/*</c> and normal business/admin APIs — are held closed with 503 until checkpoint verification succeeds.
+    /// </summary>
+    internal static bool IsRecoveryOrShellPath(PathString path) =>
+        path.StartsWithSegments(DatabaseRecoveryEndpoints.BasePath, StringComparison.OrdinalIgnoreCase) ||
+        !path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+
     public static IApplicationBuilder UseDatabaseRecoveryAuditAdmission(this IApplicationBuilder app) =>
         app.Use(async (context, next) =>
         {
             var environment = context.RequestServices.GetRequiredService<IHostEnvironment>();
-            if (!environment.IsProduction() ||
-                !VendorSchemaEndpoints.IsGuardedPath(context.Request.Path))
+            if (!environment.IsProduction() || IsRecoveryOrShellPath(context.Request.Path))
             {
                 await next(context);
                 return;
@@ -87,8 +98,8 @@ public static class DatabaseRecoveryAuditAdmissionMiddleware
             }
 
             var message = string.IsNullOrWhiteSpace(configuration["ConnectionStrings:VendorDb"])
-                ? "اتصال دیتابیس Runtime در تنظیمات این سرویس پیکربندی یا بارگذاری نشده است؛ مسیرهای عادی داده تا بازیابی اتصال مسدود هستند. اپراتور محلی می‌تواند از https://localhost/api/system/database-recovery (ویزارد بازیابی) برای ثبت اتصال استفاده کند و سپس سرویس را راه‌اندازی مجدد کند."
-                : "اعتبارسنجی زنجیرهٔ Audit و Checkpoint مستقل پس از اتصال دیتابیس هنوز با موفقیت کامل نشده است؛ تا تأیید تمامیت Audit مسیرهای عادی داده در این میزبان مسدود می‌مانند (fail-closed). وضعیت سلامت Checkpoint و امکانات بازیابی در دسترس است.";
+                ? "اتصال دیتابیس Runtime در تنظیمات این سرویس پیکربندی یا بارگذاری نشده است؛ تا بازیابی اتصال و راه‌اندازی مجدد سرویس، همهٔ APIهای عادی داده و ورود (به جز مسیرهای بازیابی) در Production مسدود هستند (fail-closed). اپراتور محلی می‌تواند از https://localhost/api/system/database-recovery (ویزارد بازیابی) برای ثبت اتصال استفاده کند و سپس سرویس را راه‌اندازی مجدد کند."
+                : "اعتبارسنجی مستقل زنجیرهٔ Audit و Checkpoint پس از اتصال دیتابیس هنوز با موفقیت کامل نشده است؛ تا تأیید موفق Checkpoint مستقل Audit، همهٔ مسیرهای عادی برنامه (داده، ورود /api/auth و اولیه‌سازی /api/bootstrap و سایر APIهای غیربازیابی) در Production با وضعیت fail-closed مسدود می‌مانند. مسیرهای بازیابی زیر /api/system/database-recovery و وضعیت سلامت در دسترس باقی می‌مانند.";
             await DatabaseRecoveryGuard.WriteRefusalAsync(
                 context, Faranou.Vendor.Host.Errors.ErrorCatalog.DatabaseUnavailable,
                 StatusCodes.Status503ServiceUnavailable, message);

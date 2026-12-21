@@ -24,6 +24,12 @@ namespace Faranou.Vendor.Host.DatabaseRecovery;
 /// </summary>
 public static class DatabaseRecoveryStartupConfiguration
 {
+    /// <summary>
+    /// Non-secret marker ("true"/"false") recording that ConnectionStrings:VendorMigrationDb came from external operator configuration
+    /// (env/appsettings/secrets/Credential Manager) and NOT from this loader reading the protected recovery store into configuration.
+    /// </summary>
+    public const string ExplicitVendorMigrationDbMarkerKey = "DatabaseRecovery:ExplicitVendorMigrationDb";
+
     public static async Task ApplyAsync(
         IConfigurationBuilder configurationBuilder,
         IConfiguration currentConfiguration,
@@ -58,16 +64,19 @@ public static class DatabaseRecoveryStartupConfiguration
                 .SetApplicationName("Faranou.Vendor.ControlPlane");
 
             var keyDirectory = currentConfiguration["DataProtection:KeysDirectory"];
+            // Only THIS loader returns without throwing here; the Production web host and database-status/upgrade-database
+            // commands in Program.cs still reject missing or relative DataProtection:KeysDirectory and refuse to start.
+            if (environment?.IsProduction() == true &&
+                (string.IsNullOrWhiteSpace(keyDirectory) || !Path.IsPathFullyQualified(keyDirectory)))
+            {
+                Console.Error.WriteLine(
+                    "Vendor database recovery saved connections were not loaded: DataProtection:KeysDirectory must be a fully qualified persistent path in Production. Set FARANO_VENDOR_DataProtection__KeysDirectory before restarting Vendor or running database-status.");
+                ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(keyDirectory))
             {
-                if (environment?.IsProduction() == true && !Path.IsPathFullyQualified(keyDirectory))
-                {
-                    Console.Error.WriteLine(
-                        "Vendor database recovery saved connections were not loaded: DataProtection:KeysDirectory must be a fully qualified path in Production.");
-                    ReassertExplicit(configurationBuilder, explicitRuntime, explicitMigration);
-                    return;
-                }
-
                 var fullKeyDirectory = Path.GetFullPath(keyDirectory);
                 Directory.CreateDirectory(fullKeyDirectory);
                 dataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullKeyDirectory));
@@ -123,12 +132,74 @@ public static class DatabaseRecoveryStartupConfiguration
         }
     }
 
+    /// <summary>
+    /// Loads the Runtime (and matching saved Migration) from the protected recovery store for the read-only
+    /// <c>database-status --use-recovery-target</c> handoff, overriding even a different explicit VendorDb in THIS command
+    /// process only (nothing on disk or in OS environment variables is modified). Never falls back silently to another target:
+    /// returns <c>false</c> when the store has no saved Runtime or the Production key directory is missing/relative, and lets
+    /// <see cref="DatabaseRecoveryStoreException"/> propagate for unreadable/corrupt store so callers stop before opening SQL.
+    /// </summary>
+    public static async Task<bool> ApplyRecoveryStoreTargetAsync(
+        ConfigurationManager configurationManager,
+        CancellationToken cancellationToken = default,
+        IHostEnvironment? environment = null)
+    {
+        ArgumentNullException.ThrowIfNull(configurationManager);
+
+        var keyDirectory = configurationManager["DataProtection:KeysDirectory"];
+        if (environment?.IsProduction() == true &&
+            (string.IsNullOrWhiteSpace(keyDirectory) || !Path.IsPathFullyQualified(keyDirectory)))
+        {
+            Console.Error.WriteLine(
+                "Recovery store target was not loaded: DataProtection:KeysDirectory must be a fully qualified persistent path in Production. Set FARANO_VENDOR_DataProtection__KeysDirectory.");
+            return false;
+        }
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var dataProtection = services.AddDataProtection()
+            .SetApplicationName("Faranou.Vendor.ControlPlane");
+        if (!string.IsNullOrWhiteSpace(keyDirectory))
+        {
+            var fullKeyDirectory = Path.GetFullPath(keyDirectory);
+            Directory.CreateDirectory(fullKeyDirectory);
+            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullKeyDirectory));
+        }
+
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var protectorProvider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+        var store = new DatabaseRecoveryStore(
+            protectorProvider,
+            configurationManager,
+            (environment as IWebHostEnvironment)?.WebRootPath,
+            environment?.ContentRootPath);
+        var saved = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(saved?.RuntimeConnection))
+        {
+            return false;
+        }
+
+        var runtimeConnection = saved.RuntimeConnection;
+        var migrationConnection = !string.IsNullOrWhiteSpace(saved.MigrationConnection) &&
+                                  DatabaseRecoveryStore.TargetsSameDatabase(runtimeConnection, saved.MigrationConnection)
+            ? saved.MigrationConnection
+            : null;
+
+        configurationManager["ConnectionStrings:VendorDb"] = runtimeConnection;
+        configurationManager[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = migrationConnection;
+        return true;
+    }
+
     private static void ReassertExplicit(
         IConfigurationBuilder configurationBuilder,
         string? explicitRuntime,
         string? explicitMigration)
     {
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ExplicitVendorMigrationDbMarkerKey] = string.IsNullOrWhiteSpace(explicitMigration) ? "false" : "true"
+        };
         if (!string.IsNullOrWhiteSpace(explicitRuntime))
         {
             values["ConnectionStrings:VendorDb"] = explicitRuntime;
@@ -139,9 +210,6 @@ public static class DatabaseRecoveryStartupConfiguration
             values[Faranou.Vendor.Host.Schema.VendorSchemaUpdateOptions.MigrationConnectionKey] = explicitMigration;
         }
 
-        if (values.Count > 0)
-        {
-            configurationBuilder.AddInMemoryCollection(values);
-        }
+        configurationBuilder.AddInMemoryCollection(values);
     }
 }

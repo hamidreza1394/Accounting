@@ -464,12 +464,17 @@ internal static class RecoveryDbContextOptions
 {
     public static DbContextOptions<VendorDbContext> Create(string connectionString, int commandTimeoutSeconds)
     {
+        // Enforce the shared recovery TLS policy on EVERY standalone context (status, identity, DDL and target audit):
+        // Encrypt=true always, TrustServerCertificate=true ONLY on local loopback targets and false on remote targets.
+        var tlsBuilder = new SqlConnectionStringBuilder(connectionString);
+        RecoveryConnectionStrings.ApplyTlsPolicy(tlsBuilder);
+
         // Standalone options: no UseApplicationServiceProvider (so host EF logging/interceptors never run),
         // explicit NullLoggerFactory (so even EF's internal factory cannot emit SQL exception text), and explicit
         // MigrationsAssembly/CommandTimeout as required by Issue #1026.
         return new DbContextOptionsBuilder<VendorDbContext>()
             .UseLoggerFactory(NullLoggerFactory.Instance)
-            .UseSqlServer(connectionString, sql => sql
+            .UseSqlServer(tlsBuilder.ConnectionString, sql => sql
                 .MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName)
                 .CommandTimeout(commandTimeoutSeconds))
             .Options;

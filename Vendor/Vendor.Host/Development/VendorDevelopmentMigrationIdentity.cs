@@ -91,9 +91,15 @@ internal static class VendorDevelopmentMigrationIdentity
         string loginName,
         string? suppliedPassword,
         CancellationToken cancellationToken,
-        string? savedConnectionString = null)
+        string? savedConnectionString = null,
+        string? explicitMigrationConnectionString = null)
     {
         var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
+        // When an external explicit ConnectionStrings:VendorMigrationDb uses this SQL login on this server, its configured
+        // password in this process cannot be updated by writing to the recovery store (explicit wins on restart). Rotation of
+        // that login would therefore break the winning explicit credential -> reuse its working password or refuse rotation.
+        var (explicitLoginOnThisServer, explicitLoginPassword) =
+            ReadExplicitMigrationLoginOnTargetServer(explicitMigrationConnectionString, target, loginName);
 
         var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
         {
@@ -109,9 +115,24 @@ internal static class VendorDevelopmentMigrationIdentity
         string? password = suppliedPassword;
         if (!loginExists)
         {
-            password = string.IsNullOrEmpty(password)
-                ? VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()
-                : password;
+            if (explicitLoginOnThisServer)
+            {
+                if (string.IsNullOrEmpty(explicitLoginPassword) ||
+                    (!string.IsNullOrEmpty(password) && !string.Equals(password, explicitLoginPassword, StringComparison.Ordinal)))
+                {
+                    throw new VendorMigrationIdentityException(
+                        $"ساخت Login تازه «{loginName}» با گذرواژه‌ای متفاوت از گذرواژهٔ ثبت‌شده در اتصال صریح VendorMigrationDb روی همین سرور سازگار نیست؛ پس از Restart اتصال صریح همچنان رمز خودش را انتخاب می‌کند و خراب می‌شود. ابتدا گذرواژهٔ VendorMigrationDb صریح و گذرواژهٔ این مرحله را یکسان و هم‌تراز کنید؛ پیش از ساخت Login متوقف شد و هیچ تغییری در SQL ایجاد نشد.");
+                }
+
+                password = explicitLoginPassword;
+            }
+            else
+            {
+                password = string.IsNullOrEmpty(password)
+                    ? VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()
+                    : password;
+            }
+
             try
             {
                 await NonQueryAsync(
@@ -198,8 +219,21 @@ internal static class VendorDevelopmentMigrationIdentity
                 // Restart or re-run: the credential saved by an earlier setup still works, so it is reused.
                 password = savedPassword;
             }
+            else if (!string.IsNullOrEmpty(explicitLoginPassword) &&
+                     await CanConnectAsync(BuildConnection(target, loginName, explicitLoginPassword, catalog: "master"), cancellationToken))
+            {
+                // Explicit VendorMigrationDb for this server login holds the working SQL password: reuse it verbatim and
+                // persist it to store so BOTH explicit configuration and store stay valid without rotating the login.
+                password = explicitLoginPassword;
+            }
             else if (await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken))
             {
+                if (explicitLoginOnThisServer)
+                {
+                    throw new VendorMigrationIdentityException(
+                        $"اتصال صریح VendorMigrationDb در این سرویس روی همین سرور SQL از Login «{loginName}» استفاده می‌کند و گذرواژهٔ ثبت‌شده در آن (یا در مخزن بازیابی) با SQL تأیید نشد. چرخش گذرواژه با ALTER LOGIN انجام نشد تا اعتبارنامهٔ صریح برنده پس از Restart خراب نشود؛ گذرواژهٔ فعلی صحیح Login را در migrationPassword بدهید تا پس از اثبات اتصال بدون تغییر گذرواژه استفاده شود، یا تنظیم صریح را با DBA هماهنگ کنید. پیش از هر تغییر گذرواژه در SQL متوقف شد.");
+                }
+
                 // The login was created by this product (ownership marker bound to its SID) and its saved credential is
                 // gone or stale: rotate ONLY when exclusivity to THIS target database is proven. The master-scoped marker
                 // is login-bound (not database-bound), so another installation sharing this marker/login on the same SQL
@@ -616,6 +650,35 @@ internal static class VendorDevelopmentMigrationIdentity
         command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
         command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = MarkerName(loginName) });
         return await command.ExecuteScalarAsync(cancellationToken) is int count && count > 0;
+    }
+
+    private static (bool UsesThisLoginOnServer, string? Password) ReadExplicitMigrationLoginOnTargetServer(
+        string? explicitMigrationConnectionString,
+        SqlConnectionStringBuilder target,
+        string loginName)
+    {
+        if (string.IsNullOrWhiteSpace(explicitMigrationConnectionString))
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var configured = new SqlConnectionStringBuilder(explicitMigrationConnectionString);
+            var matches = !configured.IntegratedSecurity &&
+                          string.Equals(configured.UserID, loginName, StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(configured.DataSource, target.DataSource, StringComparison.OrdinalIgnoreCase);
+            if (!matches)
+            {
+                return (false, null);
+            }
+
+            return (true, string.IsNullOrEmpty(configured.Password) ? null : configured.Password);
+        }
+        catch (ArgumentException)
+        {
+            return (false, null);
+        }
     }
 
     private static string? TryReadSavedPassword(string? savedConnectionString, SqlConnectionStringBuilder target, string loginName)

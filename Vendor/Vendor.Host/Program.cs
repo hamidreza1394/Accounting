@@ -106,7 +106,9 @@ if (maintenanceCommandRequested)
     // user. Reuse it for the one-time bootstrap command when no explicit configuration wins.
     // A database command outside Development never takes it: the operator's saved Development
     // database is not the installation being upgraded.
+    var useRecoveryStoreTarget = VendorDatabaseCommand.UsesRecoveryStoreTarget(args);
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"])
+        && !useRecoveryStoreTarget
         && (!databaseCommandRequested || builder.Environment.IsDevelopment()))
     {
         var savedConnection = VendorDevelopmentDatabaseSetup.ReadSavedConnection();
@@ -123,8 +125,33 @@ if (maintenanceCommandRequested)
         // recovery target from the protected .dat store when VendorDb is blank (or keep an explicit
         // VendorDb that already points at the same target). No secret ever goes on the command line;
         // --expect-server/--expect-database confirm exact target non-interactively.
-        await DatabaseRecoveryStartupConfiguration.ApplyAsync(
-            builder.Configuration, builder.Configuration, CancellationToken.None, builder.Environment);
+        if (useRecoveryStoreTarget)
+        {
+            // Explicit handoff option for read-only database-status: inspect the saved recovery Runtime target from .dat
+            // even when an explicit VendorDb points elsewhere (this command process only; never touches files or OS env).
+            bool loadedRecoveryTarget;
+            try
+            {
+                loadedRecoveryTarget = await DatabaseRecoveryStartupConfiguration.ApplyRecoveryStoreTargetAsync(
+                    builder.Configuration, CancellationToken.None, builder.Environment);
+            }
+            catch (DatabaseRecoveryStoreException)
+            {
+                loadedRecoveryTarget = false;
+            }
+
+            if (!loadedRecoveryTarget)
+            {
+                Console.Error.WriteLine("Recovery store Runtime target was not readable, or DataProtection:KeysDirectory is not fully qualified in Production. Nothing was queried; check FARANO_VENDOR_DataProtection__KeysDirectory and the store path.");
+                Environment.ExitCode = (int)VendorDatabaseCommandOutcome.DatabaseUnavailable;
+                return;
+            }
+        }
+        else
+        {
+            await DatabaseRecoveryStartupConfiguration.ApplyAsync(
+                builder.Configuration, builder.Configuration, CancellationToken.None, builder.Environment);
+        }
     }
 
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
@@ -886,7 +913,10 @@ builder.Services.AddSingleton(serviceProvider => VendorSchemaUpdateOptions.Resol
     serviceProvider.GetRequiredService<IHostEnvironment>()));
 builder.Services.AddSingleton<VendorSchemaService>();
 // بازیابی اتصال دیتابیس (Issue #1026): Auto در دسترس بودن دیتابیس همان کار قبلی را می‌کند؛ در Unavailable فرایند متوقف نمی‌شود.
-builder.Services.AddHostedService<DatabaseRecoverySchemaStartupService>();
+builder.Services.AddHostedService(provider => new DatabaseRecoverySchemaStartupService(
+    provider.GetRequiredService<VendorSchemaService>(),
+    provider.GetRequiredService<ILogger<DatabaseRecoverySchemaStartupService>>(),
+    provider.GetRequiredService<DatabaseRecoveryAuditAdmissionState>()));
 
 builder.Services.AddSingleton<VendorDatabaseRecoveryChallenge>();
 builder.Services.AddSingleton<IDatabaseRecoveryStore>(serviceProvider => new DatabaseRecoveryStore(
@@ -966,11 +996,13 @@ app.Use(async (context, next) =>
 app.UseStaticFiles();
 // بازیابی اتصال دیتابیس (Issue #1026): no-store روی همهٔ پاسخ‌ها (حتی ۴۲۹/۴۰۳) و جلوگیری از خواندن دیتابیس توسط اعتبارسنج کوکی نشست در مسیر پیش از ورود.
 app.UseDatabaseRecoveryPreAuthenticationBoundary();
+// Production audit-checkpoint admission gate runs BEFORE schema guard and cookie/session authentication so deferred or
+// integrity-latched normal requests never touch business/Identity tables while recovery paths stay open.
+app.UseDatabaseRecoveryAuditAdmission();
 app.UseRateLimiter();
 // D-129/D-135: answer with a clear 503 while the schema is behind the model, not a raw SQL exception. It comes
 // before authentication because validating a session cookie already reads identity and session tables.
 app.UseVendorSchemaGuard();
-app.UseDatabaseRecoveryAuditAdmission();
 app.UseAuthentication();
 
 // A newly bootstrapped administrator may establish an MFA session, but must not use
@@ -1166,7 +1198,8 @@ public partial class Program
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [VendorSchemaUpdateOptions.MigrationConnectionKey] = saved
+                [VendorSchemaUpdateOptions.MigrationConnectionKey] = saved,
+                [DatabaseRecoveryStartupConfiguration.ExplicitVendorMigrationDbMarkerKey] = "true"
             });
         }
     }

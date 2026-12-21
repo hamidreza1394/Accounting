@@ -54,6 +54,11 @@ public static class DatabaseRecoveryEndpoints
     /// <summary>Test-only seam invoked after pre-login Apply finished and before post-Apply store reload.</summary>
     internal static Func<HttpContext, Task>? AfterPreLoginApplyBeforeStoreReloadForTests { get; set; }
 
+    /// <summary>Test-only seam invoked inside pre-login Apply right before the pre-DDL recovery store recheck.</summary>
+    internal static Func<HttpContext, Task>? BeforePreLoginMigrationDdlForTests { get; set; }
+
+    private sealed class PreLoginApplySnapshotChangedException : Exception;
+
     private static SemaphoreSlim GetPrepareGate(IConfiguration configuration, string fallbackKey)
     {
         string key;
@@ -433,6 +438,17 @@ public static class DatabaseRecoveryEndpoints
                 return;
             }
 
+            // ALSO bind against the EFFECTIVE configured Runtime login of this running process (ConnectionStrings:VendorDb —
+            // explicit override or startup-loaded value that AddVendorPersistence uses), which can point to the same database
+            // with a DIFFERENT login than the store's Runtime. Never grant db_ddladmin to the effective active Runtime login.
+            if (MatchesEffectiveConfiguredRuntimeLogin(loginName, configuration["ConnectionStrings:VendorDb"]))
+            {
+                await DatabaseRecoveryGuard.WriteRefusalAsync(
+                    context, ErrorCatalog.ConfigInvalid, StatusCodes.Status400BadRequest,
+                    "نام Login درخواستی Migration با نام کاربری اتصال Runtime موثر این فرایند (ConnectionStrings:VendorDb) یکسان است؛ حساب Runtime فعال سرویس باید کم‌اختیار و بدون نقش db_ddladmin باقی بماند و پیکربندی صریح ConnectionStrings:VendorDb همچنان این Login را انتخاب می‌کند. از نام Login مجزای دیگری برای Migration استفاده کنید؛ پیش از اتصال به SQL و پیش از هر تغییر متوقف شد و هیچ تغییر یا DDL در SQL اجرا نشد.");
+                return;
+            }
+
             if (!string.IsNullOrEmpty(body.MigrationPassword))
             {
                 if (!RecoveryInputValidator.TryValidatePassword(body.MigrationPassword, out var migrationPasswordError) ||
@@ -543,15 +559,22 @@ public static class DatabaseRecoveryEndpoints
                 var sqlIdentityEnsured = false;
                 try
                 {
+                    var configuredExplicitMigration = configuration[VendorSchemaUpdateOptions.MigrationConnectionKey];
+                    var explicitMigrationMarker = configuration[DatabaseRecoveryStartupConfiguration.ExplicitVendorMigrationDbMarkerKey];
+                    var hasExternalExplicitMigration = string.Equals(explicitMigrationMarker, "true", StringComparison.Ordinal) ||
+                        (explicitMigrationMarker is null && !string.IsNullOrWhiteSpace(configuredExplicitMigration));
+
                     // Existing product logic: DDL-capable identity ONLY on target DB, roles db_ddladmin + reader + writer,
                     // refuses sysadmin / db_owner / db_securityadmin / db_accessadmin, ownership marker, rollback of fresh login on failure.
+                    // explicitMigrationConnectionString tells provisioner never to rotate a login whose winning explicit password lives in config.
                     var result = await Faranou.Vendor.Host.VendorDevelopmentMigrationIdentity.EnsureAsync(
                         setupBuilder,
                         database,
                         loginName,
                         string.IsNullOrEmpty(body.MigrationPassword) ? null : body.MigrationPassword,
                         context.RequestAborted,
-                        savedConnectionString: lockedSaved.MigrationConnection);
+                        savedConnectionString: lockedSaved.MigrationConnection,
+                        explicitMigrationConnectionString: hasExternalExplicitMigration ? configuredExplicitMigration : null);
                     sqlIdentityEnsured = true;
 
                     // HTTP recovery never adopts an integrated Windows identity fallback as its migration credential;
@@ -779,7 +802,8 @@ public static class DatabaseRecoveryEndpoints
             var applyRuntimeConnection = saved!.RuntimeConnection!;
             var applyMigrationConnection = saved.MigrationConnection!;
             var revisionBeforeApply = currentRevision;
-            var applyResult = await RunPreLoginApplyAsync(context, applyRuntimeConnection, applyMigrationConnection);
+            var applyResult = await RunPreLoginApplyAsync(
+                context, applyRuntimeConnection, applyMigrationConnection, revisionBeforeApply, requestedServer, requestedDatabase);
             if (applyResult is null)
             {
                 return;
@@ -1116,7 +1140,8 @@ public static class DatabaseRecoveryEndpoints
             "راهنمای دقیق هماهنگی و بازیابی وضعیت (Reconciliation) روی مقصد اصلی: " +
             $"۱) DBA وضعیت Login «{loginName}» را در SQL Server روی همان سرور اصلی «{server}» (دیتابیس کاربری اصلی «{database}») با ابزارهای مدیریتی بررسی کند و مطمئن شود حساب Runtime قبلی هنوز به همین دیتابیس «{database}» متصل است؛ اگر گذرواژهٔ تازه تولیدشده ثبت نشده و گذرواژهٔ قبلی هم اعتبار ندارد، DBA باید گذرواژهٔ این Login را از طریق ابزار مدیریتی SQL روی همان سرور اصلی بازنشانی کند یا گذرواژهٔ شناخته‌شدهٔ جدید را داشته باشد. " +
             $"۲) ابتدا با بارگذاری وضعیت بازیابی (/status) بررسی کنید اتصال Runtime ذخیره‌شده در مخزن بازیابی هنوز به همان مقصد اصلی ({server} / {database}) اشاره دارد. فقط وقتی Runtime ذخیره‌شده همچنان همین مقصد اصلی «{server}» و «{database}» است، گام ۳ (prepare) را دوباره با نسخهٔ (revision) تازه از /status و با همان نام Login «{loginName}» (با گذرواژهٔ معتبر شناخته‌شده، یا بدون گذرواژهٔ ورودی فقط برای Login انحصاریِ همین دیتابیس تا چرخش امن رمزنگاری‌شده ذخیره شود) تکرار کنید تا اتصال Migration فقط روی مقصد اصلی «{server}» / «{database}» در مخزن ثبت شود. هرگز اثرات SQL این مرحله را به یک دیتابیس دیگری که ممکن است بعداً در گام ۲ ذخیره شده نسبت ندهید. " +
-            $"برای بررسی فقط‌خواندنی وضعیت ساختار همین مقصد اصلی از فرمان زیر با مقصد صریح استفاده کنید (بدون گذرواژه در خط فرمان): dotnet run --project Vendor/Vendor.Host -- database-status --expect-server={server} --expect-database={database} " +
+            " توجه مهم هماهنگی: تکرار یا موفقیت بازیابی روی مقصد جدید (سرور یا دیتابیس دیگری که بعداً در Runtime ذخیره شده) آثار SQL این مرحله را روی مقصد اصلی اصلاح نمی‌کند؛ DBA باید مستقیماً وضعیت Login و گذرواژهٔ آن را روی سرور و دیتابیس اصلی بالا اصلاح کند. " +
+            $"برای بررسی فقط‌خواندنی وضعیت ساختار مقصد بازیابی ذخیره‌شده در مخزن از فرمان زیر استفاده کنید (گزینهٔ --use-recovery-target مقصد واقعی بازیابی را از مخزن می‌خواند نه Runtime صریح متفاوت محیط را؛ فقط وقتی Runtime مخزن همچنان همان مقصد اصلی است این فرمان آن را می‌خواند): dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target --expect-server={server} --expect-database={database} " +
             (localAuditOk
                 ? " یک رکورد محلی بدون راز با علامت نیازمند هماهنگی در پروندهٔ .audit بازیابی ثبت شد. "
                 : " توجه: ثبت رکورد محلی .audit نیز ممکن نشد؛ لاگ سرور را بررسی کنید. ") +
@@ -1159,12 +1184,16 @@ public static class DatabaseRecoveryEndpoints
     private static async Task<ApplyMigrationsResponse?> RunPreLoginApplyAsync(
         HttpContext context,
         string runtimeConnection,
-        string migrationConnection)
+        string migrationConnection,
+        long expectedRevision,
+        string reviewedServer,
+        string reviewedDatabase)
     {
         var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
         var options = context.RequestServices.GetRequiredService<VendorSchemaUpdateOptions>();
         var timeProvider = context.RequestServices.GetRequiredService<TimeProvider>();
         var loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
+        var store = context.RequestServices.GetRequiredService<IDatabaseRecoveryStore>();
 
         try
         {
@@ -1174,10 +1203,24 @@ public static class DatabaseRecoveryEndpoints
                 migrationConnection,
                 options,
                 timeProvider,
-                loggerFactory.CreateLogger<VendorSchemaService>());
+                loggerFactory.CreateLogger<VendorSchemaService>(),
+                beforeMigrationDdlAsync: ct => ReverifyPreDdlStoreSnapshotAsync(
+                    context, store, runtimeConnection, expectedRevision, ct));
 
             var result = await service.ApplyAsync("database-recovery-panel", actorUserId: null, context.RequestAborted);
-            return MapApplyResult(result, fromPreLogin: true);
+            return MapApplyResult(result, fromPreLogin: true, reviewedServer: reviewedServer, reviewedDatabase: reviewedDatabase);
+        }
+        catch (PreLoginApplySnapshotChangedException)
+        {
+            loggerFactory.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Apply")
+                .LogWarning("Pre-login Apply stopped before DDL because reviewed recovery revision/target changed or could not be proven.");
+            _ = await TryAppendPreDdlRefusalLocalAuditAsync(store, context);
+            _ = await RecoveryAuditRecorder.TryRecordTargetOnlyAsync(
+                context, runtimeConnection, "vendor.database.recovery.apply.pre_ddl_snapshot_changed");
+            await DatabaseRecoveryGuard.WriteRefusalAsync(
+                context, ErrorCatalog.ConfigInvalid, StatusCodes.Status409Conflict,
+                $"مقصد اتصال Runtime یا نسخهٔ مخزن بازیابی (revision) مرورشده در میانهٔ اعمال Migration تغییر کرد یا برای تطبیق قابل اثبات نیست؛ بنابراین عملیات پیش از هر DDL متوقف شد و هیچ Migration جدیدی روی دیتابیس مرورشده ({reviewedDatabase} روی {reviewedServer}) یا هیچ مقصد دیگری اجرا نشد. وضعیت بازیابی (/status) را تازه‌سازی کنید، مقصد فعلی را دوباره مرور کنید و تأییدهای تازه (و در حالت Confirm تأیید پشتیبان) را بزنید.");
+            return null;
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -1194,7 +1237,90 @@ public static class DatabaseRecoveryEndpoints
         }
     }
 
-    private static ApplyMigrationsResponse MapApplyResult(VendorSchemaApplyResult result, bool fromPreLogin = false)
+    private static async Task ReverifyPreDdlStoreSnapshotAsync(
+        HttpContext context,
+        IDatabaseRecoveryStore store,
+        string expectedRuntimeConnection,
+        long expectedRevision,
+        CancellationToken cancellationToken)
+    {
+        if (BeforePreLoginMigrationDdlForTests is { } beforeHook)
+        {
+            await beforeHook(context);
+        }
+
+        DatabaseRecoveryEnvelope? latest;
+        try
+        {
+            latest = await store.LoadAsync(cancellationToken);
+        }
+        catch (DatabaseRecoveryStoreException)
+        {
+            throw new PreLoginApplySnapshotChangedException();
+        }
+
+        if (latest is null ||
+            string.IsNullOrWhiteSpace(latest.RuntimeConnection) ||
+            DatabaseRecoveryStore.GetRevision(latest) != expectedRevision ||
+            !string.Equals(latest.RuntimeConnection, expectedRuntimeConnection, StringComparison.Ordinal))
+        {
+            throw new PreLoginApplySnapshotChangedException();
+        }
+    }
+
+    private static async Task<bool> TryAppendPreDdlRefusalLocalAuditAsync(IDatabaseRecoveryStore store, HttpContext context)
+    {
+        try
+        {
+            await store.AppendLocalAuditAsync(
+                new LocalRecoveryAuditEntry(
+                    DateTimeOffset.UtcNow,
+                    "apply-migrations",
+                    "refused-before-ddl-snapshot-changed",
+                    "local-fallback",
+                    ApiErrorResponses.GetOrCreateCorrelationId(context),
+                    "loopback-recovery"),
+                context.RequestAborted.IsCancellationRequested ? CancellationToken.None : context.RequestAborted);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            context.RequestServices.GetService<ILoggerFactory>()
+                ?.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Apply")
+                .LogWarning("Pre-DDL refusal local audit append failed ({ExceptionType}).", exception.GetType().FullName);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="loginName"/> equals the SQL login of the effective configured Runtime connection
+    /// (<c>ConnectionStrings:VendorDb</c>) used by this running host — never allow such login to receive Migration DDL rights.
+    /// </summary>
+    internal static bool MatchesEffectiveConfiguredRuntimeLogin(string? loginName, string? configuredRuntimeConnection)
+    {
+        if (string.IsNullOrWhiteSpace(loginName) || string.IsNullOrWhiteSpace(configuredRuntimeConnection))
+        {
+            return false;
+        }
+
+        try
+        {
+            var configured = new SqlConnectionStringBuilder(configuredRuntimeConnection);
+            return !configured.IntegratedSecurity &&
+                   !string.IsNullOrWhiteSpace(configured.UserID) &&
+                   string.Equals(loginName.Trim(), configured.UserID.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static ApplyMigrationsResponse MapApplyResult(
+        VendorSchemaApplyResult result,
+        bool fromPreLogin = false,
+        string? reviewedServer = null,
+        string? reviewedDatabase = null)
     {
         switch (result.Outcome)
         {
@@ -1223,7 +1349,11 @@ public static class DatabaseRecoveryEndpoints
                     ErrorCatalog.DatabaseNotProvenVendor =>
                         " این دیتابیس خالی یا تأییدنشده است و مسیر خودکار/بازیابی هرگز دیتابیس خالی را مقداردهی اولیه نمی‌کند.",
                     ErrorCatalog.DestructiveMigrationRequiresReview =>
-                        " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش database-status را در همان مقصد اجرا کنید: dotnet run --project Vendor/Vendor.Host -- database-status --expect-server=<سرور> --expect-database=<دیتابیس> (اگر کلید صریح ConnectionStrings:VendorDb در پیکربندی به مقصد دیگری ست شده باشد، دستور روی آن مقصد دیگر می‌ایستد؛ برای خواندن مقصد فایل بازیابی باید در همان جلسه VendorDb صریح خالی یا هم‌مقصد باشد — هیچ اتصال یا رمزی در خط فرمان قرار ندهید).",
+                        " برای بازبینی، پیش از تغییر، روی سرور فرمان فقط‌گزارش زیر را روی همان مقصد بازیابی اجرا کنید: dotnet run --project Vendor/Vendor.Host -- database-status --use-recovery-target" +
+                        (string.IsNullOrWhiteSpace(reviewedServer) || string.IsNullOrWhiteSpace(reviewedDatabase)
+                            ? string.Empty
+                            : $" --expect-server={reviewedServer} --expect-database={reviewedDatabase}") +
+                        " (گزینهٔ --use-recovery-target باعث می‌شود فرمان اتصال Runtime ذخیره‌شده در مخزن بازیابی را بخواند و بررسی کند، نه اتصال صریح متفاوت ConnectionStrings:VendorDb؛ با توقف Refused و کد خروج ۵ پیش از باز کردن هر اتصال SQL در صورت ناهماهنگی --expect-* و بدون گذاشتن رمز در خط فرمان. در Production باید پیش از اجرای فرمان یا Restart، مسیر کامل و قطعی (fully qualified) برای DataProtection:KeysDirectory تنظیم شده باشد، در غیر این صورت خود فرمان یا میزبان Production متوقف می‌شود.)",
                     _ => string.Empty
                 };
                 return new ApplyMigrationsResponse(

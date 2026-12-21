@@ -26,6 +26,7 @@ public sealed class RecoveryVendorSchemaService : VendorSchemaService
     private readonly string _runtimeConnection;
     private readonly string? _migrationConnection;
     private readonly ILogger<VendorSchemaService> _logger;
+    private readonly Func<CancellationToken, Task>? _beforeMigrationDdlAsync;
 
     public RecoveryVendorSchemaService(
         IServiceScopeFactory scopeFactory,
@@ -33,7 +34,8 @@ public sealed class RecoveryVendorSchemaService : VendorSchemaService
         string? migrationConnection,
         VendorSchemaUpdateOptions options,
         TimeProvider timeProvider,
-        ILogger<VendorSchemaService> logger)
+        ILogger<VendorSchemaService> logger,
+        Func<CancellationToken, Task>? beforeMigrationDdlAsync = null)
         : base(
             new TargetAuditScopeFactory(
                 scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory)),
@@ -53,7 +55,11 @@ public sealed class RecoveryVendorSchemaService : VendorSchemaService
         _runtimeConnection = runtimeConnection;
         _migrationConnection = migrationConnection;
         _logger = logger;
+        _beforeMigrationDdlAsync = beforeMigrationDdlAsync;
     }
+
+    protected internal override Task CheckBeforeMigrationDdlAsync(CancellationToken cancellationToken) =>
+        _beforeMigrationDdlAsync is null ? Task.CompletedTask : _beforeMigrationDdlAsync(cancellationToken);
 
     /// <summary>
     /// Read-only schema status on the explicit saved Runtime CS using standalone EF options (never host DI).
