@@ -1189,6 +1189,8 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(applyBodies).toHaveLength(1);
   });
 
+  const RECONCILE_409_MESSAGE = 'هویت Migration ممکن است در SQL ساخته یا تغییر داده شده باشد ولی ذخیرهٔ مخزن رد شد؛ طبق پیام هم‌ترازی سرور عمل کنید.';
+
   it('handles 409 conflict on Prepare by invalidating stale revision and keeping ops disabled (F)', async () => {
     let storeRevision = 1;
     const prepBodies: Record<string, unknown>[] = [];
@@ -1215,7 +1217,7 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
             body: {
               status: 409,
               errorCode: 'config_invalid',
-              userMessage: 'نسخهٔ مخزن بازیابی تغییر کرده است.',
+              userMessage: RECONCILE_409_MESSAGE,
             },
           };
         }
@@ -1231,11 +1233,13 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(prepBtn).toBeEnabled();
     fireEvent.click(prepBtn);
 
-    await screen.findByText('نسخهٔ مخزن بازیابی تغییر کرده است.');
+    await screen.findByText(RECONCILE_409_MESSAGE);
     expect(prepBodies).toHaveLength(1);
     expect(prepBodies[0]).toMatchObject({ expectedRevision: 1, server: 'sql-a.example', database: 'DbA' });
     await screen.findByTestId('status-refresh-alert');
     expect(screen.getByTestId('status-refresh-alert').textContent).toContain('409');
+    expect(screen.getByTestId('status-refresh-alert').textContent).toContain('پیام سرور');
+    expect(screen.getByTestId('status-refresh-alert').textContent).not.toContain('هیچ تغییری');
     expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
     expect(inputById('confirm-prepare-migration').checked).toBe(false);
 
