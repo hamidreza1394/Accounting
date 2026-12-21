@@ -437,6 +437,38 @@ public sealed class DatabaseRecoveryFinalReviewTests
         }
     }
 
+    [Fact]
+    public void RuntimePrivilegeProbe_RejectsExtraServerCreateImpersonateAndBackupRestorePermissions_WhileAllowingPublicConnectAndView()
+    {
+        var baselineProbe = new RuntimePrivilegeProbe(
+            PrivilegedServerRoles: [],
+            PrivilegedDatabaseRoles: [],
+            DatabasePermissions: ["SELECT", "INSERT", "UPDATE"],
+            ServerPermissions: ["CONNECT SQL", "VIEW ANY DATABASE"],
+            IsDbDataReader: true,
+            IsDbDataWriter: true);
+        Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(baselineProbe).Allowed);
+
+        foreach (var forbiddenServerPermission in new[]
+        {
+            "CREATE DATABASE",
+            "CREATE ENDPOINT",
+            "IMPERSONATE ANY LOGIN",
+            "BACKUP ANY DATABASE",
+            "RESTORE ANY DATABASE",
+            "CREATE LOGIN"
+        })
+        {
+            var elevated = baselineProbe with
+            {
+                ServerPermissions = ["CONNECT SQL", "VIEW ANY DATABASE", forbiddenServerPermission]
+            };
+            var verdict = RecoveryRuntimePrivilegePolicy.Evaluate(elevated);
+            Assert.False(verdict.Allowed, $"Server permission {forbiddenServerPermission} must not be allowed for Runtime.");
+            Assert.False(string.IsNullOrWhiteSpace(verdict.MessageFa));
+        }
+    }
+
     // ================= helpers =================
 
     private static string BuildSqlCs(string dataSource, string catalog, string user, string password) => new SqlConnectionStringBuilder
