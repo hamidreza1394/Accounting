@@ -649,7 +649,7 @@ public sealed class DatabaseRecoveryReviewFixTests
             using var recoveryStatus = await client.GetAsync(DatabaseRecoveryEndpoints.StatusPath);
             Assert.Equal(HttpStatusCode.OK, recoveryStatus.StatusCode); // Real admission gate passes /api/system/* through.
             using var authMe = await client.GetAsync("/api/auth/me");
-            Assert.Equal(HttpStatusCode.OK, authMe.StatusCode); // /api/auth/* is outside IsGuardedPath.
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, authMe.StatusCode); // Normal /api/auth/* stays closed until independent checkpoint verified.
 
             // Integrity errors still fail closed on startup (never downgraded to recovery deferral).
             var nonBlankCfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
