@@ -224,6 +224,7 @@
 | [handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md](handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md) | اصلاح بازبینی مستقل طرح تکمیل Vendor: تفکیک HSM مخصوص offline-revocation از CNG مجاز D-107 و معیار Skipهای پلتفرمی در Baseline (2026-12-02) |
 
 | [FISCAL_PERIOD_DATA_MODEL.md](FISCAL_PERIOD_DATA_MODEL.md) | مدل منطقی پیشنهادی مالکیت Company-level، Snapshot اطلاعات پایه در توپولوژی Company+FiscalPeriod، پرونده‌های بلندمدت، OriginFiscalPeriodId، مشارکت پرونده در سال جدید، شماره‌گذاری و افتتاحیه (D-117؛ Schema/Migration هنوز NotImplemented) |
+| [INVENTORY_SETTINGS_DESIGN.md](INVENTORY_SETTINGS_DESIGN.md) | طراحی پیشنهادی D-155 برای فرم تنظیمات انبار: کدینگ کالا، ساختار ویژگی‌ها و قواعد کدگذاری انبار/مرکز نگهداری؛ Proposed و مشروط به تأیید مالکیت Product و دامنه Company/FiscalPeriod؛ بدون مجوز پیاده‌سازی |
 
 | سند | شرح |
 |---|---|
