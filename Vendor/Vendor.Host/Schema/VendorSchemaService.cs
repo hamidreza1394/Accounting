@@ -97,8 +97,8 @@ public static class VendorSchemaEvaluator
 
 /// <summary>
 /// Reads and applies Vendor EF Core migrations. Reading is side-effect free; applying is serialised in
-/// process, re-evaluates the state inside the lock, refuses anything that is not a proven Vendor database
-/// and records an audit event. EF Core additionally takes its own database migration lock.
+/// process (across ALL instances including per-request recovery schema services), re-evaluates the state inside the lock,
+/// refuses anything that is not a proven Vendor database and records an audit event. EF Core additionally takes its own database migration lock.
 /// </summary>
 public class VendorSchemaService(
     IServiceScopeFactory scopeFactory,
@@ -108,7 +108,9 @@ public class VendorSchemaService(
     ILogger<VendorSchemaService> logger) : IDisposable
 {
     private static readonly TimeSpan StatusCacheLifetime = TimeSpan.FromSeconds(15);
-    private readonly SemaphoreSlim _applyLock = new(1, 1);
+    // Process-wide shared lock so pre-login recovery instances and the host singleton never evaluate pending migrations
+    // or run DDL concurrently. Never disposed by instances because instances are short-lived while this lock is process-wide.
+    private static readonly SemaphoreSlim ProcessApplyLock = new(1, 1);
     private readonly object _cacheLock = new();
     private VendorSchemaStatus? _cachedStatus;
     private DateTimeOffset _cachedAtUtc;
@@ -118,9 +120,11 @@ public class VendorSchemaService(
 
     public VendorSchemaUpdateOptions Options => options;
 
+    /// <summary>Process-wide gate shared with recovery store commits so wizard saves cannot commit mid-pre-DDL window.</summary>
+    internal static SemaphoreSlim SchemaApplyDecisionLock => ProcessApplyLock;
+
     public void Dispose()
     {
-        _applyLock.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -180,11 +184,17 @@ public class VendorSchemaService(
     public async Task<VendorSchemaApplyResult> ApplyAsync(
         string trigger,
         Guid? actorUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool>? canStartMigration = null)
     {
-        await _applyLock.WaitAsync(cancellationToken);
+        await ProcessApplyLock.WaitAsync(cancellationToken);
         try
         {
+            if (canStartMigration is not null && !canStartMigration())
+            {
+                return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], AuditCheckpointNotVerifiedCode);
+            }
+
             var status = await GetStatusAsync(allowCached: false, cancellationToken);
             if (status.State == VendorSchemaState.UpToDate)
             {
@@ -261,6 +271,17 @@ public class VendorSchemaService(
                     return Refuse(RefusalCodeFor(targetStatus.State), "Target" + targetStatus.State);
                 }
 
+                // Recovery overrides this to re-verify the reviewed store revision/target while still holding the
+                // process-wide Apply lock and BEFORE any DDL runs. Default is a no-op for host callers.
+                await CheckBeforeMigrationDdlAsync(cancellationToken);
+
+                // Re-check admission right before MigrateAsync while still holding ProcessApplyLock. Once MigrateAsync starts,
+                // it is never cancelled and runs to completion (MigrateAsync below takes no token).
+                if (canStartMigration is not null && !canStartMigration())
+                {
+                    return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], AuditCheckpointNotVerifiedCode);
+                }
+
                 var applied = targetStatus.Pending.ToArray();
                 try
                 {
@@ -316,7 +337,7 @@ public class VendorSchemaService(
         }
         finally
         {
-            _applyLock.Release();
+            ProcessApplyLock.Release();
         }
     }
 
@@ -333,6 +354,7 @@ public class VendorSchemaService(
     private const int MigrationCommandTimeoutSeconds = 600;
 
     public const string MigrationTargetUnavailableCode = "migration_target_unavailable";
+    public const string AuditCheckpointNotVerifiedCode = "audit_checkpoint_not_verified";
     public const string MigrationTargetUnprovenCode = "migration_target_unproven";
     public const string MigrationTargetMismatchCode = "migration_target_mismatch";
 
@@ -355,6 +377,12 @@ public class VendorSchemaService(
     /// from it (never the runtime connection); without one the runtime context is both the checked and the changed
     /// database by construction. Seam for tests.
     /// </summary>
+    /// <summary>
+    /// Hook run inside the process-wide Apply lock, after target status/identity checks and BEFORE any DDL (MigrateAsync).
+    /// Default does nothing; pre-login recovery overrides it to refuse when the reviewed store revision/target changed.
+    /// </summary>
+    protected internal virtual Task CheckBeforeMigrationDdlAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     protected internal virtual async Task<IVendorMigrationTarget> OpenMigrationTargetAsync(
         string? migrationConnection,
         CancellationToken cancellationToken)

@@ -15,6 +15,32 @@ internal static class VendorDevelopmentMigrationIdentity
 {
     internal const string DefaultLoginName = "FaranouVendorMigrator";
 
+    /// <summary>
+    /// Deterministic (never random) login name dedicated to one target database, used by database recovery when the
+    /// operator leaves MigrationUserName blank. Each database/installation gets its own login instead of sharing
+    /// <see cref="DefaultLoginName"/> server-wide; reruns for the same database produce the exact same name.
+    /// Never changes <see cref="TryResolveLoginName"/>'s compatibility default, and never relies on sharing with
+    /// another installation's database. Format is ASCII letters/digits/underscore (starts with a letter,
+    /// &lt;128 chars) and always passes <c>VendorRuntimeLoginName.TryValidate</c>.
+    /// </summary>
+    internal static string DeriveDatabaseScopedLoginName(string database)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(database);
+        const string prefix = "FaranouVendorMigrator_";
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(database.Trim().ToLowerInvariant())))[..16].ToLowerInvariant();
+
+        var stem = new System.Text.StringBuilder();
+        foreach (var ch in database.Trim())
+        {
+            if (stem.Length >= 24) break;
+            if (char.IsAsciiLetterOrDigit(ch)) stem.Append(ch);
+        }
+
+        if (stem.Length == 0) stem.Append("Db");
+        return prefix + stem + "_" + hash;
+    }
+
     // db_ddladmin lets the identity create/alter/drop objects in the database; the data roles let it
     // read and write __EFMigrationsHistory and perform data-fix steps that migrations contain.
     internal static readonly string[] DatabaseRoles = ["db_ddladmin", "db_datareader", "db_datawriter"];
@@ -57,7 +83,8 @@ internal static class VendorDevelopmentMigrationIdentity
     /// <summary>
     /// Ensures the migration identity and returns a verified connection string for it.
     /// A fresh login gets a generated password (or the supplied one); an existing login is reused only
-    /// after a real connection proof with the supplied password, and its password is never changed.
+    /// after a real connection proof with the supplied password, its matching saved password, or a matching
+    /// explicit VendorMigrationDb password — and an existing login's password is never changed (no ALTER LOGIN).
     /// </summary>
     internal static async Task<Result> EnsureAsync(
         SqlConnectionStringBuilder setupBuilder,
@@ -65,9 +92,16 @@ internal static class VendorDevelopmentMigrationIdentity
         string loginName,
         string? suppliedPassword,
         CancellationToken cancellationToken,
-        string? savedConnectionString = null)
+        string? savedConnectionString = null,
+        string? explicitMigrationConnectionString = null)
     {
         var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
+        // When an external explicit ConnectionStrings:VendorMigrationDb uses this SQL login on the SAME setup DataSource,
+        // its configured password in this process cannot be updated by writing to the recovery store (explicit wins on restart).
+        // Rotation of that login is still protected by UserID, while reuse of the explicit password (and fresh-login assignment
+        // of that password) is bound to matching DataSource so an explicit credential is never sent to another SQL endpoint (#48).
+        var (explicitLoginNeedsProtection, explicitLoginPassword) =
+            ReadExplicitMigrationLoginProtection(explicitMigrationConnectionString, loginName, setupBuilder.DataSource);
 
         var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
         {
@@ -75,15 +109,31 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
-        // This setup flow is scoped to the Vendor database; it never enumerates or audits unrelated databases.
+        // This setup flow scopes its users/grants to the target Vendor database. Existing logins are never password-reset:
+        // reuse always requires proving a current password (supplied, matching saved, or matching explicit) by opening a connection.
 
         var createdFresh = false;
         string? password = suppliedPassword;
         if (!loginExists)
         {
-            password = string.IsNullOrEmpty(password)
-                ? VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()
-                : password;
+            if (explicitLoginNeedsProtection)
+            {
+                if (string.IsNullOrEmpty(explicitLoginPassword) ||
+                    (!string.IsNullOrEmpty(password) && !string.Equals(password, explicitLoginPassword, StringComparison.Ordinal)))
+                {
+                    throw new VendorMigrationIdentityException(
+                        $"ساخت Login تازه «{loginName}» با گذرواژه‌ای متفاوت از گذرواژهٔ ثبت‌شده در اتصال صریح VendorMigrationDb روی همین سرور سازگار نیست؛ پس از Restart اتصال صریح همچنان رمز خودش را انتخاب می‌کند و خراب می‌شود. ابتدا گذرواژهٔ VendorMigrationDb صریح و گذرواژهٔ این مرحله را یکسان و هم‌تراز کنید؛ پیش از ساخت Login متوقف شد و هیچ تغییری در SQL ایجاد نشد.");
+                }
+
+                password = explicitLoginPassword;
+            }
+            else
+            {
+                password = string.IsNullOrEmpty(password)
+                    ? VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()
+                    : password;
+            }
+
             try
             {
                 await NonQueryAsync(
@@ -161,7 +211,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 // Ownership proof BEFORE any grant: a real login attempt with the supplied credentials.
                 if (!await CanConnectAsync(BuildConnection(target, loginName, password, catalog: "master"), cancellationToken))
                 {
-                    throw new VendorMigrationIdentityException($"اتصال با گذرواژهٔ ارائه‌شده برای «{loginName}» تأیید نشد؛ مالکیت Login موجود اثبات نشد.");
+                    throw new VendorMigrationIdentityException($"اتصال با گذرواژهٔ ارائه‌شده برای «{loginName}» تأیید نشد؛ مالکیت Login موجود اثبات نشد و گذرواژهٔ Login موجود تغییر نمی‌کند.");
                 }
             }
             else if (TryReadSavedPassword(savedConnectionString, target, loginName) is { } savedPassword &&
@@ -170,25 +220,24 @@ internal static class VendorDevelopmentMigrationIdentity
                 // Restart or re-run: the credential saved by an earlier setup still works, so it is reused.
                 password = savedPassword;
             }
-            else if (await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken))
+            else if (!string.IsNullOrEmpty(explicitLoginPassword) &&
+                     await CanConnectAsync(BuildConnection(target, loginName, explicitLoginPassword, catalog: "master"), cancellationToken))
             {
-                // The login was created by this product (ownership marker bound to its SID) and its saved credential is
-                // gone or stale: rotate the password of OUR OWN dedicated login. A login this flow did not create is
-                // never password-reset.
-                password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-                await NonQueryAsync(setupBuilder, cancellationToken, command =>
-                {
-                    command.CommandText = """
-                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = N' + QUOTENAME(@password, '''');
-                        EXEC sys.sp_executesql @sql;
-                        """;
-                    command.Parameters.Add(Param("@login", loginName));
-                    command.Parameters.Add(Param("@password", password));
-                });
+                // Explicit VendorMigrationDb for this server login holds the working SQL password: reuse it verbatim and
+                // persist it to store so BOTH explicit configuration and store stay valid without rotating the login.
+                password = explicitLoginPassword;
+            }
+            else if (explicitLoginNeedsProtection)
+            {
+                throw new VendorMigrationIdentityException(
+                    $"اتصال صریح VendorMigrationDb در این سرویس روی همین سرور SQL از Login «{loginName}» استفاده می‌کند و گذرواژهٔ ثبت‌شده در آن (یا در مخزن بازیابی) با SQL تأیید نشد. چرخش گذرواژه با ALTER LOGIN انجام نشد تا اعتبارنامهٔ صریح برنده پس از Restart خراب نشود؛ گذرواژهٔ فعلی صحیح Login را در migrationPassword بدهید تا پس از اثبات اتصال بدون تغییر گذرواژه استفاده شود، یا تنظیم صریح را با DBA هماهنگ کنید. پیش از هر تغییر گذرواژه در SQL متوقف شد.");
             }
             else
             {
-                throw new VendorMigrationIdentityException($"Login «{loginName}» از قبل وجود دارد و ساخت‌ِ همین برنامه نیست و گذرواژهٔ آن اثبات نشد؛ گذرواژهٔ حساب Migration را وارد کنید یا نام دیگری انتخاب کنید. گذرواژهٔ Login موجود تغییر نمی‌کند.");
+                // Ownership marker (IsOwnedByThisProductAsync) and cross-database exclusivity NEVER authorize
+                // changing an existing login's password: without a proven current password, stop without ALTER LOGIN.
+                throw new VendorMigrationIdentityException(
+                    $"Login «{loginName}» از قبل وجود دارد ولی گذرواژهٔ فعلی آن با گذرواژهٔ ذخیره‌شده یا گذرواژهٔ اتصال صریح تأیید نشد؛ گذرواژهٔ فعلی صحیح این Login را وارد کنید یا نام Login اختصاصی دیگری انتخاب کنید. گذرواژهٔ Login موجود (حتی Login دارای نشان مالکیت این برنامه) بدون اثبات گذرواژه تغییر نمی‌کند و هیچ ALTER LOGIN اجرا نشد.");
             }
         }
 
@@ -568,6 +617,39 @@ internal static class VendorDevelopmentMigrationIdentity
         return await command.ExecuteScalarAsync(cancellationToken) is int count && count > 0;
     }
 
+    private static (bool ExplicitLoginNeedsProtection, string? Password) ReadExplicitMigrationLoginProtection(
+        string? explicitMigrationConnectionString,
+        string loginName,
+        string setupDataSource)
+    {
+        if (string.IsNullOrWhiteSpace(explicitMigrationConnectionString))
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var configured = new SqlConnectionStringBuilder(explicitMigrationConnectionString);
+            var userMatches = !configured.IntegratedSecurity &&
+                              string.Equals(configured.UserID, loginName, StringComparison.OrdinalIgnoreCase);
+            if (!userMatches)
+            {
+                return (false, null);
+            }
+
+            // Rotation of this login is still protected (ExplicitLoginNeedsProtection = true) even when DataSource strings
+            // differ, so ALTER LOGIN never breaks a config-bound login name. But its password is ONLY returned/reused
+            // (for fresh-login password assignment or login-probe reuse) when configured.DataSource matches setupBuilder.DataSource
+            // (OrdinalIgnoreCase); otherwise a second SQL endpoint sharing the login name would receive this credential (#48).
+            var sameDataSource = string.Equals(configured.DataSource, setupDataSource, StringComparison.OrdinalIgnoreCase);
+            return (true, sameDataSource && !string.IsNullOrEmpty(configured.Password) ? configured.Password : null);
+        }
+        catch (ArgumentException)
+        {
+            return (false, null);
+        }
+    }
+
     private static string? TryReadSavedPassword(string? savedConnectionString, SqlConnectionStringBuilder target, string loginName)
     {
         if (string.IsNullOrWhiteSpace(savedConnectionString))
@@ -581,6 +663,7 @@ internal static class VendorDevelopmentMigrationIdentity
             return !saved.IntegratedSecurity &&
                    string.Equals(saved.UserID, loginName, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(saved.DataSource, target.DataSource, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(saved.InitialCatalog, target.InitialCatalog, StringComparison.OrdinalIgnoreCase) &&
                    !string.IsNullOrEmpty(saved.Password)
                 ? saved.Password
                 : null;
@@ -588,6 +671,110 @@ internal static class VendorDevelopmentMigrationIdentity
         catch (ArgumentException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Proves that a marker-owned login has NO database user (any user name mapped to its SID) in any OTHER online user
+    /// database on this SQL Server instance before its server-wide password is rotated. Zero rows in
+    /// <c>sys.database_principals</c> are accepted as proof ONLY when complete visibility of other users' principals
+    /// is proven: the candidate list requires <c>sysadmin</c> or server <c>VIEW ANY DATABASE</c>, and inside EVERY candidate
+    /// online non-target database (excluded by <c>database_id</c> via <c>DB_ID(@targetDb)</c>, never by name collation)
+    /// <c>USE</c> must succeed and the setup identity must be <c>sysadmin</c> or hold database-level <c>ALTER ANY USER</c>.
+    /// Otherwise rows in <c>sys.database_principals</c> are silently filtered out rather than raising an error (or
+    /// three-part <c>USE</c> fails with error 916 when <c>guest</c> has no access), so a filtered zero is NOT proof of exclusivity.
+    /// Returns <c>false</c> (ambiguous -> refuse rotation) on missing visibility, <c>DB_ID</c>/<c>sid</c> not resolvable,
+    /// <c>USE</c> failure, or query error. OFFLINE/non-user databases are ignored (state = 0, database_id &gt; 4).
+    /// Checked by login SID, not user display name. This method NEVER grants <c>ALTER ANY USER</c> or any permission —
+    /// it only checks visibility already held by the DBA-supplied setup identity. SQL text is a fixed literal and
+    /// identifiers are quoted server-side with QUOTENAME; values travel only as parameters.
+    /// </summary>
+    internal static async Task<bool> IsLoginExclusiveToTargetDatabaseAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        string targetDatabase,
+        string loginName,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var master = new SqlConnectionStringBuilder(setupBuilder.ConnectionString)
+            {
+                InitialCatalog = "master",
+                Pooling = false
+            };
+            await using var connection = new SqlConnection(master.ConnectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandTimeout = 30;
+            command.CommandText = """
+                SET NOCOUNT ON;
+                IF ISNULL(IS_SRVROLEMEMBER('sysadmin'), 0) <> 1 AND ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) <> 1
+                BEGIN
+                    SELECT CONVERT(bigint, -1);
+                    RETURN;
+                END;
+
+                DECLARE @targetDbId int = DB_ID(@targetDb);
+                IF @targetDbId IS NULL
+                BEGIN
+                    SELECT CONVERT(bigint, -1);
+                    RETURN;
+                END;
+
+                DECLARE @sid varbinary(85) = (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S');
+                IF @sid IS NULL
+                BEGIN
+                    SELECT CONVERT(bigint, -1);
+                    RETURN;
+                END;
+
+                DECLARE @mapped bigint = 0;
+                DECLARE @part bigint = 0;
+                DECLARE @failed bit = 0;
+                DECLARE @db sysname;
+                DECLARE @sql nvarchar(max);
+                DECLARE migExclusivityCur CURSOR LOCAL FAST_FORWARD FOR
+                    SELECT d.name FROM sys.databases d
+                    WHERE d.database_id > 4 AND d.state = 0 AND d.database_id <> @targetDbId
+                    ORDER BY d.database_id;
+                OPEN migExclusivityCur;
+                FETCH NEXT FROM migExclusivityCur INTO @db;
+                WHILE @@FETCH_STATUS = 0
+                BEGIN
+                    IF @failed = 0
+                    BEGIN
+                        SET @part = -1;
+                        SET @sql = N'USE ' + QUOTENAME(@db) + N'; IF ISNULL(IS_SRVROLEMEMBER(''sysadmin''), 0) <> 1 AND ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), ''DATABASE'', ''ALTER ANY USER''), 0) <> 1 BEGIN SELECT @cntOut = CONVERT(bigint, -1); END ELSE BEGIN SELECT @cntOut = COUNT_BIG(*) FROM sys.database_principals WHERE sid = @sidFilter; END';
+                        BEGIN TRY
+                            EXEC sys.sp_executesql @sql, N'@cntOut bigint OUTPUT, @sidFilter varbinary(85)', @cntOut = @part OUTPUT, @sidFilter = @sid;
+                            IF @part IS NULL OR @part < 0 SET @failed = 1;
+                            ELSE SET @mapped = @mapped + @part;
+                        END TRY
+                        BEGIN CATCH
+                            SET @failed = 1;
+                        END CATCH;
+                    END
+                    FETCH NEXT FROM migExclusivityCur INTO @db;
+                END;
+                CLOSE migExclusivityCur;
+                DEALLOCATE migExclusivityCur;
+                IF @failed = 1 SELECT CONVERT(bigint, -1); ELSE SELECT @mapped;
+                """;
+            command.Parameters.Add(Param("@login", loginName));
+            command.Parameters.Add(Param("@targetDb", targetDatabase));
+            var result = await command.ExecuteScalarAsync(cancellationToken);
+            return result is not null and not DBNull &&
+                   Convert.ToInt64(result, System.Globalization.CultureInfo.InvariantCulture) == 0L;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Exclusivity/visibility could not be verified -> ambiguous -> never rotate.
+            Console.Error.WriteLine($"Migration login exclusivity check could not complete ({exception.GetType().Name}); password rotation skipped.");
+            return false;
         }
     }
 

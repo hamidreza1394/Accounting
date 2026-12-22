@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Faranou.Vendor.Host;
+using Faranou.Vendor.Host.DatabaseRecovery;
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Errors;
@@ -105,7 +106,9 @@ if (maintenanceCommandRequested)
     // user. Reuse it for the one-time bootstrap command when no explicit configuration wins.
     // A database command outside Development never takes it: the operator's saved Development
     // database is not the installation being upgraded.
+    var useRecoveryStoreTarget = VendorDatabaseCommand.UsesRecoveryStoreTarget(args);
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"])
+        && !useRecoveryStoreTarget
         && (!databaseCommandRequested || builder.Environment.IsDevelopment()))
     {
         var savedConnection = VendorDevelopmentDatabaseSetup.ReadSavedConnection();
@@ -113,6 +116,41 @@ if (maintenanceCommandRequested)
         {
             builder.Configuration["ConnectionStrings:VendorDb"] = savedConnection;
             Program.LoadSavedMigrationConnection(builder.Configuration, builder.Configuration);
+        }
+    }
+
+    if (databaseCommandRequested)
+    {
+        // Recovery handoff (Issue #1026): database-status (and upgrade-database) can read the saved
+        // recovery target from the protected .dat store when VendorDb is blank (or keep an explicit
+        // VendorDb that already points at the same target). No secret ever goes on the command line;
+        // --expect-server/--expect-database confirm exact target non-interactively.
+        if (useRecoveryStoreTarget)
+        {
+            // Explicit handoff option for read-only database-status: inspect the saved recovery Runtime target from .dat
+            // even when an explicit VendorDb points elsewhere (this command process only; never touches files or OS env).
+            bool loadedRecoveryTarget;
+            try
+            {
+                loadedRecoveryTarget = await DatabaseRecoveryStartupConfiguration.ApplyRecoveryStoreTargetAsync(
+                    builder.Configuration, CancellationToken.None, builder.Environment);
+            }
+            catch (Exception exception) when (exception is DatabaseRecoveryStoreException or IOException or UnauthorizedAccessException)
+            {
+                loadedRecoveryTarget = false;
+            }
+
+            if (!loadedRecoveryTarget)
+            {
+                Console.Error.WriteLine("Recovery store Runtime target was not readable, or DataProtection:KeysDirectory is not fully qualified in Production. Nothing was queried; check FARANO_VENDOR_DataProtection__KeysDirectory and the store path.");
+                Environment.ExitCode = (int)VendorDatabaseCommandOutcome.DatabaseUnavailable;
+                return;
+            }
+        }
+        else
+        {
+            await DatabaseRecoveryStartupConfiguration.ApplyAsync(
+                builder.Configuration, builder.Configuration, CancellationToken.None, builder.Environment);
         }
     }
 
@@ -192,6 +230,11 @@ if (maintenanceCommandRequested)
     Environment.ExitCode = exitCode;
     return;
 }
+
+// بازیابی اتصال دیتابیس (Issue #1026): اتصال‌های ذخیره‌شده با Data Protection فقط زمانی بارگذاری می‌شوند که
+// ConnectionStrings:VendorDb خالی است (پیکربندی صریح اپراتور همیشه برنده است)؛ در میزبان وب و همچنین در دستورهای نگهداری database-status/upgrade-database.
+// این بارگذاری پیش از بررسی حالت setup-only در Development و پیش از AddVendorPersistence انجام می‌شود.
+await DatabaseRecoveryStartupConfiguration.ApplyAsync(builder.Configuration, builder.Configuration, environment: builder.Environment);
 
 // Local Development setup is opt-in through the Vendor.Host launch profile. A saved
 // per-user Windows Credential Manager value is loaded only when configuration did not provide one.
@@ -776,6 +819,27 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
+    // بازیابی اتصال دیتابیس پیش از ورود (Issue #1026): ۱۰ خواندن/آزمون و ۳ تغییر در دقیقه برای هر آدرس IP.
+    options.AddPolicy(DatabaseRecoveryEndpoints.ReadRatePolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 10,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+    options.AddPolicy(DatabaseRecoveryEndpoints.MutateRatePolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 3,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
 });
 
 // Identity options, stores, sign-in manager and token providers are registered once by AddVendorPersistence.
@@ -835,16 +899,39 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<VendorDevelopmentSetupBootstrapToken>();
 builder.Services.AddSingleton<VendorDevelopmentSetupChallenge>();
 
-builder.Services.AddHostedService<VendorAuditCheckpointStartupService>();
+// بازیابی اتصال دیتابیس (Issue #1026): وقتی دیتابیس در دسترس نیست checkpoint به تأخیر می‌افتد، اما تغییر تمامیت زنجیره fail-closed می‌ماند.
+builder.Services.AddSingleton<DatabaseRecoveryAuditAdmissionState>();
+builder.Services.AddHostedService<DatabaseRecoveryAuditCheckpointStartupService>();
+if (builder.Environment.IsProduction())
+{
+    builder.Services.AddHostedService<DatabaseRecoveryAuditCheckpointRetryService>();
+}
 
 // D-129: schema-update policy (Development asks for confirmation, Production/Staging update automatically).
 builder.Services.AddSingleton(serviceProvider => VendorSchemaUpdateOptions.Resolve(
     serviceProvider.GetRequiredService<IConfiguration>(),
     serviceProvider.GetRequiredService<IHostEnvironment>()));
 builder.Services.AddSingleton<VendorSchemaService>();
-builder.Services.AddHostedService<VendorSchemaStartupService>();
+// بازیابی اتصال دیتابیس (Issue #1026): Auto در دسترس بودن دیتابیس همان کار قبلی را می‌کند؛ در Unavailable فرایند متوقف نمی‌شود.
+builder.Services.AddHostedService(provider => new DatabaseRecoverySchemaStartupService(
+    provider.GetRequiredService<VendorSchemaService>(),
+    provider.GetRequiredService<ILogger<DatabaseRecoverySchemaStartupService>>(),
+    provider.GetRequiredService<DatabaseRecoveryAuditAdmissionState>()));
+
+builder.Services.AddSingleton<VendorDatabaseRecoveryChallenge>();
+builder.Services.AddSingleton<IDatabaseRecoveryStore>(serviceProvider => new DatabaseRecoveryStore(
+    serviceProvider.GetRequiredService<IDataProtectionProvider>(),
+    serviceProvider.GetRequiredService<IConfiguration>(),
+    builder.Environment.WebRootPath,
+    builder.Environment.ContentRootPath,
+    serviceProvider.GetRequiredService<ILogger<DatabaseRecoveryStore>>()));
+builder.Services.AddSingleton<IDatabaseRecoveryDiagnoser>(serviceProvider =>
+    new DatabaseRecoveryDiagnoser(serviceProvider.GetRequiredService<IConfiguration>()));
 
 var app = builder.Build();
+
+// کد بازیابی فقط یک‌بار و مستقیماً روی Console این فرایند چاپ می‌شود (نه در ILogger و نه در هیچ پاسخ HTTP).
+app.Services.GetRequiredService<VendorDatabaseRecoveryChallenge>().PrintToConsoleOnce();
 
 // The single unexpected-failure path: one correlation id per request, one stable contract body,
 // one safe log line. Every other middleware and endpoint sits behind this boundary.
@@ -907,6 +994,11 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseStaticFiles();
+// بازیابی اتصال دیتابیس (Issue #1026): no-store روی همهٔ پاسخ‌ها (حتی ۴۲۹/۴۰۳) و جلوگیری از خواندن دیتابیس توسط اعتبارسنج کوکی نشست در مسیر پیش از ورود.
+app.UseDatabaseRecoveryPreAuthenticationBoundary();
+// Production audit-checkpoint admission gate runs BEFORE schema guard and cookie/session authentication so deferred or
+// integrity-latched normal requests never touch business/Identity tables while recovery paths stay open.
+app.UseDatabaseRecoveryAuditAdmission();
 app.UseRateLimiter();
 // D-129/D-135: answer with a clear 503 while the schema is behind the model, not a raw SQL exception. It comes
 // before authentication because validating a session cookie already reads identity and session tables.
@@ -927,7 +1019,9 @@ app.Use(async (context, next) =>
             path.Equals("/api/auth/antiforgery", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
-            path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase);
+            path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase) ||
+            (path.StartsWithSegments(DatabaseRecoveryEndpoints.BasePath, StringComparison.OrdinalIgnoreCase) &&
+             !path.StartsWithSegments(DatabaseRecoveryEndpoints.BasePath + "/admin", StringComparison.OrdinalIgnoreCase));
 
         if (user is { IsEnabled: true, MustChangePassword: true } && !allowedDuringForcedPasswordChange)
         {
@@ -991,6 +1085,7 @@ if (app.Environment.IsProduction())
 }
 app.MapVendorBootstrap();
 app.MapVendorSchemaEndpoints();
+app.MapDatabaseRecoveryEndpoints();
 app.MapVendorAuthentication();
 app.MapVendorTotpAuthenticators();
 app.MapVendorPasskeyManagement();

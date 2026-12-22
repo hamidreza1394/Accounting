@@ -298,3 +298,10 @@
 | سند | کاربرد |
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md](handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md) | ثبت وضعیت ادغام PR #996، CI واقعی روی main@76bc18c، شکست E2E در TPM-backed offline-revocation anchor و مرز پیگیری مستقل خارج از PR Vendor |
+
+## افزودهٔ ۲۰۲۶-۱۲-۲۰ — بازیابی دیتابیس Vendor و مقاومت راه‌اندازی (#1026)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-1026-database-recovery.md](handoffs/ISSUE-1026-database-recovery.md) | تحویل بازیابی گرافیکی اتصال دیتابیس پیش از ورود و مقاومت راه‌اندازی (#1026، تصمیم‌های Accepted D-145 و D-146؛ تفکیک کد اجراشدهٔ محلی از `C# build/tests & SQL Server tests are Not Verified locally`) |
+| D-145 و D-146 در [DECISIONS.md](DECISIONS.md) | ADRهای بازیابی اتصال دیتابیس Vendor پیش از ورود و اصلاحیه‌های امنیتی/معماری بازبینی PR #1028 (Append-only) |

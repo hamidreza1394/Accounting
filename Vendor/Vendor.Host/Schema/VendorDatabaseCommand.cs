@@ -34,9 +34,27 @@ public static class VendorDatabaseCommand
     private const string InitializeEmpty = "--initialize-empty";
     private const string ExpectServerPrefix = "--expect-server=";
     private const string ExpectDatabasePrefix = "--expect-database=";
+    public const string UseRecoveryTargetFlag = "--use-recovery-target";
+
+    /// <summary>
+    /// True only for the read-only <c>database-status</c> handoff command carrying <c>--use-recovery-target</c>,
+    /// which asks Program.cs to bind <c>ConnectionStrings:VendorDb</c> to the saved recovery target in the protected store
+    /// (instead of a conflicting explicit VendorDb) for that command process only.
+    /// </summary>
+    public static bool UsesRecoveryStoreTarget(IReadOnlyList<string> args) =>
+        args.Count > 0 &&
+        string.Equals(args[0], StatusCommand, StringComparison.Ordinal) &&
+        args.Contains(UseRecoveryTargetFlag, StringComparer.Ordinal);
 
     public static bool IsRequested(IReadOnlyList<string> args) =>
         args.Count > 0 && args[0] is StatusCommand or UpgradeCommand;
+
+    private static bool IsAllowedOption(string option, bool isStatusCommand) =>
+        option is BackupConfirmed or InitializeEmpty
+        || option.StartsWith(BackupToPrefix, StringComparison.Ordinal)
+        || option.StartsWith(ExpectServerPrefix, StringComparison.Ordinal)
+        || option.StartsWith(ExpectDatabasePrefix, StringComparison.Ordinal)
+        || (isStatusCommand && string.Equals(option, UseRecoveryTargetFlag, StringComparison.Ordinal));
 
     public static async Task<VendorDatabaseCommandOutcome> RunAsync(
         IServiceProvider services,
@@ -48,10 +66,10 @@ public static class VendorDatabaseCommand
     {
         var options = args.Skip(1).ToArray();
         var backupTo = options.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.Ordinal))?[BackupToPrefix.Length..];
-        if (!IsRequested(args) || options.Any(a => a is not (BackupConfirmed or InitializeEmpty) && !a.StartsWith(BackupToPrefix, StringComparison.Ordinal)
-                && !a.StartsWith(ExpectServerPrefix, StringComparison.Ordinal) && !a.StartsWith(ExpectDatabasePrefix, StringComparison.Ordinal)))
+        var isStatusCommand = args.Count > 0 && string.Equals(args[0], StatusCommand, StringComparison.Ordinal);
+        if (!IsRequested(args) || options.Any(a => !IsAllowedOption(a, isStatusCommand)))
         {
-            await output.WriteLineAsync($"Usage: {StatusCommand} | {UpgradeCommand} [{BackupToPrefix}<path on the SQL Server> | {BackupConfirmed}] [{InitializeEmpty}]");
+            await output.WriteLineAsync($"Usage: {StatusCommand} [--use-recovery-target] | {UpgradeCommand} [{BackupToPrefix}<path on the SQL Server> | {BackupConfirmed}] [{InitializeEmpty}]");
             VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BadRequest, logger, "usage");
             return VendorDatabaseCommandOutcome.UsageError;
         }

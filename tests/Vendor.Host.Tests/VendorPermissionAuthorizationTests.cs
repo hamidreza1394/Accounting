@@ -129,7 +129,17 @@ public sealed class VendorPermissionAuthorizationTests
             // Machine-to-machine operational command acknowledgement intake (D-131, Stage 4):
             // authenticated only by a deployment-trusted customer signature bound to the exact
             // (CustomerReference, InstallationCode) pair, with replay protection and rate limiting.
-            "/api/vendor/operational-commands/{id:guid}/acknowledgement"
+            "/api/vendor/operational-commands/{id:guid}/acknowledgement",
+            // بازیابی اتصال دیتابیس پیش از ورود (Issue #1026, D-145):
+            // AllowAnonymous در سطح endpoint با این شش مسیر دقیق است، ولی هر یک درون handler با loopback (IP+Host)
+            // و برای متدهای POST با چالش کنسول X-Faranou-Setup-Challenge، Origin دقیق، CSRF و تأیید صریح محافظت می‌شود.
+            // سه مسیر /admin/status و /admin/apply و /admin/diagnose عمداً در این فهرست نیستند و با سیاست vendor.administrators.manage محافظت می‌شوند.
+            "/api/system/database-recovery/antiforgery",
+            "/api/system/database-recovery/status",
+            "/api/system/database-recovery/diagnose",
+            "/api/system/database-recovery/connection/save",
+            "/api/system/database-recovery/migration-identity/prepare",
+            "/api/system/database-recovery/migrations/apply"
         };
 
         Assert.Subset(approvedPublicPaths, publicApiPaths);

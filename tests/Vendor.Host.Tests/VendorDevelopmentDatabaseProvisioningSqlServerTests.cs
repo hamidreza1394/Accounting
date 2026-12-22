@@ -114,13 +114,17 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
         await using var _ = fixture;
-        // The server-level runtime login survives a database drop; the operator proves it with its own password.
-        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        // The server-level runtime and migration logins survive a database drop; the operator proves them with their own passwords.
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: migrationPassword);
         await RunPipelineAsync(request);
         await fixture.DropDatabaseAsync();
         Assert.False(await fixture.DatabaseExistsAsync());
 
         await RunPipelineAsync(request);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
 
         var status = await fixture.ReadRuntimeSchemaStatusAsync(request.RuntimePassword!);
         Assert.Equal(VendorSchemaState.UpToDate, status.State);
@@ -150,7 +154,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         if (fixture is null) return;
         await using var _ = fixture;
         var runtimePassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-        var request = fixture.CreateRequest(runtimePassword: runtimePassword);
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var request = fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword);
 
         var outcome = await RunPipelineAsync(request);
         var states = States(outcome);
@@ -175,12 +180,14 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         // Re-run is idempotent: the database is kept, migrations stay applied, the existing
         // login is reused through its own credentials (proof, not reset) and readiness verifies.
-        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
         var rerunStates = States(rerun);
 
         Assert.Equal("skipped", rerunStates["createDatabase"]);
         Assert.Equal("success", rerunStates["verify"]);
         Assert.Null(rerun.GeneratedPassword);
+        Assert.Equal(migrationPassword, new SqlConnectionStringBuilder(rerun.MigrationConnectionString!).Password);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
         Assert.True(await fixture.RuntimeLoginCanConnectAsync(fixture.RuntimeLoginName, runtimePassword));
     }
 
@@ -317,21 +324,24 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         if (fixture is null) return;
         await using var _ = fixture;
         var runtimePassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
 
-        await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
 
         // Simulate a pre-marker Vendor database: history proves ownership, marker removed.
         await fixture.DropOwnershipMarkerAsync();
         Assert.False(await fixture.HasOwnershipMarkerAsync());
 
-        // The existing login is reused through its own credentials; a different password
-        // must never be able to adopt it (covered by the dedicated regression test).
-        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        // The existing migration login is reused through its proven current password (never rotated);
+        // a different password must never be able to adopt it (covered by the dedicated regression test).
+        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
         var rerunStates = States(rerun);
 
         Assert.Equal("skipped", rerunStates["createDatabase"]);
         Assert.Equal("success", rerunStates["migrate"]);
         Assert.True(await fixture.HasOwnershipMarkerAsync());
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
+        Assert.Equal(migrationPassword, new SqlConnectionStringBuilder(rerun.MigrationConnectionString!).Password);
     }
 
     [Fact]
@@ -1112,24 +1122,88 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
-    public async Task OwnedLoginPasswordRotationUsesTheGeneratedPasswordAndWorks()
+    public async Task OwnedLoginWithoutPasswordProofIsNeverPasswordRotated_AndProvenSavedPasswordIsReused()
     {
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
         await using var _ = fixture;
+        var ct = TestContext.Current.CancellationToken;
         await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+
+        // Fresh login with omitted password is created with VendorRuntimePassword.Generate() random 32-char password.
         var first = await VendorDevelopmentMigrationIdentity.EnsureAsync(
-            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, ct);
         var oldPassword = new SqlConnectionStringBuilder(first.ConnectionString).Password;
 
-        // The saved credential is gone: the product-owned login is rotated and the new password really works.
-        var second = await VendorDevelopmentMigrationIdentity.EnsureAsync(
-            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
-        var newPassword = new SqlConnectionStringBuilder(second.ConnectionString).Password;
+        Assert.True(first.CreatedFreshLogin);
+        Assert.Equal(32, oldPassword.Length);
+        Assert.NotEqual(fixture.MigrationLoginName, oldPassword);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasViewAnyDatabaseDenyAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_ddladmin"));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_datareader"));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_datawriter"));
+        Assert.False(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_owner"));
+        Assert.False(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_securityadmin"));
+        Assert.False(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_accessadmin"));
+        Assert.False(await fixture.IsServerRoleMemberAsync(fixture.MigrationLoginName, "sysadmin"));
+        Assert.False(await fixture.IsServerRoleMemberAsync(fixture.MigrationLoginName, "securityadmin"));
+        Assert.False(await fixture.IsServerRoleMemberAsync(fixture.MigrationLoginName, "dbcreator"));
 
-        Assert.NotEqual(oldPassword, newPassword);
-        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, newPassword));
-        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+        var modifyBefore = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
+        Assert.NotNull(modifyBefore);
+        var passwordHashBefore = await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName);
+
+        // 1) Missing password and no valid saved credential: marker ownership alone NEVER authorizes ALTER LOGIN.
+        var missing = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+            VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, suppliedPassword: null, ct, savedConnectionString: null));
+        Assert.Contains("گذرواژه", missing.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldPassword, missing.Message, StringComparison.Ordinal);
+        // Missing-password refusal runs zero login probes and zero grants: server principal modify_date stays identical too.
+        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+
+        // 2) Wrong supplied password -> stops before user/role grants, never runs ALTER LOGIN, never leaks either password.
+        var wrongCanary = "WrongSuppliedCanary_1028_" + Guid.NewGuid().ToString("N");
+        var wrong = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+            VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, wrongCanary, ct, savedConnectionString: null));
+        Assert.Contains("گذرواژه", wrong.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(wrongCanary, wrong.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldPassword, wrong.Message, StringComparison.Ordinal);
+
+        // 3) Stale wrong password inside savedConnectionString (matching server, UserID, InitialCatalog): real CanConnectAsync
+        // rejects it -> EnsureAsync refuses and never leaks the saved password in exception.Message.
+        var staleSavedCanary = "StaleSavedCanary_1028_" + Guid.NewGuid().ToString("N");
+        var staleSavedCs = new SqlConnectionStringBuilder(first.ConnectionString) { Password = staleSavedCanary }.ConnectionString;
+        var stale = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+            VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, suppliedPassword: null, ct, savedConnectionString: staleSavedCs));
+        Assert.Contains("گذرواژه", stale.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(staleSavedCanary, stale.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldPassword, stale.Message, StringComparison.Ordinal);
+
+        // Steps 2 and 3 deliberately attempted real connections with wrong passwords (CHECK_POLICY = ON): SQL Server records
+        // those failed-login counters in sysxlgns (touching modify_date) without changing the password. password_hash only
+        // changes when the password is set/reset, so an identical salted hash proves non-rotation.
+        Assert.Equal(passwordHashBefore, await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+
+        // Positive control: matching savedConnectionString whose current password proves connection is reused verbatim.
+        var modifyBeforeReuse = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
+        var reused = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, suppliedPassword: null, ct,
+            savedConnectionString: first.ConnectionString);
+        Assert.False(reused.CreatedFreshLogin);
+        Assert.Equal(oldPassword, new SqlConnectionStringBuilder(reused.ConnectionString).Password);
+        Assert.Equal(modifyBeforeReuse, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+
+        // Neither wrong password ever became this login's password.
+        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, wrongCanary));
+        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, staleSavedCanary));
+        Assert.Equal(passwordHashBefore, await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName));
     }
 
     [Fact]
@@ -1192,6 +1266,123 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         Assert.False(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync(runtime, TestContext.Current.CancellationToken));
         Assert.False(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync("Server=127.0.0.1,1;User ID=x;Password=y;Connect Timeout=2", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task PipelineRefusesSharedMigrationLoginAtStage6WithoutPasswordProof_AndLeavesOtherDatabaseUntouched()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var ct = TestContext.Current.CancellationToken;
+        var sharedPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+
+        // Product-owned Migration login with marker and password sharedMigPw lives on ForeignDatabaseName (another online DB).
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, sharedPw, ct);
+        Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        Assert.False(await fixture.DatabaseExistsAsync(fixture.DatabaseName));
+
+        var modifyBefore = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
+        Assert.NotNull(modifyBefore);
+
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: null); // No supplied password: reuse is forbidden without proven password proof.
+        var migrationWrites = new List<string>();
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(
+            request,
+            canSaveConnection: false,
+            migrationCredentialWriter: migrationWrites.Add);
+        var states = States(outcome);
+
+        // No rotation preflight blocks migrations: setup identity still runs EF migrations on the target database,
+        // then Stage 6 migration-identity EnsureAsync refuses without proven password (runtimeIdentity=failed, verify=pending).
+        Assert.False(outcome.Success, log);
+        Assert.Equal("success", states["migrate"]);
+        Assert.True(await fixture.HasMigrationsHistoryAsync(fixture.DatabaseName));
+        Assert.Equal("failed", states["runtimeIdentity"]);
+        Assert.Equal("pending", states["verify"]);
+        Assert.Null(outcome.MigrationConnectionString);
+        Assert.Empty(migrationWrites);
+        Assert.Contains("گذرواژه", outcome.Message, StringComparison.Ordinal);
+
+        // RecordingLogger.Diagnostics + outcome.Message + all stage messages (all inside `log`) never contain the password.
+        Assert.DoesNotContain(sharedPw, log, StringComparison.Ordinal);
+        Assert.DoesNotContain(request.Password!, log, StringComparison.Ordinal);
+
+        // Refusal happened before EnsureDatabaseUserAndRolesAsync -> no target-DB user created for MigrationLoginName.
+        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.DatabaseName, fixture.MigrationLoginName));
+
+        // Password in SQL never rotated and other installation's user/roles on ForeignDatabaseName are untouched.
+        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, sharedPw));
+        Assert.True(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_ddladmin"));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_datareader"));
+        Assert.True(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_datawriter"));
+        Assert.False(await fixture.IsDatabaseRoleMemberInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName, "db_owner"));
+    }
+
+    [Fact]
+    public async Task PipelineWithMissingMigrationHistoryRunsSetupMigrationsThenRefusesUnprovenSharedMigrationLogin()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var ct = TestContext.Current.CancellationToken;
+        var sharedMigPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+
+        // Mirror the earlier #47 state: a marked Vendor database exists from an earlier attempt with NO __EFMigrationsHistory
+        // table yet (InspectServerAsync reports DatabaseExists=true, PendingMigrationsCount=0, HistoryTableExists=false).
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
+        var targetDbBuilder = new SqlConnectionStringBuilder(fixture.SetupBuilder().ConnectionString)
+        {
+            InitialCatalog = fixture.DatabaseName,
+            Pooling = false
+        };
+        await using (var targetConn = new SqlConnection(targetDbBuilder.ConnectionString))
+        {
+            await targetConn.OpenAsync(ct);
+            await VendorDevelopmentDatabaseSafety.VendorOwnershipMarker.WriteAsync(targetConn, ct);
+        }
+        Assert.True(await fixture.HasOwnershipMarkerAsync());
+        Assert.False(await fixture.HasMigrationsHistoryAsync());
+        Assert.Equal(0, await fixture.UserTableCountAsync());
+
+        // Product-owned Migration login shared with ForeignDatabaseName (its password is sharedMigPw and is never proven to this run).
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, sharedMigPw, ct);
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        var modifyBefore = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
+        Assert.NotNull(modifyBefore);
+
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: null);
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(request);
+        var states = States(outcome);
+
+        // Stage 5 migrations DO run through the setup identity (there is no longer a rotation preflight), and
+        // Stage 6 migration identity refuses honestly because current password proof is missing.
+        Assert.False(outcome.Success, log);
+        Assert.Equal("success", states["migrate"]);
+        Assert.True(await fixture.HasMigrationsHistoryAsync());
+        Assert.True(await fixture.UserTableCountAsync() > 0);
+        Assert.Equal("failed", states["runtimeIdentity"]);
+        Assert.Equal("pending", states["verify"]);
+        Assert.Null(outcome.MigrationConnectionString);
+        Assert.Contains("گذرواژه", outcome.Message, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(sharedMigPw, log, StringComparison.Ordinal);
+        Assert.DoesNotContain(request.Password!, log, StringComparison.Ordinal);
+        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, sharedMigPw));
+        Assert.True(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.DatabaseName, fixture.MigrationLoginName));
     }
 
     [Fact]
@@ -1341,6 +1532,27 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         public async Task<bool> HasDatabaseUserInAsync(string database, string user) =>
             await ScalarAsync(database, "SELECT COUNT(*) FROM sys.database_principals WHERE name = @name",
                 new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = user }) is > 0;
+
+        public async Task<bool> IsDatabaseRoleMemberInAsync(string database, string login, string role) =>
+            await ScalarAsync(database, """
+                SELECT COUNT(*)
+                FROM sys.database_role_members drm
+                JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+                JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+                WHERE r.name = @role AND m.name = @login
+                """,
+                new SqlParameter("@role", SqlDbType.NVarChar, 128) { Value = role },
+                new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = login }) is > 0;
+
+        public async Task<DateTime?> ReadLoginModifyDateAsync(string login) =>
+            await ScalarAsync("master", "SELECT modify_date FROM sys.server_principals WHERE name = @login AND type = 'S'",
+                new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = login }) is DateTime modified ? modified : null;
+
+        public async Task<string> ReadLoginPasswordHashAsync(string login) =>
+            await ScalarAsync("master", "SELECT CONVERT(nvarchar(max), password_hash, 1) FROM sys.sql_logins WHERE name = @login AND type = 'S'",
+                new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = login }) is string hash && hash.Length > 2
+                ? hash
+                : throw new InvalidOperationException("SQL login password hash not found.");
 
         public Task CreateServerLoginAsync(string login, string password, bool sysadmin = false) =>
             ExecuteAsync("master",

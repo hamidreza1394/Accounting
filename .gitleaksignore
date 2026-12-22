@@ -76,3 +76,6 @@
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:72
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:74
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:88
+
+# Issue #1026 (PR #1028): رشتهٔ canary ساختگی تست واحد برای اطمینان از نشت نکردن پیام خطای SQL به پاسخ‌ها (test fixture؛ راز واقعی نیست).
+6f8fcbc35f1785e47a12f9fdcdc27ae45f5aad30:tests/Vendor.Host.Tests/DatabaseRecoveryUnitTests.cs:generic-api-key:26
