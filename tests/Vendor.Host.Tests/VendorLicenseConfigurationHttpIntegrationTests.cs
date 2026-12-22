@@ -375,6 +375,57 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task SecondLicenseForTheSameInstallationIsRejected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorOneLicense_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, configureServices: null);
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminUserName = await SeedSetupUserAsync(factory, "onelic-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
+
+            Guid customerId;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Individual", legalName = "One License Customer" }, token, ct))
+            {
+                using var json = await ReadJsonAsync(response, ct);
+                customerId = json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            Guid installationId;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+                new { customerId, name = "install", environment = "Production", deploymentType = "Dedicated" }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                installationId = json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            object License(string key) => new
+            {
+                customerId, installationId, productCode = "FARANOU-BASE", validFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+                licenseKind = "perpetual", maxCompanies = 1, subsystems = new[] { "finance" }, graceDays = 30,
+                idempotencyKey = key
+            };
+
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", License("one-license-1"), token, ct))
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", License("one-license-2"), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "installation_license_exists", ct);
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
     /// <summary>
     /// Review-hardening guarantees: blank idempotency keys create instead of conflicting, the plan's
     /// per-company user ceiling binds on create and edit, unnormalizable limit-change reasons fail

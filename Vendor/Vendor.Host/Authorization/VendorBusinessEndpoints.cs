@@ -431,6 +431,10 @@ public static class VendorBusinessEndpoints
                     value => value.IdempotencyKey == idempotencyKey, ct);
                 if (replayed is not null) return LicenseReplayResult(replayed, fingerprint);
             }
+            // One installation carries one live license; changes go through an amendment.
+            if (request.InstallationId.HasValue && await db.Licenses.AnyAsync(item =>
+                    item.InstallationId == request.InstallationId.Value && item.Status != "Revoked", ct))
+                return Results.Conflict(new { error = "installation_license_exists" });
             if (requestedNumber is not null && await db.Licenses.AnyAsync(item => item.LicenseNumber == requestedNumber, ct))
             {
                 // A concurrent keyed create may have claimed this explicit number after our key
@@ -981,6 +985,10 @@ public static class VendorBusinessEndpoints
             if (maxCompaniesChanged && maxCompaniesMetadata is null ||
                 companyUsersMetadata.Any(card => card is null) || scopeUsersMetadata.Any(card => card is null))
                 return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
+            if (request.InstallationId.HasValue && request.InstallationId != item.InstallationId &&
+                await db.Licenses.AnyAsync(other => other.Id != item.Id &&
+                    other.InstallationId == request.InstallationId.Value && other.Status != "Revoked", ct))
+                return Results.Conflict(new { error = "installation_license_exists" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);

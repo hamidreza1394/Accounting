@@ -292,7 +292,8 @@ public static class VendorSalesEndpoints
                 actor.Id, "vendor.payment.approval-requested", nameof(VendorPaymentRecord),
                 id.ToString("D"), CorrelationId()), ct);
             await tx.CommitAsync(ct);
-            return Results.Accepted($"/api/vendor/approvals/{approval.Id:D}", new { approval.Id });
+            return Results.Accepted($"/api/vendor/approvals/{approval.Id:D}",
+                new { approval.Id, RowVersion = Convert.ToBase64String(approval.RowVersion) });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.PaymentsManage));
 
         endpoints.MapGet("/api/vendor/receivables", async (

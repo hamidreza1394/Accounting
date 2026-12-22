@@ -18,6 +18,7 @@ const ALL_PERMISSIONS = [
   'vendor.contracts.manage',
   'vendor.licenses.read',
   'vendor.licenses.manage',
+  'vendor.licenses.issue',
   'vendor.payments.read',
   'vendor.approvals.read',
   'vendor.operational-commands.read',
@@ -71,7 +72,7 @@ describe('Vendor sidebar groups', () => {
       'مشتریان و راه‌اندازی',
       'نصب و مجوزها',
       'قرارداد و مالی',
-      'عملیات و تأییدها',
+      'عملیات',
       'کاربران و دسترسی',
       'ممیزی و پایداری',
     ]) {
@@ -139,9 +140,9 @@ describe('Vendor sidebar groups', () => {
     render(<App />);
 
     const nav = await sidebar();
-    fireEvent.click(within(nav).getByRole('button', { name: 'درخواست‌های تأیید' }));
-    expect(window.location.hash).toBe('#/approvals');
-    expect(within(await sidebar()).getByRole('button', { name: 'درخواست‌های تأیید' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'نصب سریع' }));
+    expect(window.location.hash).toBe('#/quick-install');
+    expect(within(await sidebar()).getByRole('button', { name: 'نصب سریع' }))
       .toHaveAttribute('aria-current', 'page');
   });
 });

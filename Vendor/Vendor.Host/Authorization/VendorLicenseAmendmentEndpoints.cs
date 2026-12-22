@@ -286,7 +286,8 @@ public static class VendorLicenseAmendmentEndpoints
                 actor.Id, "vendor.amendment.approval-requested", nameof(VendorLicenseAmendmentRequest),
                 id.ToString("D"), CorrelationId(context)), ct);
             await tx.CommitAsync(ct);
-            return Results.Accepted($"/api/vendor/approvals/{approval.Id:D}", new { approval.Id });
+            return Results.Accepted($"/api/vendor/approvals/{approval.Id:D}",
+                new { approval.Id, RowVersion = Convert.ToBase64String(approval.RowVersion) });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
 
         group.MapPost("/{id:guid}/delivery", async (
