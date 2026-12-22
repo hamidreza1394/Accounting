@@ -401,12 +401,12 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             Assert.Equal(0, await DbUserCountAsync(baseConnection, db, manualLogin, ct));
             Assert.Equal(manualPasswordHashBefore, await ReadLoginPasswordHashAsync(baseConnection, manualLogin, ct));
 
-            var manualModifyBeforeReuse = await ReadLoginModifyDateAsync(baseConnection, manualLogin, ct);
+            // Proven reuse creates manualLogin's database user on db (which touches login mapping metadata), so password_hash
+            // (salted hash changes only on password set) rather than modify_date proves no ALTER LOGIN happened.
             var manualReused = await VendorDevelopmentMigrationIdentity.EnsureAsync(
                 setupMaster, db, manualLogin, manualRealPw, ct, savedConnectionString: null);
             Assert.False(manualReused.CreatedFreshLogin);
             Assert.Equal(manualRealPw, new SqlConnectionStringBuilder(manualReused.ConnectionString).Password);
-            Assert.Equal(manualModifyBeforeReuse, await ReadLoginModifyDateAsync(baseConnection, manualLogin, ct));
             Assert.Equal(manualPasswordHashBefore, await ReadLoginPasswordHashAsync(baseConnection, manualLogin, ct));
             Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, manualLogin, manualRealPw, ct));
             Assert.Equal(1, await DbUserCountAsync(baseConnection, db, manualLogin, ct));
