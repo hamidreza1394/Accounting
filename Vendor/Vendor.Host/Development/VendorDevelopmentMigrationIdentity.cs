@@ -83,7 +83,8 @@ internal static class VendorDevelopmentMigrationIdentity
     /// <summary>
     /// Ensures the migration identity and returns a verified connection string for it.
     /// A fresh login gets a generated password (or the supplied one); an existing login is reused only
-    /// after a real connection proof with the supplied password, and its password is never changed.
+    /// after a real connection proof with the supplied password, its matching saved password, or a matching
+    /// explicit VendorMigrationDb password — and an existing login's password is never changed (no ALTER LOGIN).
     /// </summary>
     internal static async Task<Result> EnsureAsync(
         SqlConnectionStringBuilder setupBuilder,
@@ -108,11 +109,10 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
-        // This setup flow scopes its users/grants to the target Vendor database; the only cross-database check is a read-only
-        // SID count over sys.database_principals of online user databases to prove exclusivity before a password rotation.
+        // This setup flow scopes its users/grants to the target Vendor database. Existing logins are never password-reset:
+        // reuse always requires proving a current password (supplied, matching saved, or matching explicit) by opening a connection.
 
         var createdFresh = false;
-        var rotatedExistingPassword = false;
         string? password = suppliedPassword;
         if (!loginExists)
         {
@@ -211,7 +211,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 // Ownership proof BEFORE any grant: a real login attempt with the supplied credentials.
                 if (!await CanConnectAsync(BuildConnection(target, loginName, password, catalog: "master"), cancellationToken))
                 {
-                    throw new VendorMigrationIdentityException($"اتصال با گذرواژهٔ ارائه‌شده برای «{loginName}» تأیید نشد؛ مالکیت Login موجود اثبات نشد.");
+                    throw new VendorMigrationIdentityException($"اتصال با گذرواژهٔ ارائه‌شده برای «{loginName}» تأیید نشد؛ مالکیت Login موجود اثبات نشد و گذرواژهٔ Login موجود تغییر نمی‌کند.");
                 }
             }
             else if (TryReadSavedPassword(savedConnectionString, target, loginName) is { } savedPassword &&
@@ -227,40 +227,17 @@ internal static class VendorDevelopmentMigrationIdentity
                 // persist it to store so BOTH explicit configuration and store stay valid without rotating the login.
                 password = explicitLoginPassword;
             }
-            else if (await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken))
+            else if (explicitLoginNeedsProtection)
             {
-                if (explicitLoginNeedsProtection)
-                {
-                    throw new VendorMigrationIdentityException(
-                        $"اتصال صریح VendorMigrationDb در این سرویس روی همین سرور SQL از Login «{loginName}» استفاده می‌کند و گذرواژهٔ ثبت‌شده در آن (یا در مخزن بازیابی) با SQL تأیید نشد. چرخش گذرواژه با ALTER LOGIN انجام نشد تا اعتبارنامهٔ صریح برنده پس از Restart خراب نشود؛ گذرواژهٔ فعلی صحیح Login را در migrationPassword بدهید تا پس از اثبات اتصال بدون تغییر گذرواژه استفاده شود، یا تنظیم صریح را با DBA هماهنگ کنید. پیش از هر تغییر گذرواژه در SQL متوقف شد.");
-                }
-
-                // The login was created by this product (ownership marker bound to its SID) and its saved credential is
-                // gone or stale: rotate ONLY when exclusivity to THIS target database is proven. The master-scoped marker
-                // is login-bound (not database-bound), so another installation sharing this marker/login on the same SQL
-                // instance must never have its saved password broken by our rotation. A login this flow did not create is
-                // never password-reset.
-                if (!await IsLoginExclusiveToTargetDatabaseAsync(setupBuilder, database, loginName, cancellationToken))
-                {
-                    throw new VendorMigrationIdentityException(
-                        $"انحصار Login «{loginName}» به دیتابیس هدف «{database}» اثبات نشد: این Login ساخت همین محصول است ولی کاربری برای همین Login در دیتابیس آنلاین دیگری روی همین نمونه SQL دیده می‌شود (یا مشاهدهٔ کامل دیتابیس‌ها برای اثبات انحصار ممکن نشد). چرخش گذرواژه انجام نشد تا اعتبارنامهٔ ذخیره‌شدهٔ نصب یا دیتابیس دیگری خراب نشود. برای این دیتابیس نام Login اختصاصی دیگری بدهید (در بازیابی، نام خالی به‌طور خودکار Login اختصاصی همین دیتابیس را می‌سازد) یا گذرواژهٔ فعلی این Login را وارد کنید تا پس از اثبات واقعی اتصال، بدون تغییر گذرواژه استفاده شود.");
-                }
-
-                password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-                await NonQueryAsync(setupBuilder, cancellationToken, command =>
-                {
-                    command.CommandText = """
-                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = N' + QUOTENAME(@password, '''');
-                        EXEC sys.sp_executesql @sql;
-                        """;
-                    command.Parameters.Add(Param("@login", loginName));
-                    command.Parameters.Add(Param("@password", password));
-                });
-                rotatedExistingPassword = true;
+                throw new VendorMigrationIdentityException(
+                    $"اتصال صریح VendorMigrationDb در این سرویس روی همین سرور SQL از Login «{loginName}» استفاده می‌کند و گذرواژهٔ ثبت‌شده در آن (یا در مخزن بازیابی) با SQL تأیید نشد. چرخش گذرواژه با ALTER LOGIN انجام نشد تا اعتبارنامهٔ صریح برنده پس از Restart خراب نشود؛ گذرواژهٔ فعلی صحیح Login را در migrationPassword بدهید تا پس از اثبات اتصال بدون تغییر گذرواژه استفاده شود، یا تنظیم صریح را با DBA هماهنگ کنید. پیش از هر تغییر گذرواژه در SQL متوقف شد.");
             }
             else
             {
-                throw new VendorMigrationIdentityException($"Login «{loginName}» از قبل وجود دارد و ساخت‌ِ همین برنامه نیست و گذرواژهٔ آن اثبات نشد؛ گذرواژهٔ حساب Migration را وارد کنید یا نام دیگری انتخاب کنید. گذرواژهٔ Login موجود تغییر نمی‌کند.");
+                // Ownership marker (IsOwnedByThisProductAsync) and cross-database exclusivity NEVER authorize
+                // changing an existing login's password: without a proven current password, stop without ALTER LOGIN.
+                throw new VendorMigrationIdentityException(
+                    $"Login «{loginName}» از قبل وجود دارد ولی گذرواژهٔ فعلی آن با گذرواژهٔ ذخیره‌شده یا گذرواژهٔ اتصال صریح تأیید نشد؛ گذرواژهٔ فعلی صحیح این Login را وارد کنید یا نام Login اختصاصی دیگری انتخاب کنید. گذرواژهٔ Login موجود (حتی Login دارای نشان مالکیت این برنامه) بدون اثبات گذرواژه تغییر نمی‌کند و هیچ ALTER LOGIN اجرا نشد.");
             }
         }
 
@@ -279,24 +256,11 @@ internal static class VendorDevelopmentMigrationIdentity
                     ? $"هویت Migration «{loginName}» ساخته شد؛ مجوز آن فقط روی همین دیتابیس (db_ddladmin + خواندن/نوشتن) است و هیچ نقش یا مجوز سطح سرور ندارد."
                     : $"از حساب Migration موجود «{loginName}» پس از اثبات گذرواژه استفاده شد؛ مجوز آن روی همین دیتابیس تضمین شد.");
         }
-        catch (Exception exception)
+        catch
         {
             if (createdFresh)
             {
                 await RollBackAsync(setupBuilder, target, loginName);
-            }
-            else if (rotatedExistingPassword && exception is VendorMigrationIdentityException identityFailure)
-            {
-                throw new VendorMigrationIdentityException(
-                    identityFailure.Message + " (توجه برای هماهنگی: گذرواژهٔ این Login انحصاریِ همین دیتابیس در SQL پیش از این شکست چرخانده شده و در مخزن اتصال ثبت نشده است؛ گذرواژهٔ قبلی دیگر اعتبار ندارد و باید همین نام Login و همین مقصد مجدداً هماهنگ شوند.)");
-            }
-            else if (rotatedExistingPassword && exception is SqlException or InvalidOperationException or TimeoutException)
-            {
-                // Never disguise a post-rotation failure as generic auth/network while the old password is already dead:
-                // report curated Persian reconciliation text (no exception text, no secret) and record exception type only.
-                Console.Error.WriteLine($"Migration login post-rotation verification failed ({exception.GetType().Name}); reconciliation required.");
-                throw new VendorMigrationIdentityException(
-                    $"پس از چرخش گذرواژهٔ Login انحصاری «{loginName}» مرحلهٔ آماده‌سازی یا سنجش دسترسی در دیتابیس «{database}» به علت خطای فنی ناموفق ماند؛ گذرواژهٔ تازه در مخزن اتصال ثبت نشد و گذرواژهٔ قبلی دیگر معتبر نیست. گذرواژه‌ها یا متن خطای خام در پیام آورده نشده است؛ برای هماهنگی این Login را با نام همین Login و همین دیتابیس مجدداً هماهنگ کنید یا از طریق DBA رمز تازه را تعیین و وارد کنید.");
             }
 
             throw;
@@ -684,40 +648,6 @@ internal static class VendorDevelopmentMigrationIdentity
         {
             return (false, null);
         }
-    }
-
-    /// <summary>
-    /// Read-only check used by Development pipeline BEFORE applying migrations: returns true ONLY when calling EnsureAsync
-    /// without suppliedPassword and with this savedConnectionString on an existing login would reach its product-owned
-    /// password-rotation branch (where exclusivity/visibility must be proven). Never rotates or modifies SQL state.
-    /// </summary>
-    internal static async Task<bool> WouldRequirePasswordRotationAsync(
-        SqlConnectionStringBuilder setupBuilder,
-        string database,
-        string loginName,
-        string? suppliedPassword,
-        string? savedConnectionString,
-        CancellationToken cancellationToken)
-    {
-        var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
-        var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
-        {
-            command.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.server_principals WHERE name = @login AND type = 'S'";
-            command.Parameters.Add(Param("@login", loginName));
-        }) > 0;
-
-        if (!loginExists || !string.IsNullOrEmpty(suppliedPassword))
-        {
-            return false;
-        }
-
-        if (TryReadSavedPassword(savedConnectionString, target, loginName) is { } savedPassword &&
-            await CanConnectAsync(BuildConnection(target, loginName, savedPassword, catalog: "master"), cancellationToken))
-        {
-            return false;
-        }
-
-        return await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken);
     }
 
     private static string? TryReadSavedPassword(string? savedConnectionString, SqlConnectionStringBuilder target, string loginName)

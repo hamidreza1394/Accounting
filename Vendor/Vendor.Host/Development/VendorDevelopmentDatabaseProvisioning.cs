@@ -405,45 +405,6 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
         }
 
-        // Preflight BEFORE running any Migration (review architecture #2 of 6440458997): if this run would need to
-        // rotate an existing product-owned Migration login password (no proven password supplied/reused), require cross-DB
-        // exclusivity and complete principal visibility NOW so refusal never happens only after schema migrations ran.
-        // Read-only check (never rotates); EnsureAsync's authoritative guard at rotation time is also kept intact.
-        // Only before runs that would apply schema changes (fresh DB, missing migration history table, or pending migrations);
-        // on an already up-to-date database WITH its history table Stage 5 applies nothing so Stage 6 identity guards run in
-        // their original order. Missing __EFMigrationsHistory (e.g. marker was written on a first failed run before DDL) reports
-        // PendingMigrationsCount = 0 in InspectServerAsync yet Stage 5 would run migrations -> preflight must NOT be skipped (#47).
-        if (provisionMigrationIdentity &&
-            (!inspection.DatabaseExists || inspection.PendingMigrationsCount > 0 || !inspection.HistoryTableExists))
-        {
-            try
-            {
-                var savedMigForPreflight = canSaveConnection ? VendorDevelopmentDatabaseSetup.ReadSavedMigrationConnection() : null;
-                if (await VendorDevelopmentMigrationIdentity.WouldRequirePasswordRotationAsync(
-                        input.SetupBuilder, input.Database, input.MigrationUsername, input.MigrationPassword, savedMigForPreflight, cancellationToken) &&
-                    !await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
-                        input.SetupBuilder, input.Database, input.MigrationUsername, cancellationToken))
-                {
-                    var preflightMessage =
-                        $"پیش از اعمال Migration هویت تنظیم مدیر دیتابیس بررسی شد و انحصار چرخش گذرواژهٔ Login «{input.MigrationUsername}» به این دیتابیس (یا دید کامل کاربران دیتابیس‌های آنلاین دیگر) اثبات نشد. چرخش یا تغییر گذرواژه انجام نشد و هیچ Migration روی این دیتابیس اجرا نشد. پیش از اجرای دوباره یکی را انتخاب کنید: گذرواژهٔ فعلی معتبر همین Login را در فیلد گذرواژهٔ Migration وارد کنید تا پس از اثبات اتصال بدون چرخش استفاده شود؛ یا نام Login اختصاصی جدید دیگری برای همین دیتابیس وارد کنید؛ یا DBA دید کامل لازم را بررسی کند.";
-                    logger.LogWarning("Development provisioning stopped before migrations due to unproven Migration login rotation exclusivity.");
-                    SetStage(stages, "migrate", "failed", preflightMessage);
-                    return ProvisionOutcome.Failed(stages, preflightMessage);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
-            {
-                LogSafeFailure(logger, "Development provisioning pre-migration rotation prerequisite check failed.", exception);
-                var checkError = "بررسی پیش از اجرای Migration برای شرایط امن چرخش یا بازیافت هویت Migration ناموفق بود؛ هیچ Migration اجرا نشد و گذرواژهٔ Login تغییر نکرد.";
-                SetStage(stages, "migrate", "failed", checkError);
-                return ProvisionOutcome.Failed(stages, checkError);
-            }
-        }
-
         // ── Stage 5: apply the existing EF Core migrations with the setup identity. ──
         try
         {

@@ -153,7 +153,7 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
     }
 
     [Fact]
-    public async Task RecoverySql_SharedMarkerLoginRotation_RefusedWhenMappedInAnotherOnlineDb_AndExclusiveCanRotate()
+    public async Task RecoverySql_SharedMarkerLogin_WithoutPasswordProofRefused_EvenWhenExclusive_AndProvenPasswordReused()
     {
         if (!TryGetBaseConnection(out var baseConnection)) return;
         var ct = TestContext.Current.CancellationToken;
@@ -181,12 +181,16 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             var setupMaster = new SqlConnectionStringBuilder(MasterConnection(baseConnection)) { Pooling = false };
             var created = await VendorDevelopmentMigrationIdentity.EnsureAsync(
                 setupMaster, dbA, sharedLogin, originalSharedPassword, ct);
+            Assert.True(created.CreatedFreshLogin);
             Assert.Equal(sharedLogin, created.Username);
+            Assert.True(await OwnershipMarkerCountAsync(baseConnection, sharedLogin, ct) >= 1);
             Assert.True(await CanConnectWithPasswordAsync(baseConnection, dbA, sharedLogin, originalSharedPassword, ct));
 
-            // Map the SAME login SID as a user in dbB (another online non-system DB besides the target dbA).
+            // Map the SAME login SID as a user in dbB (another online database of another installation) with only db_datareader.
             await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbB), sharedLogin, ["db_datareader"], ct);
             Assert.Equal(1, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+
+            var modifyBefore = await ReadLoginModifyDateAsync(baseConnection, sharedLogin, ct);
 
             host = CreateHttpHost(hostRoot, ConnectionFor(baseConnection, dbA));
             var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
@@ -195,8 +199,13 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             using var client = host.Factory.CreateClient(ClientOptions());
             var (token, cookies) = await GetTokensAsync(client);
 
-            // Prepare on target dbA with no MigrationPassword and no saved Migration CS: hits marker-owned rotation branch,
-            // which MUST refuse because the same login SID also maps to a user in ANOTHER online DB (dbB).
+            // 1) Non-exclusive marker-owned login, missing MigrationPassword and no saved Migration CS: refused before SQL grants.
+            var refusedEx = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+                VendorDevelopmentMigrationIdentity.EnsureAsync(
+                    setupMaster, dbA, sharedLogin, suppliedPassword: null, ct, savedConnectionString: null));
+            Assert.Contains("گذرواژه", refusedEx.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(originalSharedPassword, refusedEx.Message, StringComparison.Ordinal);
+
             var refused = await PostJsonAsync(
                 client,
                 DatabaseRecoveryEndpoints.PrepareMigrationPath,
@@ -204,53 +213,75 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
                 token,
                 cookies);
             Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
-            Assert.Contains("انحصار Login", refused.Raw, StringComparison.Ordinal);
-            Assert.Contains("چرخش گذرواژه انجام نشد", refused.Raw, StringComparison.Ordinal);
+            Assert.Equal(ErrorCatalog.ConfigInvalid, ReadErrorCode(refused.Raw));
+            Assert.Contains("گذرواژه", refused.Raw, StringComparison.Ordinal);
             Assert.DoesNotContain(originalSharedPassword, refused.Raw, StringComparison.Ordinal);
-            Assert.True(await CanConnectWithPasswordAsync(baseConnection, dbA, sharedLogin, originalSharedPassword, ct));
+            Assert.DoesNotContain(saPassword, refused.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(rtPwA, refused.Raw, StringComparison.Ordinal);
+            var envAfterRefusal = await store.LoadAsync(ct);
+            Assert.NotNull(envAfterRefusal);
+            Assert.Null(envAfterRefusal!.MigrationConnection);
+            Assert.Equal(revA, DatabaseRecoveryStore.GetRevision(envAfterRefusal!));
 
-            // Positive control: once the other database's (dbB) user mapping is removed, the exclusive marker-owned
-            // login to dbA CAN safely rotate (and its old password stops working).
+            // Other database (dbB) mapping/roles and login password are completely untouched:
+            Assert.Equal(modifyBefore, await ReadLoginModifyDateAsync(baseConnection, sharedLogin, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, "master", sharedLogin, originalSharedPassword, ct));
+            Assert.Equal(1, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_datareader", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_datawriter", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_ddladmin", ct));
+
+            // 2) Remove the dbB user mapping so this login is now EXCLUSIVE to dbA AND still carries the product ownership marker.
+            // Exclusivity + ownership marker must NEVER be enough to rotate its password without proving the current password.
             await ExecuteDbSqlAsync(ConnectionFor(baseConnection, dbB), "DROP USER " + QuoteIdent(sharedLogin) + ";", ct);
             Assert.Equal(0, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+            Assert.True(await VendorDevelopmentMigrationIdentity.IsLoginExclusiveToTargetDatabaseAsync(
+                setupMaster, dbA, sharedLogin, ct));
+            Assert.True(await OwnershipMarkerCountAsync(baseConnection, sharedLogin, ct) >= 1);
 
-            var rotated = await VendorDevelopmentMigrationIdentity.EnsureAsync(
-                setupMaster, dbA, sharedLogin, suppliedPassword: null, ct, savedConnectionString: null);
-            var newPw = new SqlConnectionStringBuilder(rotated.ConnectionString).Password;
-            Assert.False(string.IsNullOrWhiteSpace(newPw));
-            Assert.NotEqual(originalSharedPassword, newPw);
-            Assert.True(await CanConnectWithPasswordAsync(baseConnection, dbA, sharedLogin, newPw, ct));
-            Assert.False(await CanConnectWithPasswordAsync(baseConnection, dbA, sharedLogin, originalSharedPassword, ct));
+            var exclusiveNoProof = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+                VendorDevelopmentMigrationIdentity.EnsureAsync(
+                    setupMaster, dbA, sharedLogin, suppliedPassword: null, ct, savedConnectionString: null));
+            Assert.Contains("گذرواژه", exclusiveNoProof.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(originalSharedPassword, exclusiveNoProof.Message, StringComparison.Ordinal);
+            Assert.Equal(modifyBefore, await ReadLoginModifyDateAsync(baseConnection, sharedLogin, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, "master", sharedLogin, originalSharedPassword, ct));
 
-            // Post-rotation technical failure (NOT VendorMigrationIdentityException): rotation of the exclusive
-            // marker-owned login password happens in SQL BEFORE EnsureDatabaseUserAndRolesAsync; a technical failure
-            // at "user-and-roles" must surface as curated VendorMigrationIdentityException reconciliation text
-            // (never raw InvalidOperationException/SqlException and never leaking exception text or passwords),
-            // while the SQL password rotation itself remains in effect (old password newPw no longer works).
-            var canaryTechnical = "CanaryPostRotationTechnicalFailure_1026_DoNotLeak";
-            try
+            // Positive control A: a saved connection string with matching server, UserID and InitialCatalog whose password
+            // passes real CanConnectAsync is reused verbatim WITHOUT changing the password.
+            var matchingSavedCs = new SqlConnectionStringBuilder(MasterConnection(baseConnection))
             {
-                VendorDevelopmentMigrationIdentity.StageHookForTests.Value = stage =>
-                    string.Equals(stage, "user-and-roles", StringComparison.Ordinal)
-                        ? Task.FromException(new InvalidOperationException(canaryTechnical))
-                        : Task.CompletedTask;
-                var techEx = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
-                    VendorDevelopmentMigrationIdentity.EnsureAsync(
-                        setupMaster, dbA, sharedLogin, suppliedPassword: null, ct, savedConnectionString: null));
-                Assert.Contains(sharedLogin, techEx.Message, StringComparison.Ordinal);
-                Assert.Contains(dbA, techEx.Message, StringComparison.Ordinal);
-                Assert.Contains("هماهنگ", techEx.Message, StringComparison.Ordinal);
-                Assert.DoesNotContain(canaryTechnical, techEx.Message, StringComparison.Ordinal);
-                Assert.DoesNotContain(newPw, techEx.Message, StringComparison.Ordinal);
-            }
-            finally
-            {
-                VendorDevelopmentMigrationIdentity.StageHookForTests.Value = null;
-            }
+                InitialCatalog = dbA,
+                IntegratedSecurity = false,
+                UserID = sharedLogin,
+                Password = originalSharedPassword,
+                Pooling = false
+            }.ConnectionString;
+            var reusedFromSaved = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+                setupMaster, dbA, sharedLogin, suppliedPassword: null, ct, savedConnectionString: matchingSavedCs);
+            Assert.False(reusedFromSaved.CreatedFreshLogin);
+            Assert.Equal(originalSharedPassword, new SqlConnectionStringBuilder(reusedFromSaved.ConnectionString).Password);
+            Assert.Equal(modifyBefore, await ReadLoginModifyDateAsync(baseConnection, sharedLogin, ct));
 
-            Assert.False(await CanConnectWithPasswordAsync(baseConnection, dbA, sharedLogin, newPw, ct));
-            Assert.Equal(1, await ServerPrincipalCountAsync(baseConnection, sharedLogin, ct));
-            Assert.Equal(1, await DbUserCountAsync(baseConnection, dbA, sharedLogin, ct));
+            // 3) Re-map in dbB again (non-exclusive once more): reuse with the proven supplied password succeeds and never
+            // touches dbB's password, user mapping or roles.
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, dbB), sharedLogin, ["db_datareader"], ct);
+            var reusedSupplied = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+                setupMaster, dbA, sharedLogin, originalSharedPassword, ct, savedConnectionString: null);
+            Assert.False(reusedSupplied.CreatedFreshLogin);
+            Assert.Equal(originalSharedPassword, new SqlConnectionStringBuilder(reusedSupplied.ConnectionString).Password);
+            Assert.Equal(modifyBefore, await ReadLoginModifyDateAsync(baseConnection, sharedLogin, ct));
+
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, dbA, sharedLogin, "db_ddladmin", ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, dbA, sharedLogin, "db_datareader", ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, dbA, sharedLogin, "db_datawriter", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, dbA, sharedLogin, "db_owner", ct));
+
+            Assert.Equal(1, await DbUserCountAsync(baseConnection, dbB, sharedLogin, ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_datareader", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_datawriter", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, dbB, sharedLogin, "db_ddladmin", ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, dbB, sharedLogin, originalSharedPassword, ct));
         }
         finally
         {
@@ -261,6 +292,166 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             await DropLoginSafeAsync(baseConnection, rtA);
             await DropLoginSafeAsync(baseConnection, sharedLogin);
             TryDeleteDir(hostRoot);
+        }
+    }
+
+    [Fact]
+    public async Task RecoverySql_HttpPrepareWrongOrMissingPassword_RefusesWithoutRotationOrLeak_AndSavedPasswordReused()
+    {
+        if (!TryGetBaseConnection(out var baseConnection)) return;
+        var ct = TestContext.Current.CancellationToken;
+        var saBuilder = new SqlConnectionStringBuilder(baseConnection);
+        var server = saBuilder.DataSource;
+        var saUser = saBuilder.UserID;
+        var saPassword = saBuilder.Password;
+
+        var db = "FaranouPwHttp" + Guid.NewGuid().ToString("N")[..20];
+        var rt = "FaranouRtHttp" + Guid.NewGuid().ToString("N")[..12];
+        var migLogin = "HttpMigOwned" + Guid.NewGuid().ToString("N")[..10];
+        var manualLogin = "HttpMigManual" + Guid.NewGuid().ToString("N")[..10];
+        var rtPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var realMigPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var manualRealPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var wrongHttpPw = "WrongHttpCanary_1028_" + Guid.NewGuid().ToString("N");
+        var staleSavedPw = "StaleStoreCanary_1028_" + Guid.NewGuid().ToString("N");
+
+        var hostRoot1 = NewTempDir("sql-pw-proof-http-1");
+        var hostRoot2 = NewTempDir("sql-pw-proof-http-2");
+        SqlHttpHost? host1 = null;
+        SqlHttpHost? host2 = null;
+        try
+        {
+            await CreateDatabaseAsync(baseConnection, db, ct);
+            await CreateLoginAsync(baseConnection, rt, rtPw, ct);
+            await AddDbUserWithRolesAsync(ConnectionFor(baseConnection, db), rt, ["db_datareader", "db_datawriter"], ct);
+
+            // Product-owned (marker) migration login created via EnsureAsync with a known current password.
+            var setupMaster = new SqlConnectionStringBuilder(MasterConnection(baseConnection)) { Pooling = false };
+            await VendorDevelopmentMigrationIdentity.EnsureAsync(setupMaster, db, migLogin, realMigPassword, ct);
+            Assert.True(await OwnershipMarkerCountAsync(baseConnection, migLogin, ct) >= 1);
+            var ownedModifyBefore = await ReadLoginModifyDateAsync(baseConnection, migLogin, ct);
+
+            // Manual (non-product-owned) login not mapped in db at all -> refused wrong password must not create its db user either.
+            await CreateLoginAsync(baseConnection, manualLogin, manualRealPw, ct);
+            var manualModifyBefore = await ReadLoginModifyDateAsync(baseConnection, manualLogin, ct);
+
+            // Stale saved Migration connection in store (matching server/UserID/InitialCatalog, wrong password).
+            var staleMigCs = new SqlConnectionStringBuilder(BuildRuntimeCs(server, db, migLogin, staleSavedPw))
+            {
+                Pooling = false
+            }.ConnectionString;
+
+            // Host 1: store holds Runtime (rt on db) + stale Migration password for migLogin. Exactly 2 mutating POSTs (limit is 3/min).
+            host1 = CreateHttpHost(hostRoot1, ConnectionFor(baseConnection, db));
+            var store1 = host1.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            var rev0 = await store1.SaveRuntimeConnectionAsync(BuildRuntimeCs(server, db, rt, rtPw), staleMigCs, ct);
+            using var client1 = host1.Factory.CreateClient(ClientOptions());
+            var (token1, cookies1) = await GetTokensAsync(client1);
+
+            // A) HTTP Prepare with WRONG MigrationPassword on marker-owned existing login -> 400 without rotation or leak.
+            var wrongRes = await PostJsonAsync(
+                client1,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, db, saUser, saPassword, false, migLogin, wrongHttpPw, true, ExpectedRevision: rev0),
+                token1,
+                cookies1);
+            Assert.Equal(HttpStatusCode.BadRequest, wrongRes.Status);
+            Assert.Equal(ErrorCatalog.ConfigInvalid, ReadErrorCode(wrongRes.Raw));
+            Assert.Contains("گذرواژه", wrongRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrongHttpPw, wrongRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(staleSavedPw, wrongRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(realMigPassword, wrongRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(saPassword, wrongRes.Raw, StringComparison.Ordinal);
+            Assert.Equal(ownedModifyBefore, await ReadLoginModifyDateAsync(baseConnection, migLogin, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, migLogin, realMigPassword, ct));
+
+            // B) HTTP Prepare with MISSING MigrationPassword and only a stale saved password in store -> saved password fails
+            // real CanConnectAsync proof, so Prepare refuses (never rotates, never overwrites store, never leaks passwords).
+            var missingRes = await PostJsonAsync(
+                client1,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, db, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: rev0),
+                token1,
+                cookies1);
+            Assert.Equal(HttpStatusCode.BadRequest, missingRes.Status);
+            Assert.Equal(ErrorCatalog.ConfigInvalid, ReadErrorCode(missingRes.Raw));
+            Assert.Contains("گذرواژه", missingRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrongHttpPw, missingRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(staleSavedPw, missingRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(realMigPassword, missingRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(saPassword, missingRes.Raw, StringComparison.Ordinal);
+
+            var envAfterBoth = await store1.LoadAsync(ct);
+            Assert.NotNull(envAfterBoth);
+            Assert.Equal(rev0, DatabaseRecoveryStore.GetRevision(envAfterBoth!));
+            Assert.Equal(staleMigCs, envAfterBoth.MigrationConnection);
+            Assert.Equal(ownedModifyBefore, await ReadLoginModifyDateAsync(baseConnection, migLogin, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, migLogin, realMigPassword, ct));
+
+            // C) Non-product-owned login with wrong supplied password: stops, never grants db user, message never echoes password;
+            // then with its CORRECT current password: reused without ALTER LOGIN (modify_date unchanged) and scoped roles only.
+            var manualWrongEx = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+                VendorDevelopmentMigrationIdentity.EnsureAsync(
+                    setupMaster, db, manualLogin, wrongHttpPw, ct, savedConnectionString: null));
+            Assert.Contains("گذرواژه", manualWrongEx.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrongHttpPw, manualWrongEx.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(manualRealPw, manualWrongEx.Message, StringComparison.Ordinal);
+            Assert.Equal(0, await DbUserCountAsync(baseConnection, db, manualLogin, ct));
+
+            var manualReused = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+                setupMaster, db, manualLogin, manualRealPw, ct, savedConnectionString: null);
+            Assert.False(manualReused.CreatedFreshLogin);
+            Assert.Equal(manualRealPw, new SqlConnectionStringBuilder(manualReused.ConnectionString).Password);
+            Assert.Equal(manualModifyBefore, await ReadLoginModifyDateAsync(baseConnection, manualLogin, ct));
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, manualLogin, manualRealPw, ct));
+            Assert.Equal(1, await DbUserCountAsync(baseConnection, db, manualLogin, ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, db, manualLogin, "db_ddladmin", ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, db, manualLogin, "db_datareader", ct));
+            Assert.True(await IsDatabaseRoleMemberInAsync(baseConnection, db, manualLogin, "db_datawriter", ct));
+            Assert.False(await IsDatabaseRoleMemberInAsync(baseConnection, db, manualLogin, "db_owner", ct));
+
+            // D) Host 2 positive HTTP control: store holds a saved Migration CS with the real current password.
+            // Omitting MigrationPassword reuses that proven password over HTTP (HTTP 200), never rotates and never returns secrets.
+            host2 = CreateHttpHost(hostRoot2, ConnectionFor(baseConnection, db));
+            var store2 = host2.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            var validMigCs = new SqlConnectionStringBuilder(BuildRuntimeCs(server, db, migLogin, realMigPassword))
+            {
+                Pooling = false
+            }.ConnectionString;
+            var revOk = await store2.SaveRuntimeConnectionAsync(BuildRuntimeCs(server, db, rt, rtPw), validMigCs, ct);
+            using var client2 = host2.Factory.CreateClient(ClientOptions());
+            var (token2, cookies2) = await GetTokensAsync(client2);
+
+            var okRes = await PostJsonAsync(
+                client2,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(server, db, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: revOk),
+                token2,
+                cookies2);
+            Assert.True(okRes.Status == HttpStatusCode.OK, $"Prepare with proven saved password failed: {(int)okRes.Status}");
+            Assert.DoesNotContain(realMigPassword, okRes.Raw, StringComparison.Ordinal);
+            Assert.DoesNotContain(saPassword, okRes.Raw, StringComparison.Ordinal);
+
+            var envOk = await store2.LoadAsync(ct);
+            Assert.NotNull(envOk?.MigrationConnection);
+            var storedOk = new SqlConnectionStringBuilder(envOk!.MigrationConnection!);
+            Assert.True(string.Equals(migLogin, storedOk.UserID, StringComparison.OrdinalIgnoreCase));
+            Assert.True(string.Equals(db, storedOk.InitialCatalog, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(realMigPassword, storedOk.Password);
+            Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, migLogin, realMigPassword, ct));
+            Assert.Equal(ownedModifyBefore, await ReadLoginModifyDateAsync(baseConnection, migLogin, ct));
+        }
+        finally
+        {
+            if (host1 is not null) await host1.DisposeAsync();
+            if (host2 is not null) await host2.DisposeAsync();
+            SqlConnection.ClearAllPools();
+            await DropDatabaseSafeAsync(baseConnection, db);
+            await DropLoginSafeAsync(baseConnection, rt);
+            await DropLoginSafeAsync(baseConnection, migLogin);
+            await DropLoginSafeAsync(baseConnection, manualLogin);
+            TryDeleteDir(hostRoot1);
+            TryDeleteDir(hostRoot2);
         }
     }
 
@@ -2106,6 +2297,50 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<DateTime> ReadLoginModifyDateAsync(string baseConnection, string loginName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT modify_date FROM sys.server_principals WHERE name = @login AND type = 'S'";
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+        return Assert.IsType<DateTime>(await command.ExecuteScalarAsync(ct));
+    }
+
+    private static async Task<bool> IsDatabaseRoleMemberInAsync(
+        string baseConnection, string database, string loginName, string roleName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(ConnectionFor(baseConnection, database));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM sys.database_role_members drm
+            JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+            JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+            WHERE r.name = @role AND m.name = @login
+            """;
+        command.Parameters.Add(new SqlParameter("@role", SqlDbType.NVarChar, 128) { Value = roleName });
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) > 0;
+    }
+
+    private static async Task<int> OwnershipMarkerCountAsync(string baseConnection, string loginName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM sys.extended_properties ep
+            WHERE ep.class = 0 AND ep.major_id = 0 AND ep.minor_id = 0
+              AND ep.name LIKE N'FaranouVendorMig[_]%'
+              AND CONVERT(nvarchar(200), ep.value) = CONVERT(nvarchar(200), (SELECT sp.sid FROM sys.server_principals sp WHERE sp.name = @login AND sp.type = 'S'), 1)
+            """;
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
     }
 
