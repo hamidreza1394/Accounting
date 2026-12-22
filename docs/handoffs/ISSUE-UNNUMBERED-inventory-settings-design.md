@@ -61,5 +61,5 @@
 ## شناسه‌های Git
 
 - Branch: `docs/d-155-inventory-settings`
-- Commit: در زنجیره PR
-- Pull Request: در زمان ایجاد handoff هنوز باز نشده است.
+- Commit: آخرین commit شاخه در زمان ثبت این الحاقیه (بدون بازنویسی تاریخچه)
+- Pull Request: [#1036](https://github.com/hamidreza1394/Accounting/pull/1036) — Open، non-draft، not merged
