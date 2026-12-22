@@ -150,21 +150,30 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
             using var client = host.Factory.CreateClient(ClientOptions());
             var (token, cookies) = await GetTokensAsync(client);
             var rtConnection = SqlLoginConnection(dbCs, rtLogin, rtPassword);
+            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
 
-            // Case 1 (clean Runtime): db_datareader + db_datawriter only -> OwnsSchemaOrObject=false, Allowed=true, /connection/save = 200.
+            // NOTE on MutateRatePolicy budget: /connection/save and /migration-identity/prepare share
+            // vendor-db-recovery-mutate (PermitLimit = 3 per 1 minute per IP). This test issues EXACTLY THREE
+            // requests on MutateRatePolicy endpoints in total (Case 1 Save, Case 4 Save, final Prepare), so it
+            // can never be rejected with HTTP 429. Cases 2, 3, 5 and 6 assert least-privilege refusal/probe via
+            // real InspectAsync on the Runtime login's own SQL connection and Evaluate (same code path that
+            // /connection/save runs right before saving).
+
+            // Case 1 (clean Runtime): db_datareader + db_datawriter only -> OwnsSchemaOrObject=false, Allowed=true, /connection/save = 200 (Mutate 1/3).
             var cleanProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             Assert.True(cleanProbe.IsDbDataReader);
             Assert.True(cleanProbe.IsDbDataWriter);
             Assert.False(cleanProbe.OwnsSchemaOrObject);
             Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(cleanProbe).Allowed);
             Assert.Equal(HttpStatusCode.OK, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+            var envelopeAfterClean = await store.LoadAsync(ct);
+            Assert.NotNull(envelopeAfterClean);
+            Assert.False(string.IsNullOrWhiteSpace(envelopeAfterClean!.RuntimeConnection));
+            var revisionAfterClean = DatabaseRecoveryStore.GetRevision(envelopeAfterClean);
 
-            // Case 2 (direct object ownership by the Runtime user itself in dbo -> o.principal_id = Runtime user principal_id):
+            // Case 2 (direct object ownership by the Runtime user itself -> COALESCE(..., ...) = DATABASE_PRINCIPAL_ID()):
             await ExecuteDbSqlAsync(dbCs, "CREATE TABLE dbo.PdDirectOwnTbl (id int NOT NULL);", ct);
-            await ExecuteDbSqlAsync(
-                dbCs,
-                $"ALTER AUTHORIZATION ON OBJECT::dbo.PdDirectOwnTbl TO {QuoteIdent(rtLogin)};",
-                ct);
+            await ExecuteDbSqlAsync(dbCs, $"ALTER AUTHORIZATION ON OBJECT::dbo.PdDirectOwnTbl TO {QuoteIdent(rtLogin)};", ct);
             Assert.Equal(1, await PdScalarIntAsync(
                 dbCs,
                 "SELECT COUNT(*) FROM sys.objects WHERE name = N'PdDirectOwnTbl' AND principal_id IS NOT NULL;",
@@ -172,11 +181,10 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
             var directProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             Assert.True(directProbe.OwnsSchemaOrObject);
             Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(directProbe).Allowed);
-            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
             await ExecuteDbSqlAsync(dbCs, "DROP TABLE dbo.PdDirectOwnTbl;", ct);
             Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
 
-            // Case 3 (explicit object ownership by a custom user-defined role of which Runtime is a member; role has zero grants):
+            // Case 3 (ownership by a custom user-defined role of which Runtime is a member, zero extra grants on role):
             await EnsurePdCustomRoleMembershipAsync(dbCs, "pd2CustOwnRole", rtLogin, ct);
             await ExecuteDbSqlAsync(dbCs, "CREATE TABLE dbo.PdCustOwnTbl (id int NOT NULL);", ct);
             await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::dbo.PdCustOwnTbl TO [pd2CustOwnRole];", ct);
@@ -184,13 +192,15 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
             var customRoleProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             Assert.True(customRoleProbe.OwnsSchemaOrObject);
             Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(customRoleProbe).Allowed);
-            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
             await ExecuteDbSqlAsync(dbCs, "DROP TABLE dbo.PdCustOwnTbl;", ct);
             await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pd2CustOwnSch];", ct);
-            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+            var afterCustomCleanup = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.False(afterCustomCleanup.OwnsSchemaOrObject);
+            Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(afterCustomCleanup).Allowed);
 
-            // Case 4 (CORE): object in fixed role's own namesake schema [db_datareader] EXPLICITLY owned by [db_datareader]
-            // (o.principal_id is non-null and equals db_datareader principal_id -> NOT schema-owner fallback).
+            // Case 4 (CORE NEW2): object in built-in self-named schema [db_datareader] (os.name = 'db_datareader')
+            // with an EXPLICIT o.principal_id (= db_datareader principal_id, IS NOT NULL, NOT schema-owner fallback)
+            // while op.is_fixed_role = 1 and os.name = op.name. Runtime belongs to db_datareader (IS_MEMBER = 1).
             await ExecuteDbSqlAsync(dbCs, "CREATE TABLE [db_datareader].[PdFixedExplicitTbl] (id int NOT NULL);", ct);
             await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::[db_datareader].[PdFixedExplicitTbl] TO [dbo];", ct);
             await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::[db_datareader].[PdFixedExplicitTbl] TO [db_datareader];", ct);
@@ -198,7 +208,8 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
                 dbCs,
                 "SELECT COUNT(*) FROM sys.objects AS o INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id " +
                 "INNER JOIN sys.database_principals AS p ON p.principal_id = o.principal_id " +
-                "WHERE s.name = N'db_datareader' AND o.name = N'PdFixedExplicitTbl' AND o.principal_id IS NOT NULL AND p.name = N'db_datareader';",
+                "WHERE s.name = N'db_datareader' AND o.name = N'PdFixedExplicitTbl' AND o.principal_id IS NOT NULL " +
+                "AND p.name = N'db_datareader' AND p.is_fixed_role = 1;",
                 ct));
             // Also prove Runtime session itself sees the explicit o.principal_id row in sys.objects:
             Assert.Equal(1, await PdScalarIntAsync(
@@ -207,14 +218,18 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
                 ct));
             var fixedProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             var fixedSaveStatus = await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies);
+            // Mutate 2/3: on the overbroad policy this returns 200 OK instead of 400 BadRequest.
             Assert.Equal(HttpStatusCode.BadRequest, fixedSaveStatus);
             Assert.True(fixedProbe.OwnsSchemaOrObject);
             Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(fixedProbe).Allowed);
+            var fixedEnvelope = await store.LoadAsync(ct);
+            Assert.NotNull(fixedEnvelope);
+            Assert.Equal(revisionAfterClean, DatabaseRecoveryStore.GetRevision(fixedEnvelope!));
             await ExecuteDbSqlAsync(dbCs, "DROP TABLE [db_datareader].[PdFixedExplicitTbl];", ct);
             Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
 
-            // Case 5a (schema-owner fallback preserved): plain table in [db_datareader] schema with o.principal_id NULL
-            // is owned by schema fallback only -> self-named fixed-role schema exclusion applies -> not flagged.
+            // Case 5a (schema-owner fallback preserved): plain table in [db_datareader] with o.principal_id NULL
+            // is owned via schema-owner fallback only -> built-in self-named fixed-role schema exclusion keeps it clean.
             await ExecuteDbSqlAsync(dbCs, "CREATE TABLE [db_datareader].[PdFixedFallbackTbl] (id int NOT NULL);", ct);
             Assert.Equal(1, await PdScalarIntAsync(
                 dbCs,
@@ -224,21 +239,20 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
             Assert.False(fallbackProbe.OwnsSchemaOrObject);
             Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(fallbackProbe).Allowed);
 
-            // Case 5b (custom-named schema owned by fixed role db_datareader is NOT exempt): os.name != op.name -> flagged & 400.
+            // Case 5b (custom-named schema owned by fixed role db_datareader is NOT exempt): os.name != op.name -> flagged.
             await ExecuteDbSqlAsync(dbCs, "CREATE SCHEMA [pdFixedCustomSch] AUTHORIZATION [db_datareader];", ct);
             var fixedCustomSchProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             Assert.True(fixedCustomSchProbe.OwnsSchemaOrObject);
             Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(fixedCustomSchProbe).Allowed);
-            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
             await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pdFixedCustomSch];", ct);
             await ExecuteDbSqlAsync(dbCs, "DROP TABLE [db_datareader].[PdFixedFallbackTbl];", ct);
             Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
 
-            // Case 6 (public): every user belongs to public, public has principal_id=0 and is_fixed_role=0, clean DB not flagged;
-            // an (empty) schema explicitly owned by public IS ownership by public and must be refused with 400.
+            // Case 6 (public): public role membership is 1 for every user; public has principal_id=0 and is_fixed_role=0;
+            // clean DB is not flagged, and an (empty) schema owned by public (s.principal_id = 0) IS flagged.
             Assert.Equal(1, await PdScalarIntAsync(rtConnection, "SELECT IS_MEMBER(N'public');", ct));
             Assert.Equal(1, await PdScalarIntAsync(
-                rtConnection,
+                dbCs,
                 "SELECT COUNT(*) FROM sys.database_principals WHERE name = N'public' AND principal_id = 0 AND is_fixed_role = 0;",
                 ct));
             await ExecuteDbSqlAsync(dbCs, "CREATE SCHEMA [pdPublicOwnSch] AUTHORIZATION [dbo];", ct);
@@ -250,25 +264,25 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
             var publicOwnProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
             Assert.True(publicOwnProbe.OwnsSchemaOrObject);
             Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(publicOwnProbe).Allowed);
-            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
             await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON SCHEMA::[pdPublicOwnSch] TO [dbo];", ct);
             await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pdPublicOwnSch];", ct);
-            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+            var cleanBeforePrepare = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.False(cleanBeforePrepare.OwnsSchemaOrObject);
+            Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(cleanBeforePrepare).Allowed);
 
-            // Deny VIEW ANY DATABASE and exact Migration roles preserved on clean target after Prepare:
-            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            // Deny VIEW ANY DATABASE and exact Migration roles preserved on clean target after Prepare (Mutate 3/3):
             var envelopeBeforePrepare = await store.LoadAsync(ct);
             Assert.NotNull(envelopeBeforePrepare);
-            var revisionBeforePrepare = DatabaseRecoveryStore.GetRevision(envelopeBeforePrepare!);
+            Assert.Equal(revisionAfterClean, DatabaseRecoveryStore.GetRevision(envelopeBeforePrepare!));
 
             var prepare = await PostJsonAsync(
                 client,
                 DatabaseRecoveryEndpoints.PrepareMigrationPath,
                 new PrepareMigrationIdentityRequest(
-                    server, dbName, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: revisionBeforePrepare),
+                    server, dbName, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: revisionAfterClean),
                 token,
                 cookies);
-            Assert.Equal(HttpStatusCode.OK, prepare.Status);
+            Assert.True(prepare.Status == HttpStatusCode.OK, $"Prepare failed with {(int)prepare.Status}: {prepare.Raw}");
 
             Assert.Equal(1, await PdRoleMemberCountAsync(dbCs, migLogin, "db_ddladmin", ct));
             Assert.Equal(1, await PdRoleMemberCountAsync(dbCs, migLogin, "db_datareader", ct));
