@@ -1153,6 +1153,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         var modifyBefore = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
         Assert.NotNull(modifyBefore);
+        var passwordHashBefore = await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName);
 
         // 1) Missing password and no valid saved credential: marker ownership alone NEVER authorizes ALTER LOGIN.
         var missing = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
@@ -1160,6 +1161,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
                 fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, suppliedPassword: null, ct, savedConnectionString: null));
         Assert.Contains("گذرواژه", missing.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(oldPassword, missing.Message, StringComparison.Ordinal);
+        // Missing-password refusal runs zero login probes and zero grants: server principal modify_date stays identical too.
+        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
 
         // 2) Wrong supplied password -> stops before user/role grants, never runs ALTER LOGIN, never leaks either password.
         var wrongCanary = "WrongSuppliedCanary_1028_" + Guid.NewGuid().ToString("N");
@@ -1181,19 +1184,26 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.DoesNotContain(staleSavedCanary, stale.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(oldPassword, stale.Message, StringComparison.Ordinal);
 
-        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+        // Steps 2 and 3 deliberately attempted real connections with wrong passwords (CHECK_POLICY = ON): SQL Server records
+        // those failed-login counters in sysxlgns (touching modify_date) without changing the password. password_hash only
+        // changes when the password is set/reset, so an identical salted hash proves non-rotation.
+        Assert.Equal(passwordHashBefore, await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName));
         Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
-        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, wrongCanary));
-        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, staleSavedCanary));
 
         // Positive control: matching savedConnectionString whose current password proves connection is reused verbatim.
+        var modifyBeforeReuse = await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName);
         var reused = await VendorDevelopmentMigrationIdentity.EnsureAsync(
             fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, suppliedPassword: null, ct,
             savedConnectionString: first.ConnectionString);
         Assert.False(reused.CreatedFreshLogin);
         Assert.Equal(oldPassword, new SqlConnectionStringBuilder(reused.ConnectionString).Password);
-        Assert.Equal(modifyBefore, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
+        Assert.Equal(modifyBeforeReuse, await fixture.ReadLoginModifyDateAsync(fixture.MigrationLoginName));
         Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+
+        // Neither wrong password ever became this login's password.
+        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, wrongCanary));
+        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, staleSavedCanary));
+        Assert.Equal(passwordHashBefore, await fixture.ReadLoginPasswordHashAsync(fixture.MigrationLoginName));
     }
 
     [Fact]
@@ -1537,6 +1547,12 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         public async Task<DateTime?> ReadLoginModifyDateAsync(string login) =>
             await ScalarAsync("master", "SELECT modify_date FROM sys.server_principals WHERE name = @login AND type = 'S'",
                 new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = login }) is DateTime modified ? modified : null;
+
+        public async Task<string> ReadLoginPasswordHashAsync(string login) =>
+            await ScalarAsync("master", "SELECT CONVERT(nvarchar(max), password_hash, 1) FROM sys.sql_logins WHERE name = @login AND type = 'S'",
+                new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = login }) is string hash && hash.Length > 2
+                ? hash
+                : throw new InvalidOperationException("SQL login password hash not found.");
 
         public Task CreateServerLoginAsync(string login, string password, bool sysadmin = false) =>
             ExecuteAsync("master",
