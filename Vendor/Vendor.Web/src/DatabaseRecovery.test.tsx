@@ -20,6 +20,7 @@ type Overrides = {
   password?: () => unknown;
   status?: () => unknown;
   onPreLoginPost?: (path: string, body: Record<string, unknown>) => { status: number; body: unknown };
+  onPreLoginPostResponse?: (path: string, body: Record<string, unknown>) => unknown;
 };
 
 function installRouter(overrides: Overrides = {}) {
@@ -69,6 +70,12 @@ function installRouter(overrides: Overrides = {}) {
     }
     if (url.startsWith('/api/system/database-recovery/') && method === 'POST') {
       const path = url.slice('/api/system/database-recovery'.length);
+      if (overrides.onPreLoginPostResponse) {
+        const custom = overrides.onPreLoginPostResponse(path, (parsedBody ?? {}) as Record<string, unknown>);
+        if (custom !== undefined) {
+          return custom;
+        }
+      }
       if (overrides.onPreLoginPost) {
         const result = overrides.onPreLoginPost(path, (parsedBody ?? {}) as Record<string, unknown>);
         return jsonResponse(result.body, result.status);
@@ -1588,5 +1595,218 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(command.textContent).toContain('--use-recovery-target');
     expect(command.textContent).toContain("--expect-server='localhost\\SQLEXPRESS'");
     expect(command.textContent).toContain("--expect-database='Vendor Db'");
+  });
+
+  function brokenJsonResponse(status = 500) {
+    return {
+      ok: false,
+      status,
+      headers: { get: () => 'application/json; charset=utf-8' },
+      json: async () => {
+        throw new TypeError('Response body stream aborted mid-read');
+      },
+    };
+  }
+
+  function setupForBodyAndFeedbackTests() {
+    let statusRevision = 0;
+    const saveMsg = 'ذخیرهٔ مقصد الف برای تست جدید کامل شد.';
+    const prepMsg = 'آماده‌سازی هویت Migration مقصد الف با موفقیت ثبت شد.';
+    const applyMsg = 'Migrationهای مجاز فقط روی مقصد الف اعمال شدند.';
+    return {
+      saveMsg,
+      prepMsg,
+      applyMsg,
+      options: {
+        password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+        status: () => jsonResponse({
+          hasSavedConnection: statusRevision >= 1,
+          hasSavedMigrationConnection: statusRevision >= 2,
+          updatedAtUtc: null,
+          readable: true,
+          storeUnreadable: false,
+          revision: statusRevision,
+        }),
+      } as Overrides,
+      bumpSave() { statusRevision = 1; },
+      bumpPrep() { statusRevision = 2; },
+      saveMsgRef: saveMsg,
+      prepMsgRef: prepMsg,
+      applyMsgRef: applyMsg,
+    };
+  }
+
+  it('propagates Prepare response body-read failure into uncertain SQL-effects handling and invalidates snapshot (#50)', async () => {
+    let statusRevision = 0;
+    let prepareCalls = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: statusRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: statusRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای #50 Prepare') };
+        if (path === '/connection/save') {
+          statusRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیرهٔ اولیه 50 موفق بود.', revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+      onPreLoginPostResponse: (path) => {
+        if (path === '/migration-identity/prepare') {
+          prepareCalls += 1;
+          return brokenJsonResponse(500);
+        }
+        return undefined;
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-body50.example', 'DbBody50', 'ذخیرهٔ اولیه 50 موفق بود.');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    setValue('prep-setup-user', 'sa_admin_50');
+    setValue('prep-setup-password', 'Setup-Admin-Pw-50!');
+    ensureChecked('confirm-prepare-migration');
+    const prepBtn = screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' });
+    expect(prepBtn).toBeEnabled();
+    fireEvent.click(prepBtn);
+
+    const alertNode = await screen.findByText(/تغییرهای SQL ممکن است انجام شده باشند/);
+    expect(alertNode.textContent).toContain('DbBody50');
+    await waitFor(() => expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false'));
+    expect(inputById('confirm-prepare-migration').checked).toBe(false);
+    expect(prepareCalls).toBe(1);
+  });
+
+  it('propagates Save response body-read failure into uncertain-outcome handling instead of generic not-saved (#50)', async () => {
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: false,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: 0,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای Save50') };
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+      onPreLoginPostResponse: (path) => {
+        if (path === '/connection/save') {
+          return brokenJsonResponse(500);
+        }
+        return undefined;
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseTarget('sql-save50.example', 'DbSave50');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: ثبت اتصال Runtime' }));
+    ensureChecked('confirm-save-runtime');
+    const saveBtn = screen.getByRole('button', { name: 'ذخیرهٔ اتصال Runtime' });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+
+    await screen.findByText(/نتیجهٔ ذخیرهٔ اتصال Runtime مشخص نیست/);
+    await waitFor(() => expect(inputById('confirm-save-runtime').checked).toBe(false));
+    expect(recoveryPostCount('/connection/save')).toBe(1);
+  });
+
+  it('clears previous Save success feedback when Server changes on Step 2 (#51 save)', async () => {
+    const { options, bumpSave, saveMsgRef } = setupForBodyAndFeedbackTests();
+    await renderSignIn({
+      ...options,
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص #51 save') };
+        if (path === '/connection/save') {
+          bumpSave();
+          return { status: 200, body: { success: true, message: saveMsgRef, revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a51.example', 'DbA51', saveMsgRef);
+    expect(screen.getByText(saveMsgRef)).toBeInTheDocument();
+
+    setValue('save-server', 'other-server-51.example');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(screen.queryByText(saveMsgRef)).toBeNull();
+  });
+
+  it('clears previous Prepare success feedback when Database changes on Step 3 (#51 prepare)', async () => {
+    const { options, bumpSave, bumpPrep, saveMsgRef, prepMsgRef } = setupForBodyAndFeedbackTests();
+    await renderSignIn({
+      ...options,
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص #51 prepare') };
+        if (path === '/connection/save') {
+          bumpSave();
+          return { status: 200, body: { success: true, message: saveMsgRef, revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          bumpPrep();
+          return { status: 200, body: { success: true, message: prepMsgRef, revision: 2 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a51p.example', 'DbA51P', saveMsgRef);
+    await prepareOnce(prepMsgRef);
+    expect(screen.getByText(prepMsgRef)).toBeInTheDocument();
+
+    setValue('prep-database', 'OtherDb51');
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(screen.queryByText(prepMsgRef)).toBeNull();
+  });
+
+  it('clears previous Apply feedback when target changes after Apply and user returns to Step 4 (#51 apply)', async () => {
+    const { options, bumpSave, bumpPrep, saveMsgRef, prepMsgRef, applyMsgRef } = setupForBodyAndFeedbackTests();
+    await renderSignIn({
+      ...options,
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص #51 apply') };
+        if (path === '/connection/save') {
+          bumpSave();
+          return { status: 200, body: { success: true, message: saveMsgRef, revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          bumpPrep();
+          return { status: 200, body: { success: true, message: prepMsgRef, revision: 2 } };
+        }
+        if (path === '/migrations/apply') {
+          return { status: 200, body: { outcome: 'Applied', migrations: ['20261208000000_VendorV3SubjectEntitlements'], errorCode: null, auditRecorded: true, message: applyMsgRef } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-a51a.example', 'DbA51A', saveMsgRef);
+    await prepareOnce(prepMsgRef);
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+    ensureChecked('confirm-backup-migrations');
+    ensureChecked('confirm-apply-migrations');
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' }));
+    await screen.findByText(applyMsgRef);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'اعمال Migrationهای مجاز' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به گام ۳' }));
+    setValue('prep-server', 'changed-after-apply51.example');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: اعمال Migration' }));
+
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+    expect(screen.queryByText(applyMsgRef)).toBeNull();
   });
 });
