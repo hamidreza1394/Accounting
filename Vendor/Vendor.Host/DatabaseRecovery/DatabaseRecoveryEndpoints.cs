@@ -1821,7 +1821,9 @@ internal static class RecoveryAuditRecorder
             {
                 // Proven target-bound write on a standalone context over the recovery/migration target DB:
                 // never resolves host DI IVendorAuditWriter (which writes to host's VendorDbContext DB).
-                // Budget covers BOTH AppendAsync AND writer/context disposal, and once committed never reports failed.
+                // Budget bounds initial append wait (never cancelling append's token for budget); a single shared
+                // bounded grace window after budget covers late-completion drain and disposal together, and once
+                // committed (in budget or during grace drain) it is never reported failed.
                 var targetWriter = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
                 var committed = await RunTargetAuditWithBoundedCleanupAsync(
                     targetWriter,
@@ -1895,11 +1897,15 @@ internal static class RecoveryAuditRecorder
 
     /// <summary>
     /// Runs a target-bound audit append AND disposal of its writer/context under a bounded budget:
-    /// Disposal of the context/writer (transaction/connection cleanup) is always attempted and always bounded with a
-    /// WaitAsync timeout so it can never hang past budget. Once appendAsync has completed (VendorAuditWriter already
-    /// committed the audit transaction), cleanup timeout/failure never reclassifies that committed audit as failed
-    /// (so no duplicate local-failure fallback entry). If append itself failed before committing, disposal is still
-    /// bounded and the original exception is rethrown with its stack preserved.
+    /// Budget expiry bounds how long we wait for initial completion via WaitAsync, but NEVER cancels appendAsync's
+    /// token before reconciliation. If append has not finished within budget, ONE bounded post-budget grace window (2s)
+    /// is shared by BOTH late-completion drain and disposal: first appendTask drains (without cancelling its token and
+    /// without disposing writer/VendorDbContext mid-commit), then DisposeAsync runs within what remains of that same
+    /// grace window (floored at 50ms so teardown is still attempted). Only if drain ends without RanToCompletion is
+    /// cooperative cancellation signaled best-effort before disposal. Once appendAsync completed (or finishes RanToCompletion
+    /// during drain), cleanup timeout/failure never reclassifies it as failed (so no duplicate local-fallback entry).
+    /// If append failed before committing, disposal is still attempted once and bounded and the failure rethrown with its stack.
+    /// External caller cancellationToken still cancels appendAsync's token and propagates OperationCanceledException.
     /// </summary>
     internal static async Task<bool> RunTargetAuditWithBoundedCleanupAsync(
         IAsyncDisposable writer,
@@ -1915,19 +1921,19 @@ internal static class RecoveryAuditRecorder
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budgetCts.CancelAfter(budget);
+        // Linked ONLY to external caller cancellation: never CancelAfter(budget) and never cancelled by budget expiry
+        // while append may be committing (that would roll back a token-honoring CommitAsync/SaveChangesAsync).
+        using var appendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         Task? appendTask = null;
         var committed = false;
         Exception? failure = null;
         try
         {
-            // Bound append itself as well (in case rollback/finally inside writer ignores cancellationToken),
-            // so append + cleanup together never overrun budget without bound. Keep the Task reference
-            // (do NOT discard it) so an append that commits during teardown/drain is not misreported as failed.
-            appendTask = appendAsync(budgetCts.Token);
-            await appendTask.WaitAsync(budget, CancellationToken.None).ConfigureAwait(false);
+            // Budget bounds initial wait for append via WaitAsync while the Task reference is kept so a late-finishing
+            // commit is reconciled in the bounded grace window below instead of being misreported as failed.
+            appendTask = appendAsync(appendCts.Token);
+            await appendTask.WaitAsync(budget, cancellationToken).ConfigureAwait(false);
             committed = true;
         }
         catch (Exception exception)
@@ -1935,43 +1941,31 @@ internal static class RecoveryAuditRecorder
             failure = exception;
         }
 
-        if (!committed)
+        TimeSpan cleanupTimeout;
+        if (committed)
         {
-            try
-            {
-                budgetCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed/cancelled; cancellation was best-effort.
-            }
+            // Remaining budget for cleanup (floored at 50ms so close is still attempted, capped at min(3s, budget)).
+            var cleanupCap = budget < TimeSpan.FromSeconds(3) ? budget : TimeSpan.FromSeconds(3);
+            var remainingTicks = Math.Max(
+                Math.Min(TimeSpan.FromMilliseconds(50).Ticks, cleanupCap.Ticks),
+                Math.Min(cleanupCap.Ticks, budget.Ticks - System.Diagnostics.Stopwatch.GetElapsedTime(started).Ticks));
+            cleanupTimeout = TimeSpan.FromTicks(remainingTicks);
         }
-
-        // Remaining budget for cleanup (floored at 50ms so close is still attempted, capped at min(3s, budget)).
-        var cleanupCap = budget < TimeSpan.FromSeconds(3) ? budget : TimeSpan.FromSeconds(3);
-        var remainingTicks = Math.Max(
-            Math.Min(TimeSpan.FromMilliseconds(50).Ticks, cleanupCap.Ticks),
-            Math.Min(cleanupCap.Ticks, budget.Ticks - System.Diagnostics.Stopwatch.GetElapsedTime(started).Ticks));
-        try
+        else
         {
-            await writer.DisposeAsync().AsTask()
-                .WaitAsync(TimeSpan.FromTicks(remainingTicks)).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // Disposal is best-effort and strictly bounded; never let it override committed status or original write fault.
-        }
-
-        // Reconcile a late-finishing append instead of blindly reporting failure and writing a duplicate local fallback:
-        // if the in-flight append completed successfully during teardown/drain, the target audit WAS committed.
-        if (!committed && appendTask is not null)
-        {
-            if (!appendTask.IsCompleted)
+            // Shared post-budget grace window: late-completion drain AND bounded disposal draw from ONE 2s envelope
+            // (measured by elapsed Stopwatch ticks from graceStart), never a fresh 2s drain stacked on top of cleanup.
+            // Keep writer undisposed and token uncancelled during drain so in-flight commit on VendorDbContext is not aborted.
+            var graceWindowTicks = TimeSpan.FromSeconds(2).Ticks;
+            var graceStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (appendTask is not null && !appendTask.IsCompleted && !cancellationToken.IsCancellationRequested)
             {
-                var drainBudget = TimeSpan.FromSeconds(2);
+                var drainTicks = Math.Max(
+                    TimeSpan.FromMilliseconds(1).Ticks,
+                    graceWindowTicks - System.Diagnostics.Stopwatch.GetElapsedTime(graceStart).Ticks);
                 try
                 {
-                    await appendTask.WaitAsync(drainBudget, CancellationToken.None).ConfigureAwait(false);
+                    await appendTask.WaitAsync(TimeSpan.FromTicks(drainTicks), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -1979,21 +1973,58 @@ internal static class RecoveryAuditRecorder
                 }
             }
 
-            if (appendTask.Status == TaskStatus.RanToCompletion)
+            if (appendTask?.Status == TaskStatus.RanToCompletion)
             {
                 committed = true;
                 failure = null;
             }
-            else if (!appendTask.IsCompleted)
+            else if (appendTask is not null && !appendTask.IsCompleted && !cancellationToken.IsCancellationRequested)
             {
-                // Still hung past budget and drain (e.g. ignores cancellation): never drop the Task reference silently
-                // without observing any eventual fault (prevents unobserved task faults), then rethrow original TimeoutException.
-                _ = appendTask.ContinueWith(
-                    static t => { _ = t.Exception; },
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                // Only AFTER the shared grace drain window expired without commit do we best-effort signal cancellation.
+                try
+                {
+                    appendCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Already disposed; cancellation was best-effort.
+                }
             }
+
+            var graceLeftTicks = Math.Max(
+                TimeSpan.FromMilliseconds(50).Ticks,
+                graceWindowTicks - System.Diagnostics.Stopwatch.GetElapsedTime(graceStart).Ticks);
+            cleanupTimeout = TimeSpan.FromTicks(graceLeftTicks);
+        }
+
+        try
+        {
+            await writer.DisposeAsync().AsTask()
+                .WaitAsync(cleanupTimeout, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Disposal is best-effort and strictly bounded; never let it override committed status or original write fault.
+        }
+
+        if (!committed && appendTask is not null && !appendTask.IsCompleted)
+        {
+            // Still hung past budget and shared grace drain (e.g. ignores cancellation): observe any eventual fault.
+            _ = appendTask.ContinueWith(
+                static t => { _ = t.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        if (!committed && cancellationToken.IsCancellationRequested)
+        {
+            if (failure is OperationCanceledException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+
+            throw new OperationCanceledException(cancellationToken);
         }
 
         if (!committed && failure is not null)
@@ -2012,7 +2043,8 @@ internal static class RecoveryAuditRecorder
         try
         {
             // Independent 8-second budget (not cancelled by an already-cancelled RequestAborted after SQL side effects ran)
-            // covering BOTH AppendAsync and target context/writer disposal (transaction cleanup).
+            // bounding initial AppendAsync wait without cancelling its token on budget timeout; late completion drain and
+            // target context/writer disposal share ONE bounded 2s post-budget grace window after that budget.
             var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
             var writer = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
             return await RunTargetAuditWithBoundedCleanupAsync(
