@@ -421,9 +421,19 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         return;
       }
 
-      if (!Array.isArray(data.stages) || data.stages.length === 0) {
+      const hasValidStages = Array.isArray(data.stages)
+        && data.stages.length > 0
+        && data.stages.every((item: unknown) => {
+          if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+            return false;
+          }
+          const stage = (item as Record<string, unknown>).stage;
+          return typeof stage === 'string' && STAGE_ORDER.some(known => known === stage);
+        });
+      if (!hasValidStages) {
         // /diagnose tolerates body-read failure (never throws into SQL-mutation uncertainty) but an empty/unreadable
-        // HTTP 200 body ({}) must NEVER be recorded as a reviewed diagnosis or set diagnosedTarget.
+        // HTTP 200 body ({}, {stages:[]}, {stages:[null]}, [{stage:''}] or unknown stage ids) must NEVER be recorded as a
+        // reviewed diagnosis or set diagnosedTarget: every item must be a non-array object with a known STAGE_ORDER name.
         setDiagnoseFeedback({
           variant: 'error',
           text: 'بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود (فهرست مراحل عیب‌یابی دریافت نشد)؛ هیچ نتیجهٔ عیب‌یابی و هیچ مقصد مرورشده‌ای ثبت نشد و گام‌های ۳ و ۴ بدون عیب‌یابی موفق فعال نمی‌شوند. دوباره دکمهٔ «اجرای عیب‌یابی چهارمرحله‌ای» را بزنید یا سرویس Vendor را بررسی کنید.',
