@@ -1229,6 +1229,55 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
+    public async Task PipelineRunsRotationPreflightWhenHistoryTableAbsentAndLeavesNoMigratedDatabase()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var ct = TestContext.Current.CancellationToken;
+        var sharedMigPw = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+
+        // Mirror CodeRabbit #47 state: a marked Vendor database exists from an earlier attempt but has NO
+        // __EFMigrationsHistory table yet (InspectServerAsync reports DatabaseExists=true, PendingMigrationsCount=0).
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
+        var targetDbBuilder = new SqlConnectionStringBuilder(fixture.SetupBuilder().ConnectionString)
+        {
+            InitialCatalog = fixture.DatabaseName,
+            Pooling = false
+        };
+        await using (var targetConn = new SqlConnection(targetDbBuilder.ConnectionString))
+        {
+            await targetConn.OpenAsync(ct);
+            await VendorDevelopmentDatabaseSafety.VendorOwnershipMarker.WriteAsync(targetConn, ct);
+        }
+        Assert.True(await fixture.HasOwnershipMarkerAsync());
+        Assert.False(await fixture.HasMigrationsHistoryAsync());
+        Assert.Equal(0, await fixture.UserTableCountAsync());
+
+        // A product-owned Migration login shared with another online database (ForeignDatabaseName) -> non-exclusive:
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, sharedMigPw, ct);
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: null);
+        var logger = new RecordingLogger();
+        var outcome = await VendorDevelopmentDatabaseProvisioning.RunAsync(
+            request, logger, canSaveConnection: false, [], ct);
+
+        // Expected after fix: preflight refuses BEFORE Stage 5 -> states["migrate"] == "failed", zero migration tables/history.
+        // Buggy behavior: preflight skipped -> Stage 5 applies EF migrations first -> history/tables exist!
+        Assert.False(await fixture.HasMigrationsHistoryAsync());
+        Assert.Equal(0, await fixture.UserTableCountAsync());
+        Assert.False(outcome.Success);
+        var states = States(outcome);
+        Assert.Equal("failed", states["migrate"]);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, sharedMigPw));
+    }
+
+    [Fact]
     public async Task SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly()
     {
         var fixture = await ProvisioningFixture.OpenAsync();

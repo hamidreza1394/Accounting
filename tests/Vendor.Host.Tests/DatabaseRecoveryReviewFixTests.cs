@@ -559,11 +559,21 @@ public sealed class DatabaseRecoveryReviewFixTests
         }
 
         // Direct GRANT of DDL or CONTROL without membership in any forbidden database role (architecture finding 6).
+        // Each permission under test is isolated in DatabasePermissions (no shared CREATE TABLE) with clean reader/writer kept.
         foreach (var badPerm in new[] { "CREATE TABLE", "CREATE PROCEDURE", "ALTER", "ALTER ANY SCHEMA", "CONTROL", "TAKE OWNERSHIP", "BACKUP DATABASE" })
         {
-            var p = clean with { DatabasePermissions = ["SELECT", "CREATE TABLE", badPerm], IsDbDataReader = false, IsDbDataWriter = true };
-            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(p).Allowed);
+            var p = clean with { DatabasePermissions = ["SELECT", badPerm] };
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(p).Allowed, $"Forbidden DB permission not refused independently: {badPerm}");
         }
+
+        // Each forbidden server permission is isolated too (real sys.fn_builtin_permissions SERVER names that policy forbids):
+        foreach (var badServerPerm in new[] { "CONTROL SERVER", "ALTER ANY LOGIN", "ALTER ANY SERVER ROLE", "CREATE ANY DATABASE", "CREATE ENDPOINT", "IMPERSONATE ANY LOGIN" })
+        {
+            var p = clean with { ServerPermissions = ["CONNECT SQL", "VIEW ANY DATABASE", badServerPerm] };
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(p).Allowed, $"Forbidden server permission not refused independently: {badServerPerm}");
+        }
+
+        Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(clean with { ServerPermissions = ["CONNECT SQL", "VIEW ANY DATABASE"] }).Allowed);
 
         // ALTER ANY LOGIN / CONTROL SERVER / CREATE LOGIN at server scope refused too.
         Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(clean with { ServerPermissions = ["ALTER ANY LOGIN"] }).Allowed);

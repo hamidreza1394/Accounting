@@ -732,6 +732,214 @@ public sealed class DatabaseRecoveryFinalReviewTests
         }
     }
 
+    [Fact]
+    public async Task StoreSaveMigration_RollsBackPriorBytesWhenVerificationCancelledAfterMove()
+    {
+        var root = NewTempDir("store-mig-cancel-rollback");
+        try
+        {
+            var keysDir = Path.Combine(root, "keys");
+            var storeDir = Path.Combine(root, "store");
+            using var dp = BuildDataProtection(keysDir);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir
+            }).Build();
+            var store = new DatabaseRecoveryStore(dp.GetRequiredService<IDataProtectionProvider>(), config);
+            var ct = TestContext.Current.CancellationToken;
+            var rtA = BuildSqlCs("localhost", "VendorDb", "rt_a", "RtPass-91234567!");
+            var migA = BuildSqlCs("localhost", "VendorDb", "mig_a", "MigPass-91234567!");
+            await store.SaveRuntimeConnectionAsync(rtA, null, ct);
+
+            var dataFile = Path.Combine(storeDir, DatabaseRecoveryStore.ProtectedFileName);
+            var priorBytes = await File.ReadAllBytesAsync(dataFile, ct);
+
+            using var cts = new CancellationTokenSource();
+            store.AfterWriteBeforeVerifyForTests = async (path, _) =>
+            {
+                await File.WriteAllBytesAsync(path, [9, 8, 7, 6, 5], CancellationToken.None);
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            };
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                store.SaveMigrationConnectionAsync(migA, cts.Token));
+            store.AfterWriteBeforeVerifyForTests = null;
+
+            Assert.True(
+                (await File.ReadAllBytesAsync(dataFile, CancellationToken.None)).AsSpan().SequenceEqual(priorBytes),
+                "cancelled verification after File.Move must roll back exact previous envelope bytes");
+            var loaded = await store.LoadAsync(CancellationToken.None);
+            Assert.NotNull(loaded);
+            Assert.Equal(rtA, loaded!.RuntimeConnection);
+            Assert.Null(loaded.MigrationConnection);
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
+
+    [Fact]
+    public async Task StoreSaveRuntime_RemovesFreshEnvelopeWhenVerificationCancelledAfterMove()
+    {
+        var root = NewTempDir("store-rt-cancel-rollback");
+        try
+        {
+            var keysDir = Path.Combine(root, "keys");
+            var storeDir = Path.Combine(root, "store");
+            using var dp = BuildDataProtection(keysDir);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [DatabaseRecoveryStore.StoreDirectoryConfigKey] = storeDir
+            }).Build();
+            var store = new DatabaseRecoveryStore(dp.GetRequiredService<IDataProtectionProvider>(), config);
+            var rtA = BuildSqlCs("localhost", "VendorDb", "rt_a", "RtPass-91234567!");
+            var dataFile = Path.Combine(storeDir, DatabaseRecoveryStore.ProtectedFileName);
+
+            using var cts = new CancellationTokenSource();
+            store.AfterWriteBeforeVerifyForTests = (_, _) =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            };
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                store.SaveRuntimeConnectionAsync(rtA, null, cts.Token));
+            store.AfterWriteBeforeVerifyForTests = null;
+
+            Assert.False(File.Exists(dataFile));
+            Assert.Null(await store.LoadAsync(CancellationToken.None));
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
+
+    [Fact]
+    public void RuntimePrivilegeProbe_ProbeSqlAndPolicyCoverImpersonateAndSchemaOrObjectOwnership()
+    {
+        var sql = RecoveryRuntimePrivilegePolicy.BuildProbeSql();
+        Assert.True(sql.Contains("dp.class = 4", StringComparison.Ordinal), "probe must query database-principal IMPERSONATE (dp.class = 4)");
+        Assert.True(sql.Contains("sys.schemas", StringComparison.Ordinal), "probe must query schema/object ownership (sys.schemas)");
+
+        var clean = new RuntimePrivilegeProbe([], [], ["SELECT", "INSERT", "UPDATE"], ["CONNECT SQL", "VIEW ANY DATABASE"], true, true);
+        Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(clean).Allowed);
+        Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(clean with { DatabasePermissions = ["SELECT", "IMPERSONATE"] }).Allowed);
+    }
+
+    [Fact]
+    public async Task SchemaStartup_ResumesAutoMigrationAfterDeferralRaisedDuringStatusCheckClears()
+    {
+        var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var state = new SharedMigrationState();
+        var admission = new DatabaseRecoveryAuditAdmissionState();
+        var deferOnce = 0;
+        var delayCalls = 0;
+
+        void OnReadStatus()
+        {
+            // Healthy at entry; admission becomes deferred while EnforceAsync is reading status BEFORE its loop returns.
+            if (Interlocked.Exchange(ref deferOnce, 1) == 0)
+            {
+                admission.MarkDeferred();
+            }
+        }
+
+        Task DelayAsync(TimeSpan _, CancellationToken __)
+        {
+            delayCalls++;
+            // Later checkpoint verification succeeds -> admission reopens (no integrity latch).
+            admission.MarkVerified();
+            return Task.CompletedTask;
+        }
+
+        var policy = new VendorSchemaStartupPolicy(2, TimeSpan.Zero, TimeSpan.Zero);
+        using var service = new GuardedVendorSchemaService(
+            scopeFactory, state, beforeDdl: null, onReadStatus: OnReadStatus, mode: VendorSchemaUpdateMode.Auto);
+        var hostService = new DatabaseRecoverySchemaStartupService(
+            service,
+            NullLogger<DatabaseRecoverySchemaStartupService>.Instance,
+            policy,
+            DelayAsync,
+            admissionState: admission);
+
+        var ct = TestContext.Current.CancellationToken;
+        await hostService.RunAsync(ct).WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        Assert.False(admission.RequiresAuditVerification);
+        Assert.True(delayCalls >= 1, $"expected deferral wait to be used (delayCalls={delayCalls})");
+        Assert.Equal(1, state.MigrateCount);
+    }
+
+    [Fact]
+    public async Task SchemaStartup_NeverResumesAutoMigrationWhenIntegrityLatchFollowsDeferral()
+    {
+        var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var state = new SharedMigrationState();
+        var admission = new DatabaseRecoveryAuditAdmissionState();
+        admission.MarkDeferred();
+
+        Task DelayAsync(TimeSpan _, CancellationToken __)
+        {
+            admission.MarkIntegrityFailure();
+            return Task.CompletedTask;
+        }
+
+        var policy = new VendorSchemaStartupPolicy(2, TimeSpan.Zero, TimeSpan.Zero);
+        using var service = new GuardedVendorSchemaService(
+            scopeFactory, state, beforeDdl: null, onReadStatus: null, mode: VendorSchemaUpdateMode.Auto);
+        var hostService = new DatabaseRecoverySchemaStartupService(
+            service,
+            NullLogger<DatabaseRecoverySchemaStartupService>.Instance,
+            policy,
+            DelayAsync,
+            admissionState: admission);
+
+        var ct = TestContext.Current.CancellationToken;
+        await hostService.RunAsync(ct).WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        Assert.True(admission.HasIntegrityFailure);
+        Assert.Equal(0, state.MigrateCount);
+    }
+
+    [Fact]
+    public async Task AuditScopeWriterDisposal_BoundsHangingCleanupAndStillDisposesInnerScope()
+    {
+        var innerDisposed = 0;
+        ValueTask DisposeInnerAsync()
+        {
+            innerDisposed++;
+            return ValueTask.CompletedTask;
+        }
+
+        var writer = new HangingAsyncDisposable();
+        Exception? caught = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await TargetAuditScopeFactory.DisposeAsyncSafelyAsync(writer, DisposeInnerAsync)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception exception)
+        {
+            caught = exception;
+        }
+        sw.Stop();
+
+        Assert.Equal(1, innerDisposed);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(9), $"writer cleanup exceeded budget: {sw.Elapsed.TotalSeconds:F1}s");
+        Assert.True(caught is null || caught is TimeoutException, $"unexpected disposal outcome: {caught?.GetType().Name}");
+    }
+
+    private sealed class HangingAsyncDisposable : IAsyncDisposable
+    {
+        private readonly TaskCompletionSource<bool> _never = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask DisposeAsync() => new(_never.Task);
+    }
+
     // ================= helpers =================
 
     private static string BuildSqlCs(string dataSource, string catalog, string user, string password) => new SqlConnectionStringBuilder
