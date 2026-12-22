@@ -120,10 +120,245 @@ public sealed class DatabaseRecoveryPushDSqlServerTests
         }
     }
 
+    [Fact]
+    public async Task RecoverySql_FixedRoleExplicitObjectOwnershipAndPublicBoundarySixCasesAndDenyViewAnyDatabase()
+    {
+        if (!TryGetBaseConnection(out var baseConnection)) return;
+        var ct = TestContext.Current.CancellationToken;
+        var saBuilder = new SqlConnectionStringBuilder(baseConnection);
+        var server = saBuilder.DataSource;
+        var saUser = saBuilder.UserID;
+        var saPassword = saBuilder.Password;
+        var dbName = "FaranouPd2Db" + Guid.NewGuid().ToString("N")[..20];
+        var emptyDbName = "FaranouPd2Empty" + Guid.NewGuid().ToString("N")[..14];
+        var rtLogin = "FaranouPd2Rt" + Guid.NewGuid().ToString("N")[..14];
+        var migLogin = "FaranouPd2Mig" + Guid.NewGuid().ToString("N")[..14];
+        var rtPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var hostRoot = NewTempDir("pd2-own6");
+        PdSqlHttpHost? host = null;
+
+        try
+        {
+            await CreateDatabaseAsync(baseConnection, dbName, ct);
+            var dbCs = ConnectionFor(baseConnection, dbName);
+            await MigrateToBaselineAsync(dbCs, ct);
+            await CreateDatabaseAsync(baseConnection, emptyDbName, ct);
+            await CreateLoginAsync(baseConnection, rtLogin, rtPassword, ct);
+            await AddDbUserWithRolesAsync(dbCs, rtLogin, ["db_datareader", "db_datawriter"], ct);
+
+            host = CreatePdHttpHost(hostRoot, ConnectionFor(baseConnection, emptyDbName));
+            using var client = host.Factory.CreateClient(ClientOptions());
+            var (token, cookies) = await GetTokensAsync(client);
+            var rtConnection = SqlLoginConnection(dbCs, rtLogin, rtPassword);
+
+            // Case 1 (clean Runtime): db_datareader + db_datawriter only -> OwnsSchemaOrObject=false, Allowed=true, /connection/save = 200.
+            var cleanProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.True(cleanProbe.IsDbDataReader);
+            Assert.True(cleanProbe.IsDbDataWriter);
+            Assert.False(cleanProbe.OwnsSchemaOrObject);
+            Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(cleanProbe).Allowed);
+            Assert.Equal(HttpStatusCode.OK, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+
+            // Case 2 (direct object ownership by the Runtime user itself in dbo -> o.principal_id = Runtime user principal_id):
+            await ExecuteDbSqlAsync(dbCs, "CREATE TABLE dbo.PdDirectOwnTbl (id int NOT NULL);", ct);
+            await ExecuteDbSqlAsync(
+                dbCs,
+                $"ALTER AUTHORIZATION ON OBJECT::dbo.PdDirectOwnTbl TO {QuoteIdent(rtLogin)};",
+                ct);
+            Assert.Equal(1, await PdScalarIntAsync(
+                dbCs,
+                "SELECT COUNT(*) FROM sys.objects WHERE name = N'PdDirectOwnTbl' AND principal_id IS NOT NULL;",
+                ct));
+            var directProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.True(directProbe.OwnsSchemaOrObject);
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(directProbe).Allowed);
+            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+            await ExecuteDbSqlAsync(dbCs, "DROP TABLE dbo.PdDirectOwnTbl;", ct);
+            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+
+            // Case 3 (explicit object ownership by a custom user-defined role of which Runtime is a member; role has zero grants):
+            await EnsurePdCustomRoleMembershipAsync(dbCs, "pd2CustOwnRole", rtLogin, ct);
+            await ExecuteDbSqlAsync(dbCs, "CREATE TABLE dbo.PdCustOwnTbl (id int NOT NULL);", ct);
+            await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::dbo.PdCustOwnTbl TO [pd2CustOwnRole];", ct);
+            await ExecuteDbSqlAsync(dbCs, "CREATE SCHEMA [pd2CustOwnSch] AUTHORIZATION [pd2CustOwnRole];", ct);
+            var customRoleProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.True(customRoleProbe.OwnsSchemaOrObject);
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(customRoleProbe).Allowed);
+            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+            await ExecuteDbSqlAsync(dbCs, "DROP TABLE dbo.PdCustOwnTbl;", ct);
+            await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pd2CustOwnSch];", ct);
+            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+
+            // Case 4 (CORE): object in fixed role's own namesake schema [db_datareader] EXPLICITLY owned by [db_datareader]
+            // (o.principal_id is non-null and equals db_datareader principal_id -> NOT schema-owner fallback).
+            await ExecuteDbSqlAsync(dbCs, "CREATE TABLE [db_datareader].[PdFixedExplicitTbl] (id int NOT NULL);", ct);
+            await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::[db_datareader].[PdFixedExplicitTbl] TO [dbo];", ct);
+            await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON OBJECT::[db_datareader].[PdFixedExplicitTbl] TO [db_datareader];", ct);
+            Assert.Equal(1, await PdScalarIntAsync(
+                dbCs,
+                "SELECT COUNT(*) FROM sys.objects AS o INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id " +
+                "INNER JOIN sys.database_principals AS p ON p.principal_id = o.principal_id " +
+                "WHERE s.name = N'db_datareader' AND o.name = N'PdFixedExplicitTbl' AND o.principal_id IS NOT NULL AND p.name = N'db_datareader';",
+                ct));
+            // Also prove Runtime session itself sees the explicit o.principal_id row in sys.objects:
+            Assert.Equal(1, await PdScalarIntAsync(
+                rtConnection,
+                "SELECT COUNT(*) FROM sys.objects WHERE name = N'PdFixedExplicitTbl' AND principal_id IS NOT NULL;",
+                ct));
+            var fixedProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            var fixedSaveStatus = await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies);
+            Assert.Equal(HttpStatusCode.BadRequest, fixedSaveStatus);
+            Assert.True(fixedProbe.OwnsSchemaOrObject);
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(fixedProbe).Allowed);
+            await ExecuteDbSqlAsync(dbCs, "DROP TABLE [db_datareader].[PdFixedExplicitTbl];", ct);
+            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+
+            // Case 5a (schema-owner fallback preserved): plain table in [db_datareader] schema with o.principal_id NULL
+            // is owned by schema fallback only -> self-named fixed-role schema exclusion applies -> not flagged.
+            await ExecuteDbSqlAsync(dbCs, "CREATE TABLE [db_datareader].[PdFixedFallbackTbl] (id int NOT NULL);", ct);
+            Assert.Equal(1, await PdScalarIntAsync(
+                dbCs,
+                "SELECT COUNT(*) FROM sys.objects WHERE name = N'PdFixedFallbackTbl' AND principal_id IS NULL;",
+                ct));
+            var fallbackProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.False(fallbackProbe.OwnsSchemaOrObject);
+            Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(fallbackProbe).Allowed);
+
+            // Case 5b (custom-named schema owned by fixed role db_datareader is NOT exempt): os.name != op.name -> flagged & 400.
+            await ExecuteDbSqlAsync(dbCs, "CREATE SCHEMA [pdFixedCustomSch] AUTHORIZATION [db_datareader];", ct);
+            var fixedCustomSchProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.True(fixedCustomSchProbe.OwnsSchemaOrObject);
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(fixedCustomSchProbe).Allowed);
+            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+            await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pdFixedCustomSch];", ct);
+            await ExecuteDbSqlAsync(dbCs, "DROP TABLE [db_datareader].[PdFixedFallbackTbl];", ct);
+            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+
+            // Case 6 (public): every user belongs to public, public has principal_id=0 and is_fixed_role=0, clean DB not flagged;
+            // an (empty) schema explicitly owned by public IS ownership by public and must be refused with 400.
+            Assert.Equal(1, await PdScalarIntAsync(rtConnection, "SELECT IS_MEMBER(N'public');", ct));
+            Assert.Equal(1, await PdScalarIntAsync(
+                rtConnection,
+                "SELECT COUNT(*) FROM sys.database_principals WHERE name = N'public' AND principal_id = 0 AND is_fixed_role = 0;",
+                ct));
+            await ExecuteDbSqlAsync(dbCs, "CREATE SCHEMA [pdPublicOwnSch] AUTHORIZATION [dbo];", ct);
+            await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON SCHEMA::[pdPublicOwnSch] TO [public];", ct);
+            Assert.Equal(1, await PdScalarIntAsync(
+                dbCs,
+                "SELECT COUNT(*) FROM sys.schemas WHERE name = N'pdPublicOwnSch' AND principal_id = 0;",
+                ct));
+            var publicOwnProbe = await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct);
+            Assert.True(publicOwnProbe.OwnsSchemaOrObject);
+            Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(publicOwnProbe).Allowed);
+            Assert.Equal(HttpStatusCode.BadRequest, await PdSaveRuntimeHttpStatusAsync(client, server, dbName, rtLogin, rtPassword, token, cookies));
+            await ExecuteDbSqlAsync(dbCs, "ALTER AUTHORIZATION ON SCHEMA::[pdPublicOwnSch] TO [dbo];", ct);
+            await ExecuteDbSqlAsync(dbCs, "DROP SCHEMA [pdPublicOwnSch];", ct);
+            Assert.False((await PdInspectAsRuntimeAsync(dbCs, rtLogin, rtPassword, ct)).OwnsSchemaOrObject);
+
+            // Deny VIEW ANY DATABASE and exact Migration roles preserved on clean target after Prepare:
+            var store = host.Factory.Services.GetRequiredService<IDatabaseRecoveryStore>();
+            var envelopeBeforePrepare = await store.LoadAsync(ct);
+            Assert.NotNull(envelopeBeforePrepare);
+            var revisionBeforePrepare = DatabaseRecoveryStore.GetRevision(envelopeBeforePrepare!);
+
+            var prepare = await PostJsonAsync(
+                client,
+                DatabaseRecoveryEndpoints.PrepareMigrationPath,
+                new PrepareMigrationIdentityRequest(
+                    server, dbName, saUser, saPassword, false, migLogin, null, true, ExpectedRevision: revisionBeforePrepare),
+                token,
+                cookies);
+            Assert.Equal(HttpStatusCode.OK, prepare.Status);
+
+            Assert.Equal(1, await PdRoleMemberCountAsync(dbCs, migLogin, "db_ddladmin", ct));
+            Assert.Equal(1, await PdRoleMemberCountAsync(dbCs, migLogin, "db_datareader", ct));
+            Assert.Equal(1, await PdRoleMemberCountAsync(dbCs, migLogin, "db_datawriter", ct));
+            Assert.Equal(0, await PdRoleMemberCountAsync(dbCs, migLogin, "db_owner", ct));
+            Assert.True(await PdDenyViewAnyDatabaseCountAsync(baseConnection, migLogin, ct) >= 1);
+        }
+        finally
+        {
+            if (host is not null) await host.DisposeAsync();
+            SqlConnection.ClearAllPools();
+            await DropDatabaseSafeAsync(baseConnection, dbName);
+            await DropDatabaseSafeAsync(baseConnection, emptyDbName);
+            await DropLoginSafeAsync(baseConnection, rtLogin);
+            await DropLoginSafeAsync(baseConnection, migLogin);
+            TryDeleteDir(hostRoot);
+        }
+    }
+
     private static async Task<int> CountOwnSchemasAsync(SqlConnection openConnection, CancellationToken ct)
     {
         await using var command = openConnection.CreateCommand();
         command.CommandText = "SELECT COUNT(1) FROM sys.schemas WHERE principal_id = DATABASE_PRINCIPAL_ID();";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+    }
+
+    private static async Task<RuntimePrivilegeProbe> PdInspectAsRuntimeAsync(
+        string dbConnection, string rtLogin, string rtPassword, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(SqlLoginConnection(dbConnection, rtLogin, rtPassword));
+        await connection.OpenAsync(ct);
+        return await RecoveryRuntimePrivilegePolicy.InspectAsync(connection, ct);
+    }
+
+    private static async Task<int> PdScalarIntAsync(string connectionString, string sql, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 60;
+        command.CommandText = sql;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+    }
+
+    private static async Task<HttpStatusCode> PdSaveRuntimeHttpStatusAsync(
+        HttpClient client,
+        string server,
+        string dbName,
+        string rtLogin,
+        string rtPassword,
+        string token,
+        List<string> cookies)
+    {
+        var result = await PostJsonAsync(
+            client,
+            DatabaseRecoveryEndpoints.SaveConnectionPath,
+            new SaveRuntimeConnectionRequest(server, dbName, "sql", rtLogin, rtPassword, true),
+            token,
+            cookies);
+        return result.Status;
+    }
+
+    private static async Task<int> PdRoleMemberCountAsync(
+        string dbConnection, string userName, string roleName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(dbConnection);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 60;
+        command.CommandText =
+            "SELECT COUNT(*) FROM sys.database_role_members rm " +
+            "INNER JOIN sys.database_principals r ON rm.role_principal_id = r.principal_id " +
+            "INNER JOIN sys.database_principals m ON rm.member_principal_id = m.principal_id " +
+            "WHERE m.name = @user AND r.name = @role";
+        command.Parameters.Add("@user", System.Data.SqlDbType.NVarChar, 128).Value = userName;
+        command.Parameters.Add("@role", System.Data.SqlDbType.NVarChar, 128).Value = roleName;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+    }
+
+    private static async Task<int> PdDenyViewAnyDatabaseCountAsync(string baseConnection, string loginName, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 60;
+        command.CommandText =
+            "SELECT COUNT(*) FROM sys.server_permissions sp " +
+            "INNER JOIN sys.server_principals p ON sp.grantee_principal_id = p.principal_id " +
+            "WHERE p.name = @login AND sp.permission_name = N'VIEW ANY DATABASE' AND sp.state = N'D'";
+        command.Parameters.Add("@login", System.Data.SqlDbType.NVarChar, 128).Value = loginName;
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
     }
 
