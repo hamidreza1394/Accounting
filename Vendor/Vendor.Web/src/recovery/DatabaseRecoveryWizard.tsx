@@ -363,8 +363,15 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
     setConfirmApply(false);
     setBackupAcknowledged(false);
     setApplySummary(null);
+    setSaveFeedback(null);
+    setPrepareFeedback(null);
+    setApplyFeedback(null);
   }
-  async function postPreLogin(path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  async function postPreLogin(
+    path: string,
+    payload: unknown,
+    options?: { tolerateBodyReadFailure?: boolean },
+  ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
     const response = await fetch(`${BASE_PATH}${path}`, {
       method: 'POST',
       credentials: 'same-origin',
@@ -376,7 +383,12 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
       },
       body: JSON.stringify(payload),
     });
-    const data = await readJsonBody(response);
+    // Mutations (Save, Prepare, Apply) can change the store or run SQL side effects before returning the body;
+    // if reading that JSON body rejects, propagate so callers enter uncertain-outcome handling instead of clean !ok (#50).
+    // Informative reads such as /diagnose pass tolerateBodyReadFailure and keep tolerant JSON fallback.
+    const data = options?.tolerateBodyReadFailure
+      ? await readJsonBody(response)
+      : ((await response.json()) as Record<string, unknown>);
     return { ok: response.ok, status: response.status, data };
   }
 
@@ -397,7 +409,7 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         userName: authMode === 'sql' ? userName.trim() : null,
         password: authMode === 'sql' ? password : null,
         runtimeUserName: userName.trim() || null,
-      });
+      }, { tolerateBodyReadFailure: true });
       if (inputVersionRef.current !== startInputVersion) {
         return;
       }

@@ -16,7 +16,15 @@ internal sealed record RuntimePrivilegeProbe(
     IReadOnlyList<string> DatabasePermissions,
     IReadOnlyList<string> ServerPermissions,
     bool IsDbDataReader,
-    bool IsDbDataWriter);
+    bool IsDbDataWriter)
+{
+    /// <summary>
+    /// True when the Runtime principal owns (directly, via public, or via a database role it belongs to) any schema
+    /// or object in the target database. Ownership is probed from sys.schemas/sys.objects because database-scope
+    /// sys.fn_my_permissions and class IN (3,1) grants do not report ownership itself.
+    /// </summary>
+    public bool OwnsSchemaOrObject { get; init; }
+}
 
 /// <summary>
 /// Least-privilege verification for a Runtime account saved by recovery (Issue #1026, D-145).
@@ -53,6 +61,7 @@ internal static class RecoveryRuntimePrivilegePolicy
         "BACKUP DATABASE",
         "BACKUP LOG",
         "CHECKPOINT",
+        "IMPERSONATE",
         "IMPERSONATE ANY LOGIN"
     };
 
@@ -85,6 +94,7 @@ internal static class RecoveryRuntimePrivilegePolicy
         var serverPermissions = new List<string>();
         var isReader = false;
         var isWriter = false;
+        var ownsSchemaOrObject = false;
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -116,6 +126,9 @@ internal static class RecoveryRuntimePrivilegePolicy
                 case "writer":
                     isWriter = true;
                     break;
+                case "ownership":
+                    ownsSchemaOrObject = true;
+                    break;
             }
         }
 
@@ -125,7 +138,10 @@ internal static class RecoveryRuntimePrivilegePolicy
             dbPermissions,
             serverPermissions,
             isReader,
-            isWriter);
+            isWriter)
+        {
+            OwnsSchemaOrObject = ownsSchemaOrObject
+        };
     }
 
     public static (bool Allowed, string? MessageFa) Evaluate(RuntimePrivilegeProbe probe)
@@ -157,6 +173,11 @@ internal static class RecoveryRuntimePrivilegePolicy
         if (hasForbiddenServerPermission)
         {
             offendingLabels.Add("CONTROL/ALTER ANY (server)");
+        }
+
+        if (probe.OwnsSchemaOrObject)
+        {
+            offendingLabels.Add("مالکیت اسکیما یا آبجکت (Schema/Object Ownership)");
         }
 
         var hasRead = probe.IsDbDataReader || dbPerms.Contains("SELECT");
@@ -214,6 +235,45 @@ internal static class RecoveryRuntimePrivilegePolicy
               AND (dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
                    OR g.name = N'public'
                    OR (g.type IN (N'R', N'A') AND IS_MEMBER(g.name) = 1))
+            UNION ALL
+            -- Database-principal IMPERSONATE grants (dp.class = 4, never DENY): IMPERSONATE ON USER::<ddl-user>
+            -- lets Runtime EXECUTE AS a higher-privileged user and perform DDL even without db_ddladmin itself.
+            -- Reported as a DatabasePermissions name so Evaluate's IsForbiddenDbPermission refuses it.
+            SELECT N'db_perm', CONVERT(nvarchar(128), dp.permission_name) COLLATE DATABASE_DEFAULT
+            FROM sys.database_permissions AS dp
+            INNER JOIN sys.database_principals AS g ON g.principal_id = dp.grantee_principal_id
+            WHERE dp.class = 4
+              AND dp.state IN (N'G', N'W')
+              AND dp.permission_name = N'IMPERSONATE'
+              AND (dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+                   OR g.name = N'public'
+                   OR (g.type IN (N'R', N'A') AND IS_MEMBER(g.name) = 1))
+            UNION ALL
+            -- Schema ownership (sys.schemas is visible to public) by this user, public, or a role it belongs to:
+            -- an owner can ALTER/DROP any object in that schema without explicit ALTER/CONTROL grants.
+            SELECT N'ownership', N'schema'
+            FROM sys.schemas AS s
+            WHERE s.principal_id = DATABASE_PRINCIPAL_ID()
+               OR EXISTS (
+                   SELECT 1
+                   FROM sys.database_principals AS op
+                   WHERE op.principal_id = s.principal_id
+                     AND (op.name = N'public'
+                          OR (op.type IN (N'R', N'A') AND IS_MEMBER(op.name) = 1)))
+            UNION ALL
+            -- Explicit object ownership override (sys.objects.principal_id) or effective schema-owner fallback:
+            -- an object owned by Runtime/public/its role lets Runtime bypass least-privilege enforcement.
+            SELECT N'ownership', N'object'
+            FROM sys.objects AS o
+            INNER JOIN sys.schemas AS os ON os.schema_id = o.schema_id
+            WHERE o.is_ms_shipped = 0
+              AND (COALESCE(o.principal_id, os.principal_id) = DATABASE_PRINCIPAL_ID()
+                   OR EXISTS (
+                       SELECT 1
+                       FROM sys.database_principals AS op
+                       WHERE op.principal_id = COALESCE(o.principal_id, os.principal_id)
+                         AND (op.name = N'public'
+                              OR (op.type IN (N'R', N'A') AND IS_MEMBER(op.name) = 1))))
             UNION ALL
             SELECT N'reader', N'db_datareader' WHERE IS_MEMBER('db_datareader') = 1
             UNION ALL

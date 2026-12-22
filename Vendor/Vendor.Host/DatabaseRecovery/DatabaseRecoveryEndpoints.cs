@@ -649,6 +649,30 @@ public static class DatabaseRecoveryEndpoints
                 {
                     throw;
                 }
+                catch (Exception exception) when (sqlIdentityEnsured &&
+                                                  exception is SqlException or InvalidOperationException or TimeoutException)
+                {
+                    // Failures AFTER EnsureAsync succeeded (sqlIdentityEnsured=true) — such as EnsureDenyViewAnyDatabaseAsync
+                    // (line ~603) or a non-store failure from SaveMigrationConnectionAsync — can leave a new login, roles
+                    // or rotated password in SQL while the store credential was NOT saved. Route them through the SAME
+                    // reconciliation record (.audit local + target-bound attempt) and guidance as store-save failures (#42).
+                    // Failures BEFORE sqlIdentityEnsured (EnsureAsync itself failing) keep generic SQL failure handling below.
+                    context.RequestServices.GetService<ILoggerFactory>()
+                        ?.CreateLogger("Faranou.Vendor.Host.DatabaseRecovery.Prepare")
+                        .LogWarning("Post-SQL step in migration identity prepare failed ({ExceptionType}); recording reconciliation state.", exception.GetType().Name);
+
+                    var localAuditOk = await TryAppendReconciliationLocalAuditAsync(store, context);
+                    var targetAuditOk = await RecoveryAuditRecorder.TryRecordTargetOnlyAsync(
+                        context, capturedRuntimeConnection, "vendor.database.recovery.prepare");
+                    var causeText = exception is InvalidOperationException
+                        ? "خطای فنی در ذخیرهٔ نهایی اتصال پس از آماده‌شدن هویت SQL رخ داد"
+                        : "اجرای دستور SQL پس از ساخت/آماده‌سازی هویت (مانند DENY VIEW ANY DATABASE) ناموفق بود";
+                    var reconciliation = BuildPrepareReconciliationMessage(
+                        causeText, loginName, server, database, localAuditOk, targetAuditOk);
+                    await DatabaseRecoveryGuard.WriteRefusalAsync(
+                        context, ErrorCatalog.FileSystemError, StatusCodes.Status500InternalServerError, reconciliation);
+                    return;
+                }
                 catch (Faranou.Vendor.Host.VendorMigrationIdentityException identityEx)
                 {
                     // Curated Persian product message (contains at most the validated login identifier, never passwords or CS).
@@ -855,6 +879,7 @@ public static class DatabaseRecoveryEndpoints
             // and operator that the destination a later restart loads was NOT certified by this Apply.
             bool restartTargetUnchanged = true;
             bool restartTargetReloadFailed = false;
+            bool restartTargetMissing = false;
             long? currentRevisionAfterApply = revisionBeforeApply;
             string? restartServer = requestedServer;
             string? restartDatabase = requestedDatabase;
@@ -863,15 +888,24 @@ public static class DatabaseRecoveryEndpoints
             {
                 var latest = await store.LoadAsync(context.RequestAborted);
                 currentRevisionAfterApply = latest is null ? null : DatabaseRecoveryStore.GetRevision(latest);
-                restartTargetUnchanged = latest is not null &&
-                    DatabaseRecoveryStore.GetRevision(latest) == revisionBeforeApply &&
-                    string.Equals(latest.RuntimeConnection, applyRuntimeConnection, StringComparison.Ordinal);
-                var restartSource = !string.IsNullOrWhiteSpace(latest?.RuntimeConnection)
-                    ? latest!.RuntimeConnection!
-                    : applyRuntimeConnection;
-                var rb = new SqlConnectionStringBuilder(restartSource);
-                restartServer = rb.DataSource;
-                restartDatabase = rb.InitialCatalog;
+                restartTargetMissing = latest is null || string.IsNullOrWhiteSpace(latest.RuntimeConnection);
+                restartTargetUnchanged = !restartTargetMissing &&
+                    DatabaseRecoveryStore.GetRevision(latest!) == revisionBeforeApply &&
+                    string.Equals(latest!.RuntimeConnection, applyRuntimeConnection, StringComparison.Ordinal);
+                if (restartTargetMissing)
+                {
+                    currentRevisionAfterApply = null;
+                    // No saved Runtime exists in the store anymore (#43): do NOT substitute reviewed target into
+                    // RestartTargetServer/Database — those describe the CURRENT stored target for Restart, not the old one.
+                    restartServer = null;
+                    restartDatabase = null;
+                }
+                else
+                {
+                    var rb = new SqlConnectionStringBuilder(latest!.RuntimeConnection!);
+                    restartServer = rb.DataSource;
+                    restartDatabase = rb.InitialCatalog;
+                }
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
@@ -905,6 +939,14 @@ public static class DatabaseRecoveryEndpoints
                     $" نتیجهٔ SQL در Outcome (مثل Applied) فقط دربارهٔ دیتابیس مرورشدهٔ اولیه ({appliedDbBuilder.InitialCatalog} روی سرور {appliedDbBuilder.DataSource}) صادق است؛ Migrationهای این عملیات فقط روی همان مقصد مرورشده اجرا یا ارزیابی شدند و هیچ دیتابیس دیگری توسط این Apply تغییر نکرد. " +
                     $"اما بازخوانی مخزن بازیابی پس از پایان Apply شکست خورد؛ بنابراین مقصد فعلی ذخیره‌شده برای Restart (Restart target) و نسخهٔ فعلی مخزن (CurrentRevision) از وضعیت قابل خواندن نیستند و در پاسخ عمداً نامشخص (null) گزارش می‌شوند و RestartTargetUnchanged هم false است. " +
                     "تطابق مقصد فعلی ذخیره‌شده با مقصد مرورشده قابل اثبات نیست؛ قبل از اتکا به Restart سرویس اصلی یا هر اقدام جدید، وضعیت بازیابی را از مسیر فقط‌خواندنی (/status) تازه‌سازی کنید، مقصد Runtime فعلی در مخزن را بررسی و در صورت نیاز مراحل مرور را تکرار کنید (پاسخ مکرر Apply روی دیتابیس متفاوت مجاز نیست مگر با مرور تازهٔ همان مقصد). همچنین کلیدهای صریح ConnectionStrings:VendorDb و VendorMigrationDb در پیکربندی مقدار همیشه برنده را در ذهن داشته باشید.";
+            }
+            else if (restartTargetMissing)
+            {
+                // Distinct from changed-target and reload-exception branches (#43): LoadAsync succeeded and reported NO saved Runtime.
+                restartCheckNote =
+                    $" نتیجهٔ SQL در Outcome فقط دربارهٔ دیتابیس مرورشدهٔ اولیه ({appliedDbBuilder.InitialCatalog} روی سرور {appliedDbBuilder.DataSource}) صادق است و Migrationهای این عملیات فقط روی همان دیتابیس مرورشده ({appliedDbBuilder.InitialCatalog}) اجرا یا ارزیابی شدند. " +
+                    $"اما در بازخوانی موفق مخزن بازیابی پس از پایان Apply هیچ اتصال Runtime ذخیره‌شده‌ای در مخزن بازیابی وجود ندارد (پروندهٔ مخزن حذف یا خالی شده است)؛ بنابراین مقصد فعلی ذخیره‌شده برای Restart (RestartTargetServer و RestartTargetDatabase) و نسخهٔ مخزن (CurrentRevision) در این حالت نامشخص (null) گزارش می‌شوند نه مقصد مرورشدهٔ قبلی. " +
+                    "این حالت با «تغییر مقصد» متفاوت است چون هیچ مقصدی برای Runtime در مخزن ثبت نشده است و RestartTargetUnchanged هم false است. پیش از Restart سرویس اصلی باید اتصال Runtime مقصد درست را در گام ۲ ویزارد ثبت کنید (یا اتصال صریح ConnectionStrings:VendorDb را بررسی کنید).";
             }
             else
             {
@@ -1166,6 +1208,17 @@ public static class DatabaseRecoveryEndpoints
             : storeEx.Code == DatabaseRecoveryStore.UnreadableStoreCode
                 ? "پروندهٔ مخزن بازیابی در حال ذخیره غیرقابل‌خواندن تشخیص داده شد"
                 : "نوشتن پروندهٔ رمزنگاری‌شدهٔ ذخیرهٔ بازیابی روی دیسک ناموفق بود";
+        return BuildPrepareReconciliationMessage(cause, loginName, server, database, localAuditOk, targetAuditOk);
+    }
+
+    private static string BuildPrepareReconciliationMessage(
+        string cause,
+        string loginName,
+        string server,
+        string database,
+        bool localAuditOk,
+        bool targetAuditOk)
+    {
         return
             $"عملیات SQL برای Login «{loginName}» روی سرور اصلی «{server}» و دیتابیس اصلی «{database}» در SQL Server انجام شد (و آثار سمت SQL آن ممکن است باقی بماند، از جمله ساخت Login یا چرخش گذرواژه و نقش‌ها)، اما ثبت نهایی اتصال Migration در مخزن رمزنگاری‌شدهٔ بازیابی نشد ({cause}). این وضعیت پنهان نمی‌شود. سرور مقصد اصلی: {server} | دیتابیس مقصد اصلی: {database} | Login: {loginName}. " +
             "اگر در این مرحله گذرواژهٔ تازه‌ای برای Login تولید یا چرخانده شده باشد، آن گذرواژه در پروندهٔ .dat ذخیره نشده است و گذرواژهٔ قبلی ممکن است دیگر معتبر نباشد؛ بنابراین نه فرض کنید ذخیرهٔ اتصال موفق بوده و نه فرض کنید گذرواژهٔ قبلی همچنان کار می‌کند. " +
@@ -1764,25 +1817,30 @@ internal static class RecoveryAuditRecorder
 
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
             if (!string.IsNullOrWhiteSpace(targetConnectionString))
             {
                 // Proven target-bound write on a standalone context over the recovery/migration target DB:
                 // never resolves host DI IVendorAuditWriter (which writes to host's VendorDbContext DB).
-                await using var targetWriter = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
-                await targetWriter.AppendAsync(
-                    new VendorAuditWriteRequest(
-                        ActorUserId: null,
-                        ActionCode: actionCode,
-                        SubjectType: "DatabaseRecovery",
-                        SubjectId: null,
-                        CorrelationId: correlationId,
-                        MetadataJson: null),
-                    timeout.Token);
-                return (true, false);
+                // Budget covers BOTH AppendAsync AND writer/context disposal, and once committed never reports failed.
+                var targetWriter = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
+                var committed = await RunTargetAuditWithBoundedCleanupAsync(
+                    targetWriter,
+                    token => targetWriter.AppendAsync(
+                        new VendorAuditWriteRequest(
+                            ActorUserId: null,
+                            ActionCode: actionCode,
+                            SubjectType: "DatabaseRecovery",
+                            SubjectId: null,
+                            CorrelationId: correlationId,
+                            MetadataJson: null),
+                        token),
+                    TimeSpan.FromSeconds(10),
+                    context.RequestAborted).ConfigureAwait(false);
+                return (committed, false);
             }
 
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
             // Only used when caller has explicitly proven host DB IS the target DB; callers in recovery pass targetConnectionString.
             var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
             await using var scope = scopeFactory.CreateAsyncScope();
@@ -1835,6 +1893,68 @@ internal static class RecoveryAuditRecorder
         }
     }
 
+    /// <summary>
+    /// Runs a target-bound audit append AND disposal of its writer/context under a bounded budget:
+    /// Disposal of the context/writer (transaction/connection cleanup) is always attempted and always bounded with a
+    /// WaitAsync timeout so it can never hang past budget. Once appendAsync has completed (VendorAuditWriter already
+    /// committed the audit transaction), cleanup timeout/failure never reclassifies that committed audit as failed
+    /// (so no duplicate local-failure fallback entry). If append itself failed before committing, disposal is still
+    /// bounded and the original exception is rethrown with its stack preserved.
+    /// </summary>
+    internal static async Task<bool> RunTargetAuditWithBoundedCleanupAsync(
+        IAsyncDisposable writer,
+        Func<CancellationToken, Task> appendAsync,
+        TimeSpan budget,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(appendAsync);
+        if (budget <= TimeSpan.Zero)
+        {
+            budget = TimeSpan.FromMilliseconds(200);
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(budget);
+
+        var committed = false;
+        Exception? failure = null;
+        try
+        {
+            // Bound append itself as well (in case rollback/finally inside writer ignores cancellationToken),
+            // so append + cleanup together never overrun budget without bound.
+            await appendAsync(budgetCts.Token).WaitAsync(budget, CancellationToken.None).ConfigureAwait(false);
+            committed = true;
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+        }
+
+        // Remaining budget for cleanup (floored at 50ms so close is still attempted, capped at min(3s, budget)).
+        var cleanupCap = budget < TimeSpan.FromSeconds(3) ? budget : TimeSpan.FromSeconds(3);
+        var remainingTicks = Math.Max(
+            Math.Min(TimeSpan.FromMilliseconds(50).Ticks, cleanupCap.Ticks),
+            Math.Min(cleanupCap.Ticks, budget.Ticks - System.Diagnostics.Stopwatch.GetElapsedTime(started).Ticks));
+        try
+        {
+            await writer.DisposeAsync().AsTask()
+                .WaitAsync(TimeSpan.FromTicks(remainingTicks)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Disposal is best-effort and strictly bounded; never let it override committed status or original write fault.
+        }
+
+        if (!committed && failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        return committed;
+    }
+
     public static async Task<bool> TryRecordTargetOnlyAsync(
         HttpContext context,
         string targetConnectionString,
@@ -1842,20 +1962,23 @@ internal static class RecoveryAuditRecorder
     {
         try
         {
-            // Independent 8-second budget (not cancelled by an already-cancelled RequestAborted after SQL side effects ran).
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            // Independent 8-second budget (not cancelled by an already-cancelled RequestAborted after SQL side effects ran)
+            // covering BOTH AppendAsync and target context/writer disposal (transaction cleanup).
             var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-            await using var writer = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
-            await writer.AppendAsync(
-                new VendorAuditWriteRequest(
-                    ActorUserId: null,
-                    ActionCode: actionCode,
-                    SubjectType: "DatabaseRecovery",
-                    SubjectId: null,
-                    CorrelationId: ApiErrorResponses.GetOrCreateCorrelationId(context),
-                    MetadataJson: null),
-                timeout.Token);
-            return true;
+            var writer = new TargetBoundAuditWriter(targetConnectionString, timeProvider);
+            return await RunTargetAuditWithBoundedCleanupAsync(
+                writer,
+                token => writer.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        ActorUserId: null,
+                        ActionCode: actionCode,
+                        SubjectType: "DatabaseRecovery",
+                        SubjectId: null,
+                        CorrelationId: ApiErrorResponses.GetOrCreateCorrelationId(context),
+                        MetadataJson: null),
+                    token),
+                TimeSpan.FromSeconds(8),
+                CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

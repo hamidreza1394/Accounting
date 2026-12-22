@@ -515,9 +515,11 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
 
             return;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
             // Best-effort restore of the exact previous bytes (or removal if this was the first write).
+            // Cancellation after File.Move is INCLUDED here: use CancellationToken.None so an already-cancelled
+            // caller token cannot block rollback of a replacement that never finished read-back verification.
             try
             {
                 if (previousBytes is not null)
@@ -534,6 +536,12 @@ internal sealed class DatabaseRecoveryStore : IDatabaseRecoveryStore
                 _logger.LogError(
                     "Rollback of protected recovery store failed ({ExceptionType}); nothing was overwritten further.",
                     rollbackException.GetType().FullName);
+            }
+
+            // Preserve cancellation semantics (type and original throw site) after rolling back the replacement.
+            if (exception is OperationCanceledException)
+            {
+                throw;
             }
 
             if (exception is DatabaseRecoveryStoreException storeEx)

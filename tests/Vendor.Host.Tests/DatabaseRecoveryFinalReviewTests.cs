@@ -940,6 +940,120 @@ public sealed class DatabaseRecoveryFinalReviewTests
         public ValueTask DisposeAsync() => new(_never.Task);
     }
 
+    [Fact]
+    public async Task RecoveryAuditRecorder_CommittedAuditStaysTrueWhenCleanupHangsWithinBudget()
+    {
+        var disposeCalled = false;
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = new TargetBoundTestWriter(() =>
+        {
+            disposeCalled = true;
+            return new ValueTask(never.Task);
+        });
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var committed = await RecoveryAuditRecorder.RunTargetAuditWithBoundedCleanupAsync(
+            writer,
+            _ => Task.CompletedTask,
+            TimeSpan.FromSeconds(2),
+            CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        sw.Stop();
+
+        Assert.True(committed);
+        Assert.True(disposeCalled);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(4), $"cleanup overran budget: {sw.Elapsed.TotalSeconds:F2}s");
+    }
+
+    [Fact]
+    public async Task RecoveryAuditRecorder_CommittedAuditStaysTrueWhenCleanupThrows()
+    {
+        var disposeCalled = false;
+        var writer = new TargetBoundTestWriter(() =>
+        {
+            disposeCalled = true;
+            return ValueTask.FromException(new InvalidOperationException("cleanup-failed"));
+        });
+        var committed = await RecoveryAuditRecorder.RunTargetAuditWithBoundedCleanupAsync(
+            writer,
+            _ => Task.CompletedTask,
+            TimeSpan.FromSeconds(2),
+            CancellationToken.None);
+
+        Assert.True(committed);
+        Assert.True(disposeCalled);
+    }
+
+    [Fact]
+    public async Task RecoveryAuditRecorder_AppendFailureStillRunsBoundedCleanupAndRethrowsOriginal()
+    {
+        var disposeCalled = false;
+        var writer = new TargetBoundTestWriter(() =>
+        {
+            disposeCalled = true;
+            return ValueTask.FromException(new InvalidOperationException("cleanup-also-failed"));
+        });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await RecoveryAuditRecorder.RunTargetAuditWithBoundedCleanupAsync(
+                writer,
+                _ => Task.FromException(new InvalidOperationException("audit-write-failed")),
+                TimeSpan.FromSeconds(2),
+                CancellationToken.None);
+        });
+        Assert.Equal("audit-write-failed", ex.Message);
+        Assert.True(disposeCalled);
+    }
+
+    [Fact]
+    public async Task RecoveryAuditRecorder_HangingAppendHonorsBudgetAndStillAttemptsBoundedCleanup()
+    {
+        var disposeCalled = false;
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = new TargetBoundTestWriter(() =>
+        {
+            disposeCalled = true;
+            return ValueTask.CompletedTask;
+        });
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAsync<TimeoutException>(async () =>
+        {
+            await RecoveryAuditRecorder.RunTargetAuditWithBoundedCleanupAsync(
+                writer,
+                _ => never.Task,
+                TimeSpan.FromMilliseconds(700),
+                CancellationToken.None);
+        });
+        sw.Stop();
+        Assert.True(disposeCalled);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"append cleanup overran budget: {sw.Elapsed.TotalSeconds:F2}s");
+    }
+
+    [Fact]
+    public void RuntimePrivilegeProbe_OwnershipFlagRefusesEnrollmentAndProbeSqlCoversSchemasObjectsAndClass4()
+    {
+        var clean = new RuntimePrivilegeProbe([], [], ["SELECT", "INSERT", "UPDATE"], ["CONNECT SQL"], true, true);
+        Assert.False(clean.OwnsSchemaOrObject);
+        Assert.True(RecoveryRuntimePrivilegePolicy.Evaluate(clean).Allowed);
+
+        var owner = clean with { OwnsSchemaOrObject = true };
+        Assert.False(RecoveryRuntimePrivilegePolicy.Evaluate(owner).Allowed);
+
+        var sql = RecoveryRuntimePrivilegePolicy.BuildProbeSql();
+        Assert.Contains("sys.schemas", sql, StringComparison.Ordinal);
+        Assert.Contains("sys.objects", sql, StringComparison.Ordinal);
+        Assert.Contains("dp.class = 4", sql, StringComparison.Ordinal);
+        Assert.Contains("IMPERSONATE", sql, StringComparison.Ordinal);
+        Assert.Contains("dp.state IN (N'G', N'W')", sql, StringComparison.Ordinal);
+    }
+
+    private sealed class TargetBoundTestWriter(Func<ValueTask> onDispose) : IAsyncDisposable
+    {
+        private readonly Func<ValueTask> _onDispose = onDispose;
+
+        public ValueTask DisposeAsync() => _onDispose();
+    }
+
     // ================= helpers =================
 
     private static string BuildSqlCs(string dataSource, string catalog, string user, string password) => new SqlConnectionStringBuilder

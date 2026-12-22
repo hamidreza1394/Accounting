@@ -1681,11 +1681,12 @@ public sealed class DatabaseRecoveryReviewSqlServerTests
             Assert.False(ensured.UsesIntegratedSecurity);
             Assert.True(await CanConnectWithPasswordAsync(baseConnection, db, migLogin, initialMigPw, ct));
 
-            // Explicit VendorMigrationDb addresses the SAME SQL instance via 127.0.0.1 while wizard body uses server (localhost):
-            // protection must not depend on DataSource text string equality (different strings for the same instance!).
+            // Explicit VendorMigrationDb bound to the SAME DataSource string as setup (#48): its password may be
+            // reused (never rotated away) on this login. Different DataSource strings never leak the explicit password
+            // (covered separately by RecoverySql_ExplicitMigrationPasswordBoundToDataSourceFreshLogin).
             var explicitMigCs = new SqlConnectionStringBuilder(ensured.ConnectionString)
             {
-                DataSource = "127.0.0.1",
+                DataSource = server,
                 InitialCatalog = db,
                 Pooling = false
             }.ConnectionString;

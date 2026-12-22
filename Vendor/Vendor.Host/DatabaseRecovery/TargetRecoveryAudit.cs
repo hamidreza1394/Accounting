@@ -99,14 +99,29 @@ internal sealed class TargetAuditScopeFactory(
 
     public IServiceScope CreateScope() => new TargetAuditScope(_innerFactory.CreateScope(), _auditConnectionString, _timeProvider);
 
-    /// <summary>Disposes writer via try/finally so the inner DI scope is always disposed even if writer disposal throws.</summary>
+    // Bounded budget for writer teardown alone so a stuck connection/context DisposeAsync cannot hang cleanup forever
+    // while inner DI scope disposal stays guaranteed in try/finally (#37 preserved).
+    private static readonly TimeSpan WriterDisposeBudget = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Disposes writer within a bounded budget via try/finally so the inner DI scope is always disposed even if writer
+    /// disposal throws or times out. Non-timeout writer exceptions (e.g. InvalidOperationException) still propagate
+    /// unchanged after inner disposal; TimeoutException is swallowed so cleanup never hangs past the budget.
+    /// </summary>
     internal static void DisposeSyncSafely(IAsyncDisposable writer, Action disposeInner)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(disposeInner);
         try
         {
-            writer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            try
+            {
+                writer.DisposeAsync().AsTask().WaitAsync(WriterDisposeBudget).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                // Bounded cleanup: writer teardown exceeded budget; inner scope is disposed in finally.
+            }
         }
         finally
         {
@@ -121,7 +136,14 @@ internal sealed class TargetAuditScopeFactory(
         ArgumentNullException.ThrowIfNull(disposeInnerAsync);
         try
         {
-            await writer.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await writer.DisposeAsync().AsTask().WaitAsync(WriterDisposeBudget).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Bounded cleanup: writer teardown exceeded budget; inner scope is disposed in finally.
+            }
         }
         finally
         {

@@ -95,11 +95,12 @@ internal static class VendorDevelopmentMigrationIdentity
         string? explicitMigrationConnectionString = null)
     {
         var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
-        // When an external explicit ConnectionStrings:VendorMigrationDb uses this SQL login on this server, its configured
-        // password in this process cannot be updated by writing to the recovery store (explicit wins on restart). Rotation of
-        // that login would therefore break the winning explicit credential -> reuse its working password or refuse rotation.
+        // When an external explicit ConnectionStrings:VendorMigrationDb uses this SQL login on the SAME setup DataSource,
+        // its configured password in this process cannot be updated by writing to the recovery store (explicit wins on restart).
+        // Rotation of that login is still protected by UserID, while reuse of the explicit password (and fresh-login assignment
+        // of that password) is bound to matching DataSource so an explicit credential is never sent to another SQL endpoint (#48).
         var (explicitLoginNeedsProtection, explicitLoginPassword) =
-            ReadExplicitMigrationLoginProtection(explicitMigrationConnectionString, loginName);
+            ReadExplicitMigrationLoginProtection(explicitMigrationConnectionString, loginName, setupBuilder.DataSource);
 
         var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
         {
@@ -654,7 +655,8 @@ internal static class VendorDevelopmentMigrationIdentity
 
     private static (bool ExplicitLoginNeedsProtection, string? Password) ReadExplicitMigrationLoginProtection(
         string? explicitMigrationConnectionString,
-        string loginName)
+        string loginName,
+        string setupDataSource)
     {
         if (string.IsNullOrWhiteSpace(explicitMigrationConnectionString))
         {
@@ -664,9 +666,6 @@ internal static class VendorDevelopmentMigrationIdentity
         try
         {
             var configured = new SqlConnectionStringBuilder(explicitMigrationConnectionString);
-            // Match by explicit SQL login identity (UserID), NOT DataSource text: two different DataSource strings
-            // (e.g. localhost vs 127.0.0.1 or an alias name) can reach the same SQL instance and share one server login.
-            // Reuse of the password is still proven by an actual connection attempt to the target before it is stored.
             var userMatches = !configured.IntegratedSecurity &&
                               string.Equals(configured.UserID, loginName, StringComparison.OrdinalIgnoreCase);
             if (!userMatches)
@@ -674,7 +673,12 @@ internal static class VendorDevelopmentMigrationIdentity
                 return (false, null);
             }
 
-            return (true, string.IsNullOrEmpty(configured.Password) ? null : configured.Password);
+            // Rotation of this login is still protected (ExplicitLoginNeedsProtection = true) even when DataSource strings
+            // differ, so ALTER LOGIN never breaks a config-bound login name. But its password is ONLY returned/reused
+            // (for fresh-login password assignment or login-probe reuse) when configured.DataSource matches setupBuilder.DataSource
+            // (OrdinalIgnoreCase); otherwise a second SQL endpoint sharing the login name would receive this credential (#48).
+            var sameDataSource = string.Equals(configured.DataSource, setupDataSource, StringComparison.OrdinalIgnoreCase);
+            return (true, sameDataSource && !string.IsNullOrEmpty(configured.Password) ? configured.Password : null);
         }
         catch (ArgumentException)
         {

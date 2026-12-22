@@ -256,62 +256,78 @@ internal sealed class DatabaseRecoverySchemaStartupService : BackgroundService
         {
             // Background normal work gate (Issue #1026 review): never run normal startup migrations (Auto mode) while
             // independent audit-checkpoint verification is deferred or integrity-latched; recovery endpoints keep running.
-            if (_admissionState is not null && _admissionState.RequiresAuditVerification)
+            // Loop (#49): when admission becomes deferred during the loop (so EnforceAsync returns DeferredByAdmission),
+            // do NOT abandon pending Auto work — wait for admission to clear and call EnforceAsync again. Return without
+            // retry ONLY when admission has an integrity failure, there is no admission state, or the host is stopping.
+            while (!stoppingToken.IsCancellationRequested)
             {
-                _logger.LogWarning(
-                    "اجرای خودکار Schema در راه‌اندازی تا تأیید موفق Checkpoint مستقل Audit به تأخیر می‌افتد؛ تا آن زمان هیچ Migration خودکار عادی در پس‌زمینه اجرا نمی‌شود.");
-                while (_admissionState.RequiresAuditVerification &&
-                       !_admissionState.HasIntegrityFailure &&
-                       !stoppingToken.IsCancellationRequested)
+                if (_admissionState is not null && _admissionState.RequiresAuditVerification)
                 {
-                    if (_delay is not null)
+                    _logger.LogWarning(
+                        "اجرای خودکار Schema در راه‌اندازی تا تأیید موفق Checkpoint مستقل Audit به تأخیر می‌افتد؛ تا آن زمان هیچ Migration خودکار عادی در پس‌زمینه اجرا نمی‌شود.");
+                    while (_admissionState.RequiresAuditVerification &&
+                           !_admissionState.HasIntegrityFailure &&
+                           !stoppingToken.IsCancellationRequested)
                     {
-                        await _delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                        if (_delay is not null)
+                        {
+                            await _delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                        }
                     }
-                    else
+
+                    if (_admissionState.HasIntegrityFailure)
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
+                        _logger.LogError(
+                            "اجرای Migration عادی در راه‌اندازی به علت لچ خطای تمامیت Audit متوقف شد؛ تا رفع مشکل توسط DBA و راه‌اندازی مجدد مجاز هیچ DDL عادی اجرا نمی‌شود.");
+                        return;
+                    }
+
+                    if (stoppingToken.IsCancellationRequested)
+                    {
+                        return;
                     }
                 }
 
-                if (_admissionState.HasIntegrityFailure)
+                var result = await VendorSchemaStartup.EnforceAsync(
+                    _service,
+                    _logger,
+                    stoppingToken,
+                    _policy,
+                    _delay,
+                    canStartMigration: () => _admissionState is null ||
+                        (!_admissionState.RequiresAuditVerification && !_admissionState.HasIntegrityFailure));
+                switch (result)
                 {
-                    _logger.LogError(
-                        "اجرای Migration عادی در راه‌اندازی به علت لچ خطای تمامیت Audit متوقف شد؛ تا رفع مشکل توسط DBA و راه‌اندازی مجدد مجاز هیچ DDL عادی اجرا نمی‌شود.");
-                    return;
-                }
+                    case VendorSchemaStartupResult.Unavailable:
+                        _logger.LogWarning(
+                            "دیتابیس Vendor پس از تلاش‌های راه‌اندازی همچنان در دسترس نیست؛ سرویس فعال می‌ماند تا مسیرهای بازیابی اتصال دیتابیس (فقط localhost و با کد کنسول) در دسترس بمانند. محافظ Schema برای مسیرهای داده همچنان وضعیت عدم آمادگی را گزارش می‌کند.");
+                        return;
+                    case VendorSchemaStartupResult.Misconfigured:
+                        _logger.LogWarning(
+                            "اتصال دیتابیس Vendor به علت خطای احراز هویت یا دسترسی قابل استفاده نیست؛ سرویس فعال می‌ماند تا اپراتور از مسیر بازیابی اتصال دیتابیس (loopback) اتصال صحیح را ذخیره کند.");
+                        return;
+                    case VendorSchemaStartupResult.Blocked:
+                        _logger.LogWarning(
+                            "دیتابیس Vendor نیازمند بازبینی دستی یا بررسی اصالت است و هرگز خودکار به‌روزرسانی نمی‌شود؛ سرویس فعال باقی می‌ماند.");
+                        return;
+                    case VendorSchemaStartupResult.DeferredByAdmission:
+                        if (_admissionState is null || _admissionState.HasIntegrityFailure)
+                        {
+                            _logger.LogError(
+                                "اجرای Migration عادی به علت لچ خطای تمامیت Audit پس از تعليق متوقف شد؛ تا رفع مشکل توسط DBA و راه‌اندازی مجدد مجاز هیچ DDL عادی اجرا نمی‌شود.");
+                            return;
+                        }
 
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    return;
+                        _logger.LogWarning(
+                            "اجرای خودکار Migration در پس‌زمینه به علت تعليق بررسی Checkpoint مستقل پیش از شروع DDL متوقف شد؛ هیچ DDL جدیدی آغاز نشد و درخواست Migration باقی‌مانده تا تأیید موفق Checkpoint حفظ می‌شود تا پس از باز شدن پذیرش دوباره اجرا شود.");
+                        continue;
+                    default:
+                        return;
                 }
-            }
-            var result = await VendorSchemaStartup.EnforceAsync(
-                _service,
-                _logger,
-                stoppingToken,
-                _policy,
-                _delay,
-                canStartMigration: () => _admissionState is null ||
-                    (!_admissionState.RequiresAuditVerification && !_admissionState.HasIntegrityFailure));
-            switch (result)
-            {
-                case VendorSchemaStartupResult.Unavailable:
-                    _logger.LogWarning(
-                        "دیتابیس Vendor پس از تلاش‌های راه‌اندازی همچنان در دسترس نیست؛ سرویس فعال می‌ماند تا مسیرهای بازیابی اتصال دیتابیس (فقط localhost و با کد کنسول) در دسترس بمانند. محافظ Schema برای مسیرهای داده همچنان وضعیت عدم آمادگی را گزارش می‌کند.");
-                    break;
-                case VendorSchemaStartupResult.Misconfigured:
-                    _logger.LogWarning(
-                        "اتصال دیتابیس Vendor به علت خطای احراز هویت یا دسترسی قابل استفاده نیست؛ سرویس فعال می‌ماند تا اپراتور از مسیر بازیابی اتصال دیتابیس (loopback) اتصال صحیح را ذخیره کند.");
-                    break;
-                case VendorSchemaStartupResult.Blocked:
-                    _logger.LogWarning(
-                        "دیتابیس Vendor نیازمند بازبینی دستی یا بررسی اصالت است و هرگز خودکار به‌روزرسانی نمی‌شود؛ سرویس فعال باقی می‌ماند.");
-                    break;
-                case VendorSchemaStartupResult.DeferredByAdmission:
-                    _logger.LogWarning(
-                        "اجرای خودکار Migration در پس‌زمینه به علت تعليق هنوز در جریان یا لچ تمامیت بررسی Checkpoint مستقل پیش از شروع DDL متوقف شد؛ هیچ DDL جدیدی آغاز نشد و مسیرهای بازیابی در دسترس باقی مانند.");
-                    break;
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
