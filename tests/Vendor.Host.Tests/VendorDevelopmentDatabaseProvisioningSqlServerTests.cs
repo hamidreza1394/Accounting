@@ -114,13 +114,17 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
         await using var _ = fixture;
-        // The server-level runtime login survives a database drop; the operator proves it with its own password.
-        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        // The server-level runtime and migration logins survive a database drop; the operator proves them with their own passwords.
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: migrationPassword);
         await RunPipelineAsync(request);
         await fixture.DropDatabaseAsync();
         Assert.False(await fixture.DatabaseExistsAsync());
 
         await RunPipelineAsync(request);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
 
         var status = await fixture.ReadRuntimeSchemaStatusAsync(request.RuntimePassword!);
         Assert.Equal(VendorSchemaState.UpToDate, status.State);
@@ -150,7 +154,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         if (fixture is null) return;
         await using var _ = fixture;
         var runtimePassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-        var request = fixture.CreateRequest(runtimePassword: runtimePassword);
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var request = fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword);
 
         var outcome = await RunPipelineAsync(request);
         var states = States(outcome);
@@ -175,12 +180,14 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         // Re-run is idempotent: the database is kept, migrations stay applied, the existing
         // login is reused through its own credentials (proof, not reset) and readiness verifies.
-        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
         var rerunStates = States(rerun);
 
         Assert.Equal("skipped", rerunStates["createDatabase"]);
         Assert.Equal("success", rerunStates["verify"]);
         Assert.Null(rerun.GeneratedPassword);
+        Assert.Equal(migrationPassword, new SqlConnectionStringBuilder(rerun.MigrationConnectionString!).Password);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
         Assert.True(await fixture.RuntimeLoginCanConnectAsync(fixture.RuntimeLoginName, runtimePassword));
     }
 
@@ -317,21 +324,24 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         if (fixture is null) return;
         await using var _ = fixture;
         var runtimePassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
 
-        await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
 
         // Simulate a pre-marker Vendor database: history proves ownership, marker removed.
         await fixture.DropOwnershipMarkerAsync();
         Assert.False(await fixture.HasOwnershipMarkerAsync());
 
-        // The existing login is reused through its own credentials; a different password
-        // must never be able to adopt it (covered by the dedicated regression test).
-        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        // The existing migration login is reused through its proven current password (never rotated);
+        // a different password must never be able to adopt it (covered by the dedicated regression test).
+        var rerun = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword));
         var rerunStates = States(rerun);
 
         Assert.Equal("skipped", rerunStates["createDatabase"]);
         Assert.Equal("success", rerunStates["migrate"]);
         Assert.True(await fixture.HasOwnershipMarkerAsync());
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
+        Assert.Equal(migrationPassword, new SqlConnectionStringBuilder(rerun.MigrationConnectionString!).Password);
     }
 
     [Fact]
