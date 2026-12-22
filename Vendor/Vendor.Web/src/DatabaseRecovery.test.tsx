@@ -1809,4 +1809,108 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
     expect(screen.queryByText(applyMsgRef)).toBeNull();
   });
+
+  it('clears DBA password after successful Prepare so retry requires re-entry', async () => {
+    const { options, bumpSave, bumpPrep, saveMsgRef, prepMsgRef } = setupForBodyAndFeedbackTests();
+    await renderSignIn({
+      ...options,
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای تست پاک شدن رمز DBA') };
+        if (path === '/connection/save') {
+          bumpSave();
+          return { status: 200, body: { success: true, message: saveMsgRef, revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          bumpPrep();
+          return { status: 200, body: { success: true, message: prepMsgRef, revision: 2 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-dbaclear.example', 'DbDbaClear', saveMsgRef);
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    setValue('prep-setup-user', 'dba_temp_admin');
+    setValue('prep-setup-password', 'temp-dba-pw-example-1');
+    ensureChecked('confirm-prepare-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' }));
+    await screen.findByText(prepMsgRef);
+
+    expect(inputById('prep-setup-password').value).toBe('');
+  });
+
+  it('clears DBA password after failed Prepare refusal so retry requires re-entry', async () => {
+    const { options, bumpSave, saveMsgRef } = setupForBodyAndFeedbackTests();
+    await renderSignIn({
+      ...options,
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body: defaultDiagnoseBody('تشخیص برای تست رد شدن DBA') };
+        if (path === '/connection/save') {
+          bumpSave();
+          return { status: 200, body: { success: true, message: saveMsgRef, revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          return { status: 400, body: { userMessage: 'پیام تست رد آماده‌سازی برای DBA' } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-dbaclearfail.example', 'DbDbaClearFail', saveMsgRef);
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    setValue('prep-setup-user', 'dba_temp_admin');
+    setValue('prep-setup-password', 'temp-dba-pw-example-2');
+    ensureChecked('confirm-prepare-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' }));
+    await screen.findByText('پیام تست رد آماده‌سازی برای DBA');
+
+    expect(inputById('prep-setup-password').value).toBe('');
+  });
+
+  it('does not mark unreadable HTTP 200 diagnosis body as reviewed or allow Prepare after Save', async () => {
+    let statusRevision = 0;
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: statusRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: statusRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/connection/save') {
+          statusRevision = 1;
+          return { status: 200, body: { success: true, message: 'ذخیره Runtime تست پاسخ خراب عیب‌یابی', revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+      onPreLoginPostResponse: (path) => {
+        if (path === '/diagnose') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json; charset=utf-8' },
+            json: async () => {
+              throw new TypeError('unreadable diagnosis json body');
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseTarget('sql-unread.example', 'DbUnread');
+
+    await screen.findByText(/بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود/);
+
+    await saveRuntimeAndExpect('ذخیره Runtime تست پاسخ خراب عیب‌یابی');
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeDisabled();
+  });
 });

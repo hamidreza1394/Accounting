@@ -421,6 +421,16 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         return;
       }
 
+      if (!Array.isArray(data.stages) || data.stages.length === 0) {
+        // /diagnose tolerates body-read failure (never throws into SQL-mutation uncertainty) but an empty/unreadable
+        // HTTP 200 body ({}) must NEVER be recorded as a reviewed diagnosis or set diagnosedTarget.
+        setDiagnoseFeedback({
+          variant: 'error',
+          text: 'بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود (فهرست مراحل عیب‌یابی دریافت نشد)؛ هیچ نتیجهٔ عیب‌یابی و هیچ مقصد مرورشده‌ای ثبت نشد و گام‌های ۳ و ۴ بدون عیب‌یابی موفق فعال نمی‌شوند. دوباره دکمهٔ «اجرای عیب‌یابی چهارمرحله‌ای» را بزنید یا سرویس Vendor را بررسی کنید.',
+        });
+        return;
+      }
+
       const stagesRaw = Array.isArray(data.stages) ? data.stages : [];
       const stages: RecoveryStage[] = [];
       for (const raw of stagesRaw) {
@@ -576,6 +586,9 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         text: `ارتباط در میانهٔ آماده‌سازی قطع شد یا درخواست لغو شد. تغییرهای SQL ممکن است انجام شده باشند ولی گذرواژهٔ تولیدشده یا چرخانده‌شده در مخزن ذخیره نشده باشد. پیش از هر تلاش مجدد از DBA بخواهید وضعیت Login و گذرواژهٔ Migration را روی مقصد مرورشدهٔ اولیه «${targetDatabase}» (سرور «${targetServer}») بررسی و هماهنگ کند؛ بازیابی روی مقصد دیگر آن را اصلاح نمی‌کند. سپس وضعیت (/status) را تازه‌سازی کنید و مقصد را دوباره مرور و تأیید کنید.`,
       });
     } finally {
+      // Match step1-password-storage-note contract: DBA password lives in browser memory only for that single
+      // execution — clear it when Prepare settles (success, !ok or catch) so retries require re-entry.
+      setSetupPassword('');
       setBusy(false);
     }
   }

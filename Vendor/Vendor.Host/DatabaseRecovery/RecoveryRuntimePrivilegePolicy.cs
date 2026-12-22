@@ -251,6 +251,12 @@ internal static class RecoveryRuntimePrivilegePolicy
             UNION ALL
             -- Schema ownership (sys.schemas is visible to public) by this user, public, or a role it belongs to:
             -- an owner can ALTER/DROP any object in that schema without explicit ALTER/CONTROL grants.
+            -- IMPORTANT: SQL Server ships built-in self-owned schemas named exactly like each fixed database role
+            -- (db_owner ... db_datareader ... db_datawriter, s.name = op.name and op.is_fixed_role = 1) whose
+            -- s.principal_id equals the role's own principal_id. Those built-in fixed-role schemas belong to the
+            -- fixed role itself and confer NO ownership on db_datareader/db_datawriter members; only built-in
+            -- fixed-role schemas sharing their name with that fixed role are excluded (NOT (is_fixed_role = 1 AND s.name = op.name)),
+            -- so custom schemas owned by this user, public, or a role (even a fixed role on a custom-named schema, or non-built-in name) are still flagged.
             SELECT N'ownership', N'schema'
             FROM sys.schemas AS s
             WHERE s.principal_id = DATABASE_PRINCIPAL_ID()
@@ -258,11 +264,14 @@ internal static class RecoveryRuntimePrivilegePolicy
                    SELECT 1
                    FROM sys.database_principals AS op
                    WHERE op.principal_id = s.principal_id
+                     AND NOT (op.is_fixed_role = 1 AND s.name = op.name)
                      AND (op.name = N'public'
                           OR (op.type IN (N'R', N'A') AND IS_MEMBER(op.name) = 1)))
             UNION ALL
             -- Explicit object ownership override (sys.objects.principal_id) or effective schema-owner fallback:
             -- an object owned by Runtime/public/its role lets Runtime bypass least-privilege enforcement.
+            -- Same narrow exclusion for objects falling back to the built-in self-owned schema of a fixed role
+            -- (os.name = op.name and op.is_fixed_role = 1) when o.principal_id is NULL; direct ownership by current user is kept above.
             SELECT N'ownership', N'object'
             FROM sys.objects AS o
             INNER JOIN sys.schemas AS os ON os.schema_id = o.schema_id
@@ -272,6 +281,7 @@ internal static class RecoveryRuntimePrivilegePolicy
                        SELECT 1
                        FROM sys.database_principals AS op
                        WHERE op.principal_id = COALESCE(o.principal_id, os.principal_id)
+                         AND NOT (op.is_fixed_role = 1 AND os.name = op.name)
                          AND (op.name = N'public'
                               OR (op.type IN (N'R', N'A') AND IS_MEMBER(op.name) = 1))))
             UNION ALL

@@ -1918,18 +1918,33 @@ internal static class RecoveryAuditRecorder
         using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budgetCts.CancelAfter(budget);
 
+        Task? appendTask = null;
         var committed = false;
         Exception? failure = null;
         try
         {
             // Bound append itself as well (in case rollback/finally inside writer ignores cancellationToken),
-            // so append + cleanup together never overrun budget without bound.
-            await appendAsync(budgetCts.Token).WaitAsync(budget, CancellationToken.None).ConfigureAwait(false);
+            // so append + cleanup together never overrun budget without bound. Keep the Task reference
+            // (do NOT discard it) so an append that commits during teardown/drain is not misreported as failed.
+            appendTask = appendAsync(budgetCts.Token);
+            await appendTask.WaitAsync(budget, CancellationToken.None).ConfigureAwait(false);
             committed = true;
         }
         catch (Exception exception)
         {
             failure = exception;
+        }
+
+        if (!committed)
+        {
+            try
+            {
+                budgetCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed/cancelled; cancellation was best-effort.
+            }
         }
 
         // Remaining budget for cleanup (floored at 50ms so close is still attempted, capped at min(3s, budget)).
@@ -1945,6 +1960,40 @@ internal static class RecoveryAuditRecorder
         catch (Exception)
         {
             // Disposal is best-effort and strictly bounded; never let it override committed status or original write fault.
+        }
+
+        // Reconcile a late-finishing append instead of blindly reporting failure and writing a duplicate local fallback:
+        // if the in-flight append completed successfully during teardown/drain, the target audit WAS committed.
+        if (!committed && appendTask is not null)
+        {
+            if (!appendTask.IsCompleted)
+            {
+                var drainBudget = TimeSpan.FromSeconds(2);
+                try
+                {
+                    await appendTask.WaitAsync(drainBudget, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Drain is strictly bounded; keep original failure unless RanToCompletion is proven below.
+                }
+            }
+
+            if (appendTask.Status == TaskStatus.RanToCompletion)
+            {
+                committed = true;
+                failure = null;
+            }
+            else if (!appendTask.IsCompleted)
+            {
+                // Still hung past budget and drain (e.g. ignores cancellation): never drop the Task reference silently
+                // without observing any eventual fault (prevents unobserved task faults), then rethrow original TimeoutException.
+                _ = appendTask.ContinueWith(
+                    static t => { _ = t.Exception; },
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
 
         if (!committed && failure is not null)
