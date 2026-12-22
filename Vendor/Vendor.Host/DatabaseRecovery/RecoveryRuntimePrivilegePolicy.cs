@@ -270,8 +270,10 @@ internal static class RecoveryRuntimePrivilegePolicy
             UNION ALL
             -- Explicit object ownership override (sys.objects.principal_id) or effective schema-owner fallback:
             -- an object owned by Runtime/public/its role lets Runtime bypass least-privilege enforcement.
-            -- Same narrow exclusion for objects falling back to the built-in self-owned schema of a fixed role
-            -- (os.name = op.name and op.is_fixed_role = 1) when o.principal_id is NULL; direct ownership by current user is kept above.
+            -- Same narrow exclusion ONLY for schema-owner fallback (o.principal_id IS NULL) to a built-in self-owned schema
+            -- of a fixed role (os.name = op.name and op.is_fixed_role = 1): objects with an explicit o.principal_id owner
+            -- (even when explicitly owned by that fixed role inside its namesake schema) are NOT excluded; direct ownership by
+            -- current user and public/custom roles are kept below.
             SELECT N'ownership', N'object'
             FROM sys.objects AS o
             INNER JOIN sys.schemas AS os ON os.schema_id = o.schema_id
@@ -281,7 +283,7 @@ internal static class RecoveryRuntimePrivilegePolicy
                        SELECT 1
                        FROM sys.database_principals AS op
                        WHERE op.principal_id = COALESCE(o.principal_id, os.principal_id)
-                         AND NOT (op.is_fixed_role = 1 AND os.name = op.name)
+                         AND NOT (op.is_fixed_role = 1 AND os.name = op.name AND o.principal_id IS NULL)
                          AND (op.name = N'public'
                               OR (op.type IN (N'R', N'A') AND IS_MEMBER(op.name) = 1))))
             UNION ALL

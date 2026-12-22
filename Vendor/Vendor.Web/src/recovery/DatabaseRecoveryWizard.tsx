@@ -421,19 +421,22 @@ export function DatabaseRecoveryWizard({ onClose }: DatabaseRecoveryWizardProps)
         return;
       }
 
-      const hasValidStages = Array.isArray(data.stages)
-        && data.stages.length > 0
-        && data.stages.every((item: unknown) => {
+      const stagesItems: unknown[] = Array.isArray(data.stages) ? data.stages : [];
+      const hasValidStages = stagesItems.length === STAGE_ORDER.length
+        && stagesItems.every(item => {
           if (item === null || typeof item !== 'object' || Array.isArray(item)) {
             return false;
           }
           const stage = (item as Record<string, unknown>).stage;
           return typeof stage === 'string' && STAGE_ORDER.some(known => known === stage);
-        });
+        })
+        && STAGE_ORDER.every(known =>
+          stagesItems.some(item => (item as Record<string, unknown>).stage === known));
       if (!hasValidStages) {
-        // /diagnose tolerates body-read failure (never throws into SQL-mutation uncertainty) but an empty/unreadable
-        // HTTP 200 body ({}, {stages:[]}, {stages:[null]}, [{stage:''}] or unknown stage ids) must NEVER be recorded as a
-        // reviewed diagnosis or set diagnosedTarget: every item must be a non-array object with a known STAGE_ORDER name.
+        // /diagnose tolerates body-read failure (never throws into SQL-mutation uncertainty) but an empty/unreadable or
+        // incomplete HTTP 200 body ({}, {stages:[]}, {stages:[null]}, [{stage:''}], unknown ids, [{stage:'network'}] alone
+        // or four duplicate 'network' items) must NEVER be recorded as a reviewed diagnosis or set diagnosedTarget:
+        // all four STAGE_ORDER names must each be present once in 4 items of non-array objects with a known stage name.
         setDiagnoseFeedback({
           variant: 'error',
           text: 'بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود (فهرست مراحل عیب‌یابی دریافت نشد)؛ هیچ نتیجهٔ عیب‌یابی و هیچ مقصد مرورشده‌ای ثبت نشد و گام‌های ۳ و ۴ بدون عیب‌یابی موفق فعال نمی‌شوند. دوباره دکمهٔ «اجرای عیب‌یابی چهارمرحله‌ای» را بزنید یا سرویس Vendor را بررسی کنید.',

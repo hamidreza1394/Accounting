@@ -1898,14 +1898,14 @@ internal static class RecoveryAuditRecorder
     /// <summary>
     /// Runs a target-bound audit append AND disposal of its writer/context under a bounded budget:
     /// Budget expiry bounds how long we wait for initial completion via WaitAsync, but NEVER cancels appendAsync's
-    /// token before reconciliation. If append has not finished within budget, ONE bounded post-budget grace window (2s)
-    /// is shared by BOTH late-completion drain and disposal: first appendTask drains (without cancelling its token and
-    /// without disposing writer/VendorDbContext mid-commit), then DisposeAsync runs within what remains of that same
-    /// grace window (floored at 50ms so teardown is still attempted). Only if drain ends without RanToCompletion is
-    /// cooperative cancellation signaled best-effort before disposal. Once appendAsync completed (or finishes RanToCompletion
-    /// during drain), cleanup timeout/failure never reclassifies it as failed (so no duplicate local-fallback entry).
-    /// If append failed before committing, disposal is still attempted once and bounded and the failure rethrown with its stack.
-    /// External caller cancellationToken still cancels appendAsync's token and propagates OperationCanceledException.
+    /// token (cancellationToken itself is passed directly to appendAsync, never CancelAfter(budget) and never cancelled
+    /// on budget timeout) before reconciliation. If append has not finished within budget, ONE bounded post-budget grace
+    /// window (2s) is shared by BOTH late-completion drain and disposal: first appendTask drains (without cancelling its
+    /// token and without disposing writer/VendorDbContext mid-commit), then DisposeAsync runs within what remains of
+    /// that same grace window (floored at 50ms so teardown is still attempted). Once appendAsync completed (or finishes
+    /// RanToCompletion during drain), cleanup timeout/failure never reclassifies it as failed (so no duplicate local-fallback
+    /// entry). If append failed before committing, disposal is still attempted once and bounded and the failure rethrown
+    /// with its stack. External caller cancellationToken cancels appendAsync's token and propagates OperationCanceledException.
     /// </summary>
     internal static async Task<bool> RunTargetAuditWithBoundedCleanupAsync(
         IAsyncDisposable writer,
@@ -1921,9 +1921,6 @@ internal static class RecoveryAuditRecorder
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        // Linked ONLY to external caller cancellation: never CancelAfter(budget) and never cancelled by budget expiry
-        // while append may be committing (that would roll back a token-honoring CommitAsync/SaveChangesAsync).
-        using var appendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         Task? appendTask = null;
         var committed = false;
@@ -1931,8 +1928,9 @@ internal static class RecoveryAuditRecorder
         try
         {
             // Budget bounds initial wait for append via WaitAsync while the Task reference is kept so a late-finishing
-            // commit is reconciled in the bounded grace window below instead of being misreported as failed.
-            appendTask = appendAsync(appendCts.Token);
+            // commit is reconciled in the bounded grace window below instead of being misreported as failed. The caller's
+            // cancellationToken is handed straight to appendAsync (no intermediate linked CTS to dispose mid-callback).
+            appendTask = appendAsync(cancellationToken);
             await appendTask.WaitAsync(budget, cancellationToken).ConfigureAwait(false);
             committed = true;
         }
@@ -1977,18 +1975,6 @@ internal static class RecoveryAuditRecorder
             {
                 committed = true;
                 failure = null;
-            }
-            else if (appendTask is not null && !appendTask.IsCompleted && !cancellationToken.IsCancellationRequested)
-            {
-                // Only AFTER the shared grace drain window expired without commit do we best-effort signal cancellation.
-                try
-                {
-                    appendCts.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Already disposed; cancellation was best-effort.
-                }
             }
 
             var graceLeftTicks = Math.Max(

@@ -1923,6 +1923,19 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     { label: 'nested array item [[]]', stages: [[]] },
     { label: 'unknown stage name [{stage:"bogus"}]', stages: [{ stage: 'bogus', status: 'succeeded' }] },
     { label: 'empty stages array []', stages: [] },
+    {
+      label: 'single known stage without stages 2-4 [{stage:"network"}]',
+      stages: [{ stage: 'network', status: 'succeeded', code: 'network_ok', message: 'فقط مرحلهٔ اول گزارش شده است.' }],
+    },
+    {
+      label: 'four duplicate network items without remaining stages',
+      stages: [
+        { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'کپی اول' },
+        { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'کپی دوم' },
+        { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'کپی سوم' },
+        { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'کپی چهارم' },
+      ],
+    },
   ])('rejects malformed HTTP 200 diagnosis stages ($label) without recording diagnosis or enabling Prepare after Save', async ({ stages }) => {
     let statusRevision = 0;
     const saveMsg = 'ذخیره Runtime تست مراحل نامعتبر انجام شد.';
