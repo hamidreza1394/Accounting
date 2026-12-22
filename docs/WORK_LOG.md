@@ -5570,3 +5570,15 @@ C# build/tests & SQL Server tests are Not Verified locally
   - هیچ `dotnet` و هیچ سرور SQL Server در سندباکس Agent نصب نیست؛ ساخت C#، تست‌های C# و تست‌های رگرسیون SQL Server فقط و فقط از اجرای GitHub Actions در `Vendor CI` (`Test Vendor solution` با `FARANO_REQUIRE_VENDOR_SQLSERVER=1` روی SQL Server ۲۰۲۲ واقعی و گیت‌های TRX/skip/هویت skipها و `ef-snapshot` و بودجهٔ gzip) و سایر workflowهای PR خوانده و گزارش می‌شوند.
 
 C# build/tests & SQL Server tests are Not Verified locally
+
+
+---
+
+## ثبت کار (Append-only) — 2026-12-22 — سند پیشنهادی تنظیمات انبار D-155
+
+- **نوع تغییر:** مستندات בלבד؛ هیچ کد، Entity، DbContext، Migration، API، Permission، منو یا UI تغییر نکرد.
+- **فایل‌ها:** `docs/INVENTORY_SETTINGS_DESIGN.md` (سند طراحی کامل)، `docs/DECISIONS.md` (ثبت D-155 با وضعیت Proposed)، `docs/INDEX.md` (افزودن مرجع سند)، `docs/handoffs/ISSUE-UNNUMBERED-inventory-settings-design.md` (گزارش تحویل).
+- **اصلاحات محتوایی:** محدوده فرم به تنظیمات کدینگ کالا، ساختار ویژگی‌ها و قواعد کدگذاری انبار/مرکز نگهداری محدود شد؛ تعریف کالا، مقادیر واقعی ویژگی/درخت، تعریف فیزیکی انبار و عملیات موجودی خارج از محدوده ثبت شدند. جدول `AttributeValues` از محدوده فعلی حذف شد چون با خارج از محدوده بودن مقادیر واقعی تناقض داشت.
+- **گیت‌های معماری:** تعارض `inventory.Products` مستقل با D-081/D-119 و تعارض period-scoped بودن داده پایه با D-105/D-117 صریح ثبت شد. D-116 به‌عنوان مجوز این تغییر معرفی نشد. D-155 هیچ تصمیم Accepted قبلی را بی‌صدا بازنویسی نمی‌کند.
+- **محدوده آزمون:** بازبینی متنی/ساختاری مستندات و لینک‌های داخلی انجام شد؛ Build، تست .NET، تست SQL Server و تست UI اجرا نشدند، چون این PR صرفاً مستنداتی است.
+- **وضعیت:** Proposed و منتظر تأیید مالک. PR: در زمان ثبت این ورودی هنوز ایجاد نشده بود.
