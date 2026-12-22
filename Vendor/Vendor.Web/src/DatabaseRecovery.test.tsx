@@ -1913,4 +1913,102 @@ describe('Database failure panel and DatabaseRecoveryWizard (Issue #1026)', () =
     ensureChecked('confirm-prepare-migration');
     expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeDisabled();
   });
+
+  it.each([
+    { label: 'null item [null]', stages: [null] },
+    { label: 'primitive string item ["network"]', stages: ['network'] },
+    { label: 'object missing stage [{}]', stages: [{}] },
+    { label: 'empty stage string [{stage:""}]', stages: [{ stage: '', status: 'succeeded' }] },
+    { label: 'whitespace stage string [{stage:"   "}]', stages: [{ stage: '   ', status: 'succeeded' }] },
+    { label: 'nested array item [[]]', stages: [[]] },
+    { label: 'unknown stage name [{stage:"bogus"}]', stages: [{ stage: 'bogus', status: 'succeeded' }] },
+    { label: 'empty stages array []', stages: [] },
+  ])('rejects malformed HTTP 200 diagnosis stages ($label) without recording diagnosis or enabling Prepare after Save', async ({ stages }) => {
+    let statusRevision = 0;
+    const saveMsg = 'ذخیره Runtime تست مراحل نامعتبر انجام شد.';
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: statusRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: statusRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') {
+          return { status: 200, body: { stages, schema: defaultDiagnoseBody('schema تست').schema } };
+        }
+        if (path === '/connection/save') {
+          statusRevision = 1;
+          return { status: 200, body: { success: true, message: saveMsg, revision: 1 } };
+        }
+        if (path === '/migration-identity/prepare') {
+          statusRevision = 2;
+          return { status: 200, body: { success: true, message: 'نباید اجرا شود', revision: 2 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseTarget('sql-badstages.example', 'DbBadStages');
+
+    expect(await screen.findByText(/بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود/)).toBeTruthy();
+
+    await saveRuntimeAndExpect(saveMsg);
+    expect(screen.getByTestId('reviewed-snapshot-state')).toHaveAttribute('data-valid', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeDisabled();
+    expect(recoveryPostCount('/migration-identity/prepare')).toBe(0);
+  });
+
+  it.each([
+    { label: 'all-succeeded default four stages', body: defaultDiagnoseBody('عیب‌یابی معتبر چهارمرحله‌ای') },
+    {
+      label: 'failed and not_reached stages with null schema',
+      body: {
+        stages: [
+          { stage: 'network', status: 'succeeded', code: 'network_ok', message: 'ارتباط شبکه برقرار است.' },
+          { stage: 'authentication', status: 'failed', code: 'sql_login_failed', message: 'احراز هویت SQL ناموفق بود.' },
+          { stage: 'database_access', status: 'not_reached', code: 'stage_skipped', message: 'تا رفع خطا اجرا نمی‌شود.' },
+          { stage: 'schema_permissions', status: 'not_reached', code: 'stage_skipped', message: 'پس از دسترسی بررسی می‌شود.' },
+        ],
+        schema: null,
+      },
+    },
+  ])('still accepts valid HTTP 200 four-stage diagnosis bodies ($label) and enables Prepare after matching Save', async ({ body }) => {
+    let statusRevision = 0;
+    const saveMsg = 'ذخیره Runtime تست مراحل معتبر انجام شد.';
+    await renderSignIn({
+      password: () => jsonResponse(STRUCTURED_DB_FAILURE, 503),
+      status: () => jsonResponse({
+        hasSavedConnection: statusRevision >= 1,
+        hasSavedMigrationConnection: false,
+        updatedAtUtc: null,
+        readable: true,
+        storeUnreadable: false,
+        revision: statusRevision,
+      }),
+      onPreLoginPost: (path) => {
+        if (path === '/diagnose') return { status: 200, body };
+        if (path === '/connection/save') {
+          statusRevision = 1;
+          return { status: 200, body: { success: true, message: saveMsg, revision: 1 } };
+        }
+        return { status: 400, body: { userMessage: 'غیرمنتظره' } };
+      },
+    });
+
+    await openRecoveryWizard();
+    await diagnoseAndSave('sql-validstages.example', 'DbValidStages', saveMsg);
+    expect(screen.queryByText(/بدنهٔ پاسخ عیب‌یابی خوانا یا معتبر نبود/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'گام بعد: هویت Migration' }));
+    ensureChecked('confirm-prepare-migration');
+    expect(screen.getByRole('button', { name: 'آماده‌سازی هویت Migration' })).toBeEnabled();
+  });
 });
