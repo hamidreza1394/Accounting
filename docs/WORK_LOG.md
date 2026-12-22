@@ -5570,3 +5570,9 @@ C# build/tests & SQL Server tests are Not Verified locally
   - هیچ `dotnet` و هیچ سرور SQL Server در سندباکس Agent نصب نیست؛ ساخت C#، تست‌های C# و تست‌های رگرسیون SQL Server فقط و فقط از اجرای GitHub Actions در `Vendor CI` (`Test Vendor solution` با `FARANO_REQUIRE_VENDOR_SQLSERVER=1` روی SQL Server ۲۰۲۲ واقعی و گیت‌های TRX/skip/هویت skipها و `ef-snapshot` و بودجهٔ gzip) و سایر workflowهای PR خوانده و گزارش می‌شوند.
 
 C# build/tests & SQL Server tests are Not Verified locally
+
+## 2026-12-22 — امضای خودکار Vendor و خطای واضح امضا (`UNNUMBERED`)
+
+- D-156: امضای خودکار اختیاری با کلید نرم‌افزاری Windows CNG؛ پیام فارسی دقیق برای کدهای 503 امضا.
+- آزمون در Linux: فیلتر امضا ۸۸ موفق، ۰ ناموفق، ۵۰ Skip؛ Vitest جدید ۳/۳؛ typecheck موفق. ساخت کلید روی Windows اجرا نشده است.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-automatic-signing.md`.

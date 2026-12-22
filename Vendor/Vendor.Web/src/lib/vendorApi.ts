@@ -76,6 +76,20 @@ export function errorCodeOf(body: ApiErrorBody): string {
   return '';
 }
 
+/** Server codes that mean "the digital signer is not ready" (never a database problem). */
+const SIGNING_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  'license_issuance_unavailable',
+  'license_amendment_issuance_unavailable',
+  'provisioning_signing_unavailable',
+  'signing_provider_unavailable',
+  'offline_revocation_signing_unavailable',
+  'operational_command_signing_unavailable',
+  'operational_command_signing_trust_unavailable',
+]);
+
+export const SIGNING_UNAVAILABLE_MESSAGE =
+  'امضای دیجیتال در سرور Vendor آماده نیست و عملیات انجام نشد. وضعیت امضا را در /health/signing و علت را در لاگ سرور Vendor بررسی کنید.';
+
 /** Shared Persian messages for transport-level statuses; `null` means "use the caller's mapping". */
 export function commonStatusMessage(status: number): string | null {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
@@ -160,6 +174,8 @@ export async function getJson<T>(url: string, messageFor: (status: number, code:
  * schema outage is never flattened into a generic internal error.
  */
 function mappedFor(status: number, body: ApiErrorBody, mapped: string): string {
+  // A signer outage is not a database outage: say exactly what failed and what to do.
+  if (status === 503 && SIGNING_UNAVAILABLE_CODES.has(errorCodeOf(body))) return SIGNING_UNAVAILABLE_MESSAGE;
   if (status >= 500) {
     const bodyMessage = userMessageOf(body);
     if (bodyMessage) return bodyMessage;
