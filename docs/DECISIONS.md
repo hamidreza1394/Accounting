@@ -5295,7 +5295,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 ## D-155 — تنظیمات انبار، ساختار کدینگ کالا و ویژگی‌ها (2026-12-22)
 
 - **وضعیت تصمیم:** `Accepted`؛ مالک در 2026-12-23 اعلام کرد موارد فعلی «فعلاً نهایی» هستند و افزوده‌های حین توسعه ممکن است فرم را تغییر دهند. موارد بخش 18 سند باز هستند.
-- **وضعیت پیاده‌سازی:** `NotImplemented`؛ این ADR مجوز ساخت Entity، جدول، Migration، API، Permission، منو یا UI نیست.
+- **وضعیت پیاده‌سازی:** فرم تنظیمات `Implemented`؛ کالا، ترکیب‌ها، اتصال Trade و انتقال دوره `NotImplemented`.
 - **Issue:** `UNNUMBERED`؛ PR حاضر فقط مستندات است.
 - **سند طراحی:** [INVENTORY_SETTINGS_DESIGN.md](INVENTORY_SETTINGS_DESIGN.md).
 

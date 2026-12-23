@@ -42,6 +42,8 @@ public sealed record CompanyModuleGateMarker;
 /// both Layer 1 (<see cref="CompanyModuleGateMiddleware"/>) and Layer 2 (<see cref="CompanyModuleEndpointFilter"/>).
 /// <see cref="FeatureCode"/> is optional: when set it must be a cataloged feature of the same subsystem, and the
 /// pipeline additionally requires that feature to be entitled for the company in the installed license (D-137).
+/// <see cref="AlternativeReadPermissions"/> (Read endpoints only) are accepted in place of <see cref="PermissionCode"/>:
+/// one of them is enough. <see cref="AdditionalReadPermissions"/> are all required on top of that.
 /// </summary>
 public sealed record CompanyModuleEndpointMetadata(
     string SubsystemCode,
@@ -51,7 +53,8 @@ public sealed record CompanyModuleEndpointMetadata(
     bool PeriodIndependent = false,
     string CompanyRouteParameter = "companyId",
     IReadOnlyList<string>? AdditionalReadPermissions = null,
-    string? FeatureCode = null);
+    string? FeatureCode = null,
+    IReadOnlyList<string>? AlternativeReadPermissions = null);
 
 public sealed record CompanyModuleVerifiedContext(
     Guid UserId,
@@ -264,8 +267,7 @@ public sealed class CompanyModuleEndpointFilter(
             httpContext.Items[CompanyModuleGateMiddleware.VerifiedContextItemKey] = verified;
         }
 
-        if (!await companyAccess.HasPermissionAsync(
-                verified.UserId, verified.CompanyId, metadata.PermissionCode, cancellationToken))
+        if (!await HasPrimaryPermissionAsync(verified, metadata, cancellationToken))
         {
             return CompanyModulePipelineEvaluator.ModuleProblem(StatusCodes.Status403Forbidden, "module_forbidden");
         }
@@ -317,6 +319,34 @@ public sealed class CompanyModuleEndpointFilter(
         }
 
         return await next(context);
+    }
+
+    /// <summary>The endpoint's own permission, or on a Read endpoint one of its declared alternatives.</summary>
+    private async Task<bool> HasPrimaryPermissionAsync(
+        CompanyModuleVerifiedContext verified,
+        CompanyModuleEndpointMetadata metadata,
+        CancellationToken cancellationToken)
+    {
+        if (await companyAccess.HasPermissionAsync(
+                verified.UserId, verified.CompanyId, metadata.PermissionCode, cancellationToken))
+        {
+            return true;
+        }
+
+        // Checked again here: metadata that was not built by RequireCompanyModule must not widen a write.
+        if (metadata.Intent != CompanyModuleAccessIntent.Read)
+            return false;
+
+        foreach (var alternative in metadata.AlternativeReadPermissions ?? [])
+        {
+            if (await companyAccess.HasPermissionAsync(
+                    verified.UserId, verified.CompanyId, alternative, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -479,7 +509,8 @@ public static class CompanyModuleEndpointExtensions
         bool periodIndependent = false,
         string companyRouteParameter = "companyId",
         IReadOnlyList<string>? additionalReadPermissions = null,
-        string? featureCode = null)
+        string? featureCode = null,
+        IReadOnlyList<string>? alternativeReadPermissions = null)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -492,6 +523,20 @@ public static class CompanyModuleEndpointExtensions
         {
             throw new InvalidOperationException(
                 $"Permission '{permissionCode}' does not belong to company module '{subsystemCode}'.");
+        }
+        if (alternativeReadPermissions is { Count: > 0 })
+        {
+            if (intent != CompanyModuleAccessIntent.Read)
+                throw new InvalidOperationException("alternativeReadPermissions may only be set on Read module endpoints.");
+            foreach (var alternative in alternativeReadPermissions)
+            {
+                if (!CompanyModulePermissionClassifier.TryGetGoverningSubsystem(alternative, out var owner) ||
+                    !string.Equals(owner, subsystemCode, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Permission '{alternative}' does not belong to company module '{subsystemCode}'.");
+                }
+            }
         }
         if (periodIndependent && intent != CompanyModuleAccessIntent.Write)
             throw new InvalidOperationException("periodIndependent may only be set on Write module endpoints.");
@@ -513,7 +558,8 @@ public static class CompanyModuleEndpointExtensions
                 periodIndependent,
                 companyRouteParameter,
                 additionalReadPermissions,
-                featureCode));
+                featureCode,
+                alternativeReadPermissions));
 
         return builder;
     }

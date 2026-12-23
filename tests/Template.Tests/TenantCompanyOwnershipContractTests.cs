@@ -38,6 +38,11 @@ public sealed class TenantCompanyOwnershipContractTests
 	private static readonly string[] CoreRequiredTenantOwnedEntities =
 	[
 		"AccountingScope.TenantId",
+		"InventoryAttributeDefinition.TenantId",
+		"InventoryAttributeTreeLevel.TenantId",
+		"InventoryAttributeValue.TenantId",
+		"InventoryCodingLayer.TenantId",
+		"InventoryCodingSettings.TenantId",
 	];
 
 	// Core company-owned/audit entities whose former legacy TenantId/DestinationTenantId columns were renamed to CompanyId/DestinationCompanyId.
@@ -52,6 +57,11 @@ public sealed class TenantCompanyOwnershipContractTests
 		"CompanyPosition.CompanyId",
 		"CompanyRole.CompanyId",
 		"FiscalPeriod.CompanyId",
+		"InventoryAttributeDefinition.CompanyId",
+		"InventoryAttributeTreeLevel.CompanyId",
+		"InventoryAttributeValue.CompanyId",
+		"InventoryCodingLayer.CompanyId",
+		"InventoryCodingSettings.CompanyId",
 		"SecurityAuditEvent.CompanyId",
 		"UserCompanyMembership.CompanyId",
 	];

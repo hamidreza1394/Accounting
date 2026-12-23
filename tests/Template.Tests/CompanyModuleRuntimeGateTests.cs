@@ -51,6 +51,19 @@ public sealed class CompanyModuleRuntimeGateTests
     }
 
     [Fact]
+    public void RequireCompanyModule_AlternativePermissionsAreForReadEndpointsOfTheSameModuleOnly()
+    {
+        var builder = new FakeEndpointConventionBuilder();
+
+        Assert.Throws<InvalidOperationException>(() => builder.RequireCompanyModule(
+            CompanyModuleSubsystems.Inventory, "inventory.settings.edit", CompanyModuleAccessIntent.Write,
+            alternativeReadPermissions: ["inventory.settings.view"]));
+        Assert.Throws<InvalidOperationException>(() => builder.RequireCompanyModule(
+            CompanyModuleSubsystems.Inventory, "inventory.settings.view", CompanyModuleAccessIntent.Read,
+            alternativeReadPermissions: ["sales.orders.view"]));
+    }
+
+    [Fact]
     public void RequireCompanyModule_ValidatesSubsystemAndPermissionPrefixAtStartup()
     {
         var builder = new FakeEndpointConventionBuilder();

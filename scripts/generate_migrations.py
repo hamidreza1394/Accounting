@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "SeedTradeBusinessProfilePermissions"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261219122401"
-CURRENT_MIGRATION_NAME = "AddAccountingScopes"
-CURRENT_MIGRATION_CLASS = "AddAccountingScopes"
+CURRENT_MIGRATION_ID = "20261222170452"
+CURRENT_MIGRATION_NAME = "AddInventoryCodingSettings"
+CURRENT_MIGRATION_CLASS = "AddInventoryCodingSettings"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,16 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    "20261222170452": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.settings.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1222-4d00-8000-000000000001', 'inventory.settings.view', N'مشاهده تنظیمات انبار و کالا', N'اجازه مشاهده تنظیمات کدینگ کالا، ویژگی‌ها و کد انبار در دوره مالی.', 30001, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.settings.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1222-4d00-8000-000000000002', 'inventory.settings.edit', N'ویرایش تنظیمات انبار و کالا', N'اجازه ویرایش تنظیمات کدینگ کالا، ویژگی‌ها و کد انبار در دوره مالی.', 30002, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.settings.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1222-4d00-8000-000000000003', 'inventory.settings.create', N'ایجاد تنظیمات انبار و کالا', N'اجازه نخستین ثبت تنظیمات کدینگ کالا، ویژگی‌ها و کد انبار در دوره مالی.', 30003, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1222-4d00-8000-000000000001', 'f47a2026-1222-4d00-8000-000000000002', 'f47a2026-1222-4d00-8000-000000000003') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
     "20261219122401": (
         [
             "ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_Kind] CHECK ([Kind] IN (1, 2));",
