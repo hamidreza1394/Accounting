@@ -467,6 +467,112 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         string.Equals(installation.DeploymentType, "Cloud", StringComparison.OrdinalIgnoreCase) &&
         body.Entitlements is { ValidUntilUtc: { } validUntil } && validUntil > now;
 
+    /// <summary>
+    /// Adds or removes subsystems of an issued installation-level (payload v1) license without a sales order
+    /// (D-158). The same license is re-signed with the next sequence, because a Customer rejects a different
+    /// LicenseId and any sequence that does not increase. Every other signed term is carried over from the latest
+    /// verified envelope. Company-scoped (v2/v3) licenses keep their own amendment flow.
+    /// </summary>
+    public async Task<VendorLicenseAmendmentIssuanceResult> ReissueSubsystemsAsync(
+        Guid licenseId, byte[] expectedLicenseVersion, IReadOnlyList<string> requestedSubsystems,
+        Guid actorUserId, string correlationId, CancellationToken cancellationToken)
+    {
+        var codes = requestedSubsystems.Select(code => code?.Trim() ?? string.Empty)
+            .Order(StringComparer.Ordinal).ToArray();
+        if (codes.Contains(LicenseSubsystemCodes.TradeImport, StringComparer.OrdinalIgnoreCase))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("trade_requires_company_scope");
+        if (codes.Length == 0 || codes.Any(code => !LicenseSubsystemCodes.IsAllowed(code)) ||
+            codes.Distinct(StringComparer.Ordinal).Count() != codes.Length)
+            return VendorLicenseAmendmentIssuanceResult.Conflict("invalid_subsystems");
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var license = await db.Licenses.SingleOrDefaultAsync(item => item.Id == licenseId, cancellationToken);
+        if (license is null)
+            return VendorLicenseAmendmentIssuanceResult.NotFound("license_not_found");
+        if (!license.RowVersion.AsSpan().SequenceEqual(expectedLicenseVersion))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("stale_row_version");
+        if (license.Status != "Issued")
+            return VendorLicenseAmendmentIssuanceResult.Conflict("license_not_issued");
+        if (license.CompanyEntitlementsDraftJson is not null)
+            return VendorLicenseAmendmentIssuanceResult.Conflict("subsystems_change_company_scoped");
+        if (await db.LicenseAmendmentRequests.AnyAsync(item => item.LicenseId == licenseId &&
+                (item.Status == VendorLicenseAmendmentRequest.StatusRequested ||
+                 item.Status == VendorLicenseAmendmentRequest.StatusPendingApproval), cancellationToken))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_pending");
+
+        var installation = license.InstallationId is { } installationId
+            ? await db.Installations.SingleOrDefaultAsync(item => item.Id == installationId, cancellationToken)
+            : null;
+        if (installation is null)
+            return VendorLicenseAmendmentIssuanceResult.Conflict("license_installation_mismatch");
+
+        var current = await TryVerifyLatestPayloadAsync(license, installation, false, cancellationToken);
+        if (current.Error is not null || current.Payload is null)
+            return new VendorLicenseAmendmentIssuanceResult(false, current.StatusCode, current.Error);
+        var payload = current.Payload;
+        if (payload.FormatVersion != LicensePayload.LegacyFormatVersion)
+            return VendorLicenseAmendmentIssuanceResult.Conflict("subsystems_change_company_scoped");
+        if (codes.SequenceEqual(payload.Limits.Subsystems.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("subsystems_unchanged");
+
+        var now = timeProvider.GetUtcNow().ToUniversalTime();
+        var candidate = payload with
+        {
+            IssuedAtUtc = now > payload.IssuedAtUtc ? now : payload.IssuedAtUtc,
+            Sequence = payload.Sequence + 1,
+            Limits = new LicenseLimits(payload.Limits.MaxCompanies, Array.AsReadOnly(codes))
+        };
+        if (StructuralValidation.ValidatePayload(candidate).Count > 0 ||
+            !LicenseRevisionRules.TryValidateSuccessor(payload, candidate, out _))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_payload_invalid");
+
+        var creation = await envelopeFactory.CreateAsync(candidate, cancellationToken);
+        if (!creation.Succeeded || creation.Envelope is null)
+        {
+            if (creation.ErrorCode is
+                "signing_provider_unavailable" or "signing_failed" or "signing_provider_failed" or
+                "signing_result_invalid" or "signed_envelope_invalid")
+                return VendorLicenseAmendmentIssuanceResult.Unavailable("license_amendment_issuance_unavailable");
+            return VendorLicenseAmendmentIssuanceResult.Conflict(creation.ErrorCode ?? "amendment_payload_invalid");
+        }
+
+        var envelope = creation.Envelope;
+        db.Entry(license).Property(item => item.RowVersion).OriginalValue = expectedLicenseVersion;
+        license.LastIssuedSequence = candidate.Sequence;
+        license.SubsystemsJson = JsonSerializer.Serialize(codes);
+        db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+        {
+            Id = Guid.NewGuid(),
+            LicenseId = license.Id,
+            Sequence = candidate.Sequence,
+            KeyId = envelope.Kid,
+            Algorithm = envelope.Algorithm,
+            EnvelopeJson = JsonSerializer.Serialize(envelope),
+            PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(envelope.PayloadJson)))
+                .ToLowerInvariant(),
+            CreatedAtUtc = now
+        });
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return VendorLicenseAmendmentIssuanceResult.Conflict("stale_row_version");
+        }
+        catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+        {
+            if (logger is not null) VendorUniqueConflictLog.Log(logger, exception);
+            return VendorLicenseAmendmentIssuanceResult.Conflict("license_sequence_already_issued");
+        }
+
+        await audit.AppendAsync(new VendorAuditWriteRequest(
+            actorUserId, "vendor.license.subsystems-changed", nameof(VendorLicense),
+            license.Id.ToString("D"), correlationId), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return VendorLicenseAmendmentIssuanceResult.Success(candidate.Sequence);
+    }
+
     private async Task<(LicensePayload? Payload, int StatusCode, string? Error)> TryVerifyLatestPayloadAsync(
         VendorLicense license, VendorInstallation installation, bool allowExpiredCloudRenewal,
         CancellationToken cancellationToken)

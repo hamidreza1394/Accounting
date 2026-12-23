@@ -276,6 +276,59 @@ public sealed class VendorLicenseAmendmentSqlServerTests
     }
 
     [Fact]
+    public async Task SubsystemChangeReSignsTheSameLicenseWithTheNextSequence()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync(companyScoped: false);
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var before = await fixture.Db.Licenses.AsNoTracking().SingleAsync(ct);
+
+        Task<VendorLicenseAmendmentIssuanceResult> Change(byte[] version, params string[] codes) =>
+            fixture.Issuance.ReissueSubsystemsAsync(before.Id, version, codes, Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
+
+        Assert.Equal("subsystems_unchanged", (await Change(before.RowVersion, "sales", "finance")).ErrorCode);
+        fixture.Db.ChangeTracker.Clear();
+        Assert.Equal("invalid_subsystems", (await Change(before.RowVersion)).ErrorCode);
+        Assert.Equal("trade_requires_company_scope", (await Change(before.RowVersion, "TRADE_IMPORT")).ErrorCode);
+        Assert.Equal("stale_row_version", (await Change(new byte[8], "finance")).ErrorCode);
+        fixture.Db.ChangeTracker.Clear();
+
+        // One subsystem removed (sales) and one added (inventory).
+        var result = await Change(before.RowVersion, "inventory", "finance");
+
+        Assert.True(result.Succeeded, result.ErrorCode);
+        fixture.Db.ChangeTracker.Clear();
+        var license = await fixture.Db.Licenses.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(2, license.LastIssuedSequence);
+        Assert.Equal("[\"finance\",\"inventory\"]", license.SubsystemsJson);
+        var row = await fixture.Db.SignedLicenseEnvelopes.AsNoTracking()
+            .OrderByDescending(item => item.Sequence).FirstAsync(ct);
+        var envelope = JsonSerializer.Deserialize<LicenseEnvelope>(row.EnvelopeJson)!;
+        Assert.True(CanonicalJson.TryParsePayload(envelope.PayloadJson, out var payload, out _));
+        Assert.Equal(before.Id.ToString("D"), payload!.LicenseId);
+        Assert.Equal(2, payload.Sequence);
+        Assert.Equal(["finance", "inventory"], payload.Limits.Subsystems);
+        Assert.Equal(5, payload.Limits.MaxCompanies);
+    }
+
+    [Fact]
+    public async Task SubsystemChangeRejectsACompanyScopedLicense()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var license = await fixture.Db.Licenses.AsNoTracking().SingleAsync(ct);
+
+        var result = await fixture.Issuance.ReissueSubsystemsAsync(
+            license.Id, license.RowVersion, ["finance"], Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
+
+        Assert.Equal("subsystems_change_company_scoped", result.ErrorCode);
+        Assert.Equal(1, await fixture.Db.SignedLicenseEnvelopes.CountAsync(ct));
+    }
+
+    [Fact]
     public async Task AuditFailureRollsBackEnvelopeSequenceAndRequestStatusTogether()
     {
         await using var fixture = await AmendmentFixture.OpenAsync();
@@ -797,7 +850,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             }
         }
 
-        public static async Task<AmendmentFixture?> OpenAsync()
+        public static async Task<AmendmentFixture?> OpenAsync(bool companyScoped = true)
         {
             var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
             if (string.IsNullOrWhiteSpace(baseConnection))
@@ -831,7 +884,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
                     InstallationCode = $"I-{Guid.NewGuid():N}"[..14], Name = "Test installation",
                     Environment = "Production", Status = "Active", CreatedAtUtc = now
                 };
-                var draft = AssertVendorCompanyDraft();
+                var draft = companyScoped ? AssertVendorCompanyDraft() : null;
                 var license = new VendorLicense
                 {
                     Id = Guid.NewGuid(), CustomerId = customer.Id, Customer = customer,

@@ -1122,6 +1122,7 @@ app.MapVendorSecurityAuditEndpoints();
 app.MapVendorSystemReadinessEndpoints();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();
+app.MapVendorLicenseSubsystemEndpoints();
 app.MapVendorLifecycleReadinessEndpoints();
 app.MapVendorCustomerSetupEndpoints();
 app.MapVendorProvisioningEndpoints();
