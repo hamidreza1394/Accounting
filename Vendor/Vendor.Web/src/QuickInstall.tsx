@@ -19,7 +19,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [progress, setProgress] = useState<QuickInstallProgress>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
-  const started = Boolean(progress.customerId);
+  const started = Boolean(progress.customerId || progress.uncertain);
   const { hasInvalidDate, bind } = useDateFieldValidity();
   const set = (patch: Partial<QuickInstallInput>) => setForm(current => ({ ...current, ...patch }));
 
@@ -94,10 +94,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
       </fieldset>
 
       <fieldset disabled={busy || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
-        <div className="text-sm"><span>شروع اعتبار</span>
+        <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
           <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
         </div>
-        <div className="text-sm"><span>پایان اعتبار (خالی = دائمی)</span>
+        <div className="text-sm"><label htmlFor="quick-until">پایان اعتبار (خالی = دائمی)</label>
           <JalaliDateField id="quick-until" onValidityChange={bind('until')} value={form.validUntil} onChange={value => set({ validUntil: value })} />
         </div>
       </fieldset>
@@ -125,11 +125,11 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </label>
         {form.support && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="text-sm"><span>شروع پشتیبانی</span>
+            <div className="text-sm"><label htmlFor="quick-support-from">شروع پشتیبانی</label>
               <JalaliDateField id="quick-support-from" onValidityChange={bind('supportFrom')} value={form.support.startsAt}
                 onChange={value => set({ support: { ...form.support!, startsAt: value } })} />
             </div>
-            <div className="text-sm"><span>پایان پشتیبانی</span>
+            <div className="text-sm"><label htmlFor="quick-support-to">پایان پشتیبانی</label>
               <JalaliDateField id="quick-support-to" onValidityChange={bind('supportTo')} value={form.support.endsAt}
                 onChange={value => set({ support: { ...form.support!, endsAt: value } })} />
             </div>

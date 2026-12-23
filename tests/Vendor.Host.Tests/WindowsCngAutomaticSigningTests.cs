@@ -97,4 +97,28 @@ public sealed class WindowsCngAutomaticSigningTests
         Assert.Equal("vendor-provisioning-v0", settings["ProvisioningSigningTrust:Keys:1:KeyId"]);
         Assert.Equal(5, pins.Count);
     }
+
+    [Fact]
+    public void ARevokedEarlierKeyStaysUntrustedAndDoesNotBlockItsReplacement()
+    {
+        List<WindowsCngAutomaticSigning.Pin> pins =
+        [
+            new("license", "vendor-license-v0", "L0"),
+            new("provisioning", "vendor-provisioning-v0", "P0"),
+            new("operational-command", "vendor-operational-v0", "O0"),
+        ];
+        var existing = Config(
+            ("Licensing:TrustedSigningKeys:vendor-license-v0:Revoked", "true"),
+            ("ProvisioningSigningTrust:Keys:0:KeyId", "vendor-provisioning-v0"),
+            ("ProvisioningSigningTrust:Keys:0:Revoked", "true"),
+            ("OperationalCommandSigningTrust:Keys:0:KeyId", "vendor-operational-v0"),
+            ("OperationalCommandSigningTrust:Keys:0:Revoked", "true"));
+
+        var settings = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string?>>(
+            WindowsCngAutomaticSigning.BuildConfiguration(existing, Report, pins).Configuration);
+
+        Assert.Equal("AA", settings["Signing:CertificateStore:LicenseKey:Thumbprint"]);
+        Assert.DoesNotContain(settings.Values, value => value is "L0" or "P0" or "O0");
+        Assert.Equal("vendor-provisioning-v1", settings["ProvisioningSigningTrust:Keys:1:KeyId"]);
+    }
 }

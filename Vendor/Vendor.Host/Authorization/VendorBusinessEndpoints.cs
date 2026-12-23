@@ -431,10 +431,6 @@ public static class VendorBusinessEndpoints
                     value => value.IdempotencyKey == idempotencyKey, ct);
                 if (replayed is not null) return LicenseReplayResult(replayed, fingerprint);
             }
-            // One installation carries one live license; changes go through an amendment.
-            if (request.InstallationId.HasValue && await db.Licenses.AnyAsync(item =>
-                    item.InstallationId == request.InstallationId.Value && item.Status != "Revoked", ct))
-                return Results.Conflict(new { error = "installation_license_exists" });
             if (requestedNumber is not null && await db.Licenses.AnyAsync(item => item.LicenseNumber == requestedNumber, ct))
             {
                 // A concurrent keyed create may have claimed this explicit number after our key
@@ -451,6 +447,24 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // One installation carries one live license; changes go through an amendment. The row lock makes
+            // concurrent creates and moves for the same installation take turns.
+            if (request.InstallationId.HasValue)
+            {
+                await VendorRowLocks.InstallationAsync(db, request.InstallationId.Value, ct);
+                if (await db.Licenses.AnyAsync(value =>
+                        value.InstallationId == request.InstallationId.Value && value.Status != "Revoked", ct))
+                {
+                    // The twin of this same keyed request may have won the lock: replay its license.
+                    if (idempotencyKey is not null)
+                    {
+                        var twin = await db.Licenses.AsNoTracking().FirstOrDefaultAsync(
+                            value => value.IdempotencyKey == idempotencyKey, ct);
+                        if (twin is not null) return LicenseReplayResult(twin, fingerprint!);
+                    }
+                    return Results.Conflict(new { error = "installation_license_exists" });
+                }
+            }
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorLicense { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 ContractId = request.ContractId, InstallationId = request.InstallationId,
@@ -1030,13 +1044,16 @@ public static class VendorBusinessEndpoints
             if (maxCompaniesChanged && maxCompaniesMetadata is null ||
                 companyUsersMetadata.Any(card => card is null) || scopeUsersMetadata.Any(card => card is null))
                 return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
-            if (request.InstallationId.HasValue && request.InstallationId != item.InstallationId &&
-                await db.Licenses.AnyAsync(other => other.Id != item.Id &&
-                    other.InstallationId == request.InstallationId.Value && other.Status != "Revoked", ct))
-                return Results.Conflict(new { error = "installation_license_exists" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (request.InstallationId.HasValue && request.InstallationId != item.InstallationId)
+            {
+                await VendorRowLocks.InstallationAsync(db, request.InstallationId.Value, ct);
+                if (await db.Licenses.AnyAsync(other => other.Id != item.Id &&
+                        other.InstallationId == request.InstallationId.Value && other.Status != "Revoked", ct))
+                    return Results.Conflict(new { error = "installation_license_exists" });
+            }
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
             item.ContractId = request.ContractId;
             item.InstallationId = request.InstallationId;
