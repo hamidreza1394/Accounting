@@ -499,12 +499,19 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                 (item.Status == VendorLicenseAmendmentRequest.StatusRequested ||
                  item.Status == VendorLicenseAmendmentRequest.StatusPendingApproval), cancellationToken))
             return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_pending");
+        // Changing the row would strand a pending license approval (for example a revocation).
+        if (await db.ApprovalRequests.AnyAsync(item => item.ResourceType == "license" &&
+                item.ResourceId == licenseId && item.Status == "Pending", cancellationToken))
+            return VendorLicenseAmendmentIssuanceResult.Conflict("license_approval_pending");
 
         var installation = license.InstallationId is { } installationId
             ? await db.Installations.SingleOrDefaultAsync(item => item.Id == installationId, cancellationToken)
             : null;
         if (installation is null)
             return VendorLicenseAmendmentIssuanceResult.Conflict("license_installation_mismatch");
+        var customer = await db.Customers.SingleOrDefaultAsync(item => item.Id == license.CustomerId, cancellationToken);
+        if (customer?.Status != "Active" || installation.Status != "Active")
+            return VendorLicenseAmendmentIssuanceResult.Conflict("license_not_amendable");
 
         var current = await TryVerifyLatestPayloadAsync(license, installation, false, cancellationToken);
         if (current.Error is not null || current.Payload is null)
@@ -515,6 +522,7 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         if (codes.SequenceEqual(payload.Limits.Subsystems.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             return VendorLicenseAmendmentIssuanceResult.Conflict("subsystems_unchanged");
 
+        var previous = string.Join(',', payload.Limits.Subsystems.Order(StringComparer.Ordinal));
         var now = timeProvider.GetUtcNow().ToUniversalTime();
         var candidate = payload with
         {
@@ -568,7 +576,11 @@ public sealed class VendorLicenseAmendmentIssuanceService(
 
         await audit.AppendAsync(new VendorAuditWriteRequest(
             actorUserId, "vendor.license.subsystems-changed", nameof(VendorLicense),
-            license.Id.ToString("D"), correlationId), cancellationToken);
+            license.Id.ToString("D"), correlationId,
+            // No sales order or approval exists for this change, so the audit keeps before and after.
+            VendorAuditMetadata.TryNormalize(JsonSerializer.Serialize(
+                new { field = "subsystems", from = previous, to = string.Join(',', codes) }), out var metadata)
+                ? metadata : null), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return VendorLicenseAmendmentIssuanceResult.Success(candidate.Sequence);
     }

@@ -9,6 +9,8 @@ const messages: Record<string, string> = {
   subsystems_change_company_scoped: 'این لایسنس شرکت‌محور است؛ تغییر آن از مسیر Amendment انجام می‌شود.',
   amendment_pending: 'برای این لایسنس یک درخواست Amendment باز است؛ ابتدا تکلیف آن را روشن کنید.',
   stale_row_version: 'لایسنس هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید.',
+  license_approval_pending: 'برای این لایسنس یک درخواست تأیید باز است (مثلاً ابطال)؛ ابتدا آن را تصمیم‌گیری کنید.',
+  license_not_amendable: 'مشتری یا نصب این لایسنس فعال نیست؛ ابتدا آن را فعال کنید.',
   license_not_issued: 'فقط لایسنس صادرشده را می‌توان تغییر داد.',
   license_amendment_issuance_unavailable: 'امضا انجام نشد؛ سرویس امضا آماده نیست. وضعیت را در «آمادگی سامانه» ببینید.',
   amendment_signing_key_untrusted: 'کلید امضای لایسنس فعلی در فهرست کلیدهای معتبر سرور نیست.',
@@ -80,7 +82,7 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       </label>)}
     </fieldset>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {done && <p role="status" className="text-sm">قفل جدید ساخته شد. فایل را دریافت و در برنامهٔ مشتری وارد کنید؛ تا آن زمان برنامه با قفل قبلی کار می‌کند.</p>}
+    {done && <p role="status" className="text-sm">قفل جدید ساخته شد. فایل را دریافت و در برنامهٔ مشتری وارد کنید؛ تا آن زمان برنامه با قفل قبلی کار می‌کند. زیرسیستمِ تازه‌اضافه‌شده باید برای هر شرکت در برنامهٔ مشتری هم فعال شود.</p>}
     <div className="flex flex-wrap gap-2">
       {done
         ? <Button type="button" onClick={() => void download()}>دریافت فایل قفل</Button>

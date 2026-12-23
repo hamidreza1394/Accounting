@@ -641,7 +641,8 @@ public static class VendorApprovalEndpoints
         VendorDbContext db, IAuthorizationService authorization, System.Security.Claims.ClaimsPrincipal user,
         IReadOnlyCollection<(string Type, Guid Id)> resources, CancellationToken ct)
     {
-        Guid[] IdsOf(string type) => resources.Where(item => item.Type == type).Select(item => item.Id).ToArray();
+        // Distinct: one resource can have several approvals in its history on the same page.
+        Guid[] IdsOf(string type) => resources.Where(item => item.Type == type).Select(item => item.Id).Distinct().ToArray();
         var customers = IdsOf("customer");
         var installations = IdsOf("installation");
         var licenses = IdsOf("license");

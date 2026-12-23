@@ -310,6 +310,38 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         Assert.Equal(2, payload.Sequence);
         Assert.Equal(["finance", "inventory"], payload.Limits.Subsystems);
         Assert.Equal(5, payload.Limits.MaxCompanies);
+        var audit = await fixture.Db.AuditEvents.AsNoTracking()
+            .SingleAsync(item => item.ActionCode == "vendor.license.subsystems-changed", ct);
+        Assert.Contains("finance,sales", audit.MetadataJson, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "license_approval_pending")]
+    [InlineData(false, "license_not_amendable")]
+    public async Task SubsystemChangeIsRefusedForAPendingApprovalOrASuspendedCustomer(bool pendingApproval, string error)
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync(companyScoped: false);
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var license = await fixture.Db.Licenses.AsNoTracking().SingleAsync(ct);
+        if (pendingApproval)
+            fixture.Db.ApprovalRequests.Add(new VendorApprovalRequest
+            {
+                Id = Guid.NewGuid(), ResourceType = "license", ResourceId = license.Id, TargetStatus = "Revoked",
+                ExpectedResourceRowVersion = license.RowVersion.ToArray(), RequestedByUserId = Guid.NewGuid(),
+                RequestedAtUtc = DateTimeOffset.UtcNow, Status = "Pending"
+            });
+        else
+            (await fixture.Db.Customers.SingleAsync(ct)).Status = "Suspended";
+        await fixture.Db.SaveChangesAsync(ct);
+        fixture.Db.ChangeTracker.Clear();
+
+        var result = await fixture.Issuance.ReissueSubsystemsAsync(
+            license.Id, license.RowVersion, ["finance"], Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
+
+        Assert.Equal(error, result.ErrorCode);
+        Assert.Equal(1, await fixture.Db.SignedLicenseEnvelopes.CountAsync(ct));
     }
 
     [Fact]

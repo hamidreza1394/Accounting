@@ -46,6 +46,8 @@ public sealed class VendorBusinessMutationAuthorizationIntegrationTests
         {
             (HttpMethod.Put, $"/api/vendor/customers/{id:D}"),
             (HttpMethod.Post, $"/api/vendor/customers/{id:D}/status"),
+            (HttpMethod.Post, $"/api/vendor/customers/{id:D}/delete"),
+            (HttpMethod.Post, $"/api/vendor/licenses/{id:D}/subsystems"),
             (HttpMethod.Put, $"/api/vendor/installations/{id:D}"),
             (HttpMethod.Post, $"/api/vendor/installations/{id:D}/status"),
             (HttpMethod.Put, $"/api/vendor/contracts/{id:D}"),

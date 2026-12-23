@@ -627,14 +627,15 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
-        // Delete is for records entered by mistake: every business record keeps a Restrict foreign key to the
-        // customer, so SQL Server itself refuses the delete when any of them exists. Only setup drafts (wizard
-        // progress, no business meaning on their own) are removed together with the customer.
+        // Delete is for records entered by mistake: business records keep a Restrict foreign key to the customer,
+        // so SQL Server itself refuses the delete when any of them exists. Approvals have no foreign key, so a
+        // pending one is checked here. Only setup drafts (wizard progress) are removed with the customer.
         customerMutations.MapPost("/{id:guid}/delete", async (
             Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
             IVendorAuditWriter audit, CancellationToken ct) =>
         {
+            context.Response.Headers.CacheControl = "no-store";
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
@@ -650,6 +651,9 @@ public static class VendorBusinessEndpoints
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            if (await db.ApprovalRequests.AnyAsync(value => value.ResourceType == "customer" &&
+                    value.ResourceId == id && value.Status == "Pending", ct))
+                return Results.Conflict(new { error = "customer_has_pending_approval" });
             db.CustomerSetups.RemoveRange(await db.CustomerSetups.Where(value => value.CustomerId == id).ToListAsync(ct));
             db.Customers.Remove(item);
             try { await db.SaveChangesAsync(ct); }
@@ -660,7 +664,10 @@ public static class VendorBusinessEndpoints
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.deleted",
                 nameof(VendorCustomer), id.ToString("D"),
-                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
+                // The row is gone, so the number (never the name) is what identifies it later.
+                VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(
+                    new { field = "customerNumber", from = item.CustomerNumber }), out var metadata) ? metadata : null), ct);
             await tx.CommitAsync(ct);
             return Results.NoContent();
         });
@@ -1621,7 +1628,6 @@ public sealed record CreateCustomerRequest(string? CustomerNumber, string? Legal
 /// A direct operational status change: the caller already holds the manage permission on the resource,
 /// so only the transition and the expected version are needed. No approval request is created.
 /// </summary>
-public sealed record DeleteCustomerRequest(string? RowVersion);
 public sealed record SetVendorResourceStatusRequest(string? TargetStatus, string? RowVersion);
 
 /// <summary>Fresh state after a direct status change, so the caller can refresh its row without a second read.</summary>
@@ -1748,3 +1754,5 @@ public sealed record VendorPageResponse<T>(IReadOnlyList<T> Items, int Page, int
     public bool HasPreviousPage => Page > 1;
     public bool HasNextPage => Page < TotalPages;
 }
+
+public sealed record DeleteCustomerRequest(string? RowVersion);

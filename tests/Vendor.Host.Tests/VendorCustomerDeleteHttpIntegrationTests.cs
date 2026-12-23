@@ -1,6 +1,9 @@
 using System.Net;
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -60,14 +63,43 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).GetProperty("customerName").GetString());
             }
 
+            // A second approval of the same customer in history must not break the queue.
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                db.ApprovalRequests.Add(new VendorApprovalRequest
+                {
+                    Id = Guid.NewGuid(), ResourceType = "customer", ResourceId = recorded.Id, TargetStatus = "Active",
+                    ExpectedResourceRowVersion = new byte[8], RequestedByUserId = Guid.NewGuid(),
+                    RequestedAtUtc = DateTimeOffset.UtcNow.AddDays(-1), Status = "Rejected"
+                });
+                await db.SaveChangesAsync(ct);
+            }
+            using (var response = await client.GetAsync("/api/vendor/approvals/", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal(2, json.RootElement.GetProperty("items").GetArrayLength());
+            }
+
+            // A pending approval keeps the customer: the queue could never decide it afterwards.
+            var waiting = await CreateCustomer("Waiting For Approval");
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",
+                new { resourceType = "customer", resourceId = waiting.Id, targetStatus = "Suspended", rowVersion = waiting.RowVersion },
+                token, ct))
+                Assert.True(response.IsSuccessStatusCode, response.StatusCode.ToString());
+            using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{waiting.Id}/delete",
+                new { rowVersion = waiting.RowVersion }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_pending_approval", ct);
+
             using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{mistake.Id}/delete",
                 new { rowVersion = mistake.RowVersion }, token, ct))
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             using (var response = await client.GetAsync("/api/vendor/customers/", ct))
             {
                 using var json = await ReadJsonAsync(response, ct);
-                Assert.Equal(recorded.Id,
-                    Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+                Assert.DoesNotContain(json.RootElement.GetProperty("items").EnumerateArray(),
+                    item => item.GetProperty("id").GetGuid() == mistake.Id);
             }
         }
         finally
