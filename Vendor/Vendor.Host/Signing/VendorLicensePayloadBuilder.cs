@@ -74,7 +74,7 @@ public static class VendorLicensePayloadBuilder
         payload = new LicensePayload(
             FormatVersion: 1,
             LicenseId: license.Id.ToString("D"),
-            InstallationId: installation.Id.ToString("D"),
+            InstallationId: installation.InstallationCode,
             ProductCode: license.ProductCode,
             LicenseKind: license.LicenseKind,
             IssuedAtUtc: issuedAtUtc.ToUniversalTime(),
@@ -133,7 +133,7 @@ public static class VendorLicensePayloadBuilder
         var candidate = new LicensePayload(
             FormatVersion: VendorV3LicenseDraft.FormatVersion,
             LicenseId: license.Id.ToString("D"),
-            InstallationId: installation.Id.ToString("D"),
+            InstallationId: installation.InstallationCode,
             ProductCode: license.ProductCode,
             LicenseKind: license.LicenseKind,
             IssuedAtUtc: issuedAtUtc.ToUniversalTime(),
@@ -180,7 +180,7 @@ public static class VendorLicensePayloadBuilder
         var candidate = new LicensePayload(
             FormatVersion: LicensePayload.CurrentFormatVersion,
             LicenseId: license.Id.ToString("D"),
-            InstallationId: installation.Id.ToString("D"),
+            InstallationId: installation.InstallationCode,
             ProductCode: license.ProductCode,
             LicenseKind: license.LicenseKind,
             IssuedAtUtc: issuedAtUtc.ToUniversalTime(),

@@ -108,7 +108,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         };
         var installation = new VendorInstallation
         {
-            Id = StableInstallationId, CustomerId = customer.Id, Customer = customer, InstallationCode = "I-" + Guid.NewGuid().ToString("N")[..12],
+            Id = StableInstallationId, CustomerId = customer.Id, Customer = customer, InstallationCode = "INS-TEST-0001",
             Name = "Official bundle installation", Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = now
         };
         var payload = material.License.Payload;

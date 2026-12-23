@@ -240,7 +240,7 @@ public sealed class VendorLicenseEnvelopeExportHttpIntegrationTests
             {
                 Id = installationId,
                 CustomerId = customer.Id,
-                InstallationCode = "EXP-" + Guid.NewGuid().ToString("N")[..12],
+                InstallationCode = "EXP-" + installationId.ToString("N")[..12],
                 Name = "Envelope Export Installation",
                 Environment = "Staging",
                 Status = "Active",
@@ -301,7 +301,7 @@ public sealed class VendorLicenseEnvelopeExportHttpIntegrationTests
         new(
             LicensePayload.CurrentFormatVersion,
             licenseId.ToString("D"),
-            installationId.ToString("D"),
+            "EXP-" + installationId.ToString("N")[..12],
             "farano-accounting",
             LicensePayload.KindPerpetual,
             now,

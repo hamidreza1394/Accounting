@@ -14,7 +14,7 @@ public sealed class VendorLicenseV2IssuancePayloadTests
     private static (VendorLicense License, VendorInstallation Installation) Fixture(string? draftJson, int? maxCompanies = 5)
     {
         var customerId = Guid.NewGuid();
-        var installation = new VendorInstallation { Id = Guid.NewGuid(), CustomerId = customerId, Status = "Active" };
+        var installation = new VendorInstallation { InstallationCode = "INS-TEST-0001", Id = Guid.NewGuid(), CustomerId = customerId, Status = "Active" };
         var license = new VendorLicense
         {
             Id = Guid.NewGuid(), CustomerId = customerId, InstallationId = installation.Id,

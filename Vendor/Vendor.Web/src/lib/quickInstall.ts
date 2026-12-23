@@ -27,6 +27,8 @@ export type QuickInstallProgress = {
   customerId?: string;
   contractId?: string;
   installationId?: string;
+  /** The one installation identifier the customer software is configured with. */
+  installationCode?: string;
   licenseId?: string;
   issued?: boolean;
   envelopeJson?: string;
@@ -215,13 +217,16 @@ export async function runQuickInstall(
   }
 
   if (!progress.installationId) {
-    const id = await step('ثبت نصب', async () => created(await post('/api/vendor/installations/', {
-      customerId: progress.customerId,
-      name: `نصب ${name}`.slice(0, 200),
-      environment: 'Production',
-      deploymentType: input.deploymentType,
-    })));
-    save({ installationId: id });
+    const installation = await step('ثبت نصب', async () => {
+      const value = await post<{ id?: unknown; installationCode?: string }>('/api/vendor/installations/', {
+        customerId: progress.customerId,
+        name: `نصب ${name}`.slice(0, 200),
+        environment: 'Production',
+        deploymentType: input.deploymentType,
+      });
+      return { installationId: created(value), installationCode: value.installationCode ?? '' };
+    });
+    save(installation);
   }
 
   if (!progress.licenseId) {

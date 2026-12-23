@@ -167,7 +167,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
           {!finished && <p>تعریف شرکت هنوز کامل نشده است؛ فایل قفل آماده و قابل دریافت است.</p>}
           {progress.packageJson && <p>در برنامهٔ مشتری اول فایل قفل و سپس فایل راه‌اندازی شرکت را وارد کنید. فایل راه‌اندازی مهلت محدود دارد.</p>}
           <p>شناسهٔ نصب (در تنظیم <span dir="ltr">Provisioning:InstallationId</span> برنامهٔ مشتری):{' '}
-            <code dir="ltr">{progress.installationId}</code></p>
+            <code dir="ltr">{progress.installationCode}</code></p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={() => download(progress.envelopeJson!, `farano-lock-${progress.installationId}.json`)}>دریافت فایل قفل</Button>
             {progress.packageJson && <Button type="button"

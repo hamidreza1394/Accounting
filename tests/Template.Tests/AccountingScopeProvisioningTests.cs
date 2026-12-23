@@ -830,6 +830,43 @@ public sealed class AccountingScopeProvisioningTests
             Task.FromResult(InstallationIdentityProofStatus.Valid);
     }
 
+    [Fact]
+    public async Task ReplacementLicenseActivatesOnlyTheNewlyPurchasedSubsystem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        var company = new Company { TenantId = fixture.TenantId, Name = "مشتری نمونه" };
+        var role = new CompanyRole
+        {
+            TenantId = fixture.TenantId, CompanyId = company.Id, Company = company,
+            Code = "company-admin", Name = "مدیر شرکت", IsSystemRole = true, IsActive = true
+        };
+        database.AddRange(company, role,
+            new PermissionDefinition { Code = "inventory.items.view", Name = "a" },
+            new PermissionDefinition { Code = "treasury.cash.view", Name = "b" },
+            new CompanyModuleActivation
+            {
+                TenantId = fixture.TenantId, CompanyId = company.Id, SubsystemCode = "treasury",
+                IsEnabled = false, Source = CompanyModuleActivationSources.Administration
+            });
+        await database.SaveChangesAsync(ct);
+
+        LicensePayload Payload(int sequence, params string[] subsystems) => new(
+            LicensePayload.LegacyFormatVersion, "33333333-3333-4333-8333-333333333333", InstallationId,
+            "farano-accounting", LicensePayload.KindPerpetual, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            null, null, 0, sequence, new LicenseLimits(1, subsystems));
+
+        Assert.True((await fixture.ImportAsync(fixture.Sign(Payload(1, "sales")), ct)).Success);
+        Assert.True((await fixture.ImportAsync(fixture.Sign(Payload(2, "sales", "inventory", "treasury")), ct)).Success);
+
+        var activations = await database.CompanyModuleActivations.AsNoTracking().ToListAsync(ct);
+        Assert.True(Assert.Single(activations, item => item.SubsystemCode == "inventory").IsEnabled);
+        Assert.False(Assert.Single(activations, item => item.SubsystemCode == "treasury").IsEnabled);
+        Assert.DoesNotContain(activations, item => item.SubsystemCode == "sales");
+        Assert.Equal(2, await database.Set<CompanyRolePermission>().CountAsync(item => item.RoleId == role.Id, ct));
+    }
+
     private sealed class ScopeFixture : IDisposable
     {
         private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

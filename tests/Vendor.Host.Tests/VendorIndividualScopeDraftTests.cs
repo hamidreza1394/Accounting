@@ -204,7 +204,7 @@ public sealed class VendorIndividualScopeDraftTests
             ValidUntilUtc = cloud ? CloudContractEnd : null, CompanyEntitlementsDraftJson = json
         };
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = license.InstallationId!.Value, CustomerId = _customerId, Status = "Active",
             DeploymentType = cloud ? "Cloud" : "Dedicated"
         };
@@ -392,7 +392,7 @@ public sealed class VendorIndividualScopeDraftTests
             LastIssuedSequence = 1, ValidFromUtc = ValidFrom, CompanyEntitlementsDraftJson = json
         };
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = license.InstallationId!.Value, CustomerId = _customerId, Status = "Active", DeploymentType = "Dedicated"
         };
         license.LastIssuedSequence = 0;
@@ -440,7 +440,7 @@ public sealed class VendorIndividualScopeDraftTests
             LastIssuedSequence = 0, ValidFromUtc = ValidFrom, CompanyEntitlementsDraftJson = json
         };
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = license.InstallationId!.Value, CustomerId = _customerId, Status = "Active", DeploymentType = "Dedicated"
         };
         Assert.True(VendorLicensePayloadBuilder.TryBuild(license, installation, IssuedAt, out var current, out error, Stored()), error);

@@ -15,7 +15,7 @@ function api(licenseFails: () => boolean, signingFails: () => boolean = () => fa
     if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
     if (init?.method === 'POST') posts.push(url);
     if (url === '/api/vendor/customers/') return json({ id: 'c1' }, 201);
-    if (url === '/api/vendor/installations/') return json({ id: 'i1' }, 201);
+    if (url === '/api/vendor/installations/') return json({ id: 'i1', installationCode: 'INS-0001' }, 201);
     if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
     if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
     if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
@@ -54,6 +54,7 @@ describe('QuickInstall', () => {
     expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
     expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
     expect(posts).toContain('/api/vendor/approvals/a1/decision');
+    expect(screen.getByText('INS-0001')).toBeInTheDocument();
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
   });
 

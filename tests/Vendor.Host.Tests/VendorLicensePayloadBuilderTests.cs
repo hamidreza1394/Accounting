@@ -14,7 +14,7 @@ public sealed class VendorLicensePayloadBuilderTests
         var installationId = Guid.NewGuid();
         var license = NewLicense(customerId, installationId);
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = installationId,
             CustomerId = customerId,
             Status = "Active"
@@ -29,7 +29,7 @@ public sealed class VendorLicensePayloadBuilderTests
         Assert.NotNull(payload);
         Assert.Equal(1, payload.FormatVersion);
         Assert.Equal(license.Id.ToString("D"), payload.LicenseId);
-        Assert.Equal(installationId.ToString("D"), payload.InstallationId);
+        Assert.Equal("INS-TEST-0001", payload.InstallationId);
         Assert.Equal(8, payload.Sequence);
         Assert.Equal(new[] { "finance", "sales" }, payload.Limits.Subsystems);
         Assert.Contains("\"formatVersion\":1", CanonicalJson.SerializePayload(payload));
@@ -40,7 +40,7 @@ public sealed class VendorLicensePayloadBuilderTests
     {
         var license = NewLicense(Guid.NewGuid(), Guid.NewGuid());
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = Guid.NewGuid(),
             CustomerId = Guid.NewGuid(),
             Status = "Active"
@@ -65,7 +65,7 @@ public sealed class VendorLicensePayloadBuilderTests
         var license = NewLicense(customerId, installationId);
         license.SubsystemsJson = subsystemsJson;
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = installationId,
             CustomerId = customerId,
             Status = "Active"
@@ -85,7 +85,7 @@ public sealed class VendorLicensePayloadBuilderTests
         var customerId = Guid.NewGuid();
         var installationId = Guid.NewGuid();
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = installationId,
             CustomerId = customerId,
             Status = "Active"

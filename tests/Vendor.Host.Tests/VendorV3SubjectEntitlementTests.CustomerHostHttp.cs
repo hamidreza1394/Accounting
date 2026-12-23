@@ -176,7 +176,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.NotEqual(LicensePayload.SubjectEntitlementFormatVersion, payload!.FormatVersion);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var json = JsonSerializer.Serialize(Resign(payload, key), JsonSerializerOptions.Web);
-        var installationId = fixture.Installation.Id.ToString("D");
+        var installationId = fixture.Installation.InstallationCode;
         await customer.SeedIdentityAsync(installationId);
         var ct = TestContext.Current.CancellationToken;
 

@@ -458,7 +458,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     CreatedAtUtc = now
                 };
                 var licensePayload = new LicensePayload(
-                    1, signedLicense.Id.ToString("D"), installation.Id.ToString("D"),
+                    1, signedLicense.Id.ToString("D"), installation.InstallationCode,
                     signedLicense.ProductCode, signedLicense.LicenseKind, now,
                     signedLicense.ValidFromUtc, null, signedLicense.GraceDays, 1,
                     new LicenseLimits(signedLicense.MaxCompanies, ["finance", "sales"]));

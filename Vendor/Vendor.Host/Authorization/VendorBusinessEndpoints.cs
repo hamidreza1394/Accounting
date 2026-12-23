@@ -259,6 +259,9 @@ public static class VendorBusinessEndpoints
                 !VendorBusinessDetailRules.TryNormalizeInstallationDetails(request.Domain, request.Hostname,
                     request.OperatingSystem, request.ProductVersion, request.Edition, request.Notes, out var details))
                 return Results.BadRequest(new { error = "invalid_installation" });
+            // The code is signed into the license, whose contract accepts only this shape.
+            if (requestedCode is not null && !VendorBusinessMutationRules.IsLicensableInstallationCode(requestedCode))
+                return Results.BadRequest(new { error = "invalid_installation", field = "installationCode", reason = "invalid" });
             if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.InstallationPrefix, requestedCode))
                 return Results.BadRequest(new { error = "invalid_installation", field = "installationCode", reason = ReservedNumberReason });
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
@@ -1138,7 +1141,12 @@ public static class VendorBusinessEndpoints
             // re-verified, but the payload is exported exactly as stored — including a currently
             // Restricted state — because that signed state is what the customer must persist (D-059).
             var inspector = new VendorLicenseEnvelopeInspector(timeProvider);
-            var validation = inspector.Validate(envelope, license.InstallationId.Value.ToString("D"), publicKey.ToArray());
+            // One installation identifier everywhere: the signed payloads carry the installation code.
+            var installationCode = await db.Installations.AsNoTracking()
+                .Where(item => item.Id == license.InstallationId.Value)
+                .Select(item => item.InstallationCode)
+                .SingleOrDefaultAsync(ct);
+            var validation = inspector.Validate(envelope, installationCode ?? string.Empty, publicKey.ToArray());
             if (!validation.Success || validation.Payload is null)
                 return Results.Conflict(new
                 {

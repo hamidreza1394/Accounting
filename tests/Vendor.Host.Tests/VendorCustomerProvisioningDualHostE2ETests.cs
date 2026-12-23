@@ -315,7 +315,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                         CreatedAtUtc = licenseNow
                     };
                     var licensePayload = new LicensePayload(
-                        1, license.Id.ToString("D"), installation.Id.ToString("D"),
+                        1, license.Id.ToString("D"), installation.InstallationCode,
                         license.ProductCode, license.LicenseKind, licenseNow,
                         license.ValidFromUtc, null, license.GraceDays, 1,
                         new LicenseLimits(license.MaxCompanies, ["finance", "sales"]));
@@ -563,7 +563,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     var installation = await db.Installations.SingleAsync(item => item.Id == installationId, cancellationToken);
                     var revisionNow = DateTimeOffset.UtcNow;
                     var revisionPayload = new LicensePayload(
-                        1, license.Id.ToString("D"), installation.Id.ToString("D"),
+                        1, license.Id.ToString("D"), installation.InstallationCode,
                         license.ProductCode, license.LicenseKind, revisionNow,
                         license.ValidFromUtc, license.ValidUntilUtc, license.GraceDays, 2,
                         new LicenseLimits(license.MaxCompanies, ["finance", "sales"]));

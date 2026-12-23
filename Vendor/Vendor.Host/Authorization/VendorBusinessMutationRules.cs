@@ -30,6 +30,10 @@ public static class VendorBusinessMutationRules
     public static bool IsDraft(string? status) =>
         string.Equals(status, "Draft", StringComparison.Ordinal);
 
+    public static bool IsLicensableInstallationCode(string code) =>
+        code.Length is >= 8 and <= 64 &&
+        code.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-');
+
     public static bool IsSupportedEnvironment(string? environment) =>
         environment is "Production" or "Staging" or "Development";
 }

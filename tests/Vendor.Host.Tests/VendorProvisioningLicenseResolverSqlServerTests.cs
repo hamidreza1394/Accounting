@@ -496,7 +496,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
         var payload = new LicensePayload(
             LicensePayload.CurrentFormatVersion,
             license.Id.ToString("D"),
-            installation.Id.ToString("D"),
+            installation.InstallationCode,
             license.ProductCode,
             license.LicenseKind,
             now,
@@ -544,7 +544,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
         var payload = new LicensePayload(
             1,
             license.Id.ToString("D"),
-            installation.Id.ToString("D"),
+            installation.InstallationCode,
             license.ProductCode,
             license.LicenseKind,
             now,

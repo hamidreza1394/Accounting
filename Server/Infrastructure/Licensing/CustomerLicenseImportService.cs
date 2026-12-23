@@ -234,6 +234,9 @@ public sealed class CustomerLicenseImportService
                 now,
                 new { payload.Sequence, payloadDigest, validation.Status }));
 
+            if (current is not null)
+                await ActivatePurchasedSubsystemsAsync(current.PayloadJson, payload, now, cancellationToken);
+
             await _database.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
@@ -276,6 +279,83 @@ public sealed class CustomerLicenseImportService
         {
             if (transaction is not null)
                 await transaction.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A replacement installation-wide (v1) license may add subsystems the customer bought later. Those, and only
+    /// those, are switched on for the provisioned companies together with their administrator permissions.
+    /// Existing activation rows are never touched, so a module an administrator turned off stays off.
+    /// </summary>
+    private async Task ActivatePurchasedSubsystemsAsync(
+        string previousPayloadJson, LicensePayload payload, DateTime now, CancellationToken cancellationToken)
+    {
+        if (payload.FormatVersion != LicensePayload.LegacyFormatVersion)
+            return;
+
+        var previous = JsonSerializer.Deserialize<LicensePayload>(previousPayloadJson, JsonOptions);
+        if (previous?.FormatVersion != LicensePayload.LegacyFormatVersion)
+            return;
+
+        var purchased = payload.Limits.Subsystems
+            .Except(previous.Limits.Subsystems, StringComparer.Ordinal)
+            .Where(Domain.CompanyModuleSubsystems.IsAllowed)
+            .ToArray();
+        if (purchased.Length == 0)
+            return;
+
+        var roles = await _database.CompanyRoles
+            .Include(role => role.RolePermissions)
+            .Where(role => role.Code == "company-admin" && role.IsSystemRole && role.IsActive && role.TenantId != null)
+            .ToListAsync(cancellationToken);
+        if (roles.Count == 0)
+            return;
+
+        var allCodes = await _database.PermissionDefinitions.AsNoTracking()
+            .Select(permission => permission.Code)
+            .ToListAsync(cancellationToken);
+        var codes = Infrastructure.Provisioning.CustomerProvisioningSubsystemCatalog
+            .ResolveExistingPermissionCodes(purchased, allCodes);
+        var permissions = await _database.PermissionDefinitions
+            .Where(permission => codes.Contains(permission.Code))
+            .ToListAsync(cancellationToken);
+
+        var companyIds = roles.Select(role => role.CompanyId).ToArray();
+        var existing = await _database.CompanyModuleActivations.AsNoTracking()
+            .Where(item => companyIds.Contains(item.CompanyId))
+            .Select(item => new { item.CompanyId, item.SubsystemCode })
+            .ToListAsync(cancellationToken);
+
+        foreach (var role in roles)
+        {
+            foreach (var code in purchased)
+            {
+                if (existing.Any(item => item.CompanyId == role.CompanyId && item.SubsystemCode == code))
+                    continue;
+
+                _database.CompanyModuleActivations.Add(new Domain.CompanyModuleActivation
+                {
+                    TenantId = role.TenantId,
+                    CompanyId = role.CompanyId,
+                    SubsystemCode = code,
+                    IsEnabled = true,
+                    Source = Domain.CompanyModuleActivationSources.Provisioning,
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
+                });
+            }
+
+            foreach (var permission in permissions.Where(permission =>
+                         role.RolePermissions.All(item => item.PermissionId != permission.Id)))
+            {
+                _database.Add(new Domain.CompanyRolePermission
+                {
+                    RoleId = role.Id,
+                    Role = role,
+                    PermissionId = permission.Id,
+                    Permission = permission
+                });
+            }
         }
     }
 
