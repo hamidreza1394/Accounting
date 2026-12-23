@@ -235,7 +235,7 @@ public sealed class CustomerLicenseImportService
                 new { payload.Sequence, payloadDigest, validation.Status }));
 
             if (current is not null)
-                await ActivatePurchasedSubsystemsAsync(current.PayloadJson, payload, now, cancellationToken);
+                await ActivatePurchasedSubsystemsAsync(current.PayloadJson, payload, now, actorUserId, cancellationToken);
 
             await _database.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
@@ -260,6 +260,19 @@ public sealed class CustomerLicenseImportService
             }
             _database.ChangeTracker.Clear();
             return await RejectAsync("license_import_concurrency_conflict",
+                localInstallationId, payload.LicenseId, actorUserId, cancellationToken);
+        }
+        catch (Exception exception) when (CompanySeatConcurrency.IsRetryableFailure(exception))
+        {
+            // Deadlock victim inside the serializable transaction: nothing was persisted, the import can be retried.
+            await RollbackQuietlyAsync(transaction, cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+                transaction = null;
+            }
+            _database.ChangeTracker.Clear();
+            return await RejectAsync("license_import_busy",
                 localInstallationId, payload.LicenseId, actorUserId, cancellationToken);
         }
         catch (DbUpdateException exception)
@@ -288,7 +301,8 @@ public sealed class CustomerLicenseImportService
     /// Existing activation rows are never touched, so a module an administrator turned off stays off.
     /// </summary>
     private async Task ActivatePurchasedSubsystemsAsync(
-        string previousPayloadJson, LicensePayload payload, DateTime now, CancellationToken cancellationToken)
+        string previousPayloadJson, LicensePayload payload, DateTime now, Guid? actorUserId,
+        CancellationToken cancellationToken)
     {
         if (payload.FormatVersion != LicensePayload.LegacyFormatVersion)
             return;
@@ -304,12 +318,28 @@ public sealed class CustomerLicenseImportService
         if (purchased.Length == 0)
             return;
 
+        // A shared installation hosts several customers under one license: one customer's purchase must not
+        // switch a module on for the others, so activation stays a per-company decision there.
+        if (_provisioningSettings?.Value.AllowAnyCustomerReference == true)
+        {
+            _logger.LogWarning(
+                "Purchased subsystems of license {LicenseId} were not activated automatically: this is a shared installation.",
+                payload.LicenseId);
+            return;
+        }
+
+        // A company provisioned without a registered tenant has a null TenantId; the module gate matches it as such.
         var roles = await _database.CompanyRoles
             .Include(role => role.RolePermissions)
-            .Where(role => role.Code == "company-admin" && role.IsSystemRole && role.IsActive && role.TenantId != null)
+            .Where(role => role.Code == "company-admin" && role.IsSystemRole && role.IsActive)
             .ToListAsync(cancellationToken);
         if (roles.Count == 0)
+        {
+            _logger.LogWarning(
+                "Purchased subsystems of license {LicenseId} were not activated: no company administrator role exists yet.",
+                payload.LicenseId);
             return;
+        }
 
         var allCodes = await _database.PermissionDefinitions.AsNoTracking()
             .Select(permission => permission.Code)
@@ -328,6 +358,8 @@ public sealed class CustomerLicenseImportService
 
         foreach (var role in roles)
         {
+            var activated = new List<string>();
+            var granted = new List<string>();
             foreach (var code in purchased)
             {
                 if (existing.Any(item => item.CompanyId == role.CompanyId && item.SubsystemCode == code))
@@ -343,6 +375,7 @@ public sealed class CustomerLicenseImportService
                     CreatedAtUtc = now,
                     UpdatedAtUtc = now
                 });
+                activated.Add(code);
             }
 
             foreach (var permission in permissions.Where(permission =>
@@ -355,7 +388,25 @@ public sealed class CustomerLicenseImportService
                     PermissionId = permission.Id,
                     Permission = permission
                 });
+                granted.Add(permission.Code);
             }
+
+            if (activated.Count == 0 && granted.Count == 0)
+                continue;
+
+            _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
+            {
+                UserId = actorUserId,
+                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
+                EventType = "ModuleActivationPurchased",
+                EntityType = nameof(Domain.CompanyModuleActivation),
+                EntityId = role.CompanyId.ToString("D"),
+                OccurredAtUtc = now,
+                DetailsJson = JsonSerializer.Serialize(
+                    // A count, not the codes: DetailsJson is capped and a long list would fail the whole import.
+                    new { payload.LicenseId, payload.Sequence, activated, grantedCount = granted.Count }, JsonOptions)
+            });
         }
     }
 

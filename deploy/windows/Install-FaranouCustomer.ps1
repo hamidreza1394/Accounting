@@ -75,6 +75,8 @@ $installFull = [IO.Path]::GetFullPath($InstallPath)
 $dataFull = [IO.Path]::GetFullPath($DataPath)
 $configPath = Join-Path $installFull 'appsettings.Production.json'
 $requestedInstallationId = $InstallationId
+# The same shape Vendor signs into the license (its installation code).
+$installationIdPattern = '\A[A-Za-z0-9._-]{8,64}\z'
 $packageConfigPath = Join-Path $resolvedPackage 'appsettings.Production.json'
 if (-not (Test-Path -LiteralPath $configPath -PathType Leaf) -and
     (Test-Path -LiteralPath $packageConfigPath -PathType Leaf)) {
@@ -84,10 +86,8 @@ if (-not (Test-Path -LiteralPath $configPath -PathType Leaf) -and
     } catch {
         throw "Package production configuration is invalid; refusing to install an unverified installation identity. Details: $($_.Exception.Message)"
     }
-    $parsedPackageInstallationId = [Guid]::Empty
-    if (-not [Guid]::TryParseExact($packageInstallationId, 'D', [ref]$parsedPackageInstallationId) -or
-        $parsedPackageInstallationId -eq [Guid]::Empty) {
-        throw 'Package appsettings.Production.json must contain a non-empty canonical Provisioning.InstallationId.'
+    if ($packageInstallationId -notmatch $installationIdPattern) {
+        throw 'Package appsettings.Production.json must contain a valid Provisioning.InstallationId.'
     }
     if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and
         $requestedInstallationId -cne $packageInstallationId) {
@@ -111,13 +111,11 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     $InstallationId = $existingInstallationId
 }
 if ([string]::IsNullOrWhiteSpace($InstallationId)) {
-    # Vendor licensing contracts bind installations by the canonical GUID representation.
+    Write-Warning 'No InstallationId was given. A random identity is saved, and a license issued by Vendor will not match it. Stop now and re-run with -InstallationId set to the installation code shown in Vendor (if already installed, remove appsettings.Production.json first).'
     $InstallationId = [Guid]::NewGuid().ToString('D')
 }
-$parsedInstallationId = [Guid]::Empty
-if (-not [Guid]::TryParseExact($InstallationId, 'D', [ref]$parsedInstallationId) -or
-    $parsedInstallationId -eq [Guid]::Empty) {
-    throw 'InstallationId must be a non-empty canonical GUID in D format so Vendor and Customer bind the same installation.'
+if ($InstallationId -notmatch $installationIdPattern) {
+    throw 'InstallationId must be the installation code shown in Vendor (8 to 64 characters: letters, digits, dot, underscore or hyphen).'
 }
 if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'DataPath must be separate from and outside the application directory.'

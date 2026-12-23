@@ -89,7 +89,7 @@
 | کد | گام | دلیل |
 |---|---|---|
 | I1 | تنظیم اتصال DB (Installer پارامترهای `-DatabaseServer/-DatabaseName` در `docs/DEPLOYMENT.md` [V]) و `--migrate` | بدون DB، Pipeline فقط `/DatabaseSetup` دارد (`Program.cs` خط 500–520) [V]. |
-| I2 | نوشتن `Provisioning:InstallationId` (Guid نصب در Vendor)، `Provisioning:CustomerReference`، `Provisioning:CustomerBoundaryId` (Guid تصادفی محلی) در پیکربندی سرویس | Verifier و Evaluator همین مقادیر را لازم دارند [V] (F7، `CustomerProvisioningPackageVerifier.cs` خط 27–29). گزینهٔ «برداشتن InstallationId از اولین Payload» بررسی و رد شد: امنیت بیشتری نمی‌دهد (F7) و منبع `InstallationId` را در ده‌ها سرویس عوض می‌کند. |
+| I2 | نوشتن `Provisioning:InstallationId` (کد نصب در Vendor؛ D-161)، `Provisioning:CustomerReference`، `Provisioning:CustomerBoundaryId` (Guid تصادفی محلی) در پیکربندی سرویس | Verifier و Evaluator همین مقادیر را لازم دارند [V] (F7، `CustomerProvisioningPackageVerifier.cs` خط 27–29). گزینهٔ «برداشتن InstallationId از اولین Payload» بررسی و رد شد: امنیت بیشتری نمی‌دهد (F7) و منبع `InstallationId` را در ده‌ها سرویس عوض می‌کند. |
 | I3 | Trust Store عمومی (SPKI لایسنس، کلید Revocation، Trust Provisioning/ACK) در بستهٔ محصول | کلید عمومی‌اند، راز نیستند. |
 | I4 | Ceremony کلید نصب `--license-installation-key` (TPM پیش‌فرض؛ Software فقط با `--confirm-software-provider-risk`) | `WindowsCngLicenseInstallationKeyCommand.cs` خط 15–16 [V]؛ D-058. |
 | I5 | TPM NV Index (`tools/TpmNvIndexProvisioner`) و `Licensing:OfflineRevocation:Tpm` | D-057؛ بدون آن هر import fail-closed است (F5). OD-27 باز. |

@@ -830,16 +830,19 @@ public sealed class AccountingScopeProvisioningTests
             Task.FromResult(InstallationIdentityProofStatus.Valid);
     }
 
-    [Fact]
-    public async Task ReplacementLicenseActivatesOnlyTheNewlyPurchasedSubsystem()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacementLicenseActivatesOnlyTheNewlyPurchasedSubsystem(bool withTenant)
     {
         var ct = TestContext.Current.CancellationToken;
-        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase(), withTenant);
         var database = fixture.Database;
-        var company = new Company { TenantId = fixture.TenantId, Name = "مشتری نمونه" };
+        Guid? tenantId = withTenant ? fixture.TenantId : null;
+        var company = new Company { TenantId = tenantId, Name = "مشتری نمونه" };
         var role = new CompanyRole
         {
-            TenantId = fixture.TenantId, CompanyId = company.Id, Company = company,
+            TenantId = tenantId, CompanyId = company.Id, Company = company,
             Code = "company-admin", Name = "مدیر شرکت", IsSystemRole = true, IsActive = true
         };
         database.AddRange(company, role,
@@ -847,7 +850,7 @@ public sealed class AccountingScopeProvisioningTests
             new PermissionDefinition { Code = "treasury.cash.view", Name = "b" },
             new CompanyModuleActivation
             {
-                TenantId = fixture.TenantId, CompanyId = company.Id, SubsystemCode = "treasury",
+                TenantId = tenantId, CompanyId = company.Id, SubsystemCode = "treasury",
                 IsEnabled = false, Source = CompanyModuleActivationSources.Administration
             });
         await database.SaveChangesAsync(ct);
@@ -865,6 +868,9 @@ public sealed class AccountingScopeProvisioningTests
         Assert.False(Assert.Single(activations, item => item.SubsystemCode == "treasury").IsEnabled);
         Assert.DoesNotContain(activations, item => item.SubsystemCode == "sales");
         Assert.Equal(2, await database.Set<CompanyRolePermission>().CountAsync(item => item.RoleId == role.Id, ct));
+        var audit = Assert.Single(await database.SecurityAuditEvents.AsNoTracking()
+            .Where(item => item.EventType == "ModuleActivationPurchased").ToListAsync(ct));
+        Assert.Equal(company.Id, audit.CompanyId);
     }
 
     private sealed class ScopeFixture : IDisposable

@@ -51,7 +51,7 @@ class CustomerInstallerContractTests(unittest.TestCase):
     def test_validates_package_supplied_installation_identity_and_reports_real_config_path(self):
         self.assertIn("$packageConfigPath = Join-Path $resolvedPackage 'appsettings.Production.json'", SCRIPT)
         self.assertIn("package InstallationId differs from the requested identity", SCRIPT)
-        self.assertIn("Package appsettings.Production.json must contain a non-empty canonical", SCRIPT)
+        self.assertIn("Package appsettings.Production.json must contain a valid Provisioning.InstallationId.", SCRIPT)
         self.assertIn("ConfigurationPath = $configPath", SCRIPT)
 
     def test_uses_powerShell7_compatible_event_log_registration(self):
@@ -91,9 +91,9 @@ class CustomerInstallerContractTests(unittest.TestCase):
 
     def test_rejects_unsafe_paths_and_identifiers(self):
         self.assertIn("DataPath must be separate from and outside", SCRIPT)
-        self.assertIn("Guid]::TryParseExact($InstallationId, 'D'", SCRIPT)
+        self.assertIn(r"$installationIdPattern = '\A[A-Za-z0-9._-]{8,64}\z'", SCRIPT)
+        self.assertIn("$InstallationId -notmatch $installationIdPattern", SCRIPT)
         self.assertIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
-        self.assertIn("canonical GUID representation", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
 
 
