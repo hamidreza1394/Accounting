@@ -5635,6 +5635,23 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **وضعیت:** `Accepted`؛ مالک در 2026-12-23 اعلام کرد موارد فعلی «فعلاً نهایی» هستند و افزوده‌های حین توسعه ممکن است فرم را تغییر دهند. پیاده‌سازی در این PR `NotImplemented`.
 - **آزمون:** `git diff --check`؛ Build و تست کد اجرا نشدند.
 
+## 2026-12-22 — امضای خودکار Vendor و خطای واضح امضا (`UNNUMBERED`)
+
+- D-156: امضای خودکار اختیاری با کلید نرم‌افزاری Windows CNG؛ پیام فارسی دقیق برای کدهای 503 امضا.
+- آزمون در Linux: فیلتر امضا ۸۸ موفق، ۰ ناموفق، ۵۰ Skip؛ Vitest جدید ۳/۳؛ typecheck موفق. ساخت کلید روی Windows اجرا نشده است.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-automatic-signing.md`.
+
+## 2026-12-22 — «نصب سریع» Vendor (`UNNUMBERED`)
+
+- D-157: فرم واحد با تأیید خودکار و فایل قفل؛ رد لایسنس تکراری روی یک نصب.
+- Vitest ۶۵۵ موفق؛ `Vendor.Host.Tests` برابر ۱۵۸۱ موفق، ۴۰ ناموفق محیطی (همان اجرای پایه)، ۶۵ Skip؛ تست جدید جدا ۱ موفق. Windows و سمت مشتری اجرا نشد.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-simple-install.md`.
+
+## 2026-12-23 — حذف مشتری و تغییر زیرسیستم Vendor (`UNNUMBERED`)
+
+- D-158. `Vendor.Host.Tests`: ۱۵۸۷ موفق، ۴۰ ناموفق محیطی، ۶۵ Skip؛ Vitest ۶۶۰ موفق. Windows و سمت مشتری اجرا نشد.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-customer-and-subsystems.md`.
+
 ---
 
 ## ثبت کار (Append-only) — 2026-12-23 — پیاده‌سازی تنظیمات انبار، کالا و ویژگی (D-155)

@@ -1,0 +1,136 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QuickInstall } from './QuickInstall';
+import { hasUnsavedChanges } from '@/lib/unsavedChanges';
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+
+function api(licenseFails: () => boolean) {
+  const posts: string[] = [];
+  const licenses: { productCode?: string }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
+    if (init?.method === 'POST') posts.push(url);
+    if (url === '/api/vendor/customers/') return json({ id: 'c1' }, 201);
+    if (url === '/api/vendor/installations/') return json({ id: 'i1' }, 201);
+    if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
+    if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
+    if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
+    if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r' });
+    if (url === '/api/vendor/approvals/pending/license/l1') return json({ status: 'None' });
+    if (url.endsWith('/approval-request')) return json({ id: 'a1', rowVersion: 'r2' }, 202);
+    if (url === '/api/vendor/approvals/a1/decision') return json({});
+    if (url === '/api/vendor/licenses/l1/envelope/export') return new Response('{"kid":"k"}');
+    return json({}, 404);
+  }));
+  return Object.assign(posts, { licenses });
+}
+
+describe('QuickInstall', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('names the failed step, keeps finished records and builds the lock on retry', async () => {
+    let fails = true;
+    const posts = api(() => fails);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('ثبت لایسنس');
+    expect(alert).toHaveTextContent('installation_license_exists');
+
+    fails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
+    expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
+    expect(posts).toContain('/api/vendor/approvals/a1/decision');
+    expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
+  });
+
+  it('finds the record of a lost answer instead of creating it twice', async () => {
+    const posts = api(() => false);
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    const lost = new Set(['/api/vendor/customers/', '/api/vendor/installations/']);
+    let customerNotes = '';
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/customers/?')) {
+        // Same name, other registration: only the token of this registration may match.
+        return json(url.includes('page=2&')
+          ? { items: [{ id: 'other', displayName: 'شرکت آزمون', notes: 'نصب سریع؛ کد ثبت: other' }], totalPages: 2 }
+          : { items: [{ id: 'c1', displayName: 'شرکت آزمون', notes: customerNotes }], totalPages: 2 });
+      }
+      if (url === '/api/vendor/installations/?customerId=c1&page=1&pageSize=1') return json({ items: [{ id: 'i1' }] });
+      if (url === '/api/vendor/customers/') customerNotes = JSON.parse(String(init?.body)).notes;
+      const answer = await served(input, init);
+      if (init?.method === 'POST' && lost.delete(url)) throw new TypeError('Failed to fetch');
+      return answer;
+    });
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('ثبت مشتری');
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('ثبت نصب'));
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
+    expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
+  });
+
+  it('keeps the license input locked after an unreadable answer and replays the same payload', async () => {
+    const posts = api(() => false);
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    let broken = true;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const answer = await served(input, init);
+      if (String(input) !== '/api/vendor/licenses/' || !broken) return answer;
+      broken = false;
+      return new Response('not json', { status: 201 });
+    });
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('نتیجهٔ این مرحله معلوم نیست');
+    expect(screen.getByLabelText('فروش')).toBeDisabled();
+    expect(hasUnsavedChanges()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(posts.licenses).toHaveLength(2);
+    expect(posts.licenses[1]).toEqual(posts.licenses[0]);
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it('stops when another operator already holds the issuance approval', async () => {
+    const posts = api(() => false);
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      String(input) === '/api/vendor/approvals/pending/license/l1'
+        ? Promise.resolve(json({ status: 'PendingElsewhere' })) : served(input, init));
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('کاربر دیگری');
+    expect(posts.some(url => url.endsWith('/approval-request'))).toBe(false);
+  });
+
+  it('creates nothing when the end date is not after the start date or is half typed', async () => {
+    const posts = api(() => false);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    const until = screen.getByLabelText('پایان اعتبار (خالی = دائمی)');
+    fireEvent.change(until, { target: { value: '۱۴۰۵/' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('تاریخ');
+    expect(posts).toHaveLength(0);
+  });
+});

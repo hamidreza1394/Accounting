@@ -8,6 +8,7 @@ import { PROFILE_FIELD_LABELS, customerTypeLabel } from '@/lib/customerProfile';
 import { SETUP_STATUS_LABELS, SETUP_STEPS, labelOf, progressPercent, type SetupResponse } from '@/lib/customerSetup';
 import { commonStatusMessage, getJson, isPageResponse } from '@/lib/vendorApi';
 import { CustomerSummary } from './CustomerSummary';
+import { confirmAndDeleteCustomer } from '@/lib/deleteCustomer';
 import type { CustomerDraft } from './CustomerForm';
 import { formatAmount } from '@/lib/amount';
 import { CustomerStatusDialog, type CustomerStatusApproval, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
@@ -231,6 +232,13 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
     setCustomerLoading(true);
     setReload(value => value + 1);
   }
+  async function deleteCustomer() {
+    if (!customer?.rowVersion) return;
+    const result = await confirmAndDeleteCustomer(customer.id, customer.displayName, customer.rowVersion);
+    if (!result) return;
+    if (result.deleted) onBack();
+    else setNotice(result.message);
+  }
   function openStatus() {
     if (!customer || !customer.rowVersion || !customer.status || editingCustomer || customerLoading || error) return;
     const next = ++statusGenerationRef.current;
@@ -268,6 +276,7 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
         {canManage && permissions.includes('vendor.approvals.request') && customer && (customer.status === 'Active' || customer.status === 'Suspended') &&
           <Button type="button" variant="outline" disabled={!customer.rowVersion || Boolean(statusTarget) || Boolean(editingCustomer) || customerLoading || Boolean(error)} onClick={openStatus}>{customer.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری'}</Button>}
         {canRead && customer && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading} onClick={refreshCustomer}>تازه‌سازی اطلاعات مشتری</Button>}
+        {canManage && customer?.rowVersion && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading || Boolean(error)} onClick={() => void deleteCustomer()}>حذف مشتری</Button>}
         <Button type="button" variant="outline" onClick={onBack}><ArrowRight size={16} /> بازگشت به فهرست مشتریان</Button>
       </div>
     </div>

@@ -72,6 +72,9 @@ const TotpQrCode = lazy(() =>
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
 );
+const QuickInstall = lazy(() =>
+  import('./QuickInstall').then(module => ({ default: module.QuickInstall })),
+);
 const VendorApprovals = lazy(() =>
   import('./VendorApprovals').then(module => ({ default: module.VendorApprovals })),
 );
@@ -119,6 +122,7 @@ const SECTION_ICONS: Readonly<Record<VendorSection, LucideIcon>> = {
   licenses: FileKey,
   sales: ReceiptText,
   approvals: ShieldCheck,
+  quickInstall: Rocket,
   operationalCommands: Terminal,
   security: KeyRound,
   securityOps: ShieldAlert,
@@ -2164,6 +2168,10 @@ export default function App() {
               }
             >
               <VendorSecurityOperations permissions={permissions} />
+            </Suspense>
+          ) : activeSection === 'quickInstall' ? (
+            <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری…</p>}>
+              <QuickInstall canSupport={['vendor.contracts.manage', 'vendor.contracts.read'].every(code => permissions.includes(code))} />
             </Suspense>
           ) : activeSection === 'approvals' ? (
             <Suspense

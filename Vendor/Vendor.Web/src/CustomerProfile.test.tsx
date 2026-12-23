@@ -47,8 +47,9 @@ describe('Customer summary', () => {
     expect(await screen.findByText('فعال')).toBeInTheDocument();
     expect(screen.getByText('اطلاعات پایه ثبت شده')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'ادامه راه‌اندازی' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'شروع راه‌اندازی' }));
-    expect(onStart).toHaveBeenCalledOnce();
+    // A completed customer offers neither continuing nor starting the setup.
+    expect(screen.queryByRole('button', { name: 'شروع راه‌اندازی' })).not.toBeInTheDocument();
+    expect(onStart).not.toHaveBeenCalled();
   });
 });
 

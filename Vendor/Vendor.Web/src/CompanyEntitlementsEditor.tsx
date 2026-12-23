@@ -99,7 +99,8 @@ export function buildCompanyPayload(
   const result: CompanyEntitlementRequest[] = [];
   for (const [index, company] of companies.entries()) {
     const row = `شرکت ${index + 1}`;
-    const descriptor = company.descriptor.trim();
+    // The descriptor is only a label on the lock file; a blank one gets the row name.
+    const descriptor = company.descriptor.trim() || row;
     const subjectReference = company.subjectReference?.trim() ?? '';
     if (requireSubject && !subjectReference) {
       return { error: `${row}: Subject مالک این Company را انتخاب کنید.` };
@@ -112,8 +113,8 @@ export function buildCompanyPayload(
         return { error: `${row}: ماژول‌های تخصیص‌یافته باید در خرید Subject مالک نیز وجود داشته باشند.` };
       }
     }
-    if (!descriptor || descriptor.length > descriptorMaxLength || controlChars.test(descriptor)) {
-      return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ${descriptorMaxLength} نویسه و بدون نویسه کنترلی.` };
+    if (descriptor.length > descriptorMaxLength || controlChars.test(descriptor)) {
+      return { error: `${row}: شناسه توصیفی باید حداکثر ${descriptorMaxLength} نویسه و بدون نویسه کنترلی.` };
     }
     const maxUsers = parsePositiveInteger(company.maxUsers);
     if (maxUsers === null || maxUsers < 1 || maxUsers > maxUsersLimit) {
@@ -316,7 +317,7 @@ export function CompanyEntitlementsEditor({
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-2">
             <label htmlFor={`${id}-descriptor`} className="text-sm font-medium">شناسه توصیفی شرکت {index + 1}</label>
-            <input id={`${id}-descriptor`} maxLength={descriptorMaxLength} autoComplete="off" dir="auto" aria-required="true"
+            <input id={`${id}-descriptor`} maxLength={descriptorMaxLength} autoComplete="off" dir="auto" placeholder="اختیاری"
               className={inputClass} value={company.descriptor}
               onChange={event => update(company.key, { descriptor: event.target.value })} />
           </div>

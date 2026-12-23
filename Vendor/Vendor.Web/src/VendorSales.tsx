@@ -221,6 +221,24 @@ async function readError(response: Response): Promise<string> {
   return apiMessage(response.status, code);
 }
 
+/** The signed-in operator's request is approved immediately (D-109): there is no separate approval step. */
+async function approveNow(created: Response): Promise<void> {
+  try {
+    const approval = await created.json().catch(() => ({})) as { id?: string; rowVersion?: string };
+    if (!approval.id || !approval.rowVersion) throw new Error('شناسهٔ تصمیم از سرور دریافت نشد.');
+    const response = await fetch(`/api/vendor/approvals/${approval.id}/decision`, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await mutationToken() },
+      body: JSON.stringify({ decision: 'Approved', rowVersion: approval.rowVersion }),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+  } catch (reason) {
+    // The request exists already: point to it instead of inviting a second one.
+    const detail = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'ارتباط با سرور قطع شد.';
+    throw new Error(`${detail} درخواست ثبت شده است؛ آن را از مسیر /approvals تکمیل کنید و دوباره ثبت نکنید.`);
+  }
+}
+
 async function mutationToken(): Promise<string> {
   const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
   if (!tokenResponse.ok) throw new Error(apiMessage(tokenResponse.status));
@@ -641,13 +659,15 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
     setError(''); setNotice('');
     setBusyAmendment(true);
     try {
-      await postAmendmentJson(
+      await approveNow(await postAmendmentJson(
         `/api/vendor/license-amendment-requests/${row.id}/approval-request`,
-        { rowVersion: row.rowVersion });
-      setNotice('درخواست Amendment برای تأیید ارسال شد؛ تصمیم‌گیری در صفحه درخواست‌های تأیید انجام می‌شود.');
+        { rowVersion: row.rowVersion }));
+      setNotice('الحاقیهٔ لایسنس صادر شد.');
       await openOrderDetail(row.orderId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ارسال برای تأیید ناموفق بود.');
+      // The row may already be waiting for a decision; show its real state.
+      await openOrderDetail(row.orderId);
     } finally { setBusyAmendment(false); }
   }
 
@@ -714,10 +734,19 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
         body: JSON.stringify({ action, rowVersion: payment.rowVersion }),
       });
       if (!response.ok) throw new Error(await readError(response));
-      setNotice(action === 'verify'
-        ? 'درخواست تأیید پرداخت ثبت شد؛ تصمیم‌گیری در صفحه درخواست‌های تأیید انجام می‌شود.'
-        : 'درخواست رد پرداخت ثبت شد؛ تصمیم‌گیری در صفحه درخواست‌های تأیید انجام می‌شود.');
-      await openOrderDetail(payment.orderId);
+      // The decision approves the requested action itself (verify or reject). It needs the separate
+      // verify permission (D-108); without it the request stays for an operator who has it.
+      if (permissions.includes('vendor.payments.verify')) {
+        // The outcome may be stored even when its answer is lost, so everything is refreshed either way.
+        const failure = await approveNow(response).then(() => null, (reason: unknown) => reason);
+        await load();
+        await openOrderDetail(payment.orderId);
+        if (failure) throw failure;
+        setNotice(action === 'verify' ? 'پرداخت تأیید شد.' : 'پرداخت رد شد.');
+      } else {
+        setNotice('درخواست ثبت شد؛ حساب شما مجوز تأیید پرداخت ندارد. کاربر دارای مجوز از نشانی /approvals تأیید می‌کند.');
+        await openOrderDetail(payment.orderId);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست بررسی ناموفق بود.');
     } finally { setBusyOrder(null); }
@@ -819,7 +848,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                     <Button type="button" size="sm" variant="outline" disabled={busyOrder === payment.id} onClick={() => void requestPaymentDecision(payment, 'reject')}>درخواست رد</Button>
                   </div> : <span className="text-xs text-muted-foreground">{payment.status === 'Recorded' ? 'مجوز مدیریت پرداخت لازم است' : '—'}</span>}</td>
                 </tr>)}</tbody></table></div>}
-            <p className="mt-2 text-xs text-muted-foreground">تصمیم نهایی تأیید یا رد، فقط در صفحه «درخواست‌های تأیید» با مجوز بررسی پرداخت ثبت می‌شود.</p>
+            <p className="mt-2 text-xs text-muted-foreground">تأیید یا رد با همین دکمه‌ها و با مجوز تأیید پرداخت ثبت می‌شود.</p>
           </div>
           {canManage && <RecordPaymentForm order={openOrder} onRecorded={() => { setNotice('پرداخت ثبت شد؛ تا تأیید مستقل، مانده بدهی تغییری نمی‌کند.'); void openOrderDetail(openOrder.id); }} onError={handleError} />}
           <div>

@@ -375,6 +375,98 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task SecondLicenseForTheSameInstallationIsRejected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorOneLicense_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, configureServices: null);
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminUserName = await SeedSetupUserAsync(factory, "onelic-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
+
+            Guid customerId;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Individual", legalName = "One License Customer" }, token, ct))
+            {
+                using var json = await ReadJsonAsync(response, ct);
+                customerId = json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            Guid installationId;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+                new { customerId, name = "install", environment = "Production", deploymentType = "Dedicated" }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                installationId = json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            object License(string key) => new
+            {
+                customerId, installationId, productCode = "FARANOU-BASE", validFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+                licenseKind = "perpetual", maxCompanies = 1, subsystems = new[] { "finance" }, graceDays = 30,
+                idempotencyKey = key
+            };
+
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", License("one-license-1"), token, ct))
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", License("one-license-2"), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "installation_license_exists", ct);
+
+            async Task<Guid> CreateInstallation(string name)
+            {
+                using var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+                    new { customerId, name, environment = "Production", deploymentType = "Dedicated" }, token, ct);
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                return json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            Task<HttpResponseMessage> Create(Guid target, string key) => PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, installationId = target, productCode = "FARANOU-BASE",
+                validFromUtc = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                licenseKind = "perpetual", maxCompanies = 1, subsystems = new[] { "finance" }, graceDays = 30, idempotencyKey = key
+            }, token, ct);
+
+            static async Task<HttpStatusCode[]> StatusCodesOf(IEnumerable<Task<HttpResponseMessage>> calls)
+            {
+                var responses = await Task.WhenAll(calls);
+                var codes = responses.Select(response => response.StatusCode).ToArray();
+                foreach (var response in responses) response.Dispose();
+                return codes;
+            }
+
+            // Different requests for one installation at the same time: exactly one license is created.
+            var raced = await CreateInstallation("raced");
+            var different = await StatusCodesOf(Enumerable.Range(0, 6).Select(index => Create(raced, $"race-{index}")));
+            Assert.Single(different, code => code == HttpStatusCode.Created);
+            Assert.Equal(5, different.Count(code => code == HttpStatusCode.Conflict));
+
+            // The same keyed request sent several times at once is replayed, never called a duplicate license.
+            var repeated = await CreateInstallation("repeated");
+            var same = await StatusCodesOf(Enumerable.Range(0, 4).Select(_ => Create(repeated, "same-key")));
+            Assert.Single(same, code => code == HttpStatusCode.Created);
+            Assert.Equal(3, same.Count(code => code == HttpStatusCode.OK));
+
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            Assert.Equal(1, await db.Licenses.CountAsync(item => item.InstallationId == raced, ct));
+            Assert.Equal(1, await db.Licenses.CountAsync(item => item.InstallationId == repeated, ct));
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
     /// <summary>
     /// Review-hardening guarantees: blank idempotency keys create instead of conflicting, the plan's
     /// per-company user ceiling binds on create and edit, unnormalizable limit-change reasons fail

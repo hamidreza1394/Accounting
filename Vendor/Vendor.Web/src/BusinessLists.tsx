@@ -17,6 +17,8 @@ import {
   type CustomerStatusApproval,
   type CustomerStatusTarget,
 } from '@/components/CustomerStatusDialog';
+import { confirmAndDeleteCustomer } from '@/lib/deleteCustomer';
+import { LicenseSubsystems } from './LicenseSubsystems';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -178,6 +180,12 @@ function setupSummaryFor(row: Row): SetupSummary | null | undefined {
   return summary as SetupSummary;
 }
 
+/** A customer whose software already has an issued or active license has nothing left to set up. */
+function needsSetup(row: Row): boolean {
+  const status = setupSummaryFor(row)?.softwareStatus;
+  return status !== 'Active' && status !== 'AwaitingActivation';
+}
+
 function setupStatusLabel(summary: SetupSummary | null | undefined): string {
   if (!summary) return 'وضعیت در دسترس نیست';
   if (summary.status === null) return 'بدون راه‌اندازی ثبت‌شده';
@@ -245,6 +253,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [editingContract, setEditingContract] = useState<ContractDraft | null>(null);
   const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
+  const [subsystemsLicense, setSubsystemsLicense] = useState<{ id: string; number: string; rowVersion: string; subsystems: string[] } | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
   const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
   // Operation generation of the customer status dialog. A status change is two awaited calls
@@ -749,13 +758,21 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
   }
 
+  async function deleteCustomer(row: Row) {
+    if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') return;
+    const result = await confirmAndDeleteCustomer(row.id, String(row.displayName ?? row.customerNumber ?? ''), row.rowVersion);
+    if (!result) return;
+    setNotice(result.message);
+    if (result.deleted) setReloadKey(current => current + 1);
+  }
+
   function customerRowActions(row: Row): RowActionItem[] {
     const canOpenRowProfile = canOpenProfile && typeof row.id === 'string';
     const items: RowActionItem[] = [];
     if (canOpenRowProfile) {
       items.push({ id: 'profile', label: 'پروندهٔ مشتری', onSelect: () => onOpenCustomer!(String(row.id)) });
     }
-    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string') {
+    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && needsSetup(row)) {
       items.push({ id: 'setup', label: 'راه‌اندازی گام‌به‌گام', onSelect: () => onStartSetup(String(row.id)) });
     }
     if (canProvisionCustomers && typeof row.id === 'string') {
@@ -771,6 +788,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         destructive: row.status === 'Active',
         onSelect: () => openCustomerStatus(row),
       });
+    }
+    if (canManageCustomers && typeof row.rowVersion === 'string') {
+      items.push({ id: 'delete', label: 'حذف مشتری', destructive: true, onSelect: () => void deleteCustomer(row) });
     }
     return items;
   }
@@ -801,6 +821,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
+      {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
+        onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
         onCancel={closeLicenseForm} onSaved={licenseSaved} />}
@@ -902,12 +924,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
               </td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
-                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
+                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && needsSetup(row) && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
                 {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                  {canProvisionCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openProvisioning(row)} aria-label={`تنظیم راه‌اندازی مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}>راه‌اندازی اولیه</Button>}
                 {canManageInstallations && <Button type="button" variant="outline" size="sm" onClick={() => openEditInstallation(row)} aria-label={`ویرایش نصب ${String(row.name ?? row.installationCode ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
+                {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Issued' && row.formatVersion === 1 && typeof row.id === 'string' && typeof row.rowVersion === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => setSubsystemsLicense({ id: String(row.id), number: String(row.licenseNumber ?? ''), rowVersion: String(row.rowVersion), subsystems: Array.isArray(row.subsystems) ? row.subsystems.filter((item): item is string => typeof item === 'string') : [] })} aria-label={`زیرسیستم‌های لایسنس ${String(row.licenseNumber ?? '')}`}>زیرسیستم‌ها</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
               </div>}</td>}
             </tr>)}</tbody>

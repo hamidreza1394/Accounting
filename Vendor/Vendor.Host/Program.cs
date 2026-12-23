@@ -475,6 +475,26 @@ if (developmentSigningActive)
     pkcs11SigningEnabled = true;
 }
 
+// Automatic CNG signing: no hardware and no manual key ceremony. Explicit provider configuration wins.
+string? automaticSigningError = null;
+if (!pkcs11SigningEnabled && !cngSigningEnabled &&
+    builder.Configuration.GetValue<bool>($"{WindowsCngAutomaticSigning.SectionName}:Enabled"))
+{
+    var automatic = OperatingSystem.IsWindows()
+        ? WindowsCngAutomaticSigning.Provision(builder.Configuration, builder.Environment.IsDevelopment())
+        : new WindowsCngAutomaticSigning.Result(null, "امضای خودکار فقط روی Windows پشتیبانی می‌شود.");
+    if (automatic.Configuration is not null)
+    {
+        builder.Configuration.AddInMemoryCollection(automatic.Configuration);
+        cngSigningEnabled = true;
+    }
+    else
+    {
+        // Fail closed like every other signing problem: the panel stays usable, signing answers 503.
+        automaticSigningError = automatic.Error;
+    }
+}
+
 // PKCS#11 is opt-in and disabled by default. With no provisioned hardware HSM, Production
 // remains on the unavailable providers and signing endpoints fail closed with HTTP 503.
 if (pkcs11SigningEnabled)
@@ -930,6 +950,9 @@ builder.Services.AddSingleton<IDatabaseRecoveryDiagnoser>(serviceProvider =>
 
 var app = builder.Build();
 
+if (automaticSigningError is not null)
+    app.Logger.LogError("automatic_signing_unavailable: {Reason}", automaticSigningError);
+
 // کد بازیابی فقط یک‌بار و مستقیماً روی Console این فرایند چاپ می‌شود (نه در ILogger و نه در هیچ پاسخ HTTP).
 app.Services.GetRequiredService<VendorDatabaseRecoveryChallenge>().PrintToConsoleOnce();
 
@@ -1099,6 +1122,7 @@ app.MapVendorSecurityAuditEndpoints();
 app.MapVendorSystemReadinessEndpoints();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();
+app.MapVendorLicenseSubsystemEndpoints();
 app.MapVendorLifecycleReadinessEndpoints();
 app.MapVendorCustomerSetupEndpoints();
 app.MapVendorProvisioningEndpoints();
