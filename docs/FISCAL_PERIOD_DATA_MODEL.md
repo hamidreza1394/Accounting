@@ -49,6 +49,7 @@
 | ImportCase، Proforma، Revision، OrderRegistration و تاریخچه تجاری | Company-owned و مستقل از دوره عملیاتی | همان DB | Company DB پایدار |
 | پیوست پرونده بلندمدت | مالک پرونده/Company | metadata در همان DB؛ محتوا در File Storage | metadata در Company DB؛ محتوا بدون کپی سالانه |
 | سند مالی و گردش دوره‌ای | Company + FiscalPeriod | همان DB با FiscalPeriodId | DB همان Company+FiscalPeriod |
+| تنظیمات کدینگ انبار و کالا (D-155) | Company + FiscalPeriod | همان DB با FiscalPeriodId | پیش از پشتیبانی این توپولوژی باید محل آن تعیین شود |
 | مانده افتتاحیه | دوره مقصد | همان DB، متعلق به دوره مقصد | DB سال مقصد |
 | تصمیم ادامه پرونده در سال جدید | Target FiscalPeriod | همان DB | DB سال مقصد |
 
