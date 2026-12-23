@@ -18,6 +18,7 @@ import {
   type CustomerStatusTarget,
 } from '@/components/CustomerStatusDialog';
 import { confirmAndDeleteCustomer } from '@/lib/deleteCustomer';
+import { LicenseSubsystems } from './LicenseSubsystems';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -252,6 +253,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [editingContract, setEditingContract] = useState<ContractDraft | null>(null);
   const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
+  const [subsystemsLicense, setSubsystemsLicense] = useState<{ id: string; number: string; rowVersion: string; subsystems: string[] } | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
   const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
   // Operation generation of the customer status dialog. A status change is two awaited calls
@@ -819,6 +821,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
+      {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
+        onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
         onCancel={closeLicenseForm} onSaved={licenseSaved} />}
@@ -926,6 +930,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                 {canManageInstallations && <Button type="button" variant="outline" size="sm" onClick={() => openEditInstallation(row)} aria-label={`ویرایش نصب ${String(row.name ?? row.installationCode ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
+                {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Issued' && row.formatVersion === 1 && typeof row.id === 'string' && typeof row.rowVersion === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => setSubsystemsLicense({ id: String(row.id), number: String(row.licenseNumber ?? ''), rowVersion: String(row.rowVersion), subsystems: Array.isArray(row.subsystems) ? row.subsystems.filter((item): item is string => typeof item === 'string') : [] })} aria-label={`زیرسیستم‌های لایسنس ${String(row.licenseNumber ?? '')}`}>زیرسیستم‌ها</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
               </div>}</td>}
             </tr>)}</tbody>
