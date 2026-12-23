@@ -26,12 +26,12 @@ export type QuickInstallProgress = {
   issued?: boolean;
   envelopeJson?: string;
   /** The create whose answer was lost; its retry looks for the saved record before posting again. */
-  uncertain?: { step: string; since: number };
+  uncertain?: { step: string };
+  /** Written to the customer notes, so a lost create answer can be matched to exactly this registration. */
+  token?: string;
 };
 
-type Saved = { id: string; displayName?: string; createdAtUtc?: string };
-/** Tolerance between the clocks of the browser and the server when a lost customer is looked up. */
-const CLOCK_SKEW_MS = 5 * 60_000;
+type Saved = { id: string; notes?: string | null };
 
 export class QuickInstallError extends Error {
   constructor(readonly step: string, message: string) {
@@ -122,14 +122,18 @@ async function exportEnvelope(licenseId: string): Promise<string> {
   return response.text();
 }
 
-async function newestCustomer(name: string, since: number): Promise<string | undefined> {
-  // The list is ordered by customer number, so a new customer is on the last page.
+/** The registration token stored in the notes identifies the customer; a name could belong to someone else. */
+async function customerByToken(token: string): Promise<string | undefined> {
   const pageOf = (page: number) => getJson<{ items: Saved[]; totalPages: number }>(
     `/api/vendor/customers/?page=${page}&pageSize=100`, fail);
+  const idIn = (items: Saved[]) => items.find(item => item.notes?.includes(token))?.id;
   const first = await pageOf(1);
-  const last = first.totalPages > 1 ? await pageOf(first.totalPages) : first;
-  return last.items.filter(item => item.displayName === name &&
-    Date.parse(item.createdAtUtc ?? '') >= since - CLOCK_SKEW_MS).at(-1)?.id;
+  // A new number is usually on the last page, but explicit numbers may sort after it.
+  for (let page = first.totalPages; page > 1; page--) {
+    const id = idIn((await pageOf(page)).items);
+    if (id) return id;
+  }
+  return idIn(first.items);
 }
 
 /** This flow created the customer, so its only record of the given kind is the one being looked for. */
@@ -149,20 +153,20 @@ export async function runQuickInstall(
     onProgress({ ...progress });
   };
   const name = input.name.trim();
-  const createOnce = (label: string, find: (since: number) => Promise<string | undefined>, url: string, payload: unknown) =>
+  const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown) =>
     step(label, async () => {
       if (progress.uncertain?.step === label) {
-        const found = await find(progress.uncertain.since);
+        const found = await find();
         if (found) { delete progress.uncertain; return found; }
       }
-      const since = progress.uncertain?.step === label ? progress.uncertain.since : Date.now();
       try {
         const id = created(await post(url, payload));
         delete progress.uncertain;
         return id;
       } catch (reason) {
         const status = (reason as { status?: number }).status;
-        if (reason instanceof TypeError || (status !== undefined && status >= 500)) save({ uncertain: { step: label, since } });
+        // Only a 4xx proves that nothing was stored; a lost or unreadable answer does not.
+        if (status === undefined || status < 400 || status >= 500) save({ uncertain: { step: label } });
         else if (progress.uncertain) {
           // Not found and now refused outright: nothing was stored, so the input may be corrected.
           delete progress.uncertain;
@@ -173,11 +177,14 @@ export async function runQuickInstall(
     });
 
   if (!progress.customerId) {
-    const id = await createOnce('ثبت مشتری', since => newestCustomer(name, since), '/api/vendor/customers/', {
+    if (!progress.token) save({ token: crypto.randomUUID() });
+    const token = progress.token!;
+    const id = await createOnce('ثبت مشتری', () => customerByToken(token), '/api/vendor/customers/', {
       legalName: name,
       customerType: input.customerType,
       [input.customerType === 'Legal' ? 'nationalId' : 'nationalCode']: input.nationalNumber.trim() || null,
       mobile: input.mobile.trim() || null,
+      notes: `نصب سریع؛ کد ثبت: ${token}`,
     });
     save({ customerId: id });
   }
@@ -207,11 +214,13 @@ export async function runQuickInstall(
   }
 
   if (!progress.licenseId) {
-    const id = await step('ثبت لایسنس', async () => {
+    const productCode = await step('ثبت لایسنس', async () => {
       const defaults = await getJson<{ resolvedProductCode?: string; products?: { code: string }[] }>(
         `/api/vendor/license-defaults?customerId=${progress.customerId}`, fail);
-      const productCode = defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
-      return created(await post('/api/vendor/licenses/', {
+      return defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
+    });
+    // The idempotency key replays a license whose answer was lost, so nothing has to be looked up.
+    const id = await createOnce('ثبت لایسنس', async () => undefined, '/api/vendor/licenses/', {
         customerId: progress.customerId,
         contractId: progress.contractId ?? null,
         installationId: progress.installationId,
@@ -222,7 +231,6 @@ export async function runQuickInstall(
         subsystems: input.subsystems,
         validFromUtc: isoDateToUtcInstant(input.validFrom),
         validUntilUtc: input.validUntil ? isoDateToUtcInstant(input.validUntil) : null,
-      }));
     });
     save({ licenseId: id });
   }

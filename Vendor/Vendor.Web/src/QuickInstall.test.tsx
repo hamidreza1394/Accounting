@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuickInstall } from './QuickInstall';
+import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -55,12 +56,17 @@ describe('QuickInstall', () => {
     const posts = api(() => false);
     const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
     const lost = new Set(['/api/vendor/customers/', '/api/vendor/installations/']);
+    let customerNotes = '';
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/vendor/customers/?')) {
-        return json({ items: [{ id: 'c1', displayName: 'شرکت آزمون', createdAtUtc: new Date().toISOString() }], totalPages: 1 });
+        // Same name, other registration: only the token of this registration may match.
+        return json(url.includes('page=2&')
+          ? { items: [{ id: 'other', displayName: 'شرکت آزمون', notes: 'نصب سریع؛ کد ثبت: other' }], totalPages: 2 }
+          : { items: [{ id: 'c1', displayName: 'شرکت آزمون', notes: customerNotes }], totalPages: 2 });
       }
       if (url === '/api/vendor/installations/?customerId=c1&page=1&pageSize=1') return json({ items: [{ id: 'i1' }] });
+      if (url === '/api/vendor/customers/') customerNotes = JSON.parse(String(init?.body)).notes;
       const answer = await served(input, init);
       if (init?.method === 'POST' && lost.delete(url)) throw new TypeError('Failed to fetch');
       return answer;
@@ -76,6 +82,30 @@ describe('QuickInstall', () => {
     expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
     expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
     expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
+  });
+
+  it('keeps the license input locked after an unreadable answer and replays the same payload', async () => {
+    const posts = api(() => false);
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    let broken = true;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const answer = await served(input, init);
+      if (String(input) !== '/api/vendor/licenses/' || !broken) return answer;
+      broken = false;
+      return new Response('not json', { status: 201 });
+    });
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('نتیجهٔ این مرحله معلوم نیست');
+    expect(screen.getByLabelText('فروش')).toBeDisabled();
+    expect(hasUnsavedChanges()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(posts.licenses).toHaveLength(2);
+    expect(posts.licenses[1]).toEqual(posts.licenses[0]);
+    expect(hasUnsavedChanges()).toBe(false);
   });
 
   it('stops when another operator already holds the issuance approval', async () => {
