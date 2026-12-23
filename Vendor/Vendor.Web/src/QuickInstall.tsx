@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
-import { QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
+import { LICENSE_STEP, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 
@@ -22,6 +22,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
   const started = Boolean(progress.customerId || progress.uncertain);
+  const licenseUncertain = progress.uncertain?.step === LICENSE_STEP;
   const { hasInvalidDate, bind } = useDateFieldValidity();
   const [touched, setTouched] = useState(false);
   // Leaving loses the ids of the finished steps, so the shell asks first until the lock is ready.
@@ -54,7 +55,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
 
   function dateProblem(): string | null {
     // With an unknown result the same request is replayed; today's date must not block that.
-    if (progress.licenseId || progress.uncertain) return null;
+    if (progress.licenseId || licenseUncertain) return null;
     if (hasInvalidDate) return 'یکی از تاریخ‌ها نادرست یا ناقص است.';
     if (!form.validFrom) return 'شروع اعتبار را وارد کنید.';
     if (form.validFrom > today()) return 'شروع اعتبار نباید در آینده باشد.';
@@ -102,7 +103,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </label>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
+      <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
         <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
           <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
         </div>
@@ -111,7 +112,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.licenseId)} className="space-y-2">
+      <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="space-y-2">
         <legend className="text-sm font-semibold">زیرسیستم‌ها</legend>
         <div className="flex flex-wrap gap-4">
           {SUBSYSTEMS.map(entry => (

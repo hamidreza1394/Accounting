@@ -35,6 +35,11 @@ describe('LicenseSubsystems', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Amendment');
   });
 
+  it('offers the stored lock without requiring another change', () => {
+    render(<LicenseSubsystems license={license} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'دریافت فایل قفل فعلی' })).toBeEnabled();
+  });
+
   it('shows a code that is not sold here and saves only after it is removed', async () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
       url === '/api/auth/antiforgery' ? json({ requestToken: 't' }) : new Response(null, { status: 204 }));

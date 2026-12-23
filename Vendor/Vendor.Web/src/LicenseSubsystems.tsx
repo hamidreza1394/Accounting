@@ -58,6 +58,10 @@ export function LicenseSubsystems({ license, onClose }: Props) {
     return messages[code] ?? `عملیات ناموفق بود (کد ${code || response.status}).`;
   }
 
+  /** The stored lock stays available after a reload or a lost answer, not only right after a save. */
+  const downloadButton = <Button type="button" variant={done ? 'default' : 'outline'} disabled={busy}
+    onClick={() => void download()}>{done ? 'دریافت فایل قفل' : 'دریافت فایل قفل فعلی'}</Button>;
+
   async function save() {
     setBusy(true);
     setError('');
@@ -117,10 +121,9 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       <p>لایسنس دوباره امضا و قفل جدید ساخته می‌شود.</p>
     </div>}
     <div className="flex flex-wrap gap-2">
-      {done
-        ? <Button type="button" onClick={() => void download()}>دریافت فایل قفل</Button>
-        : <Button type="button" disabled={busy || selected.length === 0} onClick={() => confirming ? void save() : review()}>
+      {!done && <Button type="button" disabled={busy || selected.length === 0} onClick={() => confirming ? void save() : review()}>
           {busy ? 'در حال ساخت قفل…' : confirming ? 'تأیید و ساخت قفل جدید' : 'ذخیره و ساخت قفل جدید'}</Button>}
+      {!confirming && downloadButton}
       {confirming && !busy && <Button type="button" variant="outline" onClick={() => setConfirming(false)}>بازگشت و اصلاح</Button>}
       <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(done)}>بستن</Button>
     </div>

@@ -740,7 +740,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
         // The outcome may be stored even when its answer is lost, so everything is refreshed either way.
         const failure = await approveNow(response).then(() => null, (reason: unknown) => reason);
         await load();
-        await openOrderDetail(payment.orderId);
+        // The operator may have opened another order meanwhile; that view stays.
+        if (openedOrderRef.current === payment.orderId) await openOrderDetail(payment.orderId);
         if (failure) throw failure;
         setNotice(action === 'verify' ? 'پرداخت تأیید شد.' : 'پرداخت رد شد.');
       } else {

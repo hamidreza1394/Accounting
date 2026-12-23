@@ -31,6 +31,8 @@ export type QuickInstallProgress = {
   token?: string;
 };
 
+export const LICENSE_STEP = 'ثبت لایسنس';
+
 type Saved = { id: string; notes?: string | null };
 
 export class QuickInstallError extends Error {
@@ -215,13 +217,13 @@ export async function runQuickInstall(
   }
 
   if (!progress.licenseId) {
-    const productCode = await step('ثبت لایسنس', async () => {
+    const productCode = await step(LICENSE_STEP, async () => {
       const defaults = await getJson<{ resolvedProductCode?: string; products?: { code: string }[] }>(
         `/api/vendor/license-defaults?customerId=${progress.customerId}`, fail);
       return defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
     });
     // The idempotency key replays a license whose answer was lost, so nothing has to be looked up.
-    const id = await createOnce('ثبت لایسنس', async () => undefined, '/api/vendor/licenses/', {
+    const id = await createOnce(LICENSE_STEP, async () => undefined, '/api/vendor/licenses/', {
         customerId: progress.customerId,
         contractId: progress.contractId ?? null,
         installationId: progress.installationId,

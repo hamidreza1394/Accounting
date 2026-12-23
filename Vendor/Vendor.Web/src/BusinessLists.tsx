@@ -329,6 +329,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingContract(null);
     setShowLicenseForm(false);
     setEditingLicense(null);
+    setSubsystemsLicense(null);
     setNotice('');
     setError('');
     closeCustomerStatus();
@@ -791,7 +792,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     const result = await confirmAndDeleteCustomer(row.id, String(row.displayName ?? row.customerNumber ?? ''), row.rowVersion);
     if (!result) return;
     setNotice(result.message);
-    if (result.deleted) setReloadKey(current => current + 1);
+    if (result.deleted || result.unknown) setReloadKey(current => current + 1);
   }
 
   function customerRowActions(row: Row): RowActionItem[] {

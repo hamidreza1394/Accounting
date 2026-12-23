@@ -22,4 +22,13 @@ describe('confirmAndDeleteCustomer', () => {
     expect(result).toMatchObject({ deleted: false });
     expect(result?.message).toContain('تعلیق');
   });
+
+  it('does not claim the customer was kept when the answer is lost', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
+      throw new TypeError('Failed to fetch');
+    }));
+    expect(await confirmAndDeleteCustomer('c1', 'آزمون', 'v')).toMatchObject({ deleted: false, unknown: true });
+  });
 });
