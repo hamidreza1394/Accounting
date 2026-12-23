@@ -10,7 +10,7 @@ namespace Faranou.Vendor.Host.Signing;
 /// self-signed ECDSA P-256 certificates whose private keys live in the Windows CNG Software KSP
 /// (MicrosoftSoftwareKeyStorageProvider) with an export policy that forbids any export. Keys are
 /// persisted by stable KSP names and are never regenerated for an existing KeyId, so restarts keep
-/// the same keys. This is a provisioning helper: it never runs during normal host startup and it
+/// the same keys. This is a provisioning helper: it runs at host startup only through the opt-in Development <see cref="WindowsCngAutomaticSigning"/> and it
 /// never outputs private key material.
 /// </summary>
 public static partial class WindowsCngSigningCertificateCreation

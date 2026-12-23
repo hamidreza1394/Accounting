@@ -5350,3 +5350,11 @@ C# build/tests & SQL Server tests are Not Verified locally
 - پیاده‌سازی در Issue/PRهای کوچک با تست SQL Server، concurrency و جداسازی Tenant/Company/Period انجام می‌شود.
 - `FISCAL_PERIOD_DATA_MODEL.md` فقط در ردیف تنظیمات این فرم هماهنگ شد.
 - **بازگشت:** Revert تغییرات مستنداتی؛ هیچ داده یا Schema عملیاتی در این PR ایجاد نمی‌شود.
+
+## D-156 — امضای خودکار و اختیاری Vendor با کلید نرم‌افزاری Windows CNG (بدون سخت‌افزار و هزینه)
+
+- **وضعیت:** Accepted (درخواست صریح کارفرما، 2026-12-22)، Implemented؛ روی Windows هنوز Verified نیست. شمارهٔ D-155 در PR باز #1036 استفاده شده است.
+- **مشکل:** بدون پیکربندی دستی امضاکننده، صدور لایسنس و بستهٔ Provisioning همیشه با 503 متوقف می‌شد.
+- **تصمیم:** با `Signing:Automatic:Enabled=true` (پیش‌فرض خاموش؛ فقط در پروفایل توسعهٔ `Vendor.Host` روشن) و نبود پیکربندی PKCS#11 یا Certificate Store، میزبان هنگام شروع همان کلیدهای D-107 را می‌سازد یا بازمی‌خواند (License، Provisioning، OperationalCommand) و کلید عمومی آن‌ها را در Trust سمت Vendor ثبت می‌کند. کلید خصوصی غیرقابل‌صدور در Windows می‌ماند. فقط در محیط Development و CurrentUser فعال می‌شود؛ Production همان Key Ceremony دستی D-107 را دارد. سابقهٔ کلیدهای عمومی در فایل محلی نگه داشته می‌شود: کلید گم‌شده با همان KeyId رد می‌شود و کلیدهای قبلی مورد اعتماد می‌مانند؛ کلید باطل‌شده فعال نمی‌شود. محدودیت: این سابقه بین ماشین‌ها مشترک نیست.
+- **حدود:** ابطال آفلاین (D-055) را پوشش نمی‌دهد؛ Trust سمت مشتری همچنان جدا ثبت می‌شود؛ روی غیر Windows یا تعارض کلید عمومی، امضا fail-closed می‌ماند و علت در stderr نوشته می‌شود.
+- **بازگشت:** حذف تنظیم `Signing:Automatic:Enabled`؛ کلیدها و Migration دست‌نخورده می‌مانند.
