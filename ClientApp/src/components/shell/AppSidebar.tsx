@@ -95,7 +95,10 @@ export const navigation: NavEntry[] = [
       module: moduleCodes.inventory,
       icon: Boxes,
       tone: 'violet',
-      children: [{ label: 'کالا و انبارها', icon: Boxes }],
+      children: [
+        { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings', section: 'تنظیمات', sectionIcon: Settings2 },
+        { label: 'کالا و انبارها', icon: Boxes },
+      ],
     },
   },
   {
@@ -286,6 +289,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return canAccess('hr.positions.view');
         case '/hr/org/employees':
           return canAccess('hr.employees.view');
+        case '/inventory/settings':
+          return canAccess('inventory.settings.view');
         case '/trade/parties':
           return tradeAccess.status === 'ready' && tradeAccess.can('party.view');
         case '/trade/products':

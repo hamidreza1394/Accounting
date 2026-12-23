@@ -69,6 +69,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.ConsolidationRunCompany> ConsolidationRunCompanies { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyOrganizationalUnit> CompanyOrganizationalUnits { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyPosition> CompanyPositions { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryCodingSettings> InventoryCodingSettings { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployee> CompanyEmployees { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeeAssignment> CompanyEmployeeAssignments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }

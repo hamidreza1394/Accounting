@@ -65,11 +65,11 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
       </TradeAccessContext.Provider>,
     );
     // Only groups with at least one real, permitted leaf are offered; every group starts folded.
-    for (const group of ['بازرگانی خارجی', 'مدیریت سیستم']) {
+    for (const group of ['انبار', 'بازرگانی خارجی', 'مدیریت سیستم']) {
       expect(screen.getByRole('button', { name: group })).toHaveAttribute('aria-expanded', 'false');
     }
     // Placeholder-only groups (even of an enabled module) and groups without a server module code are never offered.
-    for (const group of ['حسابداری', 'انبار', 'فروش', 'خزانه‌داری', 'عمومی', 'حقوق و دستمزد', 'دارایی ثابت']) {
+    for (const group of ['حسابداری', 'فروش', 'خزانه‌داری', 'عمومی', 'حقوق و دستمزد', 'دارایی ثابت']) {
       expect(screen.queryByRole('button', { name: group })).not.toBeInTheDocument();
     }
     const trade = screen.getByRole('button', { name: 'بازرگانی خارجی' });

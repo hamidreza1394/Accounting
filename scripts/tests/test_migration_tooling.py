@@ -104,6 +104,13 @@ class DerivedModelTests(unittest.TestCase):
         self.assertIsNone(foreign_key["dependent_navigation"])
         self.assertIsNone(foreign_key["principal_navigation"])
 
+    def test_shorter_foreign_key_gets_no_index_of_its_own_when_a_longer_one_covers_it(self):
+        model = ef_model.derive_model(REPO)
+        layer = next(e for e in model["entities"] if e["clr_name"] == "Domain.InventoryCodingLayer")
+        columns = [index["columns"] for index in layer["indexes"]]
+        self.assertIn(["TenantId", "CompanyId", "SettingsId"], columns)
+        self.assertNotIn(["TenantId"], columns)
+
     def _model_with_user_configuration(self, transform):
         with tempfile.TemporaryDirectory() as root:
             for part in ("Domain", "Infrastructure", "Constants"):
