@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { BusinessLists } from './BusinessLists';
+
+// The form has its own tests; here only what the list does after a successful save matters.
+vi.mock('./LicenseForm', () => ({
+  LicenseForm: ({ onSaved }: { onSaved: (saved?: { id?: string }) => void }) =>
+    <button type="button" onClick={() => onSaved({ id: 'license-9' })}>ذخیرهٔ فرم</button>,
+}));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const response = (body: unknown, status = 200) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+
+const allowed = ['vendor.customers.read', 'vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue',
+  'vendor.approvals.request', 'vendor.approvals.review'];
+
+function stub({ installationId = 'installation-1' as string | null, decisionStatus = 200 } = {}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/auth/antiforgery') return response({ requestToken: 't' });
+    if (url === '/api/vendor/licenses/license-9') return response({ installationId, status: 'Draft', rowVersion: 'AQ==' });
+    if (url === '/api/vendor/approvals/pending/license/license-9') return response({ status: 'None' });
+    if (url === '/api/vendor/licenses/license-9/approval-request') return response({ id: 'approval-9', status: 'Pending', rowVersion: 'Ag==' }, 202);
+    if (url === '/api/vendor/approvals/approval-9/decision') {
+      return response(decisionStatus === 200 ? { id: 'approval-9' } : { error: 'license_envelope_signing_key_untrusted' }, decisionStatus);
+    }
+    if (url.startsWith('/api/vendor/licenses/?')) {
+      return response({ items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false });
+    }
+    return response({}, 404);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return (path: string) => fetchMock.mock.calls.some(([url]) => String(url) === path);
+}
+
+async function saveNewLicense(permissions = allowed) {
+  render(<BusinessLists section="licenses" permissions={permissions} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'ثبت لایسنس' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'ذخیرهٔ فرم' }));
+}
+
+describe('automatic issuance after saving a license from the list (D-159)', () => {
+  it('requests, approves and reports the issued license', async () => {
+    const called = stub();
+    await saveNewLicense();
+    expect(await screen.findByText('لایسنس ثبت، تأیید و صادر شد.')).toBeInTheDocument();
+    expect(called('/api/vendor/approvals/approval-9/decision')).toBe(true);
+  });
+
+  it('says the license is saved but not issued when the decision fails', async () => {
+    stub({ decisionStatus: 409 });
+    await saveNewLicense();
+    expect(await screen.findByText(/لایسنس ثبت شد ولی صدور خودکار ناموفق بود: .*Trust/)).toBeInTheDocument();
+    expect(screen.queryByText('لایسنس ثبت، تأیید و صادر شد.')).not.toBeInTheDocument();
+  });
+
+  it('leaves a license without an installation as a draft and sends no request', async () => {
+    const called = stub({ installationId: null });
+    await saveNewLicense();
+    expect(await screen.findByText(/برای صدور، نصب آن را مشخص کنید/)).toBeInTheDocument();
+    expect(called('/api/vendor/licenses/license-9/approval-request')).toBe(false);
+  });
+
+  it('only saves the draft when the session may not approve', async () => {
+    const called = stub();
+    await saveNewLicense(allowed.filter(code => code !== 'vendor.approvals.review'));
+    expect(await screen.findByText('لایسنس پیش‌نویس ثبت شد.')).toBeInTheDocument();
+    await waitFor(() => expect(called('/api/vendor/licenses/license-9')).toBe(false));
+  });
+});

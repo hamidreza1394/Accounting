@@ -462,8 +462,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       setRefreshKey(current => current + 1);
       // Approval is automatic. Callers may close this form in onSaved, so it runs only after the
       // decision; on failure the form stays open with the message and the manual action.
-      if (canRequestApproval && saved?.id && saved.rowVersion) await requestApproval(saved);
-      else onSaved();
+      if (!canRequestApproval) onSaved();
+      else if (saved?.id && saved.rowVersion) await requestApproval(saved);
+      else throw new Error('درخواست ثبت شد، اما پاسخ سرور کامل نبود و تأیید خودکار انجام نشد. از فهرست درخواست‌های همین فرم آن را تأیید کنید.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست ناموفق بود.');
     } finally {
