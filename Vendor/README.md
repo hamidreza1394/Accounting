@@ -514,7 +514,7 @@ The module serializes token login/session operations because PKCS#11 login state
 
 ### ۱) اجرای Vendor بدون Signing (اولین اجرا)
 
-پروفایل استاندارد `Vendor.Host` در Windows امضای خودکار را روشن دارد (`Signing:Automatic:Enabled`، فقط Development؛ D-156) و مراحل بعدی لازم نیست. سابقهٔ کلیدهای عمومی در `%LOCALAPPDATA%\Farano\Vendor\automatic-signing-keys.json` نگه داشته می‌شود؛ آن را پاک نکنید. برای مسیر دستی، آن متغیر را `false` کنید (یا بدون هیچ تنظیم Signing اجرا کنید). ورود به پنل، ثبت مشتری و ثبت Installation کار می‌کند؛ عملیات صدور مجوز و Lock/Unlock با 503 مسدود است و `/health/signing` وضعیت `vendor-signing-provider` را Unhealthy نشان می‌دهد. هیچ مرحلهٔ نصب یا سخت‌افزاری لازم نیست.
+پروفایل استاندارد `Vendor.Host` در Windows امضای خودکار را روشن دارد (`Signing:Automatic:Enabled`، فقط Development؛ D-156)؛ پس ساخت کلید و تنظیم Signing و Trust سمت **Vendor** (مراحل ساخت گواهی و پیکربندی Vendor) لازم نیست. Trust سمت **Customer** خودکار ثبت نمی‌شود: کلیدهای عمومی را همچنان با انتقال احراز اصالت‌شده در پیکربندی مشتری ثبت کنید (بخش‌های ۷ و ۸)، وگرنه بسته و فرمان در برنامهٔ مشتری رد می‌شود. سابقهٔ کلیدهای عمومی در `%LOCALAPPDATA%\Farano\Vendor\automatic-signing-keys.json` نگه داشته می‌شود؛ آن را پاک نکنید. برای مسیر دستی، آن متغیر را `false` کنید (یا بدون هیچ تنظیم Signing اجرا کنید). ورود به پنل، ثبت مشتری و ثبت Installation کار می‌کند؛ عملیات صدور مجوز و Lock/Unlock با 503 مسدود است و `/health/signing` وضعیت `vendor-signing-provider` را Unhealthy نشان می‌دهد. هیچ مرحلهٔ نصب یا سخت‌افزاری لازم نیست.
 
 ### ۲) ساخت کلیدهای CNG (Key Ceremony)
 

@@ -90,6 +90,19 @@ const SIGNING_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
 export const SIGNING_UNAVAILABLE_MESSAGE =
   'امضای دیجیتال در سرور Vendor آماده نیست و عملیات انجام نشد. وضعیت امضا را در /health/signing و علت را در لاگ سرور Vendor بررسی کنید.';
 
+/** Server codes that mean "the key of an existing signature is not in the Vendor trust list". */
+const SIGNING_KEY_UNTRUSTED_CODES: ReadonlySet<string> = new Set([
+  'amendment_signing_key_untrusted',
+  'license_envelope_signing_key_untrusted',
+  'provisioning_license_signing_key_untrusted',
+  'activation_bundle_license_key_untrusted',
+  'activation_bundle_package_key_untrusted',
+  'activation_bundle_revocation_key_untrusted',
+]);
+
+export const SIGNING_KEY_UNTRUSTED_MESSAGE =
+  'کلید امضای این سند در فهرست کلیدهای معتبر سرور Vendor نیست و عملیات انجام نشد. کلید عمومی آن را در تنظیمات Trust بررسی کنید.';
+
 /** Shared Persian messages for transport-level statuses; `null` means "use the caller's mapping". */
 export function commonStatusMessage(status: number): string | null {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
@@ -176,6 +189,7 @@ export async function getJson<T>(url: string, messageFor: (status: number, code:
 function mappedFor(status: number, body: ApiErrorBody, mapped: string): string {
   // A signer outage is not a database outage: say exactly what failed and what to do.
   if (status === 503 && SIGNING_UNAVAILABLE_CODES.has(errorCodeOf(body))) return SIGNING_UNAVAILABLE_MESSAGE;
+  if (status === 503 && SIGNING_KEY_UNTRUSTED_CODES.has(errorCodeOf(body))) return SIGNING_KEY_UNTRUSTED_MESSAGE;
   if (status >= 500) {
     const bodyMessage = userMessageOf(body);
     if (bodyMessage) return bodyMessage;
