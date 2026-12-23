@@ -89,7 +89,7 @@ function created(value: { id?: unknown }): string {
 }
 
 /** Issues a draft license: the signed-in operator's request is approved automatically (D-109). */
-async function issue(licenseId: string): Promise<void> {
+export async function issueLicense(licenseId: string): Promise<void> {
   const license = await getJson<{ status: string; rowVersion: string }>(`/api/vendor/licenses/${licenseId}`, fail);
   if (license.status === 'Issued') return;
   const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
@@ -99,7 +99,7 @@ async function issue(licenseId: string): Promise<void> {
     : await post<{ id?: string; rowVersion?: string }>(
       `/api/vendor/licenses/${licenseId}/approval-request`, { action: 'issue', rowVersion: license.rowVersion });
   await post(`/api/vendor/approvals/${created(approval)}/decision`,
-    { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار نصب سریع' });
+    { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
 }
 
 async function exportEnvelope(licenseId: string): Promise<string> {
@@ -180,7 +180,7 @@ export async function runQuickInstall(
   }
 
   if (!progress.issued) {
-    await step('صدور قفل', () => issue(progress.licenseId!));
+    await step('صدور قفل', () => issueLicense(progress.licenseId!));
     save({ issued: true });
   }
 

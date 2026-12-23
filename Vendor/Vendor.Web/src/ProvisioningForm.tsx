@@ -440,6 +440,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         }
         throw new Error(publicError(response.status, code));
       }
+      const saved = await response.json().catch(() => null) as ProvisioningRequest | null;
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
@@ -460,6 +461,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       setSubsystems(selectableSubsystemCodes(selectedLicense?.subsystems ?? []));
       setRefreshKey(current => current + 1);
       onSaved();
+      // Approval is automatic; a failure keeps the request listed with its manual action.
+      if (canRequestApproval && saved?.id && saved.rowVersion) await requestApproval(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست ناموفق بود.');
     } finally {

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { issueLicense } from '@/lib/quickInstall';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -546,10 +547,26 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
   }
 
-  function licenseSaved() {
+  async function autoIssue(licenseId: string) {
+    setNotice('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
+    try {
+      await issueLicense(licenseId);
+      setNotice('لایسنس ثبت، تأیید و صادر شد.');
+    } catch (reason) {
+      setNotice('');
+      setError(`لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
+    }
+    setReloadKey(current => current + 1);
+  }
+
+  function licenseSaved(saved?: { id?: string }) {
     setShowLicenseForm(false);
     setEditingLicense(null);
     setNotice(editingLicense ? 'اطلاعات لایسنس پیش‌نویس به‌روزرسانی شد.' : 'لایسنس پیش‌نویس ثبت شد.');
+    // A new license is issued right away; the server still records the request and its approval.
+    const canAutoIssue = ['vendor.licenses.issue', 'vendor.approvals.request', 'vendor.approvals.review']
+      .every(code => permissions.includes(code));
+    if (!editingLicense && saved?.id && canAutoIssue) void autoIssue(saved.id);
     setPage(1);
     setData(null);
     setLoading(true);

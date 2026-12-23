@@ -323,7 +323,6 @@ describe('Customer setup wizard', () => {
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
     expect(await screen.findByText('لایسنس هنوز صادر نشده است')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
     expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد/)).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toEqual([{ action: 'issue', rowVersion: 'Cg==' }]);
     expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toEqual([{
@@ -359,7 +358,7 @@ describe('Customer setup wizard', () => {
       return undefined;
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
+    // Issuance starts by itself; the only click is the retry after the transient failure.
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     const resume = await screen.findByRole('button', { name: 'ادامه تأیید صدور لایسنس' });
     fireEvent.click(resume);

@@ -960,13 +960,25 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
     return () => { active = false; };
   }, [canRead, canIssue, setup.licenseId, reload, licenseBindingRevision]);
 
+  // Approval is automatic: a draft bound to this installation is issued without a click.
+  // One attempt only; after a failure the button below is the explicit retry.
+  const autoIssued = useRef('');
+  const issuing = useRef(false);
+  useEffect(() => {
+    if (readOnly || !canIssue || !installationMatches || license?.status !== 'Draft' || !license.rowVersion) return;
+    if (autoIssued.current === license.id) return;
+    autoIssued.current = license.id;
+    void requestIssuance();
+  });
+
   async function requestIssuance() {
-    if (!license?.rowVersion || !canIssue || busy) return;
+    if (!license?.rowVersion || !canIssue || busy || issuing.current) return;
     if (!setup.installationId || license.installationId !== setup.installationId) {
       setError('نصب لایسنس با نصب این راه‌اندازی یکسان نیست؛ ابتدا اتصال لایسنس پیش‌نویس را در مرحلهٔ نصب اصلاح کنید.');
       return;
     }
 
+    issuing.current = true;
     setBusy(true);
     setError('');
     setMessage('');
@@ -1027,6 +1039,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
       }
       setErrorFrom(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.');
     } finally {
+      issuing.current = false;
       setBusy(false);
     }
   }
