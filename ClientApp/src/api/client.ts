@@ -213,8 +213,8 @@ async function post(path: string): Promise<void> {
 }
 
 /** A state-changing request: carries the anti-forgery request token and, optionally, a JSON body. */
-export async function sendJson(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<Response> {
-  const token = parseAntiforgeryToken(await getJson('/antiforgery/token'));
+export async function sendJson(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  const token = parseAntiforgeryToken(await getJson('/antiforgery/token', signal));
   const response = await fetch(`${apiBase}${path}`, {
     method,
     credentials: 'same-origin',
@@ -224,6 +224,7 @@ export async function sendJson(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal ? { signal } : {}),
   });
   await ensureSuccess(response);
   return response;

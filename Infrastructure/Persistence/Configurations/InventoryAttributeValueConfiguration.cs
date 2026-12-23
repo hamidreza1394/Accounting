@@ -1,0 +1,17 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Data.Configurations;
+
+internal sealed class InventoryAttributeValueConfiguration : IEntityTypeConfiguration<Domain.InventoryAttributeValue>
+{
+	public void Configure(EntityTypeBuilder<Domain.InventoryAttributeValue> builder)
+	{
+		builder.ToTable("InventoryAttributeValues");
+		builder.HasKey(x => x.Id);
+		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+		builder.Property(x => x.Id).ValueGeneratedNever();
+		builder.Property(x => x.Title).HasMaxLength(100).IsRequired();
+		builder.Property(x => x.Code).HasMaxLength(20).IsUnicode(false).IsRequired();
+	}
+}

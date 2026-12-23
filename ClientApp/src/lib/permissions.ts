@@ -33,6 +33,10 @@ export type Permission =
   | 'hr.employees.view'
   | 'hr.employees.create'
   | 'hr.employees.update'
+  // Inventory coding settings of the active company (D-155).
+  | 'inventory.settings.view'
+  | 'inventory.settings.create'
+  | 'inventory.settings.edit'
   // Module availability of the active company (licensed AND activated, server-computed). Not even an installation
   // administrator passes without it: the module itself is off for the company.
   | `module.${ModuleCode}`
@@ -154,6 +158,13 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
           return has(hrCodes.employeesCreate);
         case 'hr.employees.update':
           return has(hrCodes.employeesUpdate);
+        case 'inventory.settings.view':
+          // As on the server: whoever may create or edit the settings may also read them.
+          return ['inventory.settings.view', 'inventory.settings.create', 'inventory.settings.edit'].some(has);
+        case 'inventory.settings.create':
+        case 'inventory.settings.edit':
+          // The code of this hint is the server permission code itself.
+          return has(permission);
         default:
           return false;
       }
