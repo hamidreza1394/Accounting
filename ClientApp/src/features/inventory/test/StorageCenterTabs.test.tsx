@@ -24,7 +24,8 @@ const routes = [
 
 const saved = {
   periodId: 'p1', allowsWrites: true, id: 'c1', rowVersion: 'v1', code: '01', codeLocked: false, name: 'مرکز تهران', status: 'active', statusReason: '',
-  regionId: null, keeperName: '', phone: '', postalCode: '', address: '', tafsiliCode: '', tafsiliTitle: '', warehouseIds: [], docks: [],
+  regionId: 'r1', keeperName: '', phone: '021-88123456', postalCode: '', address: 'نشانی', tafsiliCode: '', tafsiliTitle: '', warehouseIds: [], docks: [],
+  tafsiliSecondTitle: '', tafsiliClassification: '', tafsiliParentCode: '', tafsiliCurrency: '', usedWarehouseIds: [], dockPairs: [], notes: [], messages: [], attachments: [],
   createdAtUtc: '2026-12-01T08:00:00Z', updatedAtUtc: '2026-12-01T08:00:00Z',
 };
 const api = () =>
@@ -32,7 +33,8 @@ const api = () =>
     ...antiforgeryRoute,
     'GET /api/v1/inventory/storage-centers/options': {
       status: 200,
-      body: { periodId: 'p1', allowsWrites: true, codeLength: 2, nextCode: '01', warehouseCodeLength: 2, nextWarehouseCode: '01', regions: [], warehouses: [] },
+      body: { periodId: 'p1', allowsWrites: true, codeLength: 2, codeLengthLocked: false, nextCode: '01', warehouseCodeLength: 2, nextWarehouseCode: '01',
+        regions: [{ id: 'r1', parentId: null, name: 'تهران', rowVersion: 'v1' }], warehouses: [], centers: [] },
     },
     'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: saved },
     'POST /api/v1/inventory/storage-centers': { status: 200, body: saved },
@@ -53,7 +55,10 @@ async function fillAndPress(button: string) {
     </AppShell>,
   );
   const user = userEvent.setup();
-  await user.type(await screen.findByRole('textbox', { name: 'عنوان' }), 'مرکز تهران');
+  await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r1');
+  await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
+  await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'نشانی');
   await user.click(screen.getByRole('button', { name: button }));
 }
 
@@ -87,7 +92,7 @@ describe('storage center tabs', () => {
     await fillAndPress('ذخیره و جدید');
 
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
-    expect((screen.getByRole('textbox', { name: 'عنوان' }) as HTMLInputElement).value).toBe('');
+    expect((screen.getByRole('textbox', { name: 'نام *' }) as HTMLInputElement).value).toBe('');
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
   });
 });

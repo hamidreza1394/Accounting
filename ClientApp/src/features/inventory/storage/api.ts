@@ -1,4 +1,4 @@
-import { ApiError, getJson, sendJson } from '@/api/client';
+import { ApiError, apiUrl, getJson, sendJson } from '@/api/client';
 import { isNetworkFailure } from '@/api/errorContract';
 import { ContractError } from '../api';
 
@@ -9,7 +9,13 @@ export const statusLabel: Record<CenterStatus, string> = { active: 'فعال', s
 
 export type Region = { id: string; parentId: string | null; name: string; rowVersion: string };
 export type Warehouse = { id: string; code: string; name: string; storageCenterId: string | null };
+export type CenterRef = { id: string; code: string; name: string; tafsiliCode: string; tafsiliTitle: string };
 export type Dock = { key: string; id: string | null; name: string; isActive: boolean; isDefault: boolean };
+/** Which dock serves which warehouse of the center. */
+export type DockPair = { warehouseId: string; dockName: string };
+export type Note = { key: string; id: string | null; title: string; text: string; isPinned: boolean; author: string; createdAtUtc: string | null };
+export type Message = { key: string; id: string | null; text: string; author: string; createdAtUtc: string | null };
+export type Attachment = { id: string; name: string; size: number };
 export type CenterRow = {
   id: string;
   code: string;
@@ -26,11 +32,13 @@ export type CenterOptions = {
   periodId: string;
   allowsWrites: boolean;
   codeLength: number;
+  codeLengthLocked: boolean;
   nextCode: string | null;
   nextWarehouseCode: string | null;
   warehouseCodeLength: number;
   regions: Region[];
   warehouses: Warehouse[];
+  centers: CenterRef[];
 };
 /** What the user edits. */
 export type CenterDraft = {
@@ -43,8 +51,17 @@ export type CenterDraft = {
   address: string;
   tafsiliCode: string;
   tafsiliTitle: string;
+  tafsiliSecondTitle: string;
+  tafsiliClassification: string;
+  tafsiliParentCode: string;
+  tafsiliCurrency: string;
+  status: CenterStatus;
+  statusReason: string;
   warehouseIds: string[];
   docks: Dock[];
+  dockPairs: DockPair[];
+  notes: Note[];
+  messages: Message[];
 };
 export type CenterDetail = CenterDraft & {
   id: string;
@@ -52,8 +69,8 @@ export type CenterDetail = CenterDraft & {
   allowsWrites: boolean;
   rowVersion: string;
   codeLocked: boolean;
-  status: CenterStatus;
-  statusReason: string;
+  usedWarehouseIds: string[];
+  attachments: Attachment[];
   createdAtUtc: string;
   updatedAtUtc: string;
 };
@@ -130,11 +147,22 @@ export function parseOptions(value: unknown): CenterOptions {
     periodId: text(body['periodId']),
     allowsWrites: flag(body['allowsWrites']),
     codeLength: int(body['codeLength']),
+    codeLengthLocked: flag(body['codeLengthLocked']),
     nextCode: optionalText(body['nextCode']),
     nextWarehouseCode: optionalText(body['nextWarehouseCode']),
     warehouseCodeLength: int(body['warehouseCodeLength']),
     regions: list(body['regions']).map(region),
     warehouses: list(body['warehouses']).map(warehouse),
+    centers: list(body['centers']).map((entry) => {
+      const item = record(entry);
+      return {
+        id: text(item['id']),
+        code: text(item['code']),
+        name: text(item['name']),
+        tafsiliCode: text(item['tafsiliCode']),
+        tafsiliTitle: text(item['tafsiliTitle']),
+      };
+    }),
   };
 }
 
@@ -157,6 +185,37 @@ export function parseDetail(value: unknown): CenterDetail {
     address: text(body['address']),
     tafsiliCode: text(body['tafsiliCode']),
     tafsiliTitle: text(body['tafsiliTitle']),
+    tafsiliSecondTitle: text(body['tafsiliSecondTitle']),
+    tafsiliClassification: text(body['tafsiliClassification']),
+    tafsiliParentCode: text(body['tafsiliParentCode']),
+    tafsiliCurrency: text(body['tafsiliCurrency']),
+    usedWarehouseIds: list(body['usedWarehouseIds']).map(text),
+    dockPairs: list(body['dockPairs']).map((entry) => {
+      const item = record(entry);
+      return { warehouseId: text(item['warehouseId']), dockName: text(item['dockName']) };
+    }),
+    notes: list(body['notes']).map((entry) => {
+      const item = record(entry);
+      const id = text(item['id']);
+      return {
+        key: id,
+        id,
+        title: text(item['title']),
+        text: text(item['text']),
+        isPinned: flag(item['isPinned']),
+        author: text(item['author']),
+        createdAtUtc: text(item['createdAtUtc']),
+      };
+    }),
+    messages: list(body['messages']).map((entry) => {
+      const item = record(entry);
+      const id = text(item['id']);
+      return { key: id, id, text: text(item['text']), author: text(item['author']), createdAtUtc: text(item['createdAtUtc']) };
+    }),
+    attachments: list(body['attachments']).map((entry) => {
+      const item = record(entry);
+      return { id: text(item['id']), name: text(item['name']), size: int(item['size']) };
+    }),
     warehouseIds: list(body['warehouseIds']).map(text),
     docks: list(body['docks']).map((entry) => {
       const item = record(entry);
@@ -201,25 +260,29 @@ export async function saveCenter(
     rowVersion,
     ...draft,
     docks: draft.docks.map(({ key: _key, ...dock }) => dock),
+    notes: draft.notes.map(({ id, title, text, isPinned }) => ({ id, title, text, isPinned })),
+    // Sent messages never change, so only the new ones travel.
+    messages: draft.messages.filter((message) => message.id === null).map(({ text }) => ({ text })),
   };
   const response = await sendJson(id ? 'PUT' : 'POST', id ? `${centersPath}/${encodeURIComponent(id)}` : centersPath, body);
   return parseDetail(await response.json());
 }
 
-export async function changeStatus(
-  id: string,
-  periodId: string,
-  rowVersion: string,
-  next: CenterStatus,
-  reason: string,
-): Promise<CenterDetail> {
-  const response = await sendJson('POST', `${centersPath}/${encodeURIComponent(id)}/status`, {
-    periodId,
-    rowVersion,
-    status: next,
-    reason,
+const attachmentPath = (centerId: string, id: string) =>
+  `${centersPath}/${encodeURIComponent(centerId)}/attachments/${encodeURIComponent(id)}`;
+export const attachmentUrl = (centerId: string, id: string) => apiUrl(attachmentPath(centerId, id));
+export async function uploadAttachment(centerId: string, periodId: string, file: File): Promise<void> {
+  // The module gate accepts JSON bodies only, so the bytes travel as base64.
+  const content = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error('file_read_failed'));
+    reader.readAsDataURL(file);
   });
-  return parseDetail(await response.json());
+  await sendJson('POST', `${centersPath}/${encodeURIComponent(centerId)}/attachments`, { periodId, name: file.name, content });
+}
+export async function removeAttachment(centerId: string, id: string): Promise<void> {
+  await sendJson('POST', `${attachmentPath(centerId, id)}/delete`);
 }
 
 export async function deleteCenter(id: string, periodId: string, rowVersion: string): Promise<void> {
@@ -253,6 +316,9 @@ const byCode: Record<string, string> = {
   storage_duplicate_warehouse: 'انبار دیگری همین کد یا عنوان را دارد.',
   storage_center_in_use: 'مرکز دارای انبار، جایگاه یا تفصیلی است و حذف نمی‌شود.',
   storage_center_has_stock: 'مرکز موجودی یا سند دارد و غیرفعال نمی‌شود.',
+  storage_deactivate_forbidden: 'شما مجوز تغییر وضعیت مرکز را ندارید.',
+  storage_attachment_too_large: 'اندازهٔ هر پیوست حداکثر ۵ مگابایت است.',
+  storage_attachment_limit: 'تعداد پیوست‌های این مرکز به حد مجاز رسیده است.',
   storage_region_in_use: 'بخش دارای زیربخش یا مرکز نگهداری است و حذف نمی‌شود.',
   storage_not_found: 'مورد پیدا نشد؛ شاید کاربر دیگری آن را حذف کرده است.',
   module_unavailable: 'زیرسیستم انبار برای این شرکت فعال نیست.',

@@ -1,37 +1,37 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
-import { ArrowRightLeft, FilePlus2, RefreshCw, Save, SaveAll, SaveOff, Trash2 } from 'lucide-react';
+import { useCallback, useContext, useEffect, useState, type KeyboardEvent } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { FormField, Input, Select, Textarea } from '@/components/ui/FormField';
-import { Tabs } from '@/components/ui/Tabs';
 import { useFormGuard } from '@/lib/formGuard';
 import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useNavigate } from '@/lib/router';
 import {
   addWarehouse,
-  changeStatus,
   deleteCenter,
   loadCenter,
   loadHistory,
   loadOptions,
+  removeAttachment,
   saveCenter,
   statusLabel,
   storageErrors,
+  uploadAttachment,
   type CenterDetail,
   type CenterDraft,
   type CenterOptions,
-  type CenterStatus,
-  type Dock,
-  type HistoryEntry,
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
+import { blankDraft, draftOf, fa, missingFields, requiredTotal, statusChoices } from './formModel';
+import { TabList, ToolButton } from './formParts';
+import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
+import { Icon } from './icons';
+import { MainTab } from './MainTab';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
-import { StatusMark } from './StatusMark';
+import './storage.css';
 
 export type StorageCenterFormProps = {
   /** Null for a new center. */
@@ -44,27 +44,10 @@ export type StorageCenterFormProps = {
   onUnauthenticated: (error: unknown) => boolean;
 };
 
-const blank = (code: string): CenterDraft => ({
-  code,
-  name: '',
-  regionId: null,
-  keeperName: '',
-  phone: '',
-  postalCode: '',
-  address: '',
-  tafsiliCode: '',
-  tafsiliTitle: '',
-  warehouseIds: [],
-  docks: [],
-});
-
-function draftOf(detail: CenterDetail): CenterDraft {
-  const { code, name, regionId, keeperName, phone, postalCode, address, tafsiliCode, tafsiliTitle, warehouseIds, docks } = detail;
-  return { code, name, regionId, keeperName, phone, postalCode, address, tafsiliCode, tafsiliTitle, warehouseIds, docks };
-}
-
 type After = 'stay' | 'new' | 'close';
-let dockSequence = 0;
+type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 'taf' | 'links';
+const maxAttachmentBytes = 5 * 1024 * 1024;
+let pendingSequence = 0;
 
 export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
@@ -73,25 +56,25 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
 
   const [options, setOptions] = useState<CenterOptions | null>(null);
   const [detail, setDetail] = useState<CenterDetail | null>(null);
-  const [draft, setDraft] = useState<CenterDraft>(() => blank(''));
-  const [baseline, setBaseline] = useState<CenterDraft>(() => blank(''));
+  const [draft, setDraft] = useState<CenterDraft>(() => blankDraft(''));
+  const [baseline, setBaseline] = useState<CenterDraft>(() => blankDraft(''));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [stale, setStale] = useState<'changed' | 'gone' | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState('main');
+  const [tab, setTab] = useState<TabId>('main');
   const [attempt, setAttempt] = useState(0);
-  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'status' | 'delete' | 'discard' | null>(null);
-  const [nextStatus, setNextStatus] = useState<CenterStatus>('suspended');
-  const [reason, setReason] = useState('');
-  const [warehouseName, setWarehouseName] = useState('');
+  const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
+  const [dialog, setDialog] = useState<'delete' | null>(null);
+  const [message, setMessage] = useState('');
+  const [tafsiliOn, setTafsiliOn] = useState(false);
+  const [pending, setPending] = useState<PendingFile[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
   const title = centerId ? `مرکز نگهداری ${detail?.name ?? ''}`.trim() : 'مرکز نگهداری جدید';
   useDocumentTitle(title);
   const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, title });
@@ -106,6 +89,9 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     setDetail(next);
     setDraft(value);
     setBaseline(value);
+    setTafsiliOn(value.tafsiliCode !== '' || value.tafsiliTitle !== '');
+    setPending([]);
+    setRemoved([]);
   }, []);
 
   useEffect(() => {
@@ -119,7 +105,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         setOptions(nextOptions);
         if (nextDetail) show(nextDetail);
         else {
-          const value = blank(nextOptions.nextCode ?? '');
+          const value = blankDraft(nextOptions.nextCode ?? '');
           setDraft(value);
           setBaseline(value);
         }
@@ -137,22 +123,22 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     loadOptions().then(setOptions, (error: unknown) => void failed(error));
   });
 
+  // History feeds its two tabs, the count on the tab and the "last change" of the side panel.
   const version = detail?.rowVersion;
   useEffect(() => {
-    if (!centerId || (tab !== 'status' && tab !== 'history')) return undefined;
+    if (!centerId) return undefined;
     const controller = new AbortController();
-    setHistoryError(null);
     loadHistory(centerId, controller.signal).then(
-      (next) => {
-        if (!controller.signal.aborted) setHistory(next);
+      (entries) => {
+        if (!controller.signal.aborted) setHistory({ entries, error: null });
       },
       (error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
-        setHistoryError(storageErrors(error, false)[0] ?? null);
+        setHistory({ entries: null, error: storageErrors(error, false)[0] ?? null });
       },
     );
     return () => controller.abort();
-  }, [centerId, tab, version, failed]);
+  }, [centerId, version, failed]);
 
   const closeThisTab = useCallback(() => {
     const own = tabs?.state.tabs.find((entry) => entry.key === tabKey);
@@ -176,9 +162,12 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   const periodId = options.periodId;
   const readOnly = !allowsWrites || !(centerId ? canEdit : canCreate) || stale !== null;
   const codeLocked = detail?.codeLocked ?? false;
-  const set = <K extends keyof CenterDraft>(key: K, value: CenterDraft[K]) => {
+  const usedWarehouseIds = detail?.usedWarehouseIds ?? [];
+  const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
+  const change = (patch: Partial<CenterDraft>) => {
     setSaved(false);
-    setDraft((current) => ({ ...current, [key]: value }));
+    setMessage('');
+    setDraft((current) => ({ ...current, ...patch }));
   };
 
   const report = (error: unknown) => {
@@ -192,6 +181,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     if (busy) return;
     setBusy(true);
     setErrors([]);
+    setMessage('');
     setSaved(false);
     try {
       await action();
@@ -202,12 +192,47 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     }
   };
 
+  /** Uploads and removals run after the record is saved; what fails stays pending. */
+  const syncAttachments = async (id: string, periodId: string) => {
+    for (const attachmentId of removed) {
+      await removeAttachment(id, attachmentId);
+      setRemoved((current) => current.filter((item) => item !== attachmentId));
+    }
+    for (const item of pending) {
+      await uploadAttachment(id, periodId, item.file);
+      setPending((current) => current.filter((entry) => entry.id !== item.id));
+    }
+  };
+
+  const missing = missingFields(draft);
+
   const save = (after: After) =>
     run(async () => {
+      if (missing.length > 0) {
+        setTab('main');
+        setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
+        return;
+      }
+      if (tafsiliOn && (!draft.tafsiliCode.trim() || !draft.tafsiliTitle.trim())) {
+        setTab('taf');
+        setErrors(['تفصیلی فعال شده است؛ کد و عنوان آن را بنویسید یا آن را خاموش کنید.']);
+        return;
+      }
       const result = await saveCenter(centerId, periodId, detail?.rowVersion ?? null, draft);
       storageChanged();
+      const hasFiles = pending.length > 0 || removed.length > 0;
+      if (hasFiles) {
+        try {
+          await syncAttachments(result.id, periodId);
+        } catch (error) {
+          if (failed(error)) return;
+          if (centerId) setDetail(result);
+          setErrors(['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)]);
+          return;
+        }
+      }
       if (centerId) {
-        show(result);
+        show(hasFiles ? await loadCenter(centerId) : result);
         setSaved(true);
         if (after === 'new') navigate(`${centersRoute}/new`);
         // Closed by the effect below, after the form is registered as clean.
@@ -216,10 +241,11 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       }
       if (after === 'new') {
         const next = await loadOptions();
-        const value = blank(next.nextCode ?? '');
+        const value = blankDraft(next.nextCode ?? '');
         setOptions(next);
         setDraft(value);
         setBaseline(value);
+        setTafsiliOn(false);
         setSaved(true);
         setTab('main');
         return;
@@ -231,331 +257,262 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
 
-  const reload = () => {
-    if (dirty && !stale) setDialog('discard');
-    else setAttempt((value) => value + 1);
-  };
-
-  const confirmStatus = () =>
-    run(async () => {
-      if (!detail) return;
-      const result = await changeStatus(detail.id, periodId, detail.rowVersion, nextStatus, reason);
-      setDialog(null);
-      storageChanged();
-      show(result);
-      setSaved(true);
-    });
-
   const confirmDelete = () =>
     run(async () => {
       if (!detail) return;
       await deleteCenter(detail.id, periodId, detail.rowVersion);
       setDialog(null);
       setBaseline(draft);
+      setPending([]);
+      setRemoved([]);
       storageChanged();
       closeThisTab();
     });
 
-  const createWarehouse = () =>
-    run(async () => {
-      const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', warehouseName);
-      setWarehouseName('');
+  const createWarehouse = async (name: string) => {
+    let created = false;
+    await run(async () => {
+      const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', name);
       setOptions(await loadOptions());
-      set('warehouseIds', [...draft.warehouseIds, added.id]);
+      change({ warehouseIds: [...draft.warehouseIds, added.id] });
       storageChanged();
+      created = true;
     });
-
-  const setDock = (key: string, change: Partial<Dock>) =>
-    set(
-      'docks',
-      draft.docks.map((dock) => {
-        if (dock.key === key) return { ...dock, ...change };
-        // Only one default dock.
-        return change.isDefault ? { ...dock, isDefault: false } : dock;
-      }),
-    );
-
-  const otherStatuses = (Object.keys(statusLabel) as CenterStatus[]).filter((value) => value !== detail?.status);
-  const openStatus = () => {
-    setErrors([]);
-    setReason('');
-    setNextStatus(otherStatuses[0] ?? 'active');
-    setDialog('status');
+    return created;
   };
 
-  const main = (
-    <fieldset disabled={readOnly || busy} className="flex flex-col gap-6">
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <FormField
-          label="کد"
-          required
-          hint={codeLocked ? 'مرکز به انبار متصل است و کد قفل است.' : `${new Intl.NumberFormat('fa-IR').format(options.codeLength)} رقم`}
-        >
-          <Input dir="ltr" inputMode="numeric" maxLength={options.codeLength} readOnly={codeLocked} value={draft.code} onChange={(event) => set('code', event.target.value)} />
-        </FormField>
-        <FormField label="عنوان" required>
-          <Input maxLength={200} value={draft.name} onChange={(event) => set('name', event.target.value)} />
-        </FormField>
-        <FormField label="بخش">
-          <Select value={draft.regionId ?? ''} onChange={(event) => set('regionId', event.target.value || null)}>
-            <option value="">بدون بخش</option>
-            {regionTree(options.regions).map((region) => (
-              <option key={region.id} value={region.id}>
-                {region.path}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="انباردار">
-          <Input maxLength={200} value={draft.keeperName} onChange={(event) => set('keeperName', event.target.value)} />
-        </FormField>
-        <FormField label="تلفن" hint="با پیش‌شماره، مثل ۰۲۱-۸۸۱۲۳۴۵۶">
-          <Input dir="ltr" inputMode="tel" value={draft.phone} onChange={(event) => set('phone', event.target.value)} />
-        </FormField>
-        <FormField label="کد پستی" hint="۱۰ رقم">
-          <Input dir="ltr" inputMode="numeric" value={draft.postalCode} onChange={(event) => set('postalCode', event.target.value)} />
-        </FormField>
-        <FormField label="نشانی" className="md:col-span-2 xl:col-span-3">
-          <Textarea maxLength={1000} value={draft.address} onChange={(event) => set('address', event.target.value)} />
-        </FormField>
-      </div>
+  const addFiles = (files: File[]) => {
+    if (readOnly) return;
+    if (files.some((file) => file.size > maxAttachmentBytes || file.size === 0)) {
+      setMessage('اندازهٔ هر پیوست حداکثر ۵ مگابایت است و فایل خالی پذیرفته نمی‌شود.');
+    }
+    const accepted = files
+      .filter((file) => file.size > 0 && file.size <= maxAttachmentBytes)
+      .map((file) => ({ id: `pending-${(pendingSequence += 1)}`, file }));
+    setPending((current) => [...current, ...accepted]);
+  };
+  const removeFile = (id: string) => {
+    if (pending.some((item) => item.id === id)) setPending((current) => current.filter((item) => item.id !== id));
+    else setRemoved((current) => [...current, id]);
+  };
 
-      <section className="flex flex-col gap-2">
-        <h2 className="font-bold text-ink">انبارهای مرکز</h2>
-        {options.warehouses.length === 0 ? <p className="text-sm text-sub">هنوز انباری تعریف نشده است.</p> : null}
-        <ul className="grid gap-1 md:grid-cols-2 xl:grid-cols-3">
-          {options.warehouses.map((warehouse) => {
-            const elsewhere = warehouse.storageCenterId !== null && warehouse.storageCenterId !== centerId;
-            return (
-              <li key={warehouse.id}>
-                <label className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm">
-                  <input
-                    type="checkbox"
-                    disabled={elsewhere}
-                    checked={draft.warehouseIds.includes(warehouse.id)}
-                    onChange={(event) =>
-                      set(
-                        'warehouseIds',
-                        event.target.checked ? [...draft.warehouseIds, warehouse.id] : draft.warehouseIds.filter((id) => id !== warehouse.id),
-                      )
-                    }
-                  />
-                  <bdi dir="ltr" className="tabular-nums">
-                    {warehouse.code}
-                  </bdi>
-                  <span className="font-medium">{warehouse.name}</span>
-                  {elsewhere ? <span className="text-xs text-sub">(متصل به مرکز دیگر)</span> : null}
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-        {canCreate && !readOnly ? (
-          <div className="flex max-w-md flex-wrap items-center gap-2">
-            <Input aria-label="عنوان انبار جدید" placeholder="عنوان انبار جدید" className="flex-1" maxLength={200} value={warehouseName} onChange={(event) => setWarehouseName(event.target.value)} />
-            <Button type="button" variant="outline" size="lg" disabled={!warehouseName.trim()} onClick={() => void createWarehouse()}>
-              افزودن انبار
-            </Button>
-          </div>
-        ) : null}
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h2 className="font-bold text-ink">جایگاه‌ها</h2>
-        {draft.docks.map((dock, index) => (
-          <div key={dock.key} className="flex flex-wrap items-center gap-3">
-            <Input aria-label={`عنوان جایگاه ${index + 1}`} className="max-w-xs" maxLength={200} value={dock.name} onChange={(event) => setDock(dock.key, { name: event.target.value })} />
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input type="checkbox" checked={dock.isDefault} onChange={(event) => setDock(dock.key, { isDefault: event.target.checked })} />
-              پیش‌فرض
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input type="checkbox" checked={dock.isActive} onChange={(event) => setDock(dock.key, { isActive: event.target.checked })} />
-              فعال
-            </label>
-            <Button type="button" variant="ghost" size="icon" aria-label={`حذف جایگاه ${index + 1}`} onClick={() => set('docks', draft.docks.filter((item) => item.key !== dock.key))}>
-              <Trash2 aria-hidden="true" />
-            </Button>
-          </div>
-        ))}
-        {!readOnly ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className="self-start"
-            onClick={() => set('docks', [...draft.docks, { key: `new-${(dockSequence += 1)}`, id: null, name: '', isActive: true, isDefault: false }])}
-          >
-            افزودن جایگاه
-          </Button>
-        ) : null}
-      </section>
-    </fieldset>
-  );
-
-  const tafsili = (
-    <fieldset disabled={readOnly || busy} className="grid max-w-2xl gap-4 md:grid-cols-2">
-      <FormField label="کد تفصیلی">
-        <Input dir="ltr" maxLength={50} value={draft.tafsiliCode} onChange={(event) => set('tafsiliCode', event.target.value)} />
-      </FormField>
-      <FormField label="عنوان تفصیلی">
-        <Input maxLength={200} value={draft.tafsiliTitle} onChange={(event) => set('tafsiliTitle', event.target.value)} />
-      </FormField>
-    </fieldset>
-  );
-
-  const historyTable = (statusOnly: boolean) => {
-    if (historyError) return <Alert tone="error">{historyError}</Alert>;
-    if (!history) return <LoadingState label="در حال دریافت سوابق…" />;
-    const rows = history
-      .filter((entry) => !statusOnly || entry.eventType === 'StorageCenterStatusChanged')
-      .flatMap((entry, entryIndex) => entry.changes.map((change, index) => ({ ...change, entry, key: `${entryIndex}-${index}` })));
-    if (rows.length === 0) return <p className="text-sm text-sub">سابقه‌ای ثبت نشده است.</p>;
-    return (
-      <div className="overflow-x-auto rounded-xl border border-line bg-white">
-        <table className="w-full min-w-max text-sm md:min-w-full">
-          <caption className="sr-only">{statusOnly ? 'تاریخچهٔ وضعیت' : 'سوابق تغییرات'}</caption>
-          <thead>
-            <tr>
-              {['تاریخ', 'کاربر', 'فیلد', 'مقدار قبلی', 'مقدار جدید'].map((head) => (
-                <th key={head} scope="col" className="border-b border-line bg-cool px-4 py-3 text-start font-semibold">
-                  {head}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key} className="border-b border-line last:border-b-0">
-                <td className="px-4 py-2.5">{formatDateTime(row.entry.occurredAtUtc)}</td>
-                <td className="px-4 py-2.5">{row.entry.userName}</td>
-                <td className="px-4 py-2.5 font-medium">{row.field}</td>
-                <td className="px-4 py-2.5">{row.old || '—'}</td>
-                <td className="px-4 py-2.5">{row.new || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+  const setTafsili = (value: boolean) => {
+    setTafsiliOn(value);
+    change(
+      value
+        ? { tafsiliTitle: draft.tafsiliTitle || draft.name }
+        : { tafsiliCode: '', tafsiliTitle: '', tafsiliSecondTitle: '', tafsiliClassification: '', tafsiliParentCode: '', tafsiliCurrency: '' },
     );
   };
 
   const canSave = !readOnly && !busy && (centerId === null || dirty);
+  const savedStatus = detail?.status ?? 'active';
+  const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
+  const region = regionTree(options.regions).find((item) => item.id === draft.regionId);
+  const historyCount = history.entries?.reduce((sum, entry) => sum + entry.changes.length, 0) ?? 0;
+  const last = history.entries?.[0];
+  const hasDependents =
+    detail !== null && (detail.warehouseIds.length > 0 || detail.docks.length > 0 || detail.tafsiliCode !== '' || detail.tafsiliTitle !== '');
+
+  const askDelete = () => {
+    setErrors([]);
+    if (hasDependents) {
+      const parts = [
+        detail.warehouseIds.length > 0 && 'انبارِ متصل',
+        detail.docks.length > 0 && 'جایگاه',
+        (detail.tafsiliCode || detail.tafsiliTitle) && 'تفصیلی',
+      ].filter(Boolean);
+      setMessage(`حذف نمی‌شود، چون این مرکز این وابسته‌ها را دارد: ${parts.join('، ')}.`);
+      return;
+    }
+    setDialog('delete');
+  };
+
+  const keys = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      if (canSave) void save('stay');
+    }
+  };
+
+  const tabItems: { id: TabId; label: string; count?: number }[] = [
+    { id: 'main', label: 'اطلاعات اصلی' },
+    { id: 'log', label: 'تاریخچهٔ وضعیت' },
+    { id: 'audit', label: 'سوابق تغییرات', ...(historyCount ? { count: historyCount } : {}) },
+    { id: 'chat', label: 'مکالمات', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
+    { id: 'notes', label: 'یادداشت‌ها', ...(draft.notes.length ? { count: draft.notes.length } : {}) },
+    { id: 'files', label: 'پیوست‌ها', ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
+    { id: 'proc', label: 'فرآیندهای مرتبط' },
+    { id: 'taf', label: 'اطلاعات تفصیلی' },
+    { id: 'links', label: 'تفصیلی‌های مرتبط' },
+  ];
+  const newRecordHistory: HistoryState = centerId ? history : { entries: [], error: null };
 
   return (
-    <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold text-ink">{title}</h1>
-          {detail ? <StatusMark status={detail.status} /> : null}
-          {dirty ? <span className="text-sm font-medium text-warning">ذخیره نشده</span> : null}
-        </div>
-        <div role="toolbar" aria-label="عملیات مرکز نگهداری" className="flex flex-wrap gap-2">
-          {canCreate && allowsWrites ? (
-            <Button type="button" variant="outline" size="lg" onClick={() => navigate(`${centersRoute}/new`)}>
-              <FilePlus2 aria-hidden="true" />
-              جدید
-            </Button>
-          ) : null}
-          <Button type="button" size="lg" disabled={!canSave} onClick={() => void save('stay')}>
-            <Save aria-hidden="true" />
-            ذخیره
-          </Button>
-          {canCreate ? (
-            <Button type="button" variant="outline" size="lg" disabled={!canSave} onClick={() => void save('new')}>
-              <SaveAll aria-hidden="true" />
-              ذخیره و جدید
-            </Button>
-          ) : null}
-          <Button type="button" variant="outline" size="lg" disabled={!canSave} onClick={() => void save('close')}>
-            <SaveOff aria-hidden="true" />
-            ذخیره و بستن
-          </Button>
-          {centerId && canDeactivate && allowsWrites ? (
-            <Button type="button" variant="outline" size="lg" disabled={busy || dirty || stale !== null} title={dirty ? 'اول تغییرات را ذخیره کنید' : undefined} onClick={openStatus}>
-              <ArrowRightLeft aria-hidden="true" />
-              تغییر وضعیت
-            </Button>
-          ) : null}
-          {centerId && canDelete && allowsWrites ? (
-            <Button type="button" variant="destructive" size="lg" disabled={busy || stale !== null} onClick={() => { setErrors([]); setDialog('delete'); }}>
-              <Trash2 aria-hidden="true" />
-              حذف
-            </Button>
-          ) : null}
-          <Button type="button" variant="ghost" size="lg" disabled={busy} onClick={reload}>
-            <RefreshCw aria-hidden="true" />
-            تازه‌سازی
-          </Button>
-        </div>
-      </header>
+    <div className="sc" onKeyDown={keys}>
+      <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی</span>
 
-      {!allowsWrites ? <Alert tone="info">دورهٔ مالی بسته است؛ اطلاعات فقط قابل مشاهده است.</Alert> : null}
-      {detail?.status === 'suspended' ? <Alert tone="warning">این مرکز معلق است و سند جدید نمی‌پذیرد. {detail.statusReason}</Alert> : null}
-      {detail?.status === 'inactive' ? <Alert tone="info">این مرکز غیرفعال است. {detail.statusReason}</Alert> : null}
+      {!allowsWrites ? (
+        <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
+          دورهٔ مالی بسته است. این مرکز فقط خواندنی است.
+        </div>
+      ) : null}
       {stale === 'changed' ? (
         <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>بارگذاری نسخهٔ تازه</Button>}>
-          کاربر دیگری این مرکز را تغییر داده است و تغییر شما ذخیره نشد. با بارگذاری نسخهٔ تازه، نوشته‌های ذخیره‌نشدهٔ شما کنار می‌رود.
+          این مرکز بعد از باز شدن این تب، در جای دیگری تغییر کرده است و تغییر شما ذخیره نشد.
         </Alert>
       ) : null}
       {stale === 'gone' ? (
-        <Alert tone="error" action={<Button type="button" variant="outline" onClick={() => { guard.markClean(); setBaseline(draft); closeThisTab(); }}>بستن تب</Button>}>
-          این مرکز توسط کاربر دیگری حذف شده است.
+        <Alert tone="error" action={<Button type="button" variant="outline" onClick={() => { guard.markClean(); setBaseline(draft); setPending([]); setRemoved([]); closeThisTab(); }}>بستن تب</Button>}>
+          این مرکز حذف شده است.
         </Alert>
       ) : null}
       {errors.length > 0 && dialog === null ? (
         <Alert tone="error">
-          {errors.map((message) => (
-            <span key={message} className="block">
-              {message}
+          {errors.map((text) => (
+            <span key={text} className="block">
+              {text}
             </span>
           ))}
         </Alert>
       ) : null}
-      <p role="status" className={saved ? 'text-sm font-semibold text-success' : 'sr-only'}>
-        {saved ? 'ذخیره شد.' : ''}
+
+      <div className="panel">
+        <div className="hd">
+          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e8f3f4] text-[var(--sc-teal)]">
+            <Icon name="warehouse" size={22} />
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-[19px] font-bold">{draft.name || 'مرکز نگهداری جدید'}</h1>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#6b7c8d]">
+              <span>کد {draft.code ? fa(draft.code) : '—'}</span>
+              <span>{region ? region.path.replaceAll(' / ', ' ‹ ') : 'بدون بخش'}</span>
+              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
+                <Icon name={status.icon} size={14} stroke={2} />
+                {statusLabel[status.value]}
+              </span>
+            </div>
+          </div>
+          <div className="flex-1" />
+          {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
+          <button type="button" className="btn" onClick={() => navigate(centersRoute)}>
+            بازگشت به فهرست
+          </button>
+        </div>
+        <div className="bar" role="toolbar" aria-label="عملیات فرم">
+          <ToolButton icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${centersRoute}/new`)} />
+          <ToolButton icon="open" label="باز کردن" onClick={() => navigate(centersRoute)} />
+          <span className="sep" />
+          <ToolButton icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
+          <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
+          <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
+          <span className="sep" />
+          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => setMessage('طراحی و چاپ «شناسنامهٔ مرکز» در مرحلهٔ بعد اضافه می‌شود.')} />
+          <span className="flex-1" />
+          <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
+          <span className="sep" />
+          <ToolButton icon="bell" label="اعلان‌ها" iconOnly onClick={() => setMessage('اعلان جدیدی نیست.')} />
+          <ToolButton icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره می‌کند.')} />
+        </div>
+      </div>
+
+      <div className="layout">
+        <section className="panel min-h-[640px] min-w-0 flex-1">
+          <TabList<TabId> label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
+          <div role="tabpanel" aria-label={tabItems.find((item) => item.id === tab)?.label} className="px-[22px] py-[18px]">
+            <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
+              {tab === 'main' ? (
+                <MainTab
+                  draft={draft}
+                  options={options}
+                  centerId={centerId}
+                  savedStatus={savedStatus}
+                  codeLocked={codeLocked}
+                  usedWarehouseIds={usedWarehouseIds}
+                  canDeactivate={canDeactivate}
+                  canCreate={canCreate && !readOnly}
+                  change={change}
+                  notify={setMessage}
+                  createWarehouse={createWarehouse}
+                />
+              ) : null}
+              {tab === 'log' ? <StatusLogTab history={newRecordHistory} /> : null}
+              {tab === 'audit' ? <AuditTab history={newRecordHistory} /> : null}
+              {tab === 'chat' ? <ChatTab draft={draft} change={change} /> : null}
+              {tab === 'notes' ? <NotesTab draft={draft} change={change} notify={setMessage} /> : null}
+              {tab === 'files' ? <FilesTab centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
+              {tab === 'proc' ? <ProcessTab /> : null}
+              {tab === 'taf' ? (
+                <TafsiliTab
+                  draft={draft}
+                  change={change}
+                  enabled={tafsiliOn}
+                  setEnabled={setTafsili}
+                  parents={options.centers.filter((item) => item.id !== centerId && item.tafsiliCode !== '')}
+                />
+              ) : null}
+              {tab === 'links' ? <LinksTab /> : null}
+            </fieldset>
+          </div>
+        </section>
+
+        <aside className="panel rail" aria-label="خلاصهٔ مرکز">
+          <div>
+            {missing.length === 0 ? (
+              <span className="flex items-center gap-2 font-bold text-[var(--sc-ok)]">
+                <Icon name="tick" stroke={2} />
+                اطلاعات ضروری کامل است
+              </span>
+            ) : (
+              <>
+                <b>
+                  {fa(requiredTotal - missing.length)} از {fa(requiredTotal)} مورد از موارد ضروری
+                </b>
+                <progress className="progress" max={requiredTotal} value={requiredTotal - missing.length} aria-label="تکمیل موارد ضروری" />
+                {missing.map((label) => (
+                  <span key={label} className="text-xs text-[var(--sc-warn)]">
+                    {label} وارد نشده
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+          <div>
+            <small>موجودی کالا</small>
+            <b>{usedWarehouseIds.length > 0 ? 'دارای موجودی یا سند' : 'بدون موجودی'}</b>
+          </div>
+          <div>
+            <small>آخرین تغییر</small>
+            <span className="text-xs">{last ? `تغییر ${last.changes[0]?.field ?? ''}` : centerId ? 'تغییری ثبت نشده' : 'هنوز ذخیره نشده'}</span>
+            {last ? (
+              <small>
+                {last.userName}، {formatDateTime(last.occurredAtUtc)}
+              </small>
+            ) : null}
+          </div>
+          <div>
+            <b className="text-xs">طول کد مرکز نگهداری</b>
+            <div className="rounded-lg bg-[var(--sc-soft)] px-2.5 py-1.5">
+              {options.codeLengthLocked ? '🔒 ' : ''}
+              {fa(options.codeLength)} رقم
+              <div className="text-[11px] text-[var(--sc-muted)]">
+                {options.codeLengthLocked ? 'قفل است، چون مرکز نگهداری تعریف شده.' : 'بعد از ذخیرهٔ اولین مرکز دیگر تغییر نمی‌کند.'}{' '}
+                {fa(options.centers.length)} از {fa(10 ** options.codeLength - 1)} کد استفاده شده.
+              </div>
+              {options.codeLengthLocked ? null : (
+                <button type="button" className="tb text-[var(--sc-teal)]" onClick={() => navigate('/inventory/settings')}>
+                  تغییر در تنظیمات انبار
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <p role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : message ? 'text-[var(--sc-danger)]' : 'sr-only'}>
+        {saved ? 'ذخیره شد.' : message}
       </p>
 
-      <Tabs
-        label="بخش‌های فرم"
-        value={tab}
-        onValueChange={setTab}
-        items={[
-          { id: 'main', label: 'اطلاعات اصلی', content: main },
-          { id: 'tafsili', label: 'اطلاعات تفصیلی', content: tafsili },
-          ...(centerId
-            ? [
-                { id: 'status', label: 'تاریخچهٔ وضعیت', content: historyTable(true) },
-                { id: 'history', label: 'سوابق تغییرات', content: historyTable(false) },
-              ]
-            : []),
-        ]}
-      />
-
-      <ConfirmDialog
-        open={dialog === 'status'}
-        title="تغییر وضعیت مرکز"
-        confirmLabel="تغییر وضعیت"
-        busy={busy}
-        onConfirm={confirmStatus}
-        onCancel={() => setDialog(null)}
-      >
-        {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
-        <FormField label="وضعیت جدید">
-          <Select value={nextStatus} onChange={(event) => setNextStatus(event.target.value as CenterStatus)}>
-            {otherStatuses.map((value) => (
-              <option key={value} value={value}>
-                {statusLabel[value]}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        {nextStatus !== 'active' ? (
-          <FormField label="دلیل" required>
-            <Textarea maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
-          </FormField>
-        ) : null}
-      </ConfirmDialog>
       <ConfirmDialog
         open={dialog === 'delete'}
         tone="danger"
@@ -568,18 +525,6 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       >
         {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
       </ConfirmDialog>
-      <ConfirmDialog
-        open={dialog === 'discard'}
-        tone="danger"
-        title="تغییرات ذخیره نشده است"
-        description="با تازه‌سازی، تغییرات ذخیره‌نشده از بین می‌رود."
-        confirmLabel="تازه‌سازی"
-        onConfirm={() => {
-          setDialog(null);
-          setAttempt((value) => value + 1);
-        }}
-        onCancel={() => setDialog(null)}
-      />
     </div>
   );
 }

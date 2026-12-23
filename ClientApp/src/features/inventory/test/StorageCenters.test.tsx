@@ -26,6 +26,7 @@ const options = (overrides: Record<string, unknown> = {}) => ({
   warehouses: [
     { id: 'w1', code: '01', name: 'انبار مواد', storageCenterId: 'other', rowVersion: 'v1' },
   ],
+  centers: [{ id: 'other', code: '09', name: 'مرکز اصفهان', tafsiliCode: '', tafsiliTitle: '' }],
   ...overrides,
 });
 
@@ -41,13 +42,22 @@ const detail = (overrides: Record<string, unknown> = {}) => ({
   statusReason: '',
   regionId: 'r2',
   keeperName: '',
-  phone: '',
+  phone: '021-88123456',
   postalCode: '',
-  address: '',
+  address: 'خیابان آزمون',
   tafsiliCode: '',
   tafsiliTitle: '',
+  tafsiliSecondTitle: '',
+  tafsiliClassification: '',
+  tafsiliParentCode: '',
+  tafsiliCurrency: '',
   warehouseIds: [],
+  usedWarehouseIds: [],
   docks: [],
+  dockPairs: [],
+  notes: [],
+  messages: [],
+  attachments: [],
   createdAtUtc: '2026-12-01T08:00:00Z',
   updatedAtUtc: '2026-12-01T08:00:00Z',
   ...overrides,
@@ -113,7 +123,7 @@ describe('StorageCentersPage', () => {
 });
 
 describe('StorageCenterForm', () => {
-  it('proposes the next code, keeps a warehouse of another center closed and sends the draft', async () => {
+  it('proposes the next code, names the missing fields and sends the filled draft', async () => {
     const api = stubApi({
       ...routes,
       'POST /api/v1/inventory/storage-centers': { status: 200, body: detail() },
@@ -122,21 +132,54 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form(null);
 
-    const code = (await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement;
+    const code = (await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement;
     expect(code.value).toBe('01');
-    expect((screen.getByRole('checkbox', { name: /انبار مواد/ }) as HTMLInputElement).disabled).toBe(true);
-    await user.type(screen.getByRole('textbox', { name: 'عنوان' }), 'مرکز تهران');
+    await user.type(screen.getByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/برای ذخیره این موارد را پر کنید/)).toBeTruthy();
+    expect(sent(api, 'POST')).toHaveLength(0);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
+    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
-    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '01', name: 'مرکز تهران', warehouseIds: [] });
+    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '01', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
+  });
+
+  it('keeps a warehouse of another center closed and pairs a dock with a linked one', async () => {
+    const free = { id: 'w2', code: '02', name: 'انبار محصول', storageCenterId: null, rowVersion: 'v1' };
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': { status: 200, body: options({ warehouses: [...options().warehouses, free] }) },
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
+    await user.click(screen.getByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
+    expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
+    await user.click(screen.getByRole('button', { name: 'اتصال انبار' }));
+    await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
+    await user.click(screen.getByRole('button', { name: 'اتصال' }));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ warehouseIds: ['w2'], dockPairs: [{ warehouseId: 'w2', dockName: 'بارانداز' }] });
   });
 
   it('locks the code of a center linked to a warehouse', async () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ codeLocked: true }) } });
     form('c1');
 
-    expect(((await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement).readOnly).toBe(true);
+    expect(((await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement).readOnly).toBe(true);
   });
 
   it('warns about a concurrent edit instead of overwriting it', async () => {
@@ -148,7 +191,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'عنوان' }), ' نو');
+    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), ' نو');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
@@ -164,7 +207,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'تلفن' }), '12');
+    await user.type(await screen.findByRole('textbox', { name: 'تلفن *' }), '12');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByText('شمارهٔ تلفن معتبر نیست.')).toBeTruthy();
@@ -177,35 +220,58 @@ describe('StorageCenterForm', () => {
     });
     form('c1');
 
-    const name = await screen.findByRole('textbox', { name: 'عنوان' });
+    const name = await screen.findByRole('textbox', { name: 'نام *' });
     expect(name.closest('fieldset')?.disabled).toBe(true);
-    expect(screen.queryByRole('button', { name: 'حذف' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'تغییر وضعیت' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'حذف' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('sends a status change with its reason and shows field history', async () => {
+  it('asks a reason for a status change, sends it with the save and shows field history', async () => {
     const api = stubApi({
       ...routes,
       'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
-      'POST /api/v1/inventory/storage-centers/c1/status': { status: 200, body: detail({ status: 'suspended', statusReason: 'انبارگردانی', rowVersion: 'v2' }) },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ status: 'suspended', statusReason: 'انبارگردانی', rowVersion: 'v2' }) },
       'GET /api/v1/inventory/storage-centers/c1/history': {
         status: 200,
-        body: [{ occurredAtUtc: '2026-12-01T08:00:00Z', userName: 'alice', eventType: 'StorageCenterStatusChanged', changes: [{ field: 'وضعیت', old: 'فعال', new: 'معلق' }] }],
+        body: [{ occurredAtUtc: '2026-12-01T08:00:00Z', userName: 'alice', eventType: 'StorageCenterUpdated', changes: [{ field: 'وضعیت', old: 'فعال', new: 'معلق' }] }],
       },
     });
     const user = userEvent.setup();
     form('c1');
 
-    await user.click(await screen.findByRole('button', { name: 'تغییر وضعیت' }));
-    const dialog = screen.getByRole('dialog');
-    await user.type(within(dialog).getByRole('textbox', { name: 'دلیل' }), 'انبارگردانی');
-    await user.click(within(dialog).getByRole('button', { name: 'تغییر وضعیت' }));
+    await user.click(await screen.findByRole('button', { name: 'معلق' }));
+    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت *' }), 'انبارگردانی');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    expect(await screen.findByText(/این مرکز معلق است/)).toBeTruthy();
-    expect(sent(api, 'POST')[0]).toEqual({ periodId: 'p1', rowVersion: 'v1', status: 'suspended', reason: 'انبارگردانی' });
-
-    await user.click(screen.getByRole('tab', { name: 'سوابق تغییرات' }));
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ status: 'suspended', statusReason: 'انبارگردانی' });
+    await user.click(screen.getByRole('tab', { name: /سوابق تغییرات/ }));
     expect(await screen.findByRole('cell', { name: 'alice' })).toBeTruthy();
+  });
+
+  it('does not offer another status without the deactivate permission', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
+    form('c1', { canDeactivate: false });
+
+    expect(((await screen.findByRole('button', { name: 'معلق' })) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'غیرفعال' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends a new note and message and uploads a chosen file after saving', async () => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 204 },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', name: 'نامه.txt', content: 'YWJj' }]));
   });
 });
 
