@@ -7,7 +7,17 @@ const centersPath = '/inventory/storage-centers';
 export type CenterStatus = 'active' | 'suspended' | 'inactive';
 export const statusLabel: Record<CenterStatus, string> = { active: 'فعال', suspended: 'معلق', inactive: 'غیرفعال' };
 
-export type Region = { id: string; parentId: string | null; name: string; rowVersion: string };
+export type RegionType = 'country' | 'province' | 'county' | 'city';
+export type RegionFields = {
+  name: string;
+  type: RegionType;
+  code: string;
+  secondName: string;
+  abbreviation: string;
+  phonePrefix: string;
+  assetCode: string;
+};
+export type Region = RegionFields & { id: string; parentId: string | null; rowVersion: string };
 export type Warehouse = { id: string; code: string; name: string; storageCenterId: string | null };
 export type CenterRef = { id: string; code: string; name: string; tafsiliCode: string; tafsiliTitle: string };
 export type Dock = { key: string; id: string | null; name: string; isActive: boolean; isDefault: boolean };
@@ -111,7 +121,20 @@ function status(value: unknown): CenterStatus {
 
 function region(value: unknown): Region {
   const item = record(value);
-  return { id: text(item['id']), parentId: optionalText(item['parentId']), name: text(item['name']), rowVersion: text(item['rowVersion']) };
+  const type = text(item['type']);
+  if (type !== 'country' && type !== 'province' && type !== 'county' && type !== 'city') throw new ContractError();
+  return {
+    id: text(item['id']),
+    parentId: optionalText(item['parentId']),
+    name: text(item['name']),
+    type,
+    code: text(item['code']),
+    secondName: text(item['secondName']),
+    abbreviation: text(item['abbreviation']),
+    phonePrefix: text(item['phonePrefix']),
+    assetCode: text(item['assetCode']),
+    rowVersion: text(item['rowVersion']),
+  };
 }
 function warehouse(value: unknown): Warehouse {
   const item = record(value);
@@ -289,11 +312,13 @@ export async function deleteCenter(id: string, periodId: string, rowVersion: str
   await sendJson('POST', `${centersPath}/${encodeURIComponent(id)}/delete`, { periodId, rowVersion });
 }
 
-export async function addRegion(periodId: string, name: string, parentId: string | null): Promise<void> {
-  await sendJson('POST', '/inventory/regions', { periodId, name, parentId });
-}
-export async function renameRegion(periodId: string, target: Region, name: string): Promise<void> {
-  await sendJson('PUT', `/inventory/regions/${encodeURIComponent(target.id)}`, { periodId, name, rowVersion: target.rowVersion });
+/** A region without an id is created under `parentId`; an existing one keeps its parent. */
+export async function saveRegion(periodId: string, parentId: string | null, fields: RegionFields, existing: Region | null): Promise<Region> {
+  const body = { periodId, ...fields };
+  const response = existing
+    ? await sendJson('PUT', `/inventory/regions/${encodeURIComponent(existing.id)}`, { ...body, rowVersion: existing.rowVersion })
+    : await sendJson('POST', '/inventory/regions', { ...body, parentId });
+  return region(await response.json());
 }
 export async function deleteRegion(periodId: string, target: Region): Promise<void> {
   await sendJson('POST', `/inventory/regions/${encodeURIComponent(target.id)}/delete`, { periodId, rowVersion: target.rowVersion });

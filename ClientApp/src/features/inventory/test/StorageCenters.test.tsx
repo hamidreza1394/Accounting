@@ -4,15 +4,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import type { Region } from '../storage/api';
 import { regionTree } from '../storage/regionTree';
 import { RegionsPage } from '../storage/RegionsPage';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 import { StorageCentersPage } from '../storage/StorageCentersPage';
 
-const regions = [
-  { id: 'r1', parentId: null, name: 'مرکزی', rowVersion: 'v1' },
-  { id: 'r2', parentId: 'r1', name: 'تهران', rowVersion: 'v1' },
-];
+const region = (id: string, parentId: string | null, name: string, type: string) => ({
+  id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
+});
+const regions = [region('r1', null, 'مرکزی', 'province'), region('r2', 'r1', 'تهران', 'county')] as Region[];
 
 const options = (overrides: Record<string, unknown> = {}) => ({
   periodId: 'p1',
@@ -276,17 +277,44 @@ describe('StorageCenterForm', () => {
 });
 
 describe('RegionsPage', () => {
-  it('opens a branch and adds a child with the plus button', async () => {
-    const api = stubApi({ ...routes, 'POST /api/v1/inventory/regions': { status: 204 } });
-    const user = userEvent.setup();
-    inRouter(<RegionsPage canCreate canEdit canDelete onUnauthenticated={() => true} />);
+  const page = () => inRouter(<RegionsPage canCreate canEdit canDelete onUnauthenticated={() => true} />);
 
-    await user.click(await screen.findByRole('button', { name: 'زیربخش‌های مرکزی' }));
-    expect(screen.queryByText('تهران')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'افزودن زیربخش به مرکزی' }));
-    await user.type(screen.getByRole('textbox', { name: 'عنوان بخش' }), 'کرج');
+  it('folds a branch and adds a child of the next level with the plus button', async () => {
+    const api = stubApi({ ...routes, 'POST /api/v1/inventory/regions': { status: 200, body: region('r3', 'r1', 'کرج', 'county') } });
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'بستن مرکزی' }));
+    expect(screen.queryByRole('button', { name: 'تهران' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'افزودن زیرمجموعهٔ مرکزی' }));
+    expect((screen.getByRole('combobox', { name: 'نوع منطقه *' }) as HTMLSelectElement).value).toBe('county');
+    await user.type(screen.getByRole('textbox', { name: 'عنوان منطقه *' }), 'کرج');
+    await user.type(screen.getByRole('textbox', { name: 'پیش‌شماره' }), '۰۲۶');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', name: 'کرج', parentId: 'r1' }]));
+    await waitFor(() =>
+      expect(sent(api, 'POST')).toEqual([
+        { periodId: 'p1', parentId: 'r1', name: 'کرج', type: 'county', code: '', secondName: '', abbreviation: '', phonePrefix: '026', assetCode: '' },
+      ]),
+    );
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('asks before leaving unsaved changes, keeps a parent from deletion and searches the tree', async () => {
+    const api = stubApi(routes);
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'حذف مرکزی' }));
+    expect(screen.getByText('ابتدا زیرمجموعه‌های «مرکزی» را حذف کنید.')).toBeTruthy();
+
+    await user.type(screen.getByRole('textbox', { name: 'عنوان منطقه *' }), ' نو');
+    await user.click(screen.getByRole('button', { name: 'تهران' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'کنار گذاشتن' }));
+    expect((screen.getByRole('textbox', { name: 'عنوان منطقه *' }) as HTMLInputElement).value).toBe('تهران');
+
+    await user.type(screen.getByRole('textbox', { name: 'جستجوی منطقه' }), 'تهر');
+    expect(screen.getByRole('button', { name: 'مرکزی' })).toBeTruthy();
+    expect(sent(api, 'POST')).toEqual([]);
   });
 });

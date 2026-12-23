@@ -34,7 +34,7 @@ const api = () =>
     'GET /api/v1/inventory/storage-centers/options': {
       status: 200,
       body: { periodId: 'p1', allowsWrites: true, codeLength: 2, codeLengthLocked: false, nextCode: '01', warehouseCodeLength: 2, nextWarehouseCode: '01',
-        regions: [{ id: 'r1', parentId: null, name: 'تهران', rowVersion: 'v1' }], warehouses: [], centers: [] },
+        regions: [{ id: 'r1', parentId: null, name: 'تهران', type: 'province', code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1' }], warehouses: [], centers: [] },
     },
     'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: saved },
     'POST /api/v1/inventory/storage-centers': { status: 200, body: saved },
