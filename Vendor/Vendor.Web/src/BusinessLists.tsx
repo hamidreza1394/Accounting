@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { issueLicense } from '@/lib/quickInstall';
+import { commonStatusMessage, getJson } from '@/lib/vendorApi';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -275,6 +276,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [setupStatusFilter, setSetupStatusFilter] = useState('all');
   const [customerSort, setCustomerSort] = useState<{ key: CustomerSortKey; direction: 'asc' | 'desc' } | null>(null);
   const [notice, setNotice] = useState('');
+  // Kept apart from `error`, which every list reload clears.
+  const [issueError, setIssueError] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
   // frame before its own request resolves.
   const [dataSection, setDataSection] = useState<BusinessSection | null>(null);
@@ -548,13 +551,21 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   }
 
   async function autoIssue(licenseId: string) {
-    setNotice('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
+    setIssueError('');
     try {
+      const license = await getJson<{ installationId?: string | null }>(
+        `/api/vendor/licenses/${licenseId}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.');
+      // Without an installation the server refuses the decision and leaves a pending request behind.
+      if (!license.installationId) {
+        setNotice('لایسنس پیش‌نویس ثبت شد. برای صدور، نصب آن را مشخص کنید.');
+        return;
+      }
+      setNotice('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
       await issueLicense(licenseId);
       setNotice('لایسنس ثبت، تأیید و صادر شد.');
     } catch (reason) {
       setNotice('');
-      setError(`لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
+      setIssueError(`لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
     }
     setReloadKey(current => current + 1);
   }
@@ -832,6 +843,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     </div>
 
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+    {issueError && <p role="alert" className="text-sm leading-7 text-destructive">{issueError}</p>}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&

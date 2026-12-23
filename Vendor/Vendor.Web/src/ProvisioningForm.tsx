@@ -460,9 +460,10 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       // The license stays selected, so offer all of its allowed subsystems again.
       setSubsystems(selectableSubsystemCodes(selectedLicense?.subsystems ?? []));
       setRefreshKey(current => current + 1);
-      onSaved();
-      // Approval is automatic; a failure keeps the request listed with its manual action.
+      // Approval is automatic. Callers may close this form in onSaved, so it runs only after the
+      // decision; on failure the form stays open with the message and the manual action.
       if (canRequestApproval && saved?.id && saved.rowVersion) await requestApproval(saved);
+      else onSaved();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست ناموفق بود.');
     } finally {

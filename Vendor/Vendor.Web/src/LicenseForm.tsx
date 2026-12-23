@@ -228,6 +228,7 @@ export function LicenseForm({
   // Provenance of the reference selections: only an untouched (inherited) value may follow a
   // later setup re-link; an explicit operator choice — including an explicit clear — is kept.
   const [contractTouched, setContractTouched] = useState(initialDraft?.contractTouched === true);
+  const installationAutoFilled = useRef(false);
   const [installationTouched, setInstallationTouched] = useState(initialDraft?.installationTouched === true);
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [installationRecords, setInstallationRecords] = useState<Installation[]>([]);
@@ -499,7 +500,11 @@ export function LicenseForm({
       });
       setInstallationPages({ hasPreviousPage: page.hasPreviousPage, hasNextPage: page.hasNextPage, totalCount: page.totalCount });
       // A new license is attached to the customer's only installation without asking.
-      if (!editing && !initialDraft && page.totalCount === 1 && owned.length === 1) setInstallationId(current => current || owned[0]!.id);
+      if (!editing && !initialDraft && !installationAutoFilled.current && page.totalCount === 1 && owned.length === 1 && owned[0]!.status === 'Active') {
+        // Once only, so a later "no installation" choice by the operator is never overwritten.
+        installationAutoFilled.current = true;
+        setInstallationId(current => current || owned[0]!.id);
+      }
     }).catch(reason => {
       if (active) {
         setInstallationOptions([noInstallation]);
