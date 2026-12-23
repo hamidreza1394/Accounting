@@ -1,6 +1,7 @@
 /*
  * Look of the "تنظیمات انبار، کالا و ویژگی" page exactly as the owner approved it (D-155, final design 2026-12-22).
- * Every colour is named once here; the components carry no colour of their own. Scoped by the .inv root class.
+ * The palette of this design is defined only in this file, mostly as named variables; the components carry no colour of
+ * their own. Scoped by the .inv root class.
  */
 .inv {
   --inv-c0: #1c3d5a; --inv-c1: #1f5f7d; --inv-c2: #1d6a70; --inv-c3: #2a7268; --inv-c4: #31577a;

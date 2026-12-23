@@ -5,6 +5,7 @@ using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -595,7 +596,60 @@ public sealed class CustomerProvisioningApplyService
             return Failure("provisioning_apply_conflict");
         }
 
+        // The administrator role exists now: add what the license allows beyond this package (bought after it was issued).
+        // Only v1 licenses carry installation-wide subsystems. No payload yet also counts: a license may have
+        // been imported while this package was being applied.
+        if (runtimeEvaluation?.ValidatedPayload is null or { FormatVersion: LicensePayload.LegacyFormatVersion })
+            await ReconcileLicensedModulesQuietlyAsync(transaction, now, cancellationToken);
+
         return new CustomerProvisioningApplyResult(true, false, null, signedAcknowledgement, enrollmentToken);
+    }
+
+    private async Task ReconcileLicensedModulesQuietlyAsync(
+        IDbContextTransaction committed, DateTime now, CancellationToken cancellationToken)
+    {
+        if (_licenseEvaluator is null)
+            return;
+        try
+        {
+            await committed.DisposeAsync();
+            _database.ChangeTracker.Clear();
+            // Evaluated again: another license may have been imported since this package was checked.
+            var evaluation = await _licenseEvaluator.EvaluateCurrentAsync(_settings.InstallationId, cancellationToken);
+            if (evaluation is not { IsUsable: true, ValidatedPayload: { } license })
+                return;
+
+            await using var transaction = _database.Database.IsRelational()
+                ? await _database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+                : null;
+            var locked = await Infrastructure.Licensing.CustomerLicenseImportService.TryAcquireImportLockAsync(
+                _database, _settings.InstallationId, cancellationToken);
+            var stillCurrent = locked && await _database.InstalledLicenses.AsNoTracking().AnyAsync(item =>
+                item.InstallationId == license.InstallationId && item.LicenseId == license.LicenseId &&
+                item.Sequence == license.Sequence && item.State == Domain.InstalledLicense.StateCurrent,
+                cancellationToken);
+            if (!stillCurrent)
+            {
+                _logger.LogWarning(
+                    "Module activation after provisioning was skipped for license {LicenseId}; import the license again.",
+                    license.LicenseId);
+                return;
+            }
+
+            await Infrastructure.Licensing.LicensedModuleReconciler.ReconcileAsync(
+                _database, _settings, license, null, now, _logger, cancellationToken, soleCompanyOnly: true);
+            await _database.SaveChangesAsync(cancellationToken);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            // The package is already applied; importing the license file again completes the activation.
+            _database.ChangeTracker.Clear();
+            _logger.LogWarning(
+                "Module activation after provisioning failed. ExceptionType={ExceptionType}.",
+                exception.GetType().FullName);
+        }
     }
 
     public async Task<CustomerProvisioningTokenReissueResult> ReissueEnrollmentTokenAsync(

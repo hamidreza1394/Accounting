@@ -1,5 +1,6 @@
 import { getJson, sendJson } from '@/api/client';
 import { newKey, type Attribute, type CodeKind, type CodingSettings, type Layer, type SettingsSnapshot } from './model';
+import { inventoryCopy } from './copy';
 
 const path = '/inventory/settings';
 export const requestTimeoutMs = 30_000;
@@ -7,7 +8,7 @@ export const requestTimeoutMs = 30_000;
 /** The server answered with something that is not the documented shape. */
 export class ContractError extends Error {
   constructor() {
-    super('پاسخ سرور قابل خواندن نیست. صفحه را تازه کنید.');
+    super(inventoryCopy.errors.unreadableAnswer);
     this.name = 'ContractError';
   }
 }

@@ -1,3 +1,6 @@
+import re
+import shutil
+import subprocess
 import pathlib
 import unittest
 
@@ -92,9 +95,26 @@ class CustomerInstallerContractTests(unittest.TestCase):
     def test_rejects_unsafe_paths_and_identifiers(self):
         self.assertIn("DataPath must be separate from and outside", SCRIPT)
         self.assertIn(r"$installationIdPattern = '\A[A-Za-z0-9._-]{8,64}\z'", SCRIPT)
-        self.assertIn("$InstallationId -notmatch $installationIdPattern", SCRIPT)
+        self.assertIn("$InstallationId -cnotmatch $installationIdPattern", SCRIPT)
         self.assertIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
+
+
+    def test_installation_identity_pattern_matches_vendor_rule_in_real_powershell(self):
+        """Runs the script's own guard in PowerShell: ASCII only, no Unicode look-alikes (Vendor rule)."""
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            self.skipTest("PowerShell is not installed")
+        assignment = re.search(r"^\$installationIdPattern = .*$", SCRIPT, re.MULTILINE).group(0)
+        operators = set(re.findall(r"(-\w+) \$installationIdPattern", SCRIPT))
+        self.assertEqual({"-cnotmatch"}, operators)
+        # accepted, then rejected: Kelvin sign, long s, dotless i, Persian digit, too short, newline
+        values = ["'INS-0001'", "'ins-k001'", "('INS-' + [char]0x212A + '001')", "('IN' + [char]0x017F + '-0001')",
+                  "([string][char]0x0131 + 'NS-0001')", "('INS-000' + [char]0x06F1)", "'INS-001'",
+                  '"INS-0001`n"']
+        command = assignment + "; @(" + ",".join(values) + ") | ForEach-Object { if ($_ -cnotmatch $installationIdPattern) { 'no' } else { 'yes' } }"
+        output = subprocess.run([shell, "-NoProfile", "-Command", command], capture_output=True, text=True, check=True)
+        self.assertEqual(["yes", "yes"] + ["no"] * 6, output.stdout.split())
 
 
 if __name__ == "__main__":

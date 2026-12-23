@@ -1,3 +1,4 @@
+using Infrastructure.Licensing;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -71,7 +72,8 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
             return new Data.DatabaseContext(options.Options);
         }
 
-        public CustomerProvisioningApplyService CreateService(Data.DatabaseContext database) =>
+        public CustomerProvisioningApplyService CreateService(
+            Data.DatabaseContext database, ICustomerLicenseRuntimeEvaluator? licenseEvaluator = null) =>
             new(database,
                 new CustomerProvisioningPackageVerifier(
                     new ConfigurationCustomerProvisioningTrustStore(_configuration), Options.Create(Settings), TimeProvider.System),
@@ -80,7 +82,8 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
                 Options.Create(Settings),
                 new PasswordHashService(),
                 Clock,
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<CustomerProvisioningApplyService>.Instance);
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: licenseEvaluator);
 
         public CustomerProvisioningPackage NewPackage(
             string adminName,
@@ -128,6 +131,25 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
         {
             _vendorKey.Dispose();
             _acknowledgementKey.Dispose();
+        }
+    }
+
+    private sealed class RacingEvaluator(Data.DatabaseContext database, string race) : ICustomerLicenseRuntimeEvaluator
+    {
+        private int _calls;
+
+        public async Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
+            string localInstallationId, CancellationToken cancellationToken = default)
+        {
+            var first = ++_calls == 1;
+            if (first && race == "missing-at-first")
+                return CustomerLicenseRuntimeResult.Rejected("license_missing");
+            var result = await new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database)
+                .EvaluateCurrentAsync(localInstallationId, cancellationToken);
+            return !first && race == "superseded-meanwhile"
+                ? CustomerLicenseRuntimeResult.Usable(
+                    LicenseStatus.Valid, result.ValidatedPayload! with { Sequence = result.ValidatedPayload!.Sequence - 1 })
+                : result;
         }
     }
 
@@ -469,6 +491,71 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
             var recovered = await service.CompleteEnrollmentAsync(
                 "guess-admin", realToken, enrollmentPassword, "10.0.0.3", CancellationToken.None);
             Assert.True(recovered.Success);
+        });
+    }
+
+    [Theory]
+    [InlineData("none", "finance,inventory")]
+    // The license arrived while the package was being applied: the second evaluation finds it.
+    [InlineData("missing-at-first", "finance,inventory")]
+    // Another license replaced the evaluated one: nothing is activated from the stale payload.
+    [InlineData("superseded-meanwhile", "finance")]
+    public async Task ModuleBoughtAfterThePackageWasIssued_IsActivatedWhenThePackageIsApplied(string race, string expected)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            await using var database = harness.CreateContext();
+            var identity = new Domain.InstallationIdentity
+            {
+                InstallationId = harness.Settings.InstallationId,
+                KeyId = "identity-key-1",
+                KeyVersion = 1,
+                ProviderName = "Microsoft Platform Crypto Provider",
+                AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+                OsInstallationMarkerDigest = new string('a', 64),
+                PublicKeyFingerprint = new string('b', 64),
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(new byte[] { 1, 2, 3 }),
+                State = Domain.InstallationIdentity.StateCurrent
+            };
+            database.InstallationIdentities.Add(identity);
+            var licenseId = Guid.NewGuid().ToString("D");
+            void SeedLicense(int sequence, string state, params string[] subsystems) => database.InstalledLicenses.Add(
+                new Domain.InstalledLicense
+                {
+                    InstallationIdentityId = identity.Id,
+                    InstallationId = harness.Settings.InstallationId,
+                    LicenseId = licenseId,
+                    Sequence = sequence,
+                    FormatVersion = LicensePayload.LegacyFormatVersion,
+                    Kid = "license-key-1",
+                    Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+                    PayloadJson = CanonicalJson.SerializePayload(new LicensePayload(
+                        LicensePayload.LegacyFormatVersion, licenseId, harness.Settings.InstallationId,
+                        "farano-accounting", LicensePayload.KindPerpetual, DateTimeOffset.UtcNow,
+                        null, null, 0, sequence, new LicenseLimits(1, subsystems))),
+                    SignatureBase64 = "c2lnbmF0dXJl",
+                    EnvelopeJson = "{}",
+                    PayloadDigest = new string((char)('c' + sequence), 64),
+                    ImportedAtUtc = DateTime.UtcNow,
+                    State = state
+                });
+            SeedLicense(1, Domain.InstalledLicense.StateSuperseded, "finance");
+            SeedLicense(2, Domain.InstalledLicense.StateCurrent, "finance", "inventory");
+            await database.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+            var result = await harness.CreateService(database, new RacingEvaluator(database, race))
+                .ApplyAsync(harness.NewPackage("late-admin", new[] { "finance" }), TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.ErrorCode);
+            var activated = await database.CompanyModuleActivations.AsNoTracking()
+                .Where(item => item.IsEnabled).Select(item => item.SubsystemCode).ToListAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(expected.Split(','), activated.Order().ToArray());
+            var granted = await database.Set<Domain.CompanyRolePermission>().AsNoTracking()
+                .Select(item => item.Permission.Code).ToListAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(expected.Contains("inventory", StringComparison.Ordinal), granted.Contains("inventory.item.read"));
+            Assert.DoesNotContain("sales.customer.read", granted);
         });
     }
 

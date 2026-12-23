@@ -7,6 +7,7 @@ import { commonStatusMessage, errorCodeOf, getJson, readErrorBody, sendJson } fr
 import { isoDateToUtcInstant } from './jalali';
 import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, suggestFiscalPeriodTitle } from './fiscalPeriod';
 import { SUBSYSTEM_CATALOG } from './subsystemCatalog';
+import { isLicenseEnvelopeText, isProvisioningPackage } from './signedFiles';
 
 export type QuickInstallInput = {
   customerType: 'Individual' | 'Legal';
@@ -33,6 +34,10 @@ export type QuickInstallProgress = {
   issued?: boolean;
   envelopeJson?: string;
   requestId?: string;
+  /** The exact company request that was sent; replayed unchanged until the server refuses it outright. */
+  companyRequest?: Record<string, unknown>;
+  /** An answer to the company request was lost, so the server may already hold it. */
+  companyRequestUncertain?: boolean;
   provisioningId?: string;
   approval?: { id: string; rowVersion?: string };
   packageJson?: string;
@@ -49,6 +54,10 @@ type Saved = { id: string; notes?: string | null };
 /** Subsystems the first-run package can carry; the others are licensed but not set up by it. */
 export const packageSubsystems = (codes: string[]) =>
   codes.filter(code => SUBSYSTEM_CATALOG.some(entry => entry.code === code && entry.provisionable));
+
+/** Without one of these there is no company package, so «نصب سریع» must not create anything. */
+export const NO_COMPANY_MESSAGE = `با زیرسیستم‌های انتخاب‌شده شرکت تعریف نمی‌شود؛ دست‌کم یکی از این‌ها را هم انتخاب کنید: ${
+  SUBSYSTEM_CATALOG.filter(entry => entry.provisionable && entry.code !== 'TRADE_IMPORT').map(entry => entry.label).join('، ')}.`;
 
 export class QuickInstallError extends Error {
   constructor(readonly step: string, message: string) {
@@ -134,6 +143,19 @@ export async function issueLicense(licenseId: string): Promise<void> {
     { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
 }
 
+/**
+ * Whether a refused company request can safely be corrected. After a lost answer, refusals the server
+ * gives before it looks up the request id (session, rate limit, token, target) prove nothing.
+ */
+function provesNothingStored(reason: unknown, uncertain: boolean): boolean {
+  const { status, code } = reason as { status?: number; code?: string };
+  if (status === undefined || status < 400 || status >= 500 || status === 408) return false;
+  if (code === 'provisioning_request_id_conflict') return false;
+  if (!uncertain) return true;
+  return ![401, 403, 404, 429].includes(status)
+    && code !== 'invalid_antiforgery_token' && code !== 'provisioning_target_inactive';
+}
+
 /** Company (named after the customer), fiscal year and first admin, signed for the customer software. */
 async function setUpCompany(
   input: QuickInstallInput,
@@ -141,27 +163,44 @@ async function setUpCompany(
   save: (patch: QuickInstallProgress) => void,
 ): Promise<void> {
   if (!progress.provisioningId) {
-    // Kept before the request, so a lost answer is retried with the same id instead of a second company.
-    if (!progress.requestId) save({ requestId: crypto.randomUUID() });
-    const start = defaultFiscalPeriodStart();
-    const end = computeFiscalPeriodEnd(start) ?? '';
-    save({
-      provisioningId: created(await post('/api/vendor/provisioning-requests/', {
-        requestId: progress.requestId,
-        customerId: progress.customerId,
-        installationId: progress.installationId,
-        licenseId: progress.licenseId,
-        companyName: input.name.trim(),
-        companyType: 'independent',
-        initialAdminUserName: input.adminUserName.trim(),
-        initialAdminEmail: input.adminEmail.trim(),
-        subsystems: packageSubsystems(input.subsystems),
-        fiscalPeriodTitle: suggestFiscalPeriodTitle(start, end),
-        fiscalPeriodStartDate: start,
-        fiscalPeriodEndDate: end,
-        parentCompanyReference: null,
-      })),
-    });
+    // Kept before the request: after a lost answer the same id and payload are sent again, even if the
+    // form or the current fiscal year changed meanwhile, so no second company can be requested.
+    if (!progress.companyRequest) {
+      const start = defaultFiscalPeriodStart();
+      const end = computeFiscalPeriodEnd(start) ?? '';
+      const requestId = progress.requestId ?? crypto.randomUUID();
+      save({
+        requestId,
+        companyRequest: {
+          requestId,
+          customerId: progress.customerId,
+          installationId: progress.installationId,
+          licenseId: progress.licenseId,
+          companyName: input.name.trim(),
+          companyType: 'independent',
+          initialAdminUserName: input.adminUserName.trim(),
+          initialAdminEmail: input.adminEmail.trim(),
+          subsystems: packageSubsystems(input.subsystems),
+          fiscalPeriodTitle: suggestFiscalPeriodTitle(start, end),
+          fiscalPeriodStartDate: start,
+          fiscalPeriodEndDate: end,
+          parentCompanyReference: null,
+        },
+      });
+    }
+    try {
+      save({ provisioningId: created(await post('/api/vendor/provisioning-requests/', progress.companyRequest)) });
+    } catch (reason) {
+      if (provesNothingStored(reason, Boolean(progress.companyRequestUncertain))) {
+        delete progress.companyRequest;
+        delete progress.companyRequestUncertain;
+        save({});
+      } else {
+        const status = (reason as { status?: number }).status;
+        if (status === undefined || status < 400 || status >= 500 || status === 408) save({ companyRequestUncertain: true });
+      }
+      throw reason;
+    }
   }
 
   const url = `/api/vendor/provisioning-requests/${progress.provisioningId}`;
@@ -179,7 +218,11 @@ async function setUpCompany(
     await post(`/api/vendor/approvals/${progress.approval!.id}/decision`,
       { decision: 'Approved', rowVersion: progress.approval!.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
   }
-  save({ packageJson: JSON.stringify(await post(`${url}/package/export`, {}), null, 2) });
+  const signed = await post(`${url}/package/export`, {});
+  if (!isProvisioningPackage(signed)) {
+    throw new Error('فایل راه‌اندازی شرکت ناقص یا ناخوانا دریافت شد؛ دوباره دکمه را بزنید تا دوباره دریافت شود.');
+  }
+  save({ packageJson: JSON.stringify(signed, null, 2) });
 }
 
 async function exportEnvelope(licenseId: string): Promise<string> {
@@ -190,7 +233,11 @@ async function exportEnvelope(licenseId: string): Promise<string> {
     const code = errorCodeOf(await readErrorBody(response));
     throw new Error(quickInstallMessage(response.status, code));
   }
-  return response.text();
+  const envelope = await response.text();
+  if (!isLicenseEnvelopeText(envelope)) {
+    throw new Error('فایل قفل ناقص یا ناخوانا دریافت شد؛ دوباره دکمه را بزنید تا دوباره دریافت شود.');
+  }
+  return envelope;
 }
 
 /** The registration token stored in the notes identifies the customer; a name could belong to someone else. */
@@ -223,6 +270,7 @@ export async function runQuickInstall(
     Object.assign(progress, patch);
     onProgress({ ...progress });
   };
+  if (packageSubsystems(input.subsystems).length === 0) throw new QuickInstallError('بررسی فرم', NO_COMPANY_MESSAGE);
   const name = input.name.trim();
   const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown,
     onCreated?: (value: unknown) => void) =>
@@ -326,7 +374,7 @@ export async function runQuickInstall(
     save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
   }
 
-  if (!progress.packageJson && packageSubsystems(input.subsystems).length > 0) {
+  if (!progress.packageJson) {
     await step('تعریف خودکار شرکت', () => setUpCompany(input, progress, save));
   }
 }

@@ -652,3 +652,51 @@ describe('Vendor customer provisioning form', () => {
     expect(review).toBeEnabled();
   });
 });
+
+describe('Default company name of the provisioning form', () => {
+  const field = () => textbox('نام شرکت حسابداری');
+  const form = (customerName: string) =>
+    <ProvisioningForm customerId="customer-1" customerName={customerName} onCancel={vi.fn()} onSaved={vi.fn()} />;
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => response({ items: [] }))));
+
+  it('keeps a name that itself contains a dash separator', () => {
+    render(form('الف — ب'));
+    expect(field()).toHaveValue('الف — ب');
+  });
+
+  it('fills the field once the name arrives, unless the user already typed one', () => {
+    const view = render(form(''));
+    expect(field()).toHaveValue('');
+    view.rerender(form('شرکت دیررس'));
+    expect(field()).toHaveValue('شرکت دیررس');
+
+    fireEvent.change(field(), { target: { value: 'نام دلخواه' } });
+    view.rerender(form('نام دیگر'));
+    expect(field()).toHaveValue('نام دلخواه');
+  });
+});
+
+describe('Signed package download', () => {
+  it('does not save an incomplete package as a downloaded file', async () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/provisioning-requests?')) {
+        return response({ items: [{
+          id: 'provision-1', requestId: 'request-1', status: 'PendingDelivery',
+          createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
+          payloadSha256: 'a'.repeat(64), rowVersion: 'AQ==',
+        }] });
+      }
+      if (url === '/api/auth/antiforgery') return response({ requestToken: 't' });
+      if (url.endsWith('/package/export')) return response({ formatVersion: 1 });
+      return response({ items: [] });
+    }));
+    render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
+      onCancel={vi.fn()} onSaved={vi.fn()} canExportPackage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'دانلود بستهٔ امضاشده' }));
+    expect(await screen.findByText(/ناقص یا ناخوانا دریافت شد/)).toBeInTheDocument();
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+});

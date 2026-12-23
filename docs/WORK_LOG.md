@@ -5694,3 +5694,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 ## 2026-12-23 — شناسهٔ نصب واحد و فعال‌سازی زیرسیستم تازه (`UNNUMBERED`)
 
 - D-161. نتیجهٔ تست‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.
+
+## 2026-12-23 — رفع یافته‌های بازبینی PR #1041 (`UNNUMBERED`)
+
+- دامنهٔ فعال‌سازی زیرسیستم، اولین لایسنس و تکمیل تکرارپذیر؛ نصاب (`-cnotmatch`)؛ نصب سریع؛ تنظیمات انبار. بدون Migration. جزئیات و تست‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.

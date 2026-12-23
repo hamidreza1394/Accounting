@@ -375,7 +375,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       setError('برای راه‌اندازی اولیه، شناسه مشتری و مجوزهای مشاهده/مدیریت مشتری و نصب لازم است.');
       return;
     }
-    setProvisioningCustomer({ id: row.id, name: String(row.displayName ?? row.legalName ?? row.customerNumber ?? '') });
+    setProvisioningCustomer({ id: row.id, name: String(row.displayName || row.legalName || '') });
     setProvisioningOriginSection(section);
     setRetainedHopSection(null);
     setNotice('');

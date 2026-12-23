@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { attributeErrors, codeError, duplicated, faNumber, kindLabel, levelSum, limits, newKey, normalizeCode, sampleCode, type Attribute, type AttributeValue, type Layer } from '../model';
 import { accent, Icon, KindSegment, RemoveButton, Stepper } from './controls';
+import { inventoryCopy } from '../copy';
 
 const focusable = 'button:not([disabled]), input:not([disabled]), select:not([disabled])';
 
@@ -22,19 +23,34 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
+  // The dialog belongs to its workspace tab: inside the pane it is hidden with the page, and its draft stays.
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setHost(anchorRef.current?.closest<HTMLElement>('[data-tab-pane]') ?? document.body);
+  }, []);
 
   useEffect(() => {
+    if (!host) return undefined;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.focus();
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') cancelRef.current();
+      if (event.key === 'Escape' && !host.hidden) cancelRef.current();
     };
     document.addEventListener('keydown', onKeyDown);
+    // The shell focuses the page heading when the tab comes back; take the focus back into the modal after that.
+    let refocus: number | undefined;
+    const observer = new MutationObserver(() => {
+      if (!host.hidden) refocus = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    });
+    observer.observe(host, { attributes: true, attributeFilter: ['hidden'] });
     return () => {
+      observer.disconnect();
+      window.clearTimeout(refocus);
       document.removeEventListener('keydown', onKeyDown);
       if (opener?.isConnected) opener.focus();
     };
-  }, []);
+  }, [host]);
 
   const trapFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') return;
@@ -52,7 +68,7 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
   };
 
   const tree = attribute.isTree;
-  const title = attribute.title.trim() || 'ویژگی بدون عنوان';
+  const title = attribute.title.trim() || inventoryCopy.dialog.untitled;
   // The attribute name is edited on the page, not here, so a missing name must not block this dialog.
   const error = attributeErrors({ ...attribute, title }, 0)[0] ?? '';
   const room = Math.max(0, attribute.length - levelSum(attribute.levels));
@@ -90,26 +106,26 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
     onChange({ ...attribute, values: [...attribute.values, { key: newKey(), id: null, title: '', code }] });
   };
 
-  let addText = tree ? '+ افزودن لایه' : '+ افزودن مقدار';
-  if (tree && frozen) addText = 'ساختار قفل است';
-  else if (count >= max) addText = tree ? 'حداکثر ۱۰ لایه تعریف شده است' : `حداکثر ${faNumber(max)} مقدار تعریف شده است`;
-  else if (tree && room < 1) addText = 'طول کد ویژگی پر شده است؛ برای لایه تازه آن را بیشتر کنید';
+  let addText: string = tree ? inventoryCopy.dialog.addLevel : inventoryCopy.dialog.addValue;
+  if (tree && frozen) addText = inventoryCopy.dialog.structureLocked;
+  else if (count >= max) addText = tree ? inventoryCopy.dialog.maxLevels : inventoryCopy.dialog.maxValues(faNumber(max));
+  else if (tree && room < 1) addText = inventoryCopy.dialog.codeFull;
 
-  return createPortal(
+  const dialog = (
     <div className="inv veil">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={trapFocus} className="dialog">
         <header className="dialog-head">
           <span className="dialog-icon"><Icon name="tree" size={23} /></span>
           <div>
-            <h2 id={titleId}>{tree ? `ساختار درختی «${title}»` : `مقادیر «${title}»`}</h2>
+            <h2 id={titleId}>{tree ? inventoryCopy.dialog.treeTitle(title) : inventoryCopy.dialog.valuesTitle(title)}</h2>
             <p>
               {tree
-                ? 'برای هر لایه عنوان، نوع و طول کد را مشخص کنید.'
-                : `مقادیر مجاز و کد هرکدام (${kindLabel[attribute.kind]}، تا ${faNumber(attribute.length)} نویسه).`}
+                ? inventoryCopy.dialog.treeHint
+                : inventoryCopy.dialog.valuesHint(kindLabel[attribute.kind], faNumber(attribute.length))}
             </p>
           </div>
-          <span className="glass">{tree ? `${faNumber(count)} از ${faNumber(max)} لایه` : `${faNumber(count)} مقدار`}</span>
-          <button type="button" className="glassbtn square" aria-label="بستن بدون اعمال تغییر" onClick={onCancel}>×</button>
+          <span className="glass">{tree ? inventoryCopy.dialog.levelCount(faNumber(count), faNumber(max)) : inventoryCopy.dialog.valueCount(faNumber(count))}</span>
+          <button type="button" className="glassbtn square" aria-label={inventoryCopy.dialog.close} onClick={onCancel}>×</button>
         </header>
 
         <div className="dialog-body">
@@ -120,11 +136,11 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                   {attribute.levels.map((level, i) => (
                     <span key={level.key} className="items">
                       {i > 0 ? <span aria-hidden="true" className="arrow">‹</span> : null}
-                      <span className="tag tree">{level.title.trim() || `لایه ${faNumber(i + 1)}`}</span>
+                      <span className="tag tree">{level.title.trim() || inventoryCopy.dialog.levelName(faNumber(i + 1))}</span>
                     </span>
                   ))}
                 </div>
-                <span className="sub">مجموع طول کد: <b>{faNumber(levelSum(attribute.levels))} از {faNumber(attribute.length)}</b></span>
+                <span className="sub">{inventoryCopy.dialog.totalLength} <b>{inventoryCopy.dialog.ofLength(faNumber(levelSum(attribute.levels)), faNumber(attribute.length))}</b></span>
               </div>
             ) : null}
 
@@ -136,17 +152,17 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                       <span aria-hidden="true" className="num small">{faNumber(i + 1)}</span>
                       <input
                         type="text"
-                        aria-label={`عنوان لایه درختی ${faNumber(i + 1)}`}
+                        aria-label={inventoryCopy.dialog.levelTitleLabel(faNumber(i + 1))}
                         aria-invalid={!level.title.trim() || duplicated(attribute.levels.map((item) => item.title), level.title)}
-                        placeholder={`عنوان لایه ${faNumber(i + 1)}`}
+                        placeholder={inventoryCopy.dialog.levelTitlePlaceholder(faNumber(i + 1))}
                         maxLength={limits.title}
                         readOnly={readOnly}
                         value={level.title}
                         onChange={(event) => setLevel(level.key, { title: event.target.value })}
                       />
-                      <KindSegment label={`نوع کد لایه درختی ${faNumber(i + 1)}`} value={level.kind} disabled={frozen} onChange={(kind) => setLevel(level.key, { kind })} />
-                      <Stepper label={`طول کد لایه درختی ${faNumber(i + 1)}`} value={level.length} min={1} max={level.length + room} disabled={frozen} onChange={(length) => setLevel(level.key, { length })} />
-                      <RemoveButton label={`حذف لایه درختی ${faNumber(i + 1)}`} disabled={frozen} onClick={() => remove({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
+                      <KindSegment label={inventoryCopy.dialog.levelKindLabel(faNumber(i + 1))} value={level.kind} disabled={frozen} onChange={(kind) => setLevel(level.key, { kind })} />
+                      <Stepper label={inventoryCopy.dialog.levelLengthLabel(faNumber(i + 1))} value={level.length} min={1} max={level.length + room} disabled={frozen} onChange={(length) => setLevel(level.key, { length })} />
+                      <RemoveButton label={inventoryCopy.dialog.removeLevel(faNumber(i + 1))} disabled={frozen} onClick={() => remove({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
                     </div>
                   </div>
                 ))
@@ -157,9 +173,9 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                       <span aria-hidden="true" className="num small">{faNumber(i + 1)}</span>
                       <input
                         type="text"
-                        aria-label={`عنوان مقدار ${faNumber(i + 1)}`}
+                        aria-label={inventoryCopy.dialog.valueTitleLabel(faNumber(i + 1))}
                         aria-invalid={!value.title.trim() || duplicated(attribute.values.map((item) => item.title), value.title)}
-                        placeholder="عنوان مقدار"
+                        placeholder={inventoryCopy.dialog.valueTitlePlaceholder}
                         maxLength={limits.title}
                         readOnly={readOnly}
                         value={value.title}
@@ -169,14 +185,14 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                         type="text"
                         className="code"
                         dir="ltr"
-                        aria-label={`کد مقدار ${faNumber(i + 1)}`}
+                        aria-label={inventoryCopy.dialog.valueCodeLabel(faNumber(i + 1))}
                         aria-invalid={codeError(value.code, attribute.kind, attribute.length) !== '' || duplicated(attribute.values.map((item) => item.code), value.code)}
-                        placeholder="کد"
+                        placeholder={inventoryCopy.dialog.codePlaceholder}
                         readOnly={readOnly || saved}
                         value={value.code}
                         onChange={(event) => setValue(value.key, { code: normalizeCode(event.target.value) })}
                       />
-                      <RemoveButton label={`حذف مقدار ${faNumber(i + 1)}`} disabled={readOnly || saved} onClick={() => remove({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
+                      <RemoveButton label={inventoryCopy.dialog.removeValue(faNumber(i + 1))} disabled={readOnly || saved} onClick={() => remove({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
                     </div>
                   );
                 })}
@@ -186,11 +202,17 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
 
         <footer className="dialog-foot">
           {error && !readOnly ? <span role="alert">{error}</span> : null}
-          <button type="button" className="ghost" onClick={onCancel}>{readOnly ? 'بستن' : 'انصراف'}</button>
-          {readOnly ? null : <button type="button" className="primary" disabled={error !== ''} onClick={onConfirm}>تأیید</button>}
+          <button type="button" className="ghost" onClick={onCancel}>{readOnly ? inventoryCopy.dialog.closeReadOnly : inventoryCopy.common.cancel}</button>
+          {readOnly ? null : <button type="button" className="primary" disabled={error !== ''} onClick={onConfirm}>{inventoryCopy.dialog.confirm}</button>}
         </footer>
       </div>
-    </div>,
-    document.body,
+    </div>
+  );
+
+  return (
+    <>
+      <span ref={anchorRef} hidden />
+      {host ? createPortal(dialog, host) : null}
+    </>
   );
 }

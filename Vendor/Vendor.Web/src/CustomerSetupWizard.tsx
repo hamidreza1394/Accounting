@@ -685,7 +685,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
-              canExportPackage={canReadCustomers && canReadInstallations} customerLabel={customerLabel}
+              canExportPackage={canReadCustomers && canReadInstallations}
+              customerName={customer?.displayName || customer?.legalName || ''}
               onLink={id => void saveSetup({ provisioningRequestId: id })}
               {...(onNavigateSection ? { onNavigate: (target: WizardNavigationTarget) => navGuard.guard(() => onNavigateSection(target), UNSAVED_LEAVE_MESSAGE) } : {})}
               onRefresh={() => void refreshSetup()}>
@@ -1082,9 +1083,9 @@ const PROVISIONING_STEP_TEXT: Record<number, string> = {
   8: 'فایل پاسخ امضاشدهٔ مشتری را در فرم Provisioning بارگذاری کنید. فقط پاسخ موفق (Applied یا AlreadyApplied) این مرحله را کامل می‌کند.',
 };
 
-function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestApproval, canExportPackage, customerLabel, onLink, onNavigate, onRefresh, children }: {
+function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestApproval, canExportPackage, customerName, onLink, onNavigate, onRefresh, children }: {
   step: number; setup: SetupResponse; readOnly: boolean; canProvision: boolean; canRequestApproval: boolean; canExportPackage: boolean;
-  customerLabel: string; onLink: (id: string) => void; onNavigate?: (section: WizardNavigationTarget) => void; onRefresh: () => void;
+  customerName: string; onLink: (id: string) => void; onNavigate?: (section: WizardNavigationTarget) => void; onRefresh: () => void;
   children?: React.ReactNode;
 }) {
   const [rows, setRows] = useState<ProvisioningRow[]>([]);
@@ -1151,7 +1152,7 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
       {onNavigate && <Button type="button" variant="outline" onClick={() => onNavigate('approvals')}><ExternalLink size={15} /> درخواست‌های تأیید</Button>}
     </div>
     {!canProvision && <p className="text-sm text-muted-foreground">برای کار با فرم Provisioning مجوز مدیریت مشتری و نصب لازم است.</p>}
-    {showForm && canProvision && <ProvisioningForm customerId={setup.customerId} customerName={customerLabel}
+    {showForm && canProvision && <ProvisioningForm customerId={setup.customerId} customerName={customerName}
       canRequestApproval={canRequestApproval} canExportPackage={canExportPackage}
       onCancel={() => setShowForm(false)} onSaved={() => setReload(value => value + 1)}
       {...(onNavigate ? { onNavigateSection: (section: 'installations' | 'licenses') => onNavigate(section) } : {})} />}

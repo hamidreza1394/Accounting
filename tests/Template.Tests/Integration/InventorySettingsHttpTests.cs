@@ -8,6 +8,7 @@ using Infrastructure.Licensing;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Server.Api.Inventory;
@@ -38,7 +39,9 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         return new Setup(user, company, period);
     }
 
-    private async Task LicenseAsync(SeededCompany company)
+    private Task LicenseAsync(SeededCompany company) => LicenseAsync(company, TradeHttp.DeploymentTenantId);
+
+    private async Task LicenseAsync(SeededCompany company, Guid? tenantId)
     {
         var reference = $"inv-ref-{company.Id:N}";
         await factory.WithDatabaseAsync(async db =>
@@ -54,7 +57,7 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
             db.CompanyModuleActivations.Add(new CompanyModuleActivation
             {
                 CompanyId = company.Id,
-                TenantId = TradeHttp.DeploymentTenantId,
+                TenantId = tenantId,
                 SubsystemCode = CompanyModuleSubsystems.Inventory,
                 IsEnabled = true,
                 CreatedAtUtc = now,
@@ -387,16 +390,140 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         Assert.Equal("inventory_attribute_locked", await TradeHttp.DetailAsync(refused));
     }
 
+    [Fact]
+    public async Task TheSourceOfANewPeriodCannotChangeWhileItIsBeingCreated()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "the company lock and rowversion need SQL Server (FARANOU_TEST_SQLSERVER).");
+        var items = new FakeItems();
+        using var host = HostWith(items);
+        var setup = await SeedAsync();
+        using var creator = await SignInAsync(setup, host);
+        Assert.Equal(HttpStatusCode.OK, (await TradeHttp.SendAsync(creator, HttpMethod.Post, Url, Body(setup.PeriodId, null, "قدیم"))).StatusCode);
+        using var editor = await SignInAsync(setup, host);
+        var editorVersion = (await GetAsync(editor)).GetProperty("rowVersion").GetString();
+
+        var next = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
+            db, setup.Company, "next", TradeHttp.End.AddDays(1), TradeHttp.End.AddYears(1), FiscalPeriodStatus.Open));
+        await TradeHttp.SelectContextAsync(creator, setup.Company.Id, next);
+        var inherited = await GetAsync(creator);
+        var form = System.Text.Json.Nodes.JsonNode.Parse(inherited.GetProperty("settings").GetRawText())!;
+        var copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString();
+
+        // While the create is between its check of the source version and its insert, another user edits the source.
+        Task<HttpResponseMessage>? edit = null;
+        var editedInTheMiddle = false;
+        items.OnUsedAttributes = async periodId =>
+        {
+            if (periodId != next || edit is not null)
+            {
+                return;
+            }
+
+            edit = TradeHttp.SendAsync(editor, HttpMethod.Put, Url, Body(setup.PeriodId, editorVersion, "جدید"));
+            editedInTheMiddle = await Task.WhenAny(edit, Task.Delay(TimeSpan.FromSeconds(3), Token)) == edit;
+        };
+        var create = await TradeHttp.SendAsync(creator, HttpMethod.Post, Url,
+            new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = form });
+
+        Assert.NotNull(edit);
+        Assert.False(editedInTheMiddle, "The source settings changed while a new period was being created from them.");
+        Assert.Equal(HttpStatusCode.OK, create.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await edit).StatusCode);
+    }
+
+    [Fact]
+    public async Task ACreateAfterTheSourceChangedIsAConflict()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await TradeHttp.SendAsync(client, HttpMethod.Post, Url, Body(setup.PeriodId, null));
+        var version = (await GetAsync(client)).GetProperty("rowVersion").GetString();
+        var next = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
+            db, setup.Company, "next", TradeHttp.End.AddDays(1), TradeHttp.End.AddYears(1), FiscalPeriodStatus.Open));
+        await TradeHttp.SelectContextAsync(client, setup.Company.Id, next);
+        var inherited = await GetAsync(client);
+
+        await TradeHttp.SelectContextAsync(client, setup.Company.Id, setup.PeriodId);
+        Assert.Equal(HttpStatusCode.OK, (await TradeHttp.SendAsync(client, HttpMethod.Put, Url, Body(setup.PeriodId, version, "جدید"))).StatusCode);
+        await TradeHttp.SelectContextAsync(client, setup.Company.Id, next);
+
+        var create = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new
+        {
+            periodId = next,
+            rowVersion = (string?)null,
+            copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString(),
+            settings = System.Text.Json.Nodes.JsonNode.Parse(inherited.GetProperty("settings").GetRawText()),
+        });
+        Assert.Equal("inventory_concurrency_conflict", await TradeHttp.DetailAsync(create));
+    }
+
+    [Fact]
+    public async Task ACompanyWithoutATenantIsToldSoInPersian()
+    {
+        // A deployment with no configured Tenant: the module gate passes a company that was never attached to one.
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { [TradeHttp.TenantSettingKey] = null })));
+        var user = await factory.WithDatabaseAsync(db => TestData.AddUserAsync(db));
+        var company = await factory.WithDatabaseAsync(db => TestData.AddCompanyAsync(db, TestData.Unique("no-tenant-")));
+        await factory.WithDatabaseAsync(db => TestData.AddMembershipAsync(db, user, company));
+        var periodId = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
+            db, company, "no-tenant", TradeHttp.Start, TradeHttp.End, FiscalPeriodStatus.Open));
+        await factory.WithDatabaseAsync(async db =>
+        {
+            foreach (var code in new[] { InventorySettingsEndpoints.CreatePermission, InventorySettingsEndpoints.EditPermission })
+            {
+                var permission = await db.PermissionDefinitions.SingleOrDefaultAsync(x => x.Code == code);
+                if (permission is null)
+                {
+                    permission = new PermissionDefinition { Code = code, Name = code };
+                    db.PermissionDefinitions.Add(permission);
+                }
+
+                db.CompanyRolePermissions.Add(new CompanyRolePermission { RoleId = company.RoleId, PermissionId = permission.Id });
+            }
+
+            await db.SaveChangesAsync();
+        });
+        await LicenseAsync(company, tenantId: null);
+        using var client = await SignInAsync(new Setup(user, company, periodId), host);
+
+        foreach (var response in new[]
+        {
+            await client.GetAsync(Url, Token),
+            await TradeHttp.SendAsync(client, HttpMethod.Post, Url, Body(periodId, null)),
+        })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+            Assert.Equal("inventory_tenant_required", problem.GetProperty("detail").GetString());
+            Assert.Contains("Tenant", problem.GetProperty("title").GetString()!, StringComparison.Ordinal);
+        }
+
+        await factory.WithDatabaseAsync(async db =>
+            Assert.False(await db.InventoryCodingSettings.AnyAsync(x => x.CompanyId == company.Id, Token)));
+    }
+
     private sealed class FakeItems : IInventoryItemRegistry
     {
+        /// <summary>Runs inside the request, after the settings of the request were read.</summary>
+        public Func<Guid, Task>? OnUsedAttributes { get; set; }
+
         public bool HasItems { get; init; }
         public HashSet<Guid> UsedAttributes { get; } = [];
 
         public Task<bool> HasItemsAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
             Task.FromResult(HasItems);
 
-        public Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlySet<Guid>>(UsedAttributes);
+        public async Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken)
+        {
+            if (OnUsedAttributes is not null)
+            {
+                await OnUsedAttributes(fiscalPeriodId);
+            }
+
+            return UsedAttributes;
+        }
     }
 
     private WebApplicationFactory<Program> HostWith(IInventoryItemRegistry items) =>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { faNumber, kindLabel, type CodeKind } from '../model';
+import { inventoryCopy } from '../copy';
 
 /** Row accent: one of the ten named colours of `styles/inventory-settings.css`. */
 export const accent = (index: number): string => String(index % 10);
@@ -55,9 +56,9 @@ export function Stepper({
 
   return (
     <div ref={group} role="group" aria-label={label} className="step">
-      <button type="button" aria-label={`کاهش ${label}`} disabled={disabled || value <= min} onClick={() => step(value - 1)}>−</button>
+      <button type="button" aria-label={inventoryCopy.stepper.decrease(label)} disabled={disabled || value <= min} onClick={() => step(value - 1)}>−</button>
       <output>{faNumber(value)}</output>
-      <button type="button" aria-label={`افزایش ${label}`} disabled={disabled || value >= max} onClick={() => step(value + 1)}>+</button>
+      <button type="button" aria-label={inventoryCopy.stepper.increase(label)} disabled={disabled || value >= max} onClick={() => step(value + 1)}>+</button>
     </div>
   );
 }
@@ -106,7 +107,7 @@ export function RemoveButton({ label, disabled = false, onClick }: { label: stri
 
 /** Whether the system assigns the next code of a part, or the user types it. */
 export function AutoBadge({ automatic }: { automatic: boolean }) {
-  return <span className={`badge ${automatic ? 'auto' : 'manual'}`}>{automatic ? 'خودکار' : 'دستی'}</span>;
+  return <span className={`badge ${automatic ? 'auto' : 'manual'}`}>{automatic ? inventoryCopy.badge.automatic : inventoryCopy.badge.manual}</span>;
 }
 
 /** Column headings of the wide layout; every control carries its own accessible name. */

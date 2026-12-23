@@ -668,4 +668,23 @@ describe('Customer setup wizard', () => {
       expect(mutationBodies(fetchMock, 'POST', testCase.postUrl)).toHaveLength(1);
     }, 30_000);
   });
+
+  it.each([
+    ['gets the raw customer name', 200, 'الف — ب'],
+    ['is never prefilled with the customer id when the customer cannot be loaded', 500, ''],
+  ])('the provisioning company name %s', async (_, status, expected) => {
+    mockFetch(url => {
+      if (url === '/api/vendor/customer-setups/setup-1') {
+        return response(setup({ currentStep: 6, installationId: 'installation-1', verifiedSteps: [1, 2, 3, 4, 5] }));
+      }
+      if (url === '/api/vendor/customers/customer-1') {
+        return response({ id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'الف — ب', displayName: '', rowVersion: 'Ag==' }, status);
+      }
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /باز کردن فرم Provisioning/ }));
+    const field = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
+    await waitFor(() => expect(field).toHaveValue(expected));
+  });
 });

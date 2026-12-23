@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { capacity, faNumber, kindLabel, sampleCode, type CodeKind, type CodingSettings } from '../model';
 import { Icon } from './controls';
+import { inventoryCopy } from '../copy';
 
 type Segment = { key: string; title: string; code: string; kind: CodeKind; length: number; tone: string };
 
@@ -10,7 +11,7 @@ const sampleIndexes = [1, 3, 7, 2];
 export function CodeBand({ settings, companyName, periodTitle, actions }: { settings: CodingSettings; companyName: string; periodTitle: string; actions: ReactNode }) {
   const segments: Segment[] = settings.layers.map((layer, i) => ({
     key: layer.key,
-    title: layer.title.trim() || 'بدون عنوان',
+    title: layer.title.trim() || inventoryCopy.common.untitled,
     code: sampleCode(layer.length, layer.kind, sampleIndexes[i] ?? 1),
     kind: layer.kind,
     length: layer.length,
@@ -19,7 +20,7 @@ export function CodeBand({ settings, companyName, periodTitle, actions }: { sett
   if (settings.itemSerial.enabled) {
     segments.push({
       key: 'serial',
-      title: 'ردیف کالا',
+      title: inventoryCopy.band.serialTitle,
       code: sampleCode(settings.itemSerial.length, settings.itemSerial.kind),
       kind: settings.itemSerial.kind,
       length: settings.itemSerial.length,
@@ -36,11 +37,11 @@ export function CodeBand({ settings, companyName, periodTitle, actions }: { sett
     )
     .join('-');
   const stats = [
-    { label: 'طول خالص', value: faNumber(segments.reduce((sum, segment) => sum + segment.length, 0)) },
-    { label: 'طول نمایشی', value: faNumber(itemCode.length) },
-    { label: 'لایه', value: faNumber(settings.layers.length) },
+    { label: inventoryCopy.band.netLength, value: faNumber(segments.reduce((sum, segment) => sum + segment.length, 0)) },
+    { label: inventoryCopy.band.displayLength, value: faNumber(itemCode.length) },
+    { label: inventoryCopy.band.layers, value: faNumber(settings.layers.length) },
     {
-      label: 'ظرفیت هر طبقه',
+      label: inventoryCopy.band.categoryCapacity,
       value: settings.itemSerial.enabled ? capacity(settings.itemSerial.length, settings.itemSerial.kind) : '—',
     },
   ];
@@ -50,13 +51,13 @@ export function CodeBand({ settings, companyName, periodTitle, actions }: { sett
       <div className="band-top">
         <span className="band-icon"><Icon name="box" size={27} /></span>
         <div>
-          <h1>ساختار کدینگ کالا و ویژگی</h1>
-          <div className="band-path">انبار ‹ تنظیمات ‹ تنظیمات انبار، کالا و ویژگی — {companyName}، دوره مالی {periodTitle}</div>
+          <h1>{inventoryCopy.band.title}</h1>
+          <div className="band-path">{inventoryCopy.band.path(companyName, periodTitle)}</div>
         </div>
         <div className="band-actions">{actions}</div>
       </div>
 
-      <section className="plate" aria-label="پیش‌نمایش زنده کد کالا">
+      <section className="plate" aria-label={inventoryCopy.band.preview}>
         <div dir="ltr" className="ruler">
           {segments.map((segment) => (
             <div key={segment.key} className="cell" style={{ flex: `${Math.max(2, segment.code.length)} 1 0` }}>
@@ -68,7 +69,7 @@ export function CodeBand({ settings, companyName, periodTitle, actions }: { sett
           ))}
         </div>
         <div className="full-code">
-          <b>کد کامل همراه ویژگی‌ها</b>
+          <b>{inventoryCopy.band.fullCode}</b>
           <div dir="ltr" className="code-parts">
             <bdi className="code-item">{itemCode}</bdi>
             {suffix ? (

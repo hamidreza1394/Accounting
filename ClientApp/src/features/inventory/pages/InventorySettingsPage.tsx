@@ -12,6 +12,7 @@ import { RulesSection } from '../components/RulesSection';
 import { contextChanged, errorMessages, offlineBeforeSend } from '../errors';
 import { faNumber, settingsErrors, type Attribute, type CodingSettings, type SettingsSnapshot } from '../model';
 import '@/styles/inventory-settings.css';
+import { inventoryCopy } from '../copy';
 
 export type InventorySettingsPageProps = {
   companyName: string;
@@ -82,19 +83,19 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
     saving,
     // Also without edits: the first save of a period may fail with an unknown outcome.
     errorMessage: saveErrors[0] ?? unresolved,
-    title: 'تنظیمات انبار، کالا و ویژگی',
+    title: inventoryCopy.routeTitle,
   });
 
   if (loadError) {
     return (
       <div className="flex flex-col items-start gap-3">
         <Alert tone="error">{loadError}</Alert>
-        <Button type="button" variant="outline" size="lg" onClick={() => setAttempt((value) => value + 1)}>تلاش دوباره</Button>
+        <Button type="button" variant="outline" size="lg" onClick={() => setAttempt((value) => value + 1)}>{inventoryCopy.page.retry}</Button>
       </div>
     );
   }
   if (!snapshot || !draft) {
-    return <p role="status" className="p-6 text-sub">در حال دریافت تنظیمات…</p>;
+    return <p role="status" className="p-6 text-sub">{inventoryCopy.page.loading}</p>;
   }
 
   const permitted = snapshot.saved ? canEdit : canCreate;
@@ -148,55 +149,55 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
     change({ ...draft, attributes: draft.attributes.map((item) => (item.key === next.key ? next : item)) });
   const sectionProps = { settings: draft, onChange: change, readOnly: readOnly || saving, locked: snapshot.locked };
 
-  const saveText = saving ? 'در حال ذخیره…' : 'ذخیره تغییرات';
+  const saveText = saving ? inventoryCopy.page.saving : inventoryCopy.page.save;
   const actions = readOnly ? null : (
     <>
-      <button type="button" className="glassbtn" disabled={!canRevert} onClick={revert}>انصراف</button>
+      <button type="button" className="glassbtn" disabled={!canRevert} onClick={revert}>{inventoryCopy.common.cancel}</button>
       <button type="button" className="goldbtn" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
     </>
   );
   const structureLocked = snapshot.locked || snapshot.lockedAttributeIds.length > 0;
-  let footNote = `تنظیمات برای دوره مالی ${snapshot.periodTitle} ذخیره می‌شود.`;
-  if (readOnly) footNote = 'نمایش فقط خواندنی';
-  else if (snapshot.locked) footNote = 'ساختار کد قفل است؛ عنوان‌ها و مقادیر قابل ویرایش‌اند.';
+  let footNote = inventoryCopy.page.footNote(snapshot.periodTitle);
+  if (readOnly) footNote = inventoryCopy.page.footReadOnly;
+  else if (snapshot.locked) footNote = inventoryCopy.page.footLocked;
 
   return (
     <div className="inv page">
       <CodeBand settings={draft} companyName={companyName} periodTitle={snapshot.periodTitle} actions={actions} />
 
-      {!snapshot.allowsWrites ? <Alert tone="info">تنظیمات دوره مالی بسته فقط قابل مشاهده است.</Alert> : null}
+      {!snapshot.allowsWrites ? <Alert tone="info">{inventoryCopy.page.closedPeriod}</Alert> : null}
       {snapshot.allowsWrites && !permitted ? (
-        <Alert tone="info">{snapshot.saved ? 'شما اجازه ویرایش تنظیمات انبار را ندارید.' : 'شما اجازه ایجاد تنظیمات انبار را ندارید.'}</Alert>
+        <Alert tone="info">{snapshot.saved ? inventoryCopy.page.cannotEdit : inventoryCopy.page.cannotCreate}</Alert>
       ) : null}
       {snapshot.copiedFromPeriodTitle ? (
         <p className="notice">
-          این دوره هنوز تنظیمات ندارد؛ تنظیمات دوره «{snapshot.copiedFromPeriodTitle}» نمایش داده شده است. پس از بازبینی، ذخیره کنید.
+          {inventoryCopy.page.copied(snapshot.copiedFromPeriodTitle)}
         </p>
       ) : null}
 
       <div className="info">
-        <nav className="box nav" aria-label="بخش‌های صفحه">
-          {[['layers', 'لایه‌های کالا'], ['attrs', 'ویژگی‌ها'], ['rules', 'قواعد']].map(([id, label], i) => (
+        <nav className="box nav" aria-label={inventoryCopy.page.sectionsNav}>
+          {[['layers', inventoryCopy.page.navLayers], ['attrs', inventoryCopy.page.navAttributes], ['rules', inventoryCopy.page.navRules]].map(([id, label], i) => (
             <button key={id} type="button" onClick={() => document.getElementById(id ?? '')?.scrollIntoView({ block: 'start' })}>
               <i aria-hidden="true">{faNumber(i + 1)}</i>{label}
             </button>
           ))}
         </nav>
         <div className={`box ${errors.length > 0 ? 'invalid' : 'ready'}`} aria-live="polite">
-          <b>{errors.length > 0 ? `${faNumber(errors.length)} مورد باید اصلاح شود` : canSave ? '✓ آماده ذخیره' : '✓ تنظیمات کامل است'}</b>
+          <b>{errors.length > 0 ? inventoryCopy.page.mustFix(faNumber(errors.length)) : canSave ? inventoryCopy.page.readyToSave : inventoryCopy.page.complete}</b>
           {errors.slice(0, shownErrors).map((message, i) => <div key={i} className="problem">{message}</div>)}
-          {errors.length === 0 ? <div className="sub">عنوان‌ها و کدها کامل است.</div> : null}
-          {errors.length > shownErrors ? <div className="sub">و {faNumber(errors.length - shownErrors)} مورد دیگر</div> : null}
+          {errors.length === 0 ? <div className="sub">{inventoryCopy.page.titlesAndCodesComplete}</div> : null}
+          {errors.length > shownErrors ? <div className="sub">{inventoryCopy.page.moreItems(faNumber(errors.length - shownErrors))}</div> : null}
         </div>
         <div className="box">
-          <span className={`badge ${structureLocked ? 'locked' : 'open'}`}>{snapshot.locked ? 'دارای کالا · قفل' : structureLocked ? 'برخی ویژگی‌ها · قفل' : 'بدون کالا · باز'}</span>
+          <span className={`badge ${structureLocked ? 'locked' : 'open'}`}>{snapshot.locked ? inventoryCopy.page.badgeHasItems : structureLocked ? inventoryCopy.page.badgeSomeLocked : inventoryCopy.page.badgeOpen}</span>
           <div className="sub">
             {snapshot.locked
-              ? 'در این دوره کالا تعریف شده است؛ لایه‌های کدینگ، ردیف کالا و جداکننده قابل تغییر نیست. هر ویژگی پس از استفاده در ترکیب کالا جداگانه قفل می‌شود.'
+              ? inventoryCopy.page.lockedByItems
               : structureLocked
-                ? 'ویژگی‌هایی که در ترکیب کالا استفاده شده‌اند قفل هستند؛ بقیهٔ ساختار قابل تغییر است.'
-                : 'بعد از تعریف اولین کالا، لایه‌های کدینگ قفل می‌شود و هر ویژگی پس از استفاده در ترکیب کالا.'}{' '}
-            تنظیمات {snapshot.periodTitle} به دوره بعد کپی می‌شود.
+                ? inventoryCopy.page.lockedByAttributes
+                : inventoryCopy.page.notLockedYet}{' '}
+            {inventoryCopy.page.copiedToNextPeriod(snapshot.periodTitle)}
           </div>
         </div>
       </div>
@@ -214,21 +215,21 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
 
       {saveErrors.length > 0 ? (
         <div ref={errorBox} role="alert" className="alert">
-          <div>ذخیره تأیید نشد</div>
+          <div>{inventoryCopy.page.saveNotConfirmed}</div>
           {saveErrors.slice(0, shownErrors).map((message, i) => <div key={i} className="font-normal">{message}</div>)}
-          {saveErrors.length > shownErrors ? <div className="font-normal">و {faNumber(saveErrors.length - shownErrors)} مورد دیگر</div> : null}
+          {saveErrors.length > shownErrors ? <div className="font-normal">{inventoryCopy.page.moreItems(faNumber(saveErrors.length - shownErrors))}</div> : null}
           <button type="button" className="ghost" onClick={() => setAttempt((value) => value + 1)}>
-            بارگذاری اطلاعات تازه (تغییرات ذخیره‌نشده حذف می‌شود)
+            {inventoryCopy.page.reload}
           </button>
         </div>
       ) : null}
 
       <div className="savebar">
         <span className="sub">{footNote}</span>
-        <span role="status">{saved && !dirty ? 'تنظیمات ذخیره شد.' : ''}</span>
+        <span role="status">{saved && !dirty ? inventoryCopy.page.saved : ''}</span>
         {readOnly ? null : (
           <>
-            <button type="button" className="ghost" disabled={!canRevert} onClick={revert}>انصراف</button>
+            <button type="button" className="ghost" disabled={!canRevert} onClick={revert}>{inventoryCopy.common.cancel}</button>
             <button type="button" className="primary" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
           </>
         )}

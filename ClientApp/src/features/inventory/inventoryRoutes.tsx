@@ -2,6 +2,7 @@ import { lazy, useContext } from 'react';
 import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import type { Route } from '@/lib/router';
+import { inventoryRouteTitle } from './routeCopy';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -24,5 +25,5 @@ function InventorySettingsRoute() {
 }
 
 export const inventoryRoutes: readonly Route[] = [
-  { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },
+  { path: '/inventory/settings', element: InventorySettingsRoute, title: inventoryRouteTitle, permission: 'inventory.settings.view' },
 ];

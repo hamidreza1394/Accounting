@@ -839,38 +839,165 @@ public sealed class AccountingScopeProvisioningTests
         using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase(), withTenant);
         var database = fixture.Database;
         Guid? tenantId = withTenant ? fixture.TenantId : null;
-        var company = new Company { TenantId = tenantId, Name = "مشتری نمونه" };
-        var role = new CompanyRole
+        AddModulePermissions(database);
+        var (company, role) = AddProvisionedCompany(database, tenantId, CustomerReference, "sales");
+        database.Add(new CompanyModuleActivation
         {
-            TenantId = tenantId, CompanyId = company.Id, Company = company,
-            Code = "company-admin", Name = "مدیر شرکت", IsSystemRole = true, IsActive = true
-        };
-        database.AddRange(company, role,
-            new PermissionDefinition { Code = "inventory.items.view", Name = "a" },
-            new PermissionDefinition { Code = "treasury.cash.view", Name = "b" },
-            new CompanyModuleActivation
-            {
-                TenantId = tenantId, CompanyId = company.Id, SubsystemCode = "treasury",
-                IsEnabled = false, Source = CompanyModuleActivationSources.Administration
-            });
+            TenantId = tenantId, CompanyId = company.Id, SubsystemCode = "treasury",
+            IsEnabled = false, Source = CompanyModuleActivationSources.Administration
+        });
         await database.SaveChangesAsync(ct);
 
-        LicensePayload Payload(int sequence, params string[] subsystems) => new(
-            LicensePayload.LegacyFormatVersion, "33333333-3333-4333-8333-333333333333", InstallationId,
-            "farano-accounting", LicensePayload.KindPerpetual, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            null, null, 0, sequence, new LicenseLimits(1, subsystems));
-
-        Assert.True((await fixture.ImportAsync(fixture.Sign(Payload(1, "sales")), ct)).Success);
-        Assert.True((await fixture.ImportAsync(fixture.Sign(Payload(2, "sales", "inventory", "treasury")), ct)).Success);
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(1, "sales")), ct)).Success);
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(2, "sales", "inventory", "treasury")), ct)).Success);
 
         var activations = await database.CompanyModuleActivations.AsNoTracking().ToListAsync(ct);
         Assert.True(Assert.Single(activations, item => item.SubsystemCode == "inventory").IsEnabled);
         Assert.False(Assert.Single(activations, item => item.SubsystemCode == "treasury").IsEnabled);
-        Assert.DoesNotContain(activations, item => item.SubsystemCode == "sales");
+        Assert.True(Assert.Single(activations, item => item.SubsystemCode == "sales").IsEnabled);
+        Assert.Equal(3, await database.Set<CompanyRolePermission>().CountAsync(item => item.RoleId == role.Id, ct));
+        Assert.All(
+            await database.SecurityAuditEvents.AsNoTracking()
+                .Where(item => item.EventType == "ModuleActivationPurchased").ToListAsync(ct),
+            item => Assert.Equal(company.Id, item.CompanyId));
+    }
+
+    [Fact]
+    public async Task FirstLicenseActivatesTheOrderedModulesOfTheImportingCustomersCompaniesOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        AddModulePermissions(database);
+        // The setup package was imported before any license: the company exists without a single module.
+        var (own, ownRole) = AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales", "inventory");
+        var (other, otherRole) = AddProvisionedCompany(database, fixture.TenantId, "another-customer", "sales");
+        var manual = new Company { TenantId = fixture.TenantId, Name = "شرکت دستی" };
+        var manualRole = AdminRole(fixture.TenantId, manual);
+        database.AddRange(manual, manualRole);
+        await database.SaveChangesAsync(ct);
+
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(1, "sales", "inventory", "treasury")), ct)).Success);
+
+        var activations = await database.CompanyModuleActivations.AsNoTracking().ToListAsync(ct);
+        Assert.All(activations, item => Assert.Equal(own.Id, item.CompanyId));
+        Assert.Equal(["inventory", "sales"], activations.Select(item => item.SubsystemCode).Order().ToArray());
+        var grants = await database.Set<CompanyRolePermission>().AsNoTracking().ToListAsync(ct);
+        Assert.Equal(2, grants.Count);
+        Assert.All(grants, item => Assert.Equal(ownRole.Id, item.RoleId));
+        Assert.DoesNotContain(grants, item => item.RoleId == otherRole.Id || item.RoleId == manualRole.Id);
+        Assert.DoesNotContain(activations, item => item.CompanyId == other.Id);
+    }
+
+    [Fact]
+    public async Task ActivationMissedWithoutAnAdministratorRoleIsCompletedByImportingTheSameLicenseAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        AddModulePermissions(database);
+        await database.SaveChangesAsync(ct);
+        var replacement = fixture.Sign(ModuleLicense(2, "sales", "inventory"));
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(1, "sales")), ct)).Success);
+        Assert.True((await fixture.ImportAsync(replacement, ct)).Success);
+        Assert.Empty(await database.CompanyModuleActivations.ToListAsync(ct));
+
+        var (_, role) = AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales");
+        await database.SaveChangesAsync(ct);
+        var replay = await fixture.ImportAsync(replacement, ct);
+        var secondReplay = await fixture.ImportAsync(replacement, ct);
+
+        Assert.True(replay.AlreadyInstalled);
+        Assert.True(secondReplay.Success);
+        Assert.Equal(["inventory", "sales"], (await database.CompanyModuleActivations.AsNoTracking()
+            .Select(item => item.SubsystemCode).ToListAsync(ct)).Order().ToArray());
         Assert.Equal(2, await database.Set<CompanyRolePermission>().CountAsync(item => item.RoleId == role.Id, ct));
-        var audit = Assert.Single(await database.SecurityAuditEvents.AsNoTracking()
+        Assert.Single(await database.SecurityAuditEvents
             .Where(item => item.EventType == "ModuleActivationPurchased").ToListAsync(ct));
-        Assert.Equal(company.Id, audit.CompanyId);
+    }
+
+    [Fact]
+    public async Task ModuleBoughtBeforeTheFirstImportIsActivatedWhenOnlyTheReplacementIsImported()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        AddModulePermissions(database);
+        AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales");
+        await database.SaveChangesAsync(ct);
+
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(2, "sales", "inventory")), ct)).Success);
+
+        Assert.Equal(["inventory", "sales"], (await database.CompanyModuleActivations.AsNoTracking()
+            .Select(item => item.SubsystemCode).ToListAsync(ct)).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task SharedInstallationNeverActivatesModulesByItself()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        AddModulePermissions(database);
+        AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales");
+        await database.SaveChangesAsync(ct);
+
+        var result = await fixture.ImportAsync(
+            fixture.Sign(ModuleLicense(1, "sales")), ct, sharedInstallation: true);
+
+        Assert.True(result.Success, result.ErrorCode);
+        Assert.Empty(await database.CompanyModuleActivations.ToListAsync(ct));
+        Assert.Empty(await database.Set<CompanyRolePermission>().ToListAsync(ct));
+    }
+
+    [Fact]
+    public async Task WithSeveralCompaniesAnUnorderedModuleOfAReplacementIsNotGuessed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = ScopeFixture.Create(ScopeFixture.CreateRawDatabase());
+        var database = fixture.Database;
+        AddModulePermissions(database);
+        AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales");
+        AddProvisionedCompany(database, fixture.TenantId, CustomerReference, "sales");
+        await database.SaveChangesAsync(ct);
+
+        Assert.True((await fixture.ImportAsync(fixture.Sign(ModuleLicense(2, "sales", "inventory")), ct)).Success);
+
+        var activated = await database.CompanyModuleActivations.AsNoTracking().ToListAsync(ct);
+        Assert.Equal(2, activated.Count);
+        Assert.All(activated, item => Assert.Equal("sales", item.SubsystemCode));
+    }
+
+    private static LicensePayload ModuleLicense(int sequence, params string[] subsystems) => new(
+        LicensePayload.LegacyFormatVersion, "33333333-3333-4333-8333-333333333333", InstallationId,
+        "farano-accounting", LicensePayload.KindPerpetual, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+        null, null, 0, sequence, new LicenseLimits(1, subsystems));
+
+    private static void AddModulePermissions(Data.DatabaseContext database) => database.AddRange(
+        new PermissionDefinition { Code = "sales.orders.view", Name = "s" },
+        new PermissionDefinition { Code = "inventory.items.view", Name = "i" },
+        new PermissionDefinition { Code = "treasury.cash.view", Name = "t" });
+
+    private static CompanyRole AdminRole(Guid? tenantId, Company company) => new()
+    {
+        TenantId = tenantId, CompanyId = company.Id, Company = company,
+        Code = "company-admin", Name = "مدیر شرکت", IsSystemRole = true, IsActive = true
+    };
+
+    private static (Company Company, CompanyRole Role) AddProvisionedCompany(
+        Data.DatabaseContext database, Guid? tenantId, string customerReference, params string[] ordered)
+    {
+        var company = new Company { TenantId = tenantId, Name = "مشتری نمونه" };
+        var role = AdminRole(tenantId, company);
+        database.AddRange(company, role, new Domain.ProvisioningRequestClaim
+        {
+            RequestId = Guid.NewGuid(),
+            CompanyId = company.Id,
+            CustomerReference = customerReference,
+            InstallationId = InstallationId,
+            SubsystemsJson = JsonSerializer.Serialize(ordered)
+        });
+        return (company, role);
     }
 
     private sealed class ScopeFixture : IDisposable
@@ -944,7 +1071,8 @@ public sealed class AccountingScopeProvisioningTests
             LicenseEnvelope envelope,
             CancellationToken cancellationToken = default,
             IAccountingScopeProvisioner? provisioner = null,
-            string? envelopeJson = null) =>
+            string? envelopeJson = null,
+            bool sharedInstallation = false) =>
             new CustomerLicenseImportService(
                 Database,
                 Validator(),
@@ -956,6 +1084,7 @@ public sealed class AccountingScopeProvisioningTests
                 {
                     InstallationId = InstallationId,
                     CustomerReference = CustomerReference,
+                    AllowAnyCustomerReference = sharedInstallation,
                 }),
                 provisioner ?? Provisioner)
             .ImportAsync(envelopeJson ?? JsonSerializer.Serialize(envelope, JsonOptions), InstallationId, null, cancellationToken);

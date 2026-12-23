@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuickInstall } from './QuickInstall';
 import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 
+// LicenseEnvelope as the server stores it (PascalCase) and CustomerProvisioningPackage as it answers.
+const ENVELOPE = '{"FormatVersion":1,"Kid":"k","Algorithm":"a","PayloadJson":"{}","SignatureBase64":"cw=="}';
+const PACKAGE = { formatVersion: 1, keyId: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 'cw==' };
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
 });
@@ -24,18 +28,18 @@ function api(licenseFails: () => boolean, signingFails: () => boolean = () => fa
     if (url === '/api/vendor/approvals/pending/license/l1') return json({ status: 'None' });
     if (url.endsWith('/approval-request')) return json({ id: 'a1', rowVersion: 'r2' }, 202);
     if (url === '/api/vendor/approvals/a1/decision') return json({});
-    if (url === '/api/vendor/licenses/l1/envelope/export') return new Response('{"kid":"k"}');
+    if (url === '/api/vendor/licenses/l1/envelope/export') return new Response(ENVELOPE);
     if (url === '/api/vendor/provisioning-requests/') { companies.push(JSON.parse(String(init?.body))); return json({ id: 'p1' }, 201); }
     if (url === '/api/vendor/provisioning-requests/p1') return json({ status: 'AwaitingSigner', rowVersion: 'r3' });
     if (url === '/api/vendor/approvals/pending/provisioning/p1') return json({ status: 'None' });
-    if (url === '/api/vendor/provisioning-requests/p1/package/export') return signingFails() ? json({ error: 'signing_unavailable' }, 503) : json({ keyId: 'k' });
+    if (url === '/api/vendor/provisioning-requests/p1/package/export') return signingFails() ? json({ error: 'signing_unavailable' }, 503) : json(PACKAGE);
     return json({}, 404);
   }));
   return Object.assign(posts, { licenses, companies });
 }
 
 describe('QuickInstall', () => {
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
   it('names the failed step, keeps finished records and builds the lock on retry', async () => {
     let fails = true;
@@ -171,5 +175,111 @@ describe('QuickInstall', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('تعریف خودکار شرکت');
     expect(screen.getByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
+  });
+
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
+  };
+  const start = () => fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+  const retry = () => fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+  const email = () => screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری');
+
+  /** Replaces the answers of one URL, one per call; later calls reach the normal mock again. */
+  function override(url: string, ...answers: (() => Response)[]) {
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (String(input) !== url) return served(input, init);
+      sent.push(String(init?.body));
+      const answer = answers.shift();
+      return answer ? answer() : served(input, init);
+    });
+    return sent;
+  }
+
+  it('creates no record when the selected subsystems cannot lead to a company package', async () => {
+    const posts = api(() => false);
+    render(<QuickInstall />);
+    fill();
+    fireEvent.click(screen.getByLabelText('مالی'));
+    fireEvent.click(screen.getByLabelText('حقوق و دستمزد'));
+    start();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('شرکت تعریف نمی‌شود');
+    expect(posts).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'دریافت فایل قفل' })).not.toBeInTheDocument();
+  });
+
+  it('replays the exact company request after a lost answer, even in a new fiscal year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 9, 28, 10));
+    api(() => false);
+    const sent = override('/api/vendor/provisioning-requests/',
+      () => json({}, 500), () => json({ error: 'rate_limited' }, 429), () => new Response('not json', { status: 201 }));
+    render(<QuickInstall />);
+    fill();
+    start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('همان درخواست عیناً');
+    expect(email()).toBeDisabled();
+
+    fireEvent.change(email(), { target: { value: 'other@example.com' } });
+    vi.setSystemTime(new Date(2027, 9, 28, 10));
+    // A rate limit after a lost answer proves nothing about the first attempt.
+    retry();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('rate_limited'));
+    expect(email()).toBeDisabled();
+    retry();
+    await waitFor(() => expect(sent).toHaveLength(3));
+    await screen.findByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' });
+    retry();
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent).size).toBe(1);
+  });
+
+  it('lets the input be corrected only after the company request is refused outright', async () => {
+    api(() => false);
+    const sent = override('/api/vendor/provisioning-requests/',
+      () => json({ error: 'invalid_provisioning_admin_email' }, 400));
+    render(<QuickInstall />);
+    fill();
+    start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('ایمیل مدیر معتبر نیست');
+    expect(email()).toBeEnabled();
+
+    fireEvent.change(email(), { target: { value: 'fixed@example.com' } });
+    retry();
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(JSON.parse(sent[1]!).initialAdminEmail).toBe('fixed@example.com');
+  });
+
+  it.each([
+    ['unreadable', () => new Response('<html>', { status: 200 })],
+    ['incomplete', () => json({ formatVersion: 1, keyId: 'k' })],
+  ])('does not record an %s company package and downloads it again', async (_, answer) => {
+    api(() => false);
+    override('/api/vendor/provisioning-requests/p1/package/export', answer);
+    render(<QuickInstall />);
+    fill();
+    start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('فایل راه‌اندازی شرکت ناقص یا ناخوانا');
+    expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
+    retry();
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+  });
+
+  it.each(['{"FormatVersion":1,"Kid":"k"', '{}'])('does not offer the broken lock file %s', async body => {
+    api(() => false);
+    override('/api/vendor/licenses/l1/envelope/export', () => new Response(body));
+    render(<QuickInstall />);
+    fill();
+    start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('فایل قفل ناقص یا ناخوانا');
+    expect(screen.queryByRole('button', { name: 'دریافت فایل قفل' })).not.toBeInTheDocument();
+    retry();
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
   });
 });

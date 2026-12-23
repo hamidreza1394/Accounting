@@ -86,7 +86,7 @@ if (-not (Test-Path -LiteralPath $configPath -PathType Leaf) -and
     } catch {
         throw "Package production configuration is invalid; refusing to install an unverified installation identity. Details: $($_.Exception.Message)"
     }
-    if ($packageInstallationId -notmatch $installationIdPattern) {
+    if ($packageInstallationId -cnotmatch $installationIdPattern) {
         throw 'Package appsettings.Production.json must contain a valid Provisioning.InstallationId.'
     }
     if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and
@@ -114,7 +114,7 @@ if ([string]::IsNullOrWhiteSpace($InstallationId)) {
     Write-Warning 'No InstallationId was given. A random identity is saved, and a license issued by Vendor will not match it. Stop now and re-run with -InstallationId set to the installation code shown in Vendor (if already installed, remove appsettings.Production.json first).'
     $InstallationId = [Guid]::NewGuid().ToString('D')
 }
-if ($InstallationId -notmatch $installationIdPattern) {
+if ($InstallationId -cnotmatch $installationIdPattern) {
     throw 'InstallationId must be the installation code shown in Vendor (8 to 64 characters: letters, digits, dot, underscore or hyphen).'
 }
 if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {

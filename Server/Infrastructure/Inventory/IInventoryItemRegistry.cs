@@ -14,8 +14,9 @@ public interface IInventoryItemRegistry
 
 /// <summary>
 /// Item definition is not built yet, so no item can exist. The phase that adds items must replace this
-/// registration in the same change, and must serialize adding an item or variant with saving the settings (one
-/// transaction and a shared lock): the lock check and the save are not atomic by themselves.
+/// registration in the same change. Saving the settings runs in one transaction under an application lock per company
+/// (<c>inventory-settings:{tenant}:{company}</c>); adding an item or variant must take the same lock, otherwise the
+/// lock check and the save are not atomic with it.
 /// </summary>
 public sealed class NoInventoryItemRegistry : IInventoryItemRegistry
 {

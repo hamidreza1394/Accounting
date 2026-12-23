@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { ModuleCode } from './modules';
+import { moduleCodes, type ModuleCode } from './modules';
 
 /**
  * UI permissions. IMPORTANT: this is a presentation hint only (to hide or disable a control the
@@ -117,6 +117,10 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
     if (companyId !== undefined && !sameCompany(access.companyId, companyId)) return false;
     return isModuleEnabled(access, permission.slice('module.'.length));
   }
+
+  // Inventory pages exist only while the module is effectively enabled: the server refuses them otherwise,
+  // for an installation administrator too.
+  if (permission.startsWith('inventory.') && !can(access, `module.${moduleCodes.inventory}`, companyId)) return false;
 
   if (access.isInstallationAdministrator) return true;
 

@@ -1,8 +1,10 @@
+using System.Data;
 using System.Text.Json;
 using Domain;
 using Infrastructure.Access;
 using Infrastructure.Inventory;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Server.Api.Inventory;
@@ -19,6 +21,7 @@ public static class InventorySettingsEndpoints
 	public const string EditPermission = "inventory.settings.edit";
 
 	private const string SavedEventType = "InventorySettingsSaved";
+	private const int LockTimeoutMilliseconds = 15_000;
 	private const string ConcurrencyMessage = "کاربر دیگری تنظیمات را تغییر داده است؛ اطلاعات تازه را بارگذاری کنید.";
 
 	public static RouteGroupBuilder MapInventorySettingsEndpoints(this RouteGroupBuilder api)
@@ -45,7 +48,12 @@ public static class InventorySettingsEndpoints
 		CancellationToken cancellationToken)
 	{
 		var scope = CompanyModuleEndpointFilter.GetVerifiedContext(httpContext);
-		if (scope.TenantId is not { } tenantId || scope.FiscalPeriodId is not { } periodId)
+		if (scope.TenantId is not { } tenantId)
+		{
+			return TenantRequired();
+		}
+
+		if (scope.FiscalPeriodId is not { } periodId)
 		{
 			return ContextRequired();
 		}
@@ -113,7 +121,12 @@ public static class InventorySettingsEndpoints
 		CancellationToken cancellationToken)
 	{
 		var scope = CompanyModuleEndpointFilter.GetVerifiedContext(httpContext);
-		if (scope.TenantId is not { } tenantId || scope.FiscalPeriodId is not { } periodId)
+		if (scope.TenantId is not { } tenantId)
+		{
+			return TenantRequired();
+		}
+
+		if (scope.FiscalPeriodId is not { } periodId)
 		{
 			return ContextRequired();
 		}
@@ -141,6 +154,17 @@ public static class InventorySettingsEndpoints
 		if (errors.Count > 0)
 		{
 			return Invalid(errors);
+		}
+
+		// The first save of a period checks the version of an earlier period's settings and writes another row, which no
+		// rowversion covers. All saves of one company therefore run one after another, so that source cannot change
+		// between the check and the insert. Every early return rolls the transaction back, which releases the lock.
+		await using var transaction = database.Database.IsRelational()
+			? await database.Database.BeginTransactionAsync(cancellationToken)
+			: null;
+		if (!await TryLockCompanySettingsAsync(database, tenantId, scope.CompanyId, cancellationToken))
+		{
+			return Conflict();
 		}
 
 		var settings = await WithChildren(database.InventoryCodingSettings)
@@ -270,18 +294,46 @@ public static class InventorySettingsEndpoints
 		try
 		{
 			await database.SaveChangesAsync(cancellationToken);
+			if (transaction is not null)
+			{
+				await transaction.CommitAsync(cancellationToken);
+			}
 		}
 		catch (DbUpdateConcurrencyException)
 		{
 			return Conflict();
 		}
-		catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 })
+		catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
 		{
-			// Two users created the first settings of the period at the same time.
+			// The unique index is the last guard against two first saves of one period.
 			return Conflict();
 		}
 
 		return await GetAsync(httpContext, database, items, cancellationToken);
+	}
+
+	/// <summary>Held until the surrounding transaction ends. Other providers than SQL Server run tests only.</summary>
+	private static async Task<bool> TryLockCompanySettingsAsync(
+		Data.DatabaseContext database, Guid tenantId, Guid companyId, CancellationToken cancellationToken)
+	{
+		if (!database.Database.IsSqlServer())
+		{
+			return true;
+		}
+
+		var result = new SqlParameter("@result", SqlDbType.Int) { Direction = ParameterDirection.Output };
+		await database.Database.ExecuteSqlRawAsync(
+			"EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = @timeout;",
+			new object[]
+			{
+				result,
+				new SqlParameter("@resource", $"inventory-settings:{tenantId:N}:{companyId:N}"),
+				new SqlParameter("@timeout", LockTimeoutMilliseconds),
+			},
+			cancellationToken);
+
+		// 0 and 1 are granted; negative values are timeout, cancellation, deadlock or error.
+		return result.Value is int code && code >= 0;
 	}
 
 	/// <summary>The settings of the latest earlier period that has any.</summary>
@@ -510,6 +562,14 @@ public static class InventorySettingsEndpoints
 
 	private static Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult ContextRequired() =>
 		Problem(StatusCodes.Status409Conflict, "module_context_required", "ابتدا شرکت و دوره مالی را انتخاب کنید.");
+
+	/// <summary>
+	/// A company without a Tenant gets no inventory data (D-087: every row carries both ids, and a CompanyId never
+	/// stands in for the TenantId). Say so, instead of asking for a company and period that are already selected.
+	/// </summary>
+	private static Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult TenantRequired() =>
+		Problem(StatusCodes.Status409Conflict, "inventory_tenant_required",
+			"این شرکت هنوز به Tenant (مشتریِ مالک داده) متصل نیست و تنظیمات انبار برای آن در دسترس نیست. از مدیر نصب بخواهید Tenant را ثبت کند و شرکت را با فرمان انتقال (--backfill-tenants) به آن متصل کند.");
 
 	private static Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult Conflict() =>
 		Problem(StatusCodes.Status409Conflict, "inventory_concurrency_conflict", ConcurrencyMessage);

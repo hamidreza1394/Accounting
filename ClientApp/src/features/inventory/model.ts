@@ -2,6 +2,8 @@
  * Inventory coding settings (D-155): the shape of `/api/v1/inventory/settings` and the rules shown while typing.
  * The server validates everything again; these checks only give earlier feedback.
  */
+import { inventoryCopy } from './copy';
+
 export type CodeKind = 'numeric' | 'alpha' | 'alphanumeric';
 
 export type Layer = { key: string; id: string | null; title: string; kind: CodeKind; length: number };
@@ -63,7 +65,7 @@ export const limits = {
   locationLength: 6,
 } as const;
 
-export const kindLabel: Record<CodeKind, string> = { numeric: 'عددی', alpha: 'متنی', alphanumeric: 'ترکیبی' };
+export const kindLabel: Record<CodeKind, string> = inventoryCopy.kinds;
 
 let keySeed = 0;
 export const newKey = (): string => `row-${(keySeed += 1).toString(36)}`;
@@ -82,7 +84,18 @@ export const normalizeCode = (value: string): string =>
 export const duplicated = (all: string[], value: string): boolean =>
   normalizeTitle(value) !== '' && all.filter((other) => normalizeTitle(other) === normalizeTitle(value)).length > 1;
 
-const normalizeTitle = (value: string): string => value.trim().replace(/ي/g, 'ی').replace(/ك/g, 'ک').toUpperCase();
+/**
+ * The server compares titles with `OrdinalIgnoreCase`: one code point against one code point. `toUpperCase` can expand a
+ * character (ß to SS), and it folds the dotless ı and the long ſ, which .NET keeps distinct from I and S.
+ */
+const upperOrdinal = (char: string): string => {
+  if (char === 'ı' || char === 'ſ') return char;
+  const upper = char.toUpperCase();
+  return upper.length === char.length ? upper : char;
+};
+
+const normalizeTitle = (value: string): string =>
+  Array.from(value.trim().replace(/ي/g, 'ی').replace(/ك/g, 'ک'), upperOrdinal).join('');
 
 export const faNumber = (value: number): string => value.toLocaleString('fa-IR');
 
@@ -100,12 +113,12 @@ export const levelSum = (levels: readonly Layer[]): number => levels.reduce((tot
 /** Persian reason why a value code is not acceptable, or an empty string. */
 export function codeError(code: string, kind: CodeKind, length: number): string {
   const value = normalizeCode(code);
-  if (!value) return 'کد وارد نشده است.';
-  if (/[؀-ۿ]/.test(value)) return 'حرف فارسی در کد مجاز نیست.';
-  if (kind === 'numeric' && /[^0-9]/.test(value)) return 'کد این ویژگی باید فقط عدد باشد.';
-  if (kind === 'alpha' && /[^A-Z]/.test(value)) return 'کد این ویژگی باید فقط حرف انگلیسی باشد.';
-  if (/[^0-9A-Z]/.test(value)) return 'کد فقط می‌تواند حرف انگلیسی و عدد باشد.';
-  if (value.length > length) return `طول کد «${value}» از ${faNumber(length)} بیشتر است.`;
+  if (!value) return inventoryCopy.validation.codeMissing;
+  if (/[؀-ۿ]/.test(value)) return inventoryCopy.validation.persianInCode;
+  if (kind === 'numeric' && /[^0-9]/.test(value)) return inventoryCopy.validation.numericOnly;
+  if (kind === 'alpha' && /[^A-Z]/.test(value)) return inventoryCopy.validation.lettersOnly;
+  if (/[^0-9A-Z]/.test(value)) return inventoryCopy.validation.lettersAndDigits;
+  if (value.length > length) return inventoryCopy.validation.codeTooLong(value, faNumber(length));
   return '';
 }
 
@@ -116,41 +129,41 @@ function duplicates(titles: readonly string[]): boolean {
 
 export function attributeErrors(attribute: Attribute, index: number): string[] {
   const errors: string[] = [];
-  const name = attribute.title.trim() ? `ویژگی «${attribute.title.trim()}»` : `ویژگی ${faNumber(index + 1)}`;
-  if (!attribute.title.trim()) errors.push(`عنوان ${name} خالی است.`);
+  const name = attribute.title.trim() ? inventoryCopy.validation.namedAttribute(attribute.title.trim()) : inventoryCopy.validation.numberedAttribute(faNumber(index + 1));
+  if (!attribute.title.trim()) errors.push(inventoryCopy.validation.attributeTitleEmpty(name));
 
   if (attribute.isTree) {
-    if (attribute.levels.length === 0) errors.push(`${name}: ساختار درختی هنوز لایه‌ای ندارد.`);
+    if (attribute.levels.length === 0) errors.push(inventoryCopy.validation.treeWithoutLevels(name));
     attribute.levels.forEach((level, i) => {
-      if (!level.title.trim()) errors.push(`${name}: لایه درختی ${faNumber(i + 1)} عنوان ندارد.`);
+      if (!level.title.trim()) errors.push(inventoryCopy.validation.levelTitleEmpty(name, faNumber(i + 1)));
     });
     const sum = levelSum(attribute.levels);
     if (sum > attribute.length) {
-      errors.push(`${name}: مجموع طول لایه‌ها (${faNumber(sum)}) از طول کد (${faNumber(attribute.length)}) بیشتر است.`);
+      errors.push(inventoryCopy.validation.levelsTooLong(name, faNumber(sum), faNumber(attribute.length)));
     }
-    if (duplicates(attribute.levels.map((level) => level.title))) errors.push(`${name}: عنوان لایه تکراری است.`);
+    if (duplicates(attribute.levels.map((level) => level.title))) errors.push(inventoryCopy.validation.duplicateLevelTitle(name));
     return errors;
   }
 
   const codes = new Set<string>();
   attribute.values.forEach((value, i) => {
-    if (!value.title.trim()) errors.push(`${name}: مقدار ${faNumber(i + 1)} عنوان ندارد.`);
+    if (!value.title.trim()) errors.push(inventoryCopy.validation.valueTitleEmpty(name, faNumber(i + 1)));
     const error = codeError(value.code, attribute.kind, attribute.length);
-    if (error) errors.push(`${name}، مقدار ${faNumber(i + 1)}: ${error}`);
-    else if (codes.has(normalizeCode(value.code))) errors.push(`${name}: کد «${normalizeCode(value.code)}» تکراری است.`);
+    if (error) errors.push(inventoryCopy.validation.valueCodeError(name, faNumber(i + 1), error));
+    else if (codes.has(normalizeCode(value.code))) errors.push(inventoryCopy.validation.duplicateCode(name, normalizeCode(value.code)));
     codes.add(normalizeCode(value.code));
   });
-  if (duplicates(attribute.values.map((value) => value.title))) errors.push(`${name}: عنوان مقدار تکراری است.`);
+  if (duplicates(attribute.values.map((value) => value.title))) errors.push(inventoryCopy.validation.duplicateValueTitle(name));
   return errors;
 }
 
 export function settingsErrors(settings: CodingSettings): string[] {
   const errors: string[] = [];
   settings.layers.forEach((layer, i) => {
-    if (!layer.title.trim()) errors.push(`عنوان لایه کدینگ ${faNumber(i + 1)} خالی است.`);
+    if (!layer.title.trim()) errors.push(inventoryCopy.validation.layerTitleEmpty(faNumber(i + 1)));
   });
-  if (duplicates(settings.layers.map((layer) => layer.title))) errors.push('عنوان لایه‌های کدینگ تکراری است.');
-  if (duplicates(settings.attributes.map((attribute) => attribute.title))) errors.push('عنوان ویژگی‌ها تکراری است.');
+  if (duplicates(settings.layers.map((layer) => layer.title))) errors.push(inventoryCopy.validation.duplicateLayerTitles);
+  if (duplicates(settings.attributes.map((attribute) => attribute.title))) errors.push(inventoryCopy.validation.duplicateAttributeTitles);
   settings.attributes.forEach((attribute, i) => errors.push(...attributeErrors(attribute, i)));
   return errors;
 }

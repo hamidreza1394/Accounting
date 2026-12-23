@@ -113,7 +113,7 @@ public sealed class CustomerLicenseImportService
                 transaction = await _database.Database.BeginTransactionAsync(
                     IsolationLevel.Serializable, cancellationToken);
 
-            if (!await TryAcquireTransactionLockAsync(localInstallationId, cancellationToken))
+            if (!await TryAcquireImportLockAsync(_database, localInstallationId, cancellationToken))
             {
                 await RollbackQuietlyAsync(transaction, cancellationToken);
                 if (transaction is not null)
@@ -178,6 +178,10 @@ public sealed class CustomerLicenseImportService
                 current.Sequence == payload.Sequence &&
                 string.Equals(current.PayloadDigest, payloadDigest, StringComparison.Ordinal))
             {
+                // Re-importing the current file is also how a missed module activation is completed.
+                await LicensedModuleReconciler.ReconcileAsync(
+                    _database, _provisioningSettings?.Value, payload, actorUserId,
+                    _timeProvider.GetUtcNow().UtcDateTime, _logger, cancellationToken);
                 await _database.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
                     await transaction.CommitAsync(cancellationToken);
@@ -234,8 +238,8 @@ public sealed class CustomerLicenseImportService
                 now,
                 new { payload.Sequence, payloadDigest, validation.Status }));
 
-            if (current is not null)
-                await ActivatePurchasedSubsystemsAsync(current.PayloadJson, payload, now, actorUserId, cancellationToken);
+            await LicensedModuleReconciler.ReconcileAsync(
+                _database, _provisioningSettings?.Value, payload, actorUserId, now, _logger, cancellationToken);
 
             await _database.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
@@ -292,121 +296,6 @@ public sealed class CustomerLicenseImportService
         {
             if (transaction is not null)
                 await transaction.DisposeAsync();
-        }
-    }
-
-    /// <summary>
-    /// A replacement installation-wide (v1) license may add subsystems the customer bought later. Those, and only
-    /// those, are switched on for the provisioned companies together with their administrator permissions.
-    /// Existing activation rows are never touched, so a module an administrator turned off stays off.
-    /// </summary>
-    private async Task ActivatePurchasedSubsystemsAsync(
-        string previousPayloadJson, LicensePayload payload, DateTime now, Guid? actorUserId,
-        CancellationToken cancellationToken)
-    {
-        if (payload.FormatVersion != LicensePayload.LegacyFormatVersion)
-            return;
-
-        var previous = JsonSerializer.Deserialize<LicensePayload>(previousPayloadJson, JsonOptions);
-        if (previous?.FormatVersion != LicensePayload.LegacyFormatVersion)
-            return;
-
-        var purchased = payload.Limits.Subsystems
-            .Except(previous.Limits.Subsystems, StringComparer.Ordinal)
-            .Where(Domain.CompanyModuleSubsystems.IsAllowed)
-            .ToArray();
-        if (purchased.Length == 0)
-            return;
-
-        // A shared installation hosts several customers under one license: one customer's purchase must not
-        // switch a module on for the others, so activation stays a per-company decision there.
-        if (_provisioningSettings?.Value.AllowAnyCustomerReference == true)
-        {
-            _logger.LogWarning(
-                "Purchased subsystems of license {LicenseId} were not activated automatically: this is a shared installation.",
-                payload.LicenseId);
-            return;
-        }
-
-        // A company provisioned without a registered tenant has a null TenantId; the module gate matches it as such.
-        var roles = await _database.CompanyRoles
-            .Include(role => role.RolePermissions)
-            .Where(role => role.Code == "company-admin" && role.IsSystemRole && role.IsActive)
-            .ToListAsync(cancellationToken);
-        if (roles.Count == 0)
-        {
-            _logger.LogWarning(
-                "Purchased subsystems of license {LicenseId} were not activated: no company administrator role exists yet.",
-                payload.LicenseId);
-            return;
-        }
-
-        var allCodes = await _database.PermissionDefinitions.AsNoTracking()
-            .Select(permission => permission.Code)
-            .ToListAsync(cancellationToken);
-        var codes = Infrastructure.Provisioning.CustomerProvisioningSubsystemCatalog
-            .ResolveExistingPermissionCodes(purchased, allCodes);
-        var permissions = await _database.PermissionDefinitions
-            .Where(permission => codes.Contains(permission.Code))
-            .ToListAsync(cancellationToken);
-
-        var companyIds = roles.Select(role => role.CompanyId).ToArray();
-        var existing = await _database.CompanyModuleActivations.AsNoTracking()
-            .Where(item => companyIds.Contains(item.CompanyId))
-            .Select(item => new { item.CompanyId, item.SubsystemCode })
-            .ToListAsync(cancellationToken);
-
-        foreach (var role in roles)
-        {
-            var activated = new List<string>();
-            var granted = new List<string>();
-            foreach (var code in purchased)
-            {
-                if (existing.Any(item => item.CompanyId == role.CompanyId && item.SubsystemCode == code))
-                    continue;
-
-                _database.CompanyModuleActivations.Add(new Domain.CompanyModuleActivation
-                {
-                    TenantId = role.TenantId,
-                    CompanyId = role.CompanyId,
-                    SubsystemCode = code,
-                    IsEnabled = true,
-                    Source = Domain.CompanyModuleActivationSources.Provisioning,
-                    CreatedAtUtc = now,
-                    UpdatedAtUtc = now
-                });
-                activated.Add(code);
-            }
-
-            foreach (var permission in permissions.Where(permission =>
-                         role.RolePermissions.All(item => item.PermissionId != permission.Id)))
-            {
-                _database.Add(new Domain.CompanyRolePermission
-                {
-                    RoleId = role.Id,
-                    Role = role,
-                    PermissionId = permission.Id,
-                    Permission = permission
-                });
-                granted.Add(permission.Code);
-            }
-
-            if (activated.Count == 0 && granted.Count == 0)
-                continue;
-
-            _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
-            {
-                UserId = actorUserId,
-                TenantId = role.TenantId,
-                CompanyId = role.CompanyId,
-                EventType = "ModuleActivationPurchased",
-                EntityType = nameof(Domain.CompanyModuleActivation),
-                EntityId = role.CompanyId.ToString("D"),
-                OccurredAtUtc = now,
-                DetailsJson = JsonSerializer.Serialize(
-                    // A count, not the codes: DetailsJson is capped and a long list would fail the whole import.
-                    new { payload.LicenseId, payload.Sequence, activated, grantedCount = granted.Count }, JsonOptions)
-            });
         }
     }
 
@@ -469,16 +358,18 @@ public sealed class CustomerLicenseImportService
         }, JsonOptions)
     };
 
-    private async Task<bool> TryAcquireTransactionLockAsync(string installationId, CancellationToken cancellationToken)
+    /// <summary>Also taken by provisioning, so module reconciliation never runs beside a license import.</summary>
+    internal static async Task<bool> TryAcquireImportLockAsync(
+        Data.DatabaseContext database, string installationId, CancellationToken cancellationToken)
     {
-        if (!_database.Database.IsSqlServer())
+        if (!database.Database.IsSqlServer())
             return true;
 
         var result = new SqlParameter("@result", SqlDbType.Int)
         {
             Direction = System.Data.ParameterDirection.Output
         };
-        await _database.Database.ExecuteSqlRawAsync(
+        await database.Database.ExecuteSqlRawAsync(
             "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
             "@LockOwner = 'Transaction', @LockTimeout = @timeout;",
             new object[]

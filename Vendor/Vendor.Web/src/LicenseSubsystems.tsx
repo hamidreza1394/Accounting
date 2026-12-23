@@ -118,7 +118,7 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       </label>)}
     </fieldset>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {done && <p role="status" className="text-sm">قفل جدید ساخته شد. فایل را دریافت و در برنامهٔ مشتری وارد کنید؛ تا آن زمان برنامه با قفل قبلی کار می‌کند. زیرسیستمِ تازه‌اضافه‌شده باید برای هر شرکت در برنامهٔ مشتری هم فعال شود.</p>}
+    {done && <p role="status" className="text-sm">قفل جدید ساخته شد. فایل را دریافت و در برنامهٔ مشتری وارد کنید؛ تا آن زمان برنامه با قفل قبلی کار می‌کند. در نصب اختصاصی، زیرسیستمِ تازه‌اضافه‌شده با واردکردن قفل برای شرکت‌های تعریف‌شده از Vendor خودکار فعال می‌شود؛ در نصب اشتراکی باید برای هر شرکت دستی فعال شود.</p>}
     {confirming && <div role="group" aria-label="تأیید تغییر زیرسیستم‌ها" className="space-y-1 rounded-md border border-border p-3 text-sm">
       {added.length > 0 && <p>اضافه می‌شود: <b>{added.map(labelOf).join('، ')}</b></p>}
       {removed.length > 0 && <p>حذف می‌شود: <b>{removed.map(labelOf).join('، ')}</b></p>}

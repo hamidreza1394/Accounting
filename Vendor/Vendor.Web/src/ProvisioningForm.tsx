@@ -19,6 +19,7 @@ import {
   type ProvisioningField,
   isProvisioningDraftDirty,
 } from '@/lib/provisioningValidation';
+import { isProvisioningPackage } from '@/lib/signedFiles';
 import { reconcileSubsystemSelection, selectableSubsystemCodes, subsystemLabel, subsystemsRequestValue } from '@/lib/subsystemCatalog';
 
 type Installation = {
@@ -217,8 +218,10 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [installationId, setInstallationId] = useState('');
   const [licenseId, setLicenseId] = useState('');
   // The company is named after the customer by default (a natural person gets one in their own name).
-  const defaultCompanyName = customerName.replace(/^.*? — /, '').slice(0, 200);
-  const [companyName, setCompanyName] = useState(defaultCompanyName);
+  // The name may still be loading, so the field follows it until the user types their own.
+  const defaultCompanyName = customerName.slice(0, 200);
+  const [editedCompanyName, setCompanyName] = useState<string | null>(null);
+  const companyName = editedCompanyName ?? defaultCompanyName;
   const [companyType, setCompanyType] = useState('independent');
   const [initialFiscal] = useState(initialFiscalPeriod);
   const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState(initialFiscal.title);
@@ -446,7 +449,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
-      setCompanyName(defaultCompanyName);
+      setCompanyName(null);
       setAdminUserName('');
       setAdminEmail('');
       setCompanyType('independent');
@@ -594,7 +597,10 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         throw new Error(publicError(response.status, code));
       }
 
-      const packageBody = await response.json() as CustomerProvisioningPackageFile;
+      const packageBody = await response.json().catch(() => null) as CustomerProvisioningPackageFile | null;
+      if (!isProvisioningPackage(packageBody)) {
+        throw new Error('فایل راه‌اندازی ناقص یا ناخوانا دریافت شد؛ دوباره دانلود کنید.');
+      }
       const blob = new Blob([JSON.stringify(packageBody, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
