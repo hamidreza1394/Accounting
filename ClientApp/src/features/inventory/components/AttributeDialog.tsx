@@ -67,6 +67,12 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
   const setValue = (key: string, patch: Partial<AttributeValue>) =>
     onChange({ ...attribute, values: attribute.values.map((item) => (item.key === key ? { ...item, ...patch } : item)) });
 
+  // The pressed button disappears with its row; keep the focus inside the modal dialog.
+  const remove = (next: Attribute) => {
+    onChange(next);
+    dialogRef.current?.focus();
+  };
+
   const add = () => {
     if (tree) {
       onChange({ ...attribute, levels: [...attribute.levels, { key: newKey(), id: null, title: '', kind: 'numeric', length: Math.min(2, room) }] });
@@ -140,7 +146,7 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                       />
                       <KindSegment label={`نوع کد لایه درختی ${faNumber(i + 1)}`} value={level.kind} disabled={frozen} onChange={(kind) => setLevel(level.key, { kind })} />
                       <Stepper label={`طول کد لایه درختی ${faNumber(i + 1)}`} value={level.length} min={1} max={level.length + room} disabled={frozen} onChange={(length) => setLevel(level.key, { length })} />
-                      <RemoveButton label={`حذف لایه درختی ${faNumber(i + 1)}`} disabled={frozen} onClick={() => onChange({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
+                      <RemoveButton label={`حذف لایه درختی ${faNumber(i + 1)}`} disabled={frozen} onClick={() => remove({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
                     </div>
                   </div>
                 ))
@@ -170,7 +176,7 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
                         value={value.code}
                         onChange={(event) => setValue(value.key, { code: normalizeCode(event.target.value) })}
                       />
-                      <RemoveButton label={`حذف مقدار ${faNumber(i + 1)}`} disabled={readOnly || saved} onClick={() => onChange({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
+                      <RemoveButton label={`حذف مقدار ${faNumber(i + 1)}`} disabled={readOnly || saved} onClick={() => remove({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
                     </div>
                   );
                 })}

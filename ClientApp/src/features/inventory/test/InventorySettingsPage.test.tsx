@@ -50,7 +50,7 @@ function serve(get: unknown, put: () => Response | Promise<Response> = () => jso
 }
 
 const page = ({ canCreate = true, canEdit = true } = {}) =>
-  render(<InventorySettingsPage companyName="شرکت نمونه" canCreate={canCreate} canEdit={canEdit} onUnauthenticated={() => true} />);
+  render(<InventorySettingsPage periodId="p1" companyName="شرکت نمونه" canCreate={canCreate} canEdit={canEdit} onUnauthenticated={() => true} />);
 const save = () => screen.getAllByRole('button', { name: 'ذخیره تغییرات' })[0] as HTMLButtonElement;
 const title = () => screen.findByRole('textbox', { name: 'عنوان لایه ۱' });
 
@@ -208,6 +208,9 @@ describe('InventorySettingsPage', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(JSON.parse(String(calls[0]?.body)).copiedFromRowVersion).toBe('AAAAAAAAB8M=');
     expect(workspaceStatus()).toBe('error');
+    // Pressing the kind that is already chosen changes nothing and must not clear the unknown outcome.
+    await user.click(screen.getAllByRole('button', { name: 'عددی' })[0] as HTMLElement);
+    expect(workspaceStatus()).toBe('error');
   });
 
   it('moves the focus to the other stepper button when a bound is reached', async () => {
@@ -219,5 +222,12 @@ describe('InventorySettingsPage', () => {
     const [less, more] = [...group.querySelectorAll('button')] as [HTMLButtonElement, HTMLButtonElement];
     while (!less.disabled) await user.click(less);
     expect(document.activeElement).toBe(more);
+  });
+
+  it('shows nothing when the server answers for another fiscal period than the page header', async () => {
+    serve(body({ periodId: 'other' }));
+    page();
+    expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });

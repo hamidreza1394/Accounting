@@ -9,12 +9,14 @@ import { AttributesSection } from '../components/AttributesSection';
 import { CodeBand } from '../components/CodeBand';
 import { LayersSection } from '../components/LayersSection';
 import { RulesSection } from '../components/RulesSection';
-import { errorMessages, offlineBeforeSend } from '../errors';
+import { contextChanged, errorMessages, offlineBeforeSend } from '../errors';
 import { faNumber, settingsErrors, type Attribute, type CodingSettings, type SettingsSnapshot } from '../model';
 import '@/styles/inventory-settings.css';
 
 export type InventorySettingsPageProps = {
   companyName: string;
+  /** Fiscal period the page header shows; another tab may have changed the one the server answers for. */
+  periodId: string;
   /** UI hints only; the server authorizes every request again. Creating is the first save of a fiscal period. */
   canCreate: boolean;
   canEdit: boolean;
@@ -25,11 +27,13 @@ const shownErrors = 5;
 
 const fingerprint = (settings: CodingSettings): string => JSON.stringify(toRequest(settings, null));
 
-export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnauthenticated }: InventorySettingsPageProps) {
+export function InventorySettingsPage({ companyName, periodId, canCreate, canEdit, onUnauthenticated }: InventorySettingsPageProps) {
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [draft, setDraft] = useState<CodingSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveErrors, setSaveErrors] = useState<string[]>([]);
+  /** A sent save failed: edits hide its message but the form stays in Error until it is saved, reloaded or cancelled. */
+  const [unresolved, setUnresolved] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -49,9 +53,12 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
     setDraft(null);
     setLoadError(null);
     setSaveErrors([]);
+    setUnresolved(null);
     loadSettings(controller.signal).then(
       (next) => {
-        if (!controller.signal.aborted) show(next);
+        if (controller.signal.aborted) return;
+        if (next.periodId.toLowerCase() !== periodId.toLowerCase()) setLoadError(contextChanged);
+        else show(next);
       },
       (reason: unknown) => {
         if (controller.signal.aborted || (reason instanceof UnauthenticatedError && unauthenticated.current(reason))) return;
@@ -59,7 +66,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
       },
     );
     return () => controller.abort();
-  }, [attempt, show]);
+  }, [attempt, periodId, show]);
 
   // The save buttons are far from the list of problems, so bring it into view.
   useEffect(() => {
@@ -71,7 +78,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
     dirty,
     saving,
     // Also without edits: the first save of a period may fail with an unknown outcome.
-    errorMessage: saveErrors[0] ?? null,
+    errorMessage: saveErrors[0] ?? unresolved,
     title: 'تنظیمات انبار، کالا و ویژگی',
   });
 
@@ -91,7 +98,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
   const readOnly = !permitted || !snapshot.allowsWrites;
   const errors = settingsErrors(draft);
   // A period that has nothing saved yet can be saved unchanged (defaults or the copy of the previous period).
-  const canRevert = !saving && (dirty || saveErrors.length > 0);
+  const canRevert = !saving && (dirty || saveErrors.length > 0 || unresolved !== null);
   const canSave = !readOnly && !saving && (dirty || !snapshot.saved);
 
   const change = (next: CodingSettings) => {
@@ -102,6 +109,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
 
   const revert = () => {
     guard.markClean();
+    setUnresolved(null);
     change(snapshot.settings);
   };
 
@@ -120,10 +128,13 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
     setSaveErrors([]);
     try {
       show(await saveSettings(draft, snapshot));
+      setUnresolved(null);
       setSaved(true);
     } catch (reason) {
       if (reason instanceof UnauthenticatedError && unauthenticated.current(reason)) return;
-      setSaveErrors(errorMessages(reason, 'save'));
+      const messages = errorMessages(reason, 'save');
+      setSaveErrors(messages);
+      setUnresolved(messages[0] ?? null);
     } finally {
       setSaving(false);
     }

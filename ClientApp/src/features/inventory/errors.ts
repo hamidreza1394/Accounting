@@ -17,6 +17,8 @@ const offline = (): boolean => typeof navigator !== 'undefined' && navigator.onL
 
 export const offlineBeforeSend = 'اینترنت شما قطع است؛ درخواست ارسال نشد.';
 
+export const contextChanged = byCode['inventory_context_changed'] as string;
+
 /** The most precise Persian reason that can be proven from the failure; never a browser or server internal text. */
 export function errorMessages(reason: unknown, action: 'load' | 'save'): string[] {
   // An unreadable answer to a save says nothing about whether it was stored.

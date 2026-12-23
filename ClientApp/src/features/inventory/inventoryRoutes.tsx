@@ -14,6 +14,7 @@ function InventorySettingsRoute() {
   return (
     <LazyInventorySettingsPage
       key={`${data.context.company.id}:${data.context.fiscalPeriod.id}`}
+      periodId={data.context.fiscalPeriod.id}
       companyName={data.context.company.name}
       canCreate={can(data.access, 'inventory.settings.create', data.context.company.id)}
       canEdit={can(data.access, 'inventory.settings.edit', data.context.company.id)}
