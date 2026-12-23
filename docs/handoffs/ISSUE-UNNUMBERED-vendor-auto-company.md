@@ -28,9 +28,9 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
 | `npm run typecheck` و `npm run build` (Vendor.Web) | موفق | |
-| `npx vitest run` | ۶۶۵ موفق، ۰ ناموفق | |
-| `dotnet test tests/Vendor.Host.Tests` (SQL Server) | ۱۶۹۲ کل؛ ۱۵۸۶ موفق، ۲۳ ناموفق، ۸۳ اجرا نشد | ۲۲ نام ناموفق در خط مبنا هم ناموفق‌اند؛ تست Migration فقط به‌دلیل نام دیتابیس محیط شکست خورد و جداگانه ۱ از ۱ موفق شد |
-| `dotnet test tests/Template.Tests` (SQL Server) | ۳۰۱۷ کل؛ ۲۹۸۷ موفق، ۰ ناموفق، ۳۰ اجرا نشد | روی کد نهایی |
+| `npx vitest run` | ۶۸۵ موفق، ۰ ناموفق | |
+| `dotnet test tests/Vendor.Host.Tests` (SQL Server) | ۱۶۹۵ کل؛ ۱۵۹۰ موفق، ۲۲ ناموفق، ۸۳ اجرا نشد | همهٔ نام‌های ناموفق در خط مبنای پیش از این کار هم ناموفق بودند |
+| `dotnet test tests/Template.Tests` (SQL Server) | ۳۰۴۷ کل؛ ۳۰۱۷ موفق، ۰ ناموفق، ۳۰ اجرا نشد | روی کد ادغام‌شده با `main` |
 | تست قرارداد نصاب (`test_install_customer_contract.py`) | ۱۱ موفق | |
 | PowerShell، Windows، مرورگر واقعی، ورود قفل روی نصب واقعی، CI | اجرا نشده | |
 
