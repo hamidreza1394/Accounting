@@ -57,6 +57,7 @@ const CODE_MESSAGES: Record<string, string> = {
   license_term_invalid: 'بازهٔ اعتبار لایسنس معتبر نیست؛ پایان باید پس از شروع باشد.',
   license_envelope_not_currently_valid: 'اعتبار لایسنس هنوز شروع نشده یا پایان یافته است.',
   license_envelope_signing_key_untrusted: 'کلید امضای این لایسنس در Trust سرور Vendor معتبر نیست.',
+  license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
   approval_already_pending: 'صدور این لایسنس نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',

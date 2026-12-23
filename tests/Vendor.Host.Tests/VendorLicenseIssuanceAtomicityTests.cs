@@ -69,6 +69,38 @@ public sealed class VendorLicenseIssuanceAtomicityTests
     }
 
     [Fact]
+    public async Task ASuspendedCustomerGetsNoLicenseEvenWhenItsInstallationIsActive()
+    {
+        var fixture = await OpenAsync();
+        if (fixture is null) return;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var db = fixture.Db;
+            await db.Customers.ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, "Suspended"), ct);
+            var approval = await db.ApprovalRequests.SingleAsync(ct);
+            var service = new VendorLicenseIssuanceService(
+                db, new VendorLicenseEnvelopeFactory(new TestSigner(key)),
+                new VendorAuditWriter(db, TimeProvider.System), TimeProvider.System);
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var result = await service.IssueApprovedAsync(
+                approval, Guid.NewGuid(), approval.RowVersion.ToArray(), null, Guid.NewGuid().ToString("N"), ct);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal("license_not_issuable", result.ErrorCode);
+            Assert.Empty(await db.SignedLicenseEnvelopes.ToListAsync(ct));
+        }
+        finally
+        {
+            await fixture.Db.Database.EnsureDeletedAsync(ct);
+            fixture.Scope.Dispose();
+            await fixture.Provider.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task FailedAuditAppendRollsBackEnvelopeLicenseSequenceAndApproval()
     {
         var fixture = await OpenAsync();
