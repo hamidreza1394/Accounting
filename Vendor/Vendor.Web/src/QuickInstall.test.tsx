@@ -8,13 +8,15 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function api(licenseFails: () => boolean) {
   const posts: string[] = [];
+  const licenses: { productCode?: string }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
     if (init?.method === 'POST') posts.push(url);
     if (url === '/api/vendor/customers/') return json({ id: 'c1' }, 201);
     if (url === '/api/vendor/installations/') return json({ id: 'i1' }, 201);
-    if (url.startsWith('/api/vendor/license-defaults')) return json({ products: [{ code: 'FARANOU-BASE' }] });
+    if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
+    if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
     if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
     if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r' });
     if (url === '/api/vendor/approvals/pending/license/l1') return json({ status: 'None' });
@@ -23,7 +25,7 @@ function api(licenseFails: () => boolean) {
     if (url === '/api/vendor/licenses/l1/envelope/export') return new Response('{"kid":"k"}');
     return json({}, 404);
   }));
-  return posts;
+  return Object.assign(posts, { licenses });
 }
 
 describe('QuickInstall', () => {
@@ -46,6 +48,7 @@ describe('QuickInstall', () => {
     expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
     expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
     expect(posts).toContain('/api/vendor/approvals/a1/decision');
+    expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
   });
 
   it('creates nothing when the end date is not after the start date or is half typed', async () => {

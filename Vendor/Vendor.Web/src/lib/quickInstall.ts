@@ -160,9 +160,9 @@ export async function runQuickInstall(
 
   if (!progress.licenseId) {
     const id = await step('ثبت لایسنس', async () => {
-      const defaults = await getJson<{ productCode?: string; products?: { code: string }[] }>(
+      const defaults = await getJson<{ resolvedProductCode?: string; products?: { code: string }[] }>(
         `/api/vendor/license-defaults?customerId=${progress.customerId}`, fail);
-      const productCode = defaults.productCode ?? defaults.products?.[0]?.code;
+      const productCode = defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
       return created(await post('/api/vendor/licenses/', {
         customerId: progress.customerId,
         contractId: progress.contractId ?? null,
