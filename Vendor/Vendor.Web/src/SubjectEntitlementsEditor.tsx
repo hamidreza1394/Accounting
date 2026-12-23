@@ -64,7 +64,7 @@ export type SubjectEntitlementRequest = {
   features?: CompanyFeature[] | null;
 };
 
-type PageResponse<T> = { items: T[]; hasNextPage: boolean };
+type PageResponse<T> = { items: T[]; hasNextPage: boolean; totalCount?: number };
 type Props = {
   customerId: string;
   subjects: SubjectDraft[];
@@ -236,6 +236,7 @@ export function SubjectEntitlementsEditor({
   const [available, setAvailable] = useState<SubjectResponse[]>([]);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [kind, setKind] = useState<SubjectKind>('legal');
@@ -257,6 +258,7 @@ export function SubjectEntitlementsEditor({
       if (!active) return;
       setAvailable(body.items.filter(item => item.status === 'Active'));
       setHasNextPage(body.hasNextPage === true);
+      setTotalCount(body.totalCount ?? body.items.length);
     }).catch(reason => {
       if (active) { setAvailable([]); setError(reason instanceof Error ? reason.message : 'دریافت Subjectها ناموفق بود.'); }
     }).finally(() => { if (active) setLoading(false); });
@@ -302,8 +304,10 @@ export function SubjectEntitlementsEditor({
   function defaultDescriptor(): string {
     const base = kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی';
     const used = new Set([...available, ...subjects].map(item => item.descriptor));
-    let candidate = base;
-    for (let number = 2; used.has(candidate); number++) candidate = `${base} ${number.toLocaleString('fa-IR')}`;
+    // Only one page is loaded: beyond it, numbering starts after every stored subject.
+    const morePages = page > 1 || hasNextPage;
+    let candidate = morePages ? `${base} ${(totalCount + 1).toLocaleString('fa-IR')}` : base;
+    for (let number = morePages ? totalCount + 2 : 2; used.has(candidate); number++) candidate = `${base} ${number.toLocaleString('fa-IR')}`;
     return candidate;
   }
 

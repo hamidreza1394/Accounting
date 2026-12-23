@@ -33,6 +33,7 @@ export function LicenseSubsystems({ license, onClose }: Props) {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [unknown, setUnknown] = useState(false);
   // Codes of the signed license that cannot be sold here stay visible, so the operator can remove them.
   const unsupported = license.subsystems.filter(code => !OFFERED.some(entry => entry.code === code));
   const blocked = unsupported.filter(code => selected.includes(code));
@@ -58,6 +59,10 @@ export function LicenseSubsystems({ license, onClose }: Props) {
     return messages[code] ?? `عملیات ناموفق بود (کد ${code || response.status}).`;
   }
 
+  /** The stored lock stays available after a reload or a lost answer, not only right after a save. */
+  const downloadButton = <Button type="button" variant={done ? 'default' : 'outline'} disabled={busy}
+    onClick={() => void download()}>{done ? 'دریافت فایل قفل' : 'دریافت فایل قفل فعلی'}</Button>;
+
   async function save() {
     setBusy(true);
     setError('');
@@ -73,7 +78,10 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       if (!response.ok) throw new Error(await failureOf(response));
       setDone(true);
     } catch (reason) {
-      setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'ارتباط با سرور برقرار نشد.');
+      // The change may be stored; closing then reloads the list, so the next try starts from the real state.
+      const lost = reason instanceof TypeError;
+      if (lost) setUnknown(true);
+      setError(!lost && reason instanceof Error ? reason.message : 'پاسخ سرور نرسید؛ شاید قفل ساخته شده باشد. فرم را ببندید و وضعیت لایسنس را در فهرست ببینید.');
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -117,12 +125,11 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       <p>لایسنس دوباره امضا و قفل جدید ساخته می‌شود.</p>
     </div>}
     <div className="flex flex-wrap gap-2">
-      {done
-        ? <Button type="button" onClick={() => void download()}>دریافت فایل قفل</Button>
-        : <Button type="button" disabled={busy || selected.length === 0} onClick={() => confirming ? void save() : review()}>
+      {!done && <Button type="button" disabled={busy || selected.length === 0} onClick={() => confirming ? void save() : review()}>
           {busy ? 'در حال ساخت قفل…' : confirming ? 'تأیید و ساخت قفل جدید' : 'ذخیره و ساخت قفل جدید'}</Button>}
+      {!confirming && downloadButton}
       {confirming && !busy && <Button type="button" variant="outline" onClick={() => setConfirming(false)}>بازگشت و اصلاح</Button>}
-      <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(done)}>بستن</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(done || unknown)}>بستن</Button>
     </div>
   </section>;
 }

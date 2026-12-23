@@ -1053,6 +1053,7 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await VendorRowLocks.LicenseAsync(db, id, ct);
             if (request.InstallationId.HasValue && request.InstallationId != item.InstallationId)
             {
                 await VendorRowLocks.InstallationAsync(db, request.InstallationId.Value, ct);

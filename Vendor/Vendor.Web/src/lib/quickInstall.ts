@@ -31,6 +31,8 @@ export type QuickInstallProgress = {
   token?: string;
 };
 
+export const LICENSE_STEP = 'ثبت لایسنس';
+
 type Saved = { id: string; notes?: string | null };
 
 export class QuickInstallError extends Error {
@@ -57,6 +59,7 @@ const CODE_MESSAGES: Record<string, string> = {
   license_term_invalid: 'بازهٔ اعتبار لایسنس معتبر نیست؛ پایان باید پس از شروع باشد.',
   license_envelope_not_currently_valid: 'اعتبار لایسنس هنوز شروع نشده یا پایان یافته است.',
   license_envelope_signing_key_untrusted: 'کلید امضای این لایسنس در Trust سرور Vendor معتبر نیست.',
+  license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
   approval_already_pending: 'صدور این لایسنس نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
@@ -95,7 +98,7 @@ function created(value: { id?: unknown }): string {
 }
 
 /** Issues a draft license: the signed-in operator's request is approved automatically (D-109). */
-async function issue(licenseId: string): Promise<void> {
+export async function issueLicense(licenseId: string): Promise<void> {
   const license = await getJson<{ status: string; rowVersion: string }>(`/api/vendor/licenses/${licenseId}`, fail);
   if (license.status === 'Issued') return;
   const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
@@ -108,7 +111,7 @@ async function issue(licenseId: string): Promise<void> {
     : await post<{ id?: string; rowVersion?: string }>(
       `/api/vendor/licenses/${licenseId}/approval-request`, { action: 'issue', rowVersion: license.rowVersion });
   await post(`/api/vendor/approvals/${created(approval)}/decision`,
-    { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار نصب سریع' });
+    { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
 }
 
 async function exportEnvelope(licenseId: string): Promise<string> {
@@ -214,13 +217,13 @@ export async function runQuickInstall(
   }
 
   if (!progress.licenseId) {
-    const productCode = await step('ثبت لایسنس', async () => {
+    const productCode = await step(LICENSE_STEP, async () => {
       const defaults = await getJson<{ resolvedProductCode?: string; products?: { code: string }[] }>(
         `/api/vendor/license-defaults?customerId=${progress.customerId}`, fail);
       return defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
     });
     // The idempotency key replays a license whose answer was lost, so nothing has to be looked up.
-    const id = await createOnce('ثبت لایسنس', async () => undefined, '/api/vendor/licenses/', {
+    const id = await createOnce(LICENSE_STEP, async () => undefined, '/api/vendor/licenses/', {
         customerId: progress.customerId,
         contractId: progress.contractId ?? null,
         installationId: progress.installationId,
@@ -236,7 +239,7 @@ export async function runQuickInstall(
   }
 
   if (!progress.issued) {
-    await step('صدور قفل', () => issue(progress.licenseId!));
+    await step('صدور قفل', () => issueLicense(progress.licenseId!));
     save({ issued: true });
   }
 

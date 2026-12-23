@@ -121,6 +121,8 @@ function correlationFrom(reason: unknown): string | null {
 
 export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, onNavigateSection, onOpenCustomer, onTargetResolved }: Props) {
   const canReadCustomers = permissions.includes('vendor.customers.read');
+  // Licenses already sent to automatic issuance; kept here because the step unmounts on navigation.
+  const autoIssuedLicenses = useRef(new Set<string>());
   const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canManageContracts = permissions.includes('vendor.contracts.manage');
@@ -679,7 +681,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 onBindingChanged={notifyLicenseBindingChanged} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()}
-              licenseBindingRevision={licenseBindingRevision} />}
+              licenseBindingRevision={licenseBindingRevision} autoIssued={autoIssuedLicenses.current} />}
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
@@ -890,9 +892,9 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
   </div>;
 }
 
-function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBindingRevision }: {
+function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBindingRevision, autoIssued }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; onRefresh: () => void;
-  licenseBindingRevision: number;
+  licenseBindingRevision: number; autoIssued: Set<string>;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingSetupApproval | null>(null);
@@ -960,13 +962,24 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
     return () => { active = false; };
   }, [canRead, canIssue, setup.licenseId, reload, licenseBindingRevision]);
 
+  // Approval is automatic: a draft bound to this installation is issued without a click.
+  // One attempt only; after a failure the button below is the explicit retry.
+  const issuing = useRef(false);
+  useEffect(() => {
+    if (readOnly || !canIssue || !installationMatches || license?.status !== 'Draft' || !license.rowVersion) return;
+    if (autoIssued.has(license.id)) return;
+    autoIssued.add(license.id);
+    void requestIssuance();
+  });
+
   async function requestIssuance() {
-    if (!license?.rowVersion || !canIssue || busy) return;
+    if (!license?.rowVersion || !canIssue || busy || issuing.current) return;
     if (!setup.installationId || license.installationId !== setup.installationId) {
       setError('نصب لایسنس با نصب این راه‌اندازی یکسان نیست؛ ابتدا اتصال لایسنس پیش‌نویس را در مرحلهٔ نصب اصلاح کنید.');
       return;
     }
 
+    issuing.current = true;
     setBusy(true);
     setError('');
     setMessage('');
@@ -1027,6 +1040,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
       }
       setErrorFrom(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.');
     } finally {
+      issuing.current = false;
       setBusy(false);
     }
   }

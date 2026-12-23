@@ -58,6 +58,12 @@ public sealed class VendorLicenseIssuanceService(
         if (installationId is null)
             return VendorLicenseIssuanceResult.Conflict("license_installation_mismatch");
 
+        // Held until commit, like the subsystem change: no license is signed for a suspended owner (D-159).
+        await VendorRowLocks.CustomerAsync(db, license.CustomerId, cancellationToken);
+        await VendorRowLocks.InstallationAsync(db, installationId.Value, cancellationToken);
+        if (!await db.Customers.AnyAsync(item => item.Id == license.CustomerId && item.Status == "Active", cancellationToken))
+            return VendorLicenseIssuanceResult.Conflict("license_not_issuable");
+
         var installation = await db.Installations.SingleOrDefaultAsync(
             item => item.Id == installationId.Value, cancellationToken);
         if (installation is null)

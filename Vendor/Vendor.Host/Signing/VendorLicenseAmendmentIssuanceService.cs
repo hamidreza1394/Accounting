@@ -486,6 +486,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return VendorLicenseAmendmentIssuanceResult.Conflict("invalid_subsystems");
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Until commit, no approval or amendment request can appear for this license after the checks below.
+        await VendorRowLocks.LicenseAsync(db, licenseId, cancellationToken);
         var license = await db.Licenses.SingleOrDefaultAsync(item => item.Id == licenseId, cancellationToken);
         if (license is null)
             return VendorLicenseAmendmentIssuanceResult.NotFound("license_not_found");
