@@ -132,7 +132,8 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
                 null,
                 null,
                 0,
-                1,
+                // An imported row always carries the sequence of its own signed payload.
+                sequence,
                 new LicenseLimits(maxCompanies, new[] { "finance" }))
             {
                 CompanyEntitlements = entitledReferences.Select(reference =>

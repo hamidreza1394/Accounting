@@ -114,16 +114,22 @@ public static class InventorySettingsEndpoints
 	{
 		try
 		{
-			return await SaveOnceAsync(httpContext, database, items, timeProvider, create, cancellationToken);
+			if (await SaveOnceAsync(httpContext, database, items, timeProvider, create, cancellationToken) is { } refusal)
+			{
+				return refusal;
+			}
 		}
 		catch (Exception exception) when (Infrastructure.Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
 		{
 			// Another first save, or an edit of the copied period, won the locks. Nothing was written.
 			return Conflict();
 		}
+
+		return await GetAsync(httpContext, database, items, cancellationToken);
 	}
 
-	private static async Task<IResult> SaveOnceAsync(
+	/// <summary>Saves the settings, or returns why nothing was saved.</summary>
+	private static async Task<IResult?> SaveOnceAsync(
 		HttpContext httpContext,
 		Data.DatabaseContext database,
 		IInventoryItemRegistry items,
@@ -309,7 +315,7 @@ public static class InventorySettingsEndpoints
 			return Conflict();
 		}
 
-		return await GetAsync(httpContext, database, items, cancellationToken);
+		return null;
 	}
 
 	/// <summary>The settings of the latest earlier period that has any.</summary>
