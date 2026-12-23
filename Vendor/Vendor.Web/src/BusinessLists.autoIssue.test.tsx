@@ -5,7 +5,10 @@ import { BusinessLists } from './BusinessLists';
 // The form has its own tests; here only what the list does after a successful save matters.
 vi.mock('./LicenseForm', () => ({
   LicenseForm: ({ onSaved }: { onSaved: (saved?: { id?: string }) => void }) =>
-    <button type="button" onClick={() => onSaved({ id: 'license-9' })}>ذخیرهٔ فرم</button>,
+    <>
+      <button type="button" onClick={() => onSaved({ id: 'license-9' })}>ذخیرهٔ فرم</button>
+      <button type="button" onClick={() => onSaved()}>ذخیرهٔ بدون شناسه</button>
+    </>,
 }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -14,7 +17,7 @@ const response = (body: unknown, status = 200) =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
 
 const allowed = ['vendor.customers.read', 'vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue',
-  'vendor.approvals.request', 'vendor.approvals.review'];
+];
 
 function stub({ installationId = 'installation-1' as string | null, decisionStatus = 200 } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
@@ -63,10 +66,29 @@ describe('automatic issuance after saving a license from the list (D-159)', () =
     expect(called('/api/vendor/licenses/license-9/approval-request')).toBe(false);
   });
 
-  it('only saves the draft when the session may not approve', async () => {
+  it('only saves the draft when the session may not issue', async () => {
     const called = stub();
-    await saveNewLicense(allowed.filter(code => code !== 'vendor.approvals.review'));
+    await saveNewLicense(allowed.filter(code => code !== 'vendor.licenses.issue'));
     expect(await screen.findByText('لایسنس پیش‌نویس ثبت شد.')).toBeInTheDocument();
     await waitFor(() => expect(called('/api/vendor/licenses/license-9')).toBe(false));
+  });
+
+  it('says so when the created license has no readable id', async () => {
+    stub();
+    render(<BusinessLists section="licenses" permissions={allowed} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت لایسنس' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ذخیرهٔ بدون شناسه' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('صدور خودکار انجام نشد');
+  });
+
+  it('does not show a late failure on another section', async () => {
+    stub({ decisionStatus: 409 });
+    const { rerender } = render(<BusinessLists section="licenses" permissions={allowed} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت لایسنس' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ذخیرهٔ فرم' }));
+    rerender(<BusinessLists section="customers" permissions={allowed} />);
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/decision'))).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(screen.queryByText(/صدور خودکار ناموفق بود/)).not.toBeInTheDocument();
   });
 });

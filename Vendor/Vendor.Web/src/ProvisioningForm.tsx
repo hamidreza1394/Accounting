@@ -373,7 +373,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || hasInvalidDate) return;
+    if (busy || approvalBusyId !== null || hasInvalidDate) return;
     setSubmitAttempted(true);
     setNotice('');
     if (licenseLoading || parentsLoading || licenseError) {
@@ -951,7 +951,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           {error && <div role="alert" className="flex w-full items-start gap-2 text-sm text-destructive"><AlertCircle size={18} className="mt-0.5 shrink-0"/><p>{error}</p></div>}
           {notice && <p role="status" className="w-full text-sm leading-6 text-muted-foreground">{notice}</p>}
           {missingFields.length > 0 && <p id="provisioning-submit-help" className="w-full text-xs text-muted-foreground">ثبت انجام نشد؛ موارد ناقص بالای فرم فهرست شده‌اند.</p>}
-          <Button type="submit" size="lg" disabled={busy || loading || hasInvalidDate || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
+          <Button type="submit" size="lg" disabled={busy || approvalBusyId !== null || loading || hasInvalidDate || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
             {busy ? <><LoaderCircle size={16} className="animate-spin"/> در حال ثبت…</>
               : reviewing ? <><Check size={16}/> ثبت نهایی درخواست راه‌اندازی</>
               : 'بررسی پیش از ثبت'}

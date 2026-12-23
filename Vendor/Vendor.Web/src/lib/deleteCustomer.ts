@@ -11,6 +11,7 @@ export async function confirmAndDeleteCustomer(
 ): Promise<{ deleted: boolean; unknown?: boolean; message: string } | null> {
   if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟ این کار برگشت ندارد.`)) return null;
   const failed = (message: string) => ({ deleted: false, message });
+  const unknown = { deleted: false, unknown: true, message: 'نتیجهٔ حذف معلوم نیست؛ ممکن است مشتری حذف شده باشد. اطلاعات تازه‌سازی شد؛ وضعیت را بررسی کنید.' };
   let sent = false;
   try {
     const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
@@ -25,12 +26,13 @@ export async function confirmAndDeleteCustomer(
     if (response.ok) return { deleted: true, message: `مشتری «${name}» حذف شد.` };
     if (response.status === 403) return failed('مجوز حذف مشتری را ندارید.');
     if (response.status === 404) return failed('این مشتری پیدا نشد؛ فهرست را تازه‌سازی کنید.');
+    if (response.status >= 500) return unknown;
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
     return failed(messages[body?.error ?? ''] ?? `حذف مشتری ناموفق بود (کد ${body?.error ?? response.status}).`);
   } catch {
     // The server may have deleted the customer before its answer was lost.
     return sent
-      ? { deleted: false, unknown: true, message: 'پاسخ سرور نرسید؛ ممکن است مشتری حذف شده باشد. اطلاعات تازه‌سازی شد؛ وضعیت را بررسی کنید.' }
+      ? unknown
       : failed('ارتباط با سرور برقرار نشد؛ مشتری حذف نشده است.');
   }
 }

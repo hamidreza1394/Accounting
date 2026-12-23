@@ -572,6 +572,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
     } catch (reason) {
       if (openedOrderRef.current === orderId) {
         setError(reason instanceof Error ? reason.message : 'دریافت جزئیات سفارش ناموفق بود.');
+        // Details of the previously opened order must not stay under a failed switch.
+        setOpenOrder(current => current?.id === orderId ? current : null);
       }
     } finally {
       // A superseded request must not clear the busy state of the order currently opening.

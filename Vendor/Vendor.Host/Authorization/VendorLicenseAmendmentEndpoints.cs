@@ -168,8 +168,8 @@ public static class VendorLicenseAmendmentEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             // A subsystem change may have re-signed the license since a pinned base sequence was read.
             await VendorRowLocks.LicenseAsync(db, request.LicenseId, ct);
-            if (request.BaseSequence is not null && !await db.Licenses.AnyAsync(item => item.Id == request.LicenseId &&
-                    item.LastIssuedSequence == request.BaseSequence, ct))
+            if (!await db.Licenses.AnyAsync(item => item.Id == request.LicenseId && item.Status == "Issued" &&
+                    (request.BaseSequence == null || item.LastIssuedSequence == request.BaseSequence), ct))
                 return Results.Conflict(new { error = "stale_row_version" });
             db.LicenseAmendmentRequests.Add(request);
             try

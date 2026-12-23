@@ -34,8 +34,8 @@ D-159. تغییر فقط در `Vendor.Web`؛ API، مجوزها و Schema دست
 
 | آزمون | نتیجه واقعی |
 |---|---|
-| Vitest کامل Vendor.Web | ۶۷۷ اجرا، ۶۷۷ موفق |
-| تست‌های صدور، Amendment، تأیید، مشتری و امضا روی SQL Server واقعی | ۲۳۵ اجرا، ۲۳۲ موفق، ۲ ناموفق، ۱ Skip |
+| Vitest کامل Vendor.Web | ۶۸۲ اجرا، ۶۸۲ موفق |
+| تست‌های صدور، Amendment، تأیید و پیکربندی لایسنس روی SQL Server واقعی (آخرین اجرا) | ۱۳۷ اجرا، ۱۳۴ موفق، ۲ ناموفق، ۱ Skip |
 | ۲ تست ناموفق (`VendorLicenseAmendmentAcknowledgementEndpointTests`) | محیطی: میزبان بدون دیتابیس پیکربندی‌شده روی Linux پاسخ 500 می‌دهد |
 | Windows CNG واقعی، مرورگر واقعی، E2E | اجرا نشد |
 

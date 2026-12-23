@@ -330,6 +330,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setShowLicenseForm(false);
     setEditingLicense(null);
     setSubsystemsLicense(null);
+    setIssueError('');
     setNotice('');
     setError('');
     closeCustomerStatus();
@@ -552,23 +553,25 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   }
 
   async function autoIssue(licenseId: string) {
+    // The answer may arrive after the operator moved to another section; it belongs only to this one.
+    const here = () => previousSectionRef.current === 'licenses';
+    const report = (notice: string, failure = '') => { if (here()) { setNotice(notice); setIssueError(failure); } };
     setIssueError('');
     try {
       const license = await getJson<{ installationId?: string | null }>(
         `/api/vendor/licenses/${licenseId}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.');
       // Without an installation the server refuses the decision and leaves a pending request behind.
       if (!license.installationId) {
-        setNotice('لایسنس پیش‌نویس ثبت شد. برای صدور، نصب آن را مشخص کنید.');
+        report('لایسنس پیش‌نویس ثبت شد. برای صدور، نصب آن را مشخص کنید.');
         return;
       }
-      setNotice('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
+      report('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
       await issueLicense(licenseId);
-      setNotice('لایسنس ثبت، تأیید و صادر شد.');
+      report('لایسنس ثبت، تأیید و صادر شد.');
     } catch (reason) {
-      setNotice('');
-      setIssueError(`لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
+      report('', `لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
     }
-    setReloadKey(current => current + 1);
+    if (here()) setReloadKey(current => current + 1);
   }
 
   function licenseSaved(saved?: { id?: string }) {
@@ -576,9 +579,11 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
     setNotice(editingLicense ? 'اطلاعات لایسنس پیش‌نویس به‌روزرسانی شد.' : 'لایسنس پیش‌نویس ثبت شد.');
     // A new license is issued right away; the server still records the request and its approval.
-    const canAutoIssue = ['vendor.licenses.issue', 'vendor.approvals.request', 'vendor.approvals.review']
-      .every(code => permissions.includes(code));
-    if (!editingLicense && saved?.id && canAutoIssue) void autoIssue(saved.id);
+    // The issue permission is enough for one's own request (D-109).
+    if (!editingLicense && permissions.includes('vendor.licenses.issue')) {
+      if (saved?.id) void autoIssue(saved.id);
+      else setIssueError('لایسنس ثبت شد ولی شناسهٔ آن از سرور نرسید؛ صدور خودکار انجام نشد. آن را از فهرست صادر کنید.');
+    }
     setPage(1);
     setData(null);
     setLoading(true);
