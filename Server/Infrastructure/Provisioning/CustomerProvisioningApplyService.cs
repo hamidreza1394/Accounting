@@ -173,17 +173,17 @@ public sealed class CustomerProvisioningApplyService
 
         // A license imported after the evaluation above saw no company to activate its modules for, and this
         // package would still use the old license. Reading the row here also keeps it from changing until commit.
+        var installedLicense = await _database.InstalledLicenses.AsNoTracking()
+            .Where(item => item.InstallationId == _settings.InstallationId &&
+                item.State == Domain.InstalledLicense.StateCurrent)
+            .Select(item => new { item.LicenseId, item.Sequence })
+            .FirstOrDefaultAsync(cancellationToken);
         if (runtimeEvaluation is not null)
         {
-            var installedLicense = await _database.InstalledLicenses.AsNoTracking()
-                .Where(item => item.InstallationId == _settings.InstallationId &&
-                    item.State == Domain.InstalledLicense.StateCurrent)
-                .Select(item => new { item.LicenseId, item.Sequence })
-                .FirstOrDefaultAsync(cancellationToken);
             var changedMeanwhile = installedLicense is not null && (runtimeEvaluation.Sequence is { } evaluatedSequence
                 ? installedLicense.Sequence != evaluatedSequence ||
                   !string.Equals(installedLicense.LicenseId, runtimeEvaluation.LicenseId, StringComparison.Ordinal)
-                : runtimeEvaluation.ErrorCode == "license_missing");
+                : runtimeEvaluation.ErrorCode is "license_missing" or "license_state_unavailable");
             if (changedMeanwhile)
                 return Failure("provisioning_apply_busy");
         }
@@ -241,6 +241,15 @@ public sealed class CustomerProvisioningApplyService
             .AnyAsync(item => item.NonceHash == nonceHash, cancellationToken);
         if (existingNonce)
             return Failure("provisioning_nonce_replayed");
+
+        // The package was made for an earlier licence version, and what was bought since then can only be read
+        // from a licence that evaluates. Nothing is stored, so the package can be applied once it does. A package
+        // applied before has already got its stored answer above.
+        if (runtimeEvaluation is { IsUsable: false } && payload.CompanyReference is null &&
+            !_settings.AllowAnyCustomerReference &&
+            installedLicense is not null && installedLicense.Sequence > payload.Sequence &&
+            string.Equals(installedLicense.LicenseId, payload.LicenseId, StringComparison.Ordinal))
+            return Failure("provisioning_license_unavailable");
 
         var registeredTenant = await _database.Tenants.AsNoTracking()
             .SingleOrDefaultAsync(tenant => tenant.CustomerReference == payload.CustomerReference, cancellationToken);

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { COMPANY_STEP, LICENSE_STEP, packageSubsystems, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
+import { EMAIL_SHAPE } from '@/lib/provisioningValidation';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 
@@ -42,7 +43,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     // Without one of these no company can be set up, and the customer would get only half of the install.
     if (packageSubsystems(form.subsystems).length === 0) return setError({ step: 'بررسی فرم', message: 'حقوق و دستمزد هنوز به‌تنهایی قابل راه‌اندازی نیست؛ حداقل یکی از زیرسیستم‌های مالی، فروش، انبار یا خزانه‌داری را هم انتخاب کنید.' });
     if (form.adminUserName.trim().length < 3) return setError({ step: 'بررسی فرم', message: 'نام کاربری مدیر حداقل ۳ نویسه است.' });
-    if (!/^[^\s@]+@[^\s@]+$/.test(form.adminEmail.trim())) return setError({ step: 'بررسی فرم', message: 'ایمیل مدیر برنامهٔ مشتری را درست وارد کنید.' });
+    if (!EMAIL_SHAPE.test(form.adminEmail.trim())) return setError({ step: 'بررسی فرم', message: 'ایمیل مدیر برنامهٔ مشتری را درست وارد کنید.' });
     // Everything the server would reject later is checked before the first record is created.
     const dateError = dateProblem();
     if (dateError) return setError({ step: 'بررسی فرم', message: dateError });

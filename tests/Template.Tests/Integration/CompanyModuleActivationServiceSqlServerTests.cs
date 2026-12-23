@@ -371,6 +371,50 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
     }
 
     [Theory]
+    [InlineData(2, "offline_revocation_unavailable", 2, "provisioning_license_unavailable")]
+    [InlineData(1, "license_state_unavailable", null, "provisioning_apply_busy")]
+    public async Task APackageThatWouldLoseModulesToAnUnreadableLicenseIsNotApplied(
+        int installedSequence, string evaluationError, int? evaluatedSequence, string expectedError)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        TenantMigrationSqlServerValidationTests.Target.Validate(IntegrationDatabase.SqlServerConnectionString!);
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = new Harness("FaranouTests_ModUnread_" + Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            await using var context = harness.CreateContext();
+            await context.Database.MigrateAsync(ct);
+            harness.AddIdentity(context);
+            await context.SaveChangesAsync(ct);
+            string[] subsystems = [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Sales];
+            for (var sequence = 1; sequence <= installedSequence; sequence++)
+                Assert.True((await harness.ImportLegacyLicenseAsync(context, sequence, subsystems[..sequence], ct)).Success);
+            var package = harness.NewPackage("unread-admin", companyReference: null, [LicenseSubsystemCodes.Finance]);
+
+            var refused = await harness.CreateProvisioningService(context, new UnavailableEvaluator(evaluationError, evaluatedSequence))
+                .ApplyAsync(package, ct);
+            Assert.Equal(expectedError, refused.ErrorCode);
+            Assert.False(await context.Companies.AnyAsync(ct));
+
+            // The same package works, with every module, once the license can be read.
+            Assert.True((await harness.CreateProvisioningService(context).ApplyAsync(package, ct)).Success);
+            Assert.Equal(subsystems[..installedSequence], await context.CompanyModuleActivations.AsNoTracking()
+                .Select(item => item.SubsystemCode).Order().ToListAsync(ct));
+
+            // Its stored answer stays available even while the license cannot be evaluated.
+            var repeated = await harness.CreateProvisioningService(context, new UnavailableEvaluator(sequence: installedSequence))
+                .ApplyAsync(package, ct);
+            Assert.True(repeated.Success, repeated.ErrorCode);
+            Assert.NotNull(repeated.Acknowledgement);
+        }
+        finally
+        {
+            await using var cleanup = harness.CreateContext();
+            await cleanup.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ALicenseImportedWhileThePackageIsAppliedMakesThePackageRetry(bool firstLicenseInstalled)
@@ -416,11 +460,12 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
         }
     }
 
-    private sealed class UnavailableEvaluator : ICustomerLicenseRuntimeEvaluator
+    private sealed class UnavailableEvaluator(string errorCode = "offline_revocation_unavailable", int? sequence = 1)
+        : ICustomerLicenseRuntimeEvaluator
     {
         public Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
             string localInstallationId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(CustomerLicenseRuntimeResult.Rejected("offline_revocation_unavailable", LicenseId, 1));
+            Task.FromResult(CustomerLicenseRuntimeResult.Rejected(errorCode, sequence is null ? null : LicenseId, sequence));
     }
 
     private sealed class AfterEvaluation(ICustomerLicenseRuntimeEvaluator inner, Func<Task> then) : ICustomerLicenseRuntimeEvaluator

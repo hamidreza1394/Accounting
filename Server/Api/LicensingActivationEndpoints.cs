@@ -192,6 +192,7 @@ public static class LicensingActivationEndpoints
             "installation_identity_proof_unavailable" or "offline_revocation_unavailable" or "license_audit_unavailable" or
             "provisioning_acknowledgement_signer_unavailable" or "provisioning_acknowledgement_signer_key_untrusted" or
             "provisioning_acknowledgement_signature_invalid" or "provisioning_seat_enforcement_unavailable" or
+            "provisioning_license_unavailable" or
             "installation_identity_configuration_invalid" => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status400BadRequest
     };
