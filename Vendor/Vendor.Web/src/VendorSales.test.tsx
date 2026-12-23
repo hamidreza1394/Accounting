@@ -151,10 +151,11 @@ describe('Vendor sales and payments workspace', () => {
   it('records a payment with the order currency and requests an independent verification decision', async () => {
     const { fetchMock, calls } = baseFetchMock({
       '/api/vendor/sales-orders/order-1/payments': () => Promise.resolve(response({ id: 'payment-new', status: 'Recorded' }, 201)),
-      '/api/vendor/payments/payment-1/approval-request': () => Promise.resolve(response({ id: 'approval-9' }, 202)),
+      '/api/vendor/payments/payment-1/approval-request': () => Promise.resolve(response({ id: 'approval-9', rowVersion: 'AQIDBAUGBwg=' }, 202)),
+      '/api/vendor/approvals/approval-9/decision': () => Promise.resolve(response({ id: 'approval-9', status: 'Approved' })),
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<VendorSales permissions={allPermissions} />);
+    render(<VendorSales permissions={[...allPermissions, 'vendor.payments.verify']} />);
 
     fireEvent.click((await screen.findAllByRole('button', { name: 'جزئیات' }))[0]!);
     expect(await screen.findByText('ردیف‌های سفارش')).toBeInTheDocument();
@@ -169,7 +170,9 @@ describe('Vendor sales and payments workspace', () => {
     expect((record!.body as { currencyCode: string }).currencyCode).toBe('IRR');
 
     fireEvent.click(await screen.findByRole('button', { name: 'درخواست تأیید' }));
-    await waitFor(() => expect(screen.getByText(/در صفحه درخواست‌های تأیید انجام می‌شود/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('پرداخت تأیید شد.')).toBeInTheDocument());
+    expect(calls.find(call => call.url === '/api/vendor/approvals/approval-9/decision')!.body)
+      .toMatchObject({ decision: 'Approved', rowVersion: 'AQIDBAUGBwg=' });
     const decision = calls.find(call => call.url.includes('/approval-request'));
     expect(decision).toBeDefined();
     expect(decision!.body).toMatchObject({ action: 'verify', rowVersion: 'AQIDBAUGBwg=' });
@@ -228,7 +231,9 @@ describe('Vendor sales and payments workspace', () => {
         return Promise.resolve(response({ id: 'amendment-1' }, 201));
       }
       if (url === '/api/vendor/license-amendment-requests/amendment-1/approval-request')
-        return Promise.resolve(response({ approvalId: 'approval-am' }, 202));
+        return Promise.resolve(response({ id: 'approval-am', rowVersion: 'AQIDBAUGBwg=' }, 202));
+      if (url === '/api/vendor/approvals/approval-am/decision')
+        return Promise.resolve(response({ id: 'approval-am', status: 'Approved' }));
       return Promise.resolve(response({}, 404));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -251,7 +256,7 @@ describe('Vendor sales and payments workspace', () => {
     expect(create!.body).toMatchObject({ kind: 'maxCompanies', requestedMaxCompanies: 8 });
 
     fireEvent.click(await screen.findByRole('button', { name: 'ارسال برای تأیید' }));
-    expect(await screen.findByText(/در صفحه درخواست‌های تأیید انجام می‌شود/)).toBeInTheDocument();
+    expect(await screen.findByText('الحاقیهٔ لایسنس صادر شد.')).toBeInTheDocument();
     const submitted = calls.find(call => call.url.includes('/approval-request'));
     expect(submitted!.body).toMatchObject({ rowVersion: 'AQIDBAUGBwg=' });
   });

@@ -34,6 +34,10 @@ function page(items: Record<string, unknown>[]) {
 const PERMISSIONS = [
   'vendor.customers.read',
   'vendor.customers.manage',
+  'vendor.installations.read', 'vendor.installations.manage',
+  'vendor.licenses.read',
+  'vendor.licenses.manage',
+  'vendor.licenses.issue',
   'vendor.approvals.request',
   'vendor.approvals.read',
 ];
@@ -142,8 +146,9 @@ describe('customer status approval across a real unmount', () => {
 
     // 5–6. The operator leaves the business sections: `App` stops rendering `BusinessLists`, so the
     // page (and the approval it retained in memory) is really unmounted.
-    fireEvent.click(navItem('درخواست‌های تأیید'));
-    expect(await screen.findByRole('heading', { name: 'درخواست‌های تأیید' })).toBeInTheDocument();
+    fireEvent.click(navItem('نصب سریع'));
+    // First load of a lazy page; the default one second is too short on a busy CI runner.
+    expect(await screen.findByRole('form', { name: 'نصب سریع' }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'مشتریان تجاری' })).not.toBeInTheDocument();
     expect(screen.queryByText('C-001')).not.toBeInTheDocument();
 

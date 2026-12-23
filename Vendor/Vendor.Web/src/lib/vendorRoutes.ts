@@ -19,6 +19,7 @@ export type VendorSection =
   | 'readiness'
   | 'customerSetup'
   | 'customerProfile'
+  | 'quickInstall'
   | BusinessSection;
 
 /** Canonical, stable URL path of each section (kept free of Persian text for copy/paste). */
@@ -34,6 +35,7 @@ export const VENDOR_SECTION_PATHS: Readonly<Record<VendorSection, string>> = {
   readiness: '/readiness',
   customerSetup: '/customer-setup',
   customerProfile: '/customer-profile',
+  quickInstall: '/quick-install',
   security: '/security',
   securityOps: '/security-ops',
 };
@@ -115,6 +117,12 @@ export const VENDOR_SECTION_PERMISSIONS: Readonly<Record<VendorSection, readonly
   customers: [VENDOR_PERMISSIONS.customersRead],
   customerSetup: [VENDOR_PERMISSIONS.customersRead],
   customerProfile: [VENDOR_PERMISSIONS.customersRead],
+  quickInstall: [
+    VENDOR_PERMISSIONS.customersManage, VENDOR_PERMISSIONS.installationsManage,
+    VENDOR_PERMISSIONS.licensesManage, VENDOR_PERMISSIONS.licensesIssue, VENDOR_PERMISSIONS.licensesRead,
+    // Needed to find a record whose create answer was lost.
+    VENDOR_PERMISSIONS.customersRead, VENDOR_PERMISSIONS.installationsRead,
+  ],
   readiness: [VENDOR_PERMISSIONS.customersRead],
   installations: [VENDOR_PERMISSIONS.installationsRead],
   contracts: [VENDOR_PERMISSIONS.contractsRead],
@@ -136,6 +144,7 @@ export const VENDOR_SECTION_LABELS: Readonly<Record<VendorSection, string>> = {
   customers: 'مشتریان تجاری',
   customerSetup: 'راه‌اندازی مشتری جدید',
   customerProfile: 'پروندهٔ مشتری',
+  quickInstall: 'نصب سریع',
   readiness: 'وضعیت چرخه مشتری',
   installations: 'نصب‌ها',
   contracts: 'اشتراک‌ها و قراردادها',
@@ -185,7 +194,7 @@ export const VENDOR_NAV_GROUPS: readonly VendorNavGroup[] = [
     id: 'customerCare',
     label: 'مشتریان و راه‌اندازی',
     description: 'پرونده، راه‌اندازی و چرخه عمر مشتری',
-    sections: ['customers', 'customerSetup', 'readiness'],
+    sections: ['quickInstall', 'customers', 'customerSetup', 'readiness'],
   },
   {
     id: 'software',
@@ -201,9 +210,9 @@ export const VENDOR_NAV_GROUPS: readonly VendorNavGroup[] = [
   },
   {
     id: 'operations',
-    label: 'عملیات و تأییدها',
-    description: 'فرمان‌های عملیاتی و درخواست‌های تأیید',
-    sections: ['operationalCommands', 'approvals'],
+    label: 'عملیات',
+    description: 'فرمان‌های عملیاتی',
+    sections: ['operationalCommands'],
   },
   {
     id: 'access',
