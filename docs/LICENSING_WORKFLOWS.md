@@ -322,3 +322,7 @@ Vendor پس از بررسی Customer/Installation و خرید/تأیید، یک 
 - **دلیل فارسی اپراتور:** Metadata تصمیم اپراتور با همان قرارداد Audit (`UnsafeRelaxedJsonEscaping`) سریالایز می‌شود؛ دلیل ۱۰۰–۲۰۰ حرفی فارسی از سقف `MaxJsonChars=500` عبور نمی‌کند و تأیید/رد فارسی روی SQL Server واقعی موفق است (سقف طول ورودی همچنان enforce می‌شود و خطای Audit پنهان نمی‌ماند).
 - **Retry کل تراکنش Vendor:** Retry محدود اکنون کل عملیات تراکنش — از جمله خواندن‌های اولیهٔ Serializable — را پوشش می‌دهد؛ Deadlock (SQL 1205) یا نقض Index در هر نقطه به Rollback، پاک‌سازی ChangeTracker، بازخوانی درخواست مصرف‌شده و Replay پاسخ برنده می‌رسد. RequestId یکسان با Hash یکسان پاسخ ذخیره‌شده و با Hash متفاوت ۴۰۹ می‌دهد.
 - **تست‌های جدید:** تحویل Rejected + Replay اصل، Import معکوس S1/S2، Timestamp یکسان، پایداری تصمیم و Retry مشتری، ProductCode از لایسنس، تست HTTP دقیق Antiforgery (۴۰۰ + ErrorCode + `no-store` + `Pragma`)، قرارداد Metadata فارسی و تست واقعی SQL Server برای تصمیم فارسی/ایندکس یکتا در CI. تست واقعی Windows CNG (فایل‌های `WindowsCngInstallationRegistrationSignerTests`) فقط در `Customer Key Protection Windows Checks` اجرا می‌شود؛ روی Linux با early-return به‌عنوان Pass گزارش می‌شود (Skip نیست) و کلیدهای تست با unique installation id و Cleanup تضمینی (finally) حذف می‌شوند.
+
+## تغییر زیرسیستم لایسنس سطح نصب (D-158)
+
+در «لایسنس‌ها» دکمهٔ «زیرسیستم‌ها» همان لایسنس را با Sequence بعدی امضا می‌کند و فایل قفل جدید می‌دهد. سفارش فروش و تأیید دوم ندارد. شرایط رد و محدودیت‌ها در D-158 است.
