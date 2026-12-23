@@ -5592,3 +5592,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 - D-159: صدور و راه‌اندازی بدون کلیک تأیید؛ نام نصب و اتصال لایسنس خودکار.
 - Vitest ۶۶۳ موفق؛ typecheck و build موفق؛ مرورگر واقعی، Windows و تست سرور اجرا نشد.
+
+## 2026-12-23 — تعریف خودکار شرکت مشتری در «نصب سریع» (`UNNUMBERED`)
+
+- D-160. Vitest ۶۶۵ موفق؛ typecheck و build موفق؛ تست سرور، مرورگر واقعی، Windows و سمت مشتری اجرا نشد.
+- مانع باز: تفاوت `InstallationId` لایسنس و بستهٔ راه‌اندازی.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.
