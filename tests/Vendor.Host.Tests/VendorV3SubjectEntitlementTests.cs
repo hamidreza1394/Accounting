@@ -350,17 +350,17 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
         Assert.True(created.Succeeded, created.ErrorCode);
         var inspector = new VendorLicenseEnvelopeInspector(new FixedTimeProvider(IssuedAt.AddHours(1)));
-        var inspected = inspector.Validate(created.Envelope!, fixture.Installation.Id.ToString("D"), key.ExportSubjectPublicKeyInfo());
+        var inspected = inspector.Validate(created.Envelope!, fixture.Installation.InstallationCode, key.ExportSubjectPublicKeyInfo());
         Assert.True(inspected.Success, inspected.ErrorCode);
         Assert.Equal(LicensePayload.SubjectEntitlementFormatVersion, inspected.Payload!.FormatVersion);
 
         var runtime = new LicenseEnvelopeValidator(
             new StaticTrustedKeyResolver([new TrustedPublicKey(created.Envelope!.Kid, created.Envelope.Algorithm, key.ExportSubjectPublicKeyInfo())]),
             new EcdsaP256Sha256Verifier(), new LicenseEvaluator(new FixedTimeProvider(IssuedAt.AddHours(1))));
-        Assert.False(runtime.Validate(created.Envelope, fixture.Installation.Id.ToString("D")).Success);
+        Assert.False(runtime.Validate(created.Envelope, fixture.Installation.InstallationCode).Success);
 
         var tampered = created.Envelope with { PayloadJson = created.Envelope.PayloadJson.Replace("subject-0001", "subject-9999", StringComparison.Ordinal) };
-        Assert.False(inspector.Validate(tampered, fixture.Installation.Id.ToString("D"), key.ExportSubjectPublicKeyInfo()).Success);
+        Assert.False(inspector.Validate(tampered, fixture.Installation.InstallationCode, key.ExportSubjectPublicKeyInfo()).Success);
     }
 
     [Fact]
@@ -390,11 +390,11 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var publicKey = key.ExportSubjectPublicKeyInfo();
         var inspector = new VendorLicenseEnvelopeInspector(new FixedTimeProvider(expires.AddDays(1)));
 
-        var current = inspector.Validate(created.Envelope!, fixture.Installation.Id.ToString("D"), publicKey);
+        var current = inspector.Validate(created.Envelope!, fixture.Installation.InstallationCode, publicKey);
         Assert.False(current.Success);
         Assert.Equal(LicenseStatus.Restricted, current.Status);
         var renewalBase = inspector.Validate(
-            created.Envelope!, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true);
+            created.Envelope!, fixture.Installation.InstallationCode, publicKey, allowExpiredTerm: true);
         Assert.True(renewalBase.Success, renewalBase.ErrorCode);
         // Compare signed canonical bytes, not record equality: nested collections are deserialized
         // into new instances and record equality would compare those references.
@@ -406,7 +406,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             PayloadJson = created.Envelope.PayloadJson.Replace(SubjectA, "subject-9999", StringComparison.Ordinal)
         };
         Assert.False(inspector.Validate(
-            tampered, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true).Success);
+            tampered, fixture.Installation.InstallationCode, publicKey, allowExpiredTerm: true).Success);
         Assert.False(inspector.Validate(
             created.Envelope, Guid.NewGuid().ToString("D"), publicKey, allowExpiredTerm: true).Success);
     }
@@ -439,7 +439,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         };
         Assert.Equal(expected, VendorLicenseAmendmentIssuanceService.IsCloudRenewalRequest(request, now));
 
-        var installation = new VendorInstallation { DeploymentType = deploymentType };
+        var installation = new VendorInstallation { InstallationCode = "INS-TEST-0001", DeploymentType = deploymentType };
         var body = new CreateVendorLicenseAmendmentRequest(
             Guid.NewGuid(), Guid.NewGuid(), kind, null, null, null, null, null, null,
             new VendorV3AmendmentEntitlements(1, validUntilUtc, [], []));
@@ -457,7 +457,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
     {
         var customerId = Guid.NewGuid();
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = Guid.NewGuid(), CustomerId = customerId, Status = "Active", DeploymentType = "Dedicated"
         };
         var subjects = new[]

@@ -65,6 +65,8 @@ type PageResponse<T> = { items: T[] };
 type Props = {
   customerId: string;
   customerName: string;
+  /** The customer's bare name, the default company name; absent while it is not known. `customerName` may be a label. */
+  defaultCompanyName?: string;
   onCancel: () => void;
   onSaved: () => void;
   canRequestApproval?: boolean;
@@ -202,7 +204,7 @@ const COMPANY_TYPE_OPTIONS: readonly SelectOption[] = [
   { value: 'subsidiary', label: 'تابعه', description: 'زیرمجموعهٔ یک شرکت مادر راه‌اندازی‌شده' },
 ];
 
-export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
+export function ProvisioningForm({ customerId, customerName, defaultCompanyName: customerOwnName = '', onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [requests, setRequests] = useState<ProvisioningRequest[]>([]);
@@ -216,7 +218,11 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [parentsLoading, setParentsLoading] = useState(false);
   const [installationId, setInstallationId] = useState('');
   const [licenseId, setLicenseId] = useState('');
-  const [companyName, setCompanyName] = useState('');
+  // The company is named after the customer by default (a natural person gets one in their own name).
+  const defaultCompanyName = customerOwnName.slice(0, 200);
+  // Null until the operator types, so a customer name that arrives late still becomes the default.
+  const [typedCompanyName, setCompanyName] = useState<string | null>(null);
+  const companyName = typedCompanyName ?? defaultCompanyName;
   const [companyType, setCompanyType] = useState('independent');
   const [initialFiscal] = useState(initialFiscalPeriod);
   const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState(initialFiscal.title);
@@ -444,7 +450,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
-      setCompanyName('');
+      setCompanyName(null);
       setAdminUserName('');
       setAdminEmail('');
       setCompanyType('independent');
@@ -730,8 +736,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   // Unsaved Changes Guard (PR-C): this form is unmounted by a section change, so its typed draft must
   // be registered before the host may navigate away. The rule lives in `isProvisioningDraftDirty`.
   const draftDirty = useMemo(() => isProvisioningDraftDirty({
-    touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited,
-  }), [touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited]);
+    touched, companyName: companyName === defaultCompanyName ? '' : companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited,
+  }), [touched, companyName, defaultCompanyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited]);
   useUnsavedChanges(draftDirty, `provisioning-draft-${customerId}`);
   useEffect(() => {
     setConfirmReady(false);

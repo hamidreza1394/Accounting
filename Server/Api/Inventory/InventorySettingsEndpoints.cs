@@ -112,6 +112,31 @@ public static class InventorySettingsEndpoints
 		bool create,
 		CancellationToken cancellationToken)
 	{
+		try
+		{
+			if (await SaveOnceAsync(httpContext, database, items, timeProvider, create, cancellationToken) is { } refusal)
+			{
+				return refusal;
+			}
+		}
+		catch (Exception exception) when (Infrastructure.Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+		{
+			// Another first save, or an edit of the copied period, won the locks. Nothing was written.
+			return Conflict();
+		}
+
+		return await GetAsync(httpContext, database, items, cancellationToken);
+	}
+
+	/// <summary>Saves the settings, or returns why nothing was saved.</summary>
+	private static async Task<IResult?> SaveOnceAsync(
+		HttpContext httpContext,
+		Data.DatabaseContext database,
+		IInventoryItemRegistry items,
+		TimeProvider timeProvider,
+		bool create,
+		CancellationToken cancellationToken)
+	{
 		var scope = CompanyModuleEndpointFilter.GetVerifiedContext(httpContext);
 		if (scope.TenantId is not { } tenantId || scope.FiscalPeriodId is not { } periodId)
 		{
@@ -143,6 +168,11 @@ public static class InventorySettingsEndpoints
 			return Invalid(errors);
 		}
 
+		// The first save of a period copies the settings of an earlier one, so those must not change between the
+		// comparison below and the insert. A later save is protected by its own row version alone.
+		await using var transaction = create && database.Database.IsRelational()
+			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+			: null;
 		var settings = await WithChildren(database.InventoryCodingSettings)
 			.SingleOrDefaultAsync(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId && x.FiscalPeriodId == periodId, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -270,6 +300,10 @@ public static class InventorySettingsEndpoints
 		try
 		{
 			await database.SaveChangesAsync(cancellationToken);
+			if (transaction is not null)
+			{
+				await transaction.CommitAsync(cancellationToken);
+			}
 		}
 		catch (DbUpdateConcurrencyException)
 		{
@@ -281,7 +315,7 @@ public static class InventorySettingsEndpoints
 			return Conflict();
 		}
 
-		return await GetAsync(httpContext, database, items, cancellationToken);
+		return null;
 	}
 
 	/// <summary>The settings of the latest earlier period that has any.</summary>

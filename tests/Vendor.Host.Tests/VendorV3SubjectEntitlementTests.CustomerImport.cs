@@ -196,7 +196,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             Assert.NotEqual(LicensePayload.SubjectEntitlementFormatVersion, payload!.FormatVersion);
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var json = JsonSerializer.Serialize(Resign(payload, key), JsonSerializerOptions.Web);
-            var installationId = fixture.Installation.Id.ToString("D");
+            var installationId = fixture.Installation.InstallationCode;
             await customer.SeedIdentityAsync(installationId);
 
             await using var run = customer.Open(key, enforcement, "Dedicated");
@@ -230,7 +230,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var created = await new VendorLicenseEnvelopeFactory(new SigningProvider(key))
             .CreateAsync(payload, TestContext.Current.CancellationToken);
         Assert.True(created.Succeeded, created.ErrorCode);
-        return new IssuedSequence(payload, JsonSerializer.Serialize(created.Envelope, JsonSerializerOptions.Web), fixture.Installation.Id.ToString("D"));
+        return new IssuedSequence(payload, JsonSerializer.Serialize(created.Envelope, JsonSerializerOptions.Web), fixture.Installation.InstallationCode);
     }
 
     private static readonly Guid StableCustomerId = Guid.Parse("11111111-1111-4111-8111-111111111111");
@@ -242,7 +242,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var fixture = CreateFixture();
         var installation = new Faranou.Vendor.Persistence.Domain.VendorInstallation
         {
-            Id = StableInstallationId, CustomerId = StableCustomerId, Status = "Active", DeploymentType = "Dedicated"
+            Id = StableInstallationId, InstallationCode = "INS-TEST-0001", CustomerId = StableCustomerId, Status = "Active", DeploymentType = "Dedicated"
         };
         foreach (var subject in fixture.Subjects) subject.CustomerId = StableCustomerId;
         fixture.License.Id = StableLicenseId;

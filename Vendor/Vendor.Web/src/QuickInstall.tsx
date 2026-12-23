@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
-import { LICENSE_STEP, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
+import { COMPANY_STEP, LICENSE_STEP, packageSubsystems, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
+import { EMAIL_SHAPE } from '@/lib/provisioningValidation';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 
@@ -17,6 +18,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [form, setForm] = useState<QuickInstallInput>(() => ({
     customerType: 'Legal', name: '', nationalNumber: '', mobile: '', subsystems: ['finance'],
     deploymentType: 'Dedicated', validFrom: today(), validUntil: '', support: null,
+    adminUserName: 'manager', adminEmail: '',
   }));
   const [progress, setProgress] = useState<QuickInstallProgress>({});
   const [busy, setBusy] = useState(false);
@@ -24,9 +26,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const started = Boolean(progress.customerId || progress.uncertain);
   const licenseUncertain = progress.uncertain?.step === LICENSE_STEP;
   const { hasInvalidDate, bind } = useDateFieldValidity();
+  const finished = Boolean(progress.envelopeJson && progress.packageJson);
   const [touched, setTouched] = useState(false);
-  // Leaving loses the ids of the finished steps, so the shell asks first until the lock is ready.
-  useUnsavedChanges((touched || busy || started) && !progress.envelopeJson);
+  // Leaving loses the ids of the finished steps, so the shell asks first until every file is ready.
+  useUnsavedChanges((touched || busy || started) && !finished);
   const set = (patch: Partial<QuickInstallInput>) => {
     setTouched(true);
     setForm(current => ({ ...current, ...patch }));
@@ -37,6 +40,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     if (busy) return;
     if (!form.name.trim()) return setError({ step: 'بررسی فرم', message: 'نام مشتری را وارد کنید.' });
     if (form.subsystems.length === 0) return setError({ step: 'بررسی فرم', message: 'حداقل یک زیرسیستم انتخاب کنید.' });
+    // Without one of these no company can be set up, and the customer would get only half of the install.
+    if (packageSubsystems(form.subsystems).length === 0) return setError({ step: 'بررسی فرم', message: 'حقوق و دستمزد هنوز به‌تنهایی قابل راه‌اندازی نیست؛ حداقل یکی از زیرسیستم‌های مالی، فروش، انبار یا خزانه‌داری را هم انتخاب کنید.' });
+    if (form.adminUserName.trim().length < 3) return setError({ step: 'بررسی فرم', message: 'نام کاربری مدیر حداقل ۳ نویسه است.' });
+    if (!EMAIL_SHAPE.test(form.adminEmail.trim())) return setError({ step: 'بررسی فرم', message: 'ایمیل مدیر برنامهٔ مشتری را درست وارد کنید.' });
     // Everything the server would reject later is checked before the first record is created.
     const dateError = dateProblem();
     if (dateError) return setError({ step: 'بررسی فرم', message: dateError });
@@ -67,10 +74,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     return null;
   }
 
-  function download() {
+  function download(content: string, fileName: string) {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([progress.envelopeJson!], { type: 'application/json' }));
-    link.download = `farano-lock-${progress.installationId}.json`;
+    link.href = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    link.download = fileName;
     link.click();
     URL.revokeObjectURL(link.href);
   }
@@ -101,6 +108,18 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
             <option value="Cloud">ابری (میزبانی‌شده)</option>
           </select>
         </label>
+      </fieldset>
+
+      <fieldset disabled={busy || progress.uncertain?.step === COMPANY_STEP || Boolean(progress.provisioningId)} className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">نام کاربری مدیر برنامهٔ مشتری
+          <input className={INPUT} dir="ltr" maxLength={64} value={form.adminUserName} onChange={e => set({ adminUserName: e.target.value })} />
+        </label>
+        <label className="text-sm">ایمیل مدیر برنامهٔ مشتری
+          <input className={INPUT} dir="ltr" type="email" maxLength={254} value={form.adminEmail} onChange={e => set({ adminEmail: e.target.value })} />
+        </label>
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          {form.customerType === 'Legal' ? 'شرکت' : 'برای شخص حقیقی، شرکت'} با همین نام خودکار تعریف می‌شود و نیازی به ثبت جداگانه نیست.
+        </p>
       </fieldset>
 
       <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
@@ -151,22 +170,28 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
           <b>خطا در مرحلهٔ «{error.step}»:</b> {error.message}
           {started && <p className="mt-1">{progress.uncertain
-            ? 'نتیجهٔ این مرحله معلوم نیست؛ دوباره دکمه را بزنید تا اول رکورد ثبت‌شده پیدا شود.'
+            ? 'نتیجهٔ این مرحله معلوم نیست؛ دوباره دکمه را بزنید تا بدون ثبت تکراری ادامه یابد.'
             : 'مراحل قبلی ذخیره شده‌اند؛ پس از رفع مشکل دوباره دکمه را بزنید.'}</p>}
         </div>
       )}
 
-      {progress.envelopeJson ? (
+      {progress.envelopeJson && (
         <div role="status" className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p><b>قفل ساخته شد.</b></p>
+          {!finished && <p>تعریف شرکت هنوز کامل نشده است؛ فایل قفل آماده و قابل دریافت است.</p>}
+          {progress.packageJson && <p>در برنامهٔ مشتری اول فایل قفل و سپس فایل راه‌اندازی شرکت را وارد کنید. فایل راه‌اندازی مهلت محدود دارد.</p>}
           <p>شناسهٔ نصب (در تنظیم <span dir="ltr">Provisioning:InstallationId</span> برنامهٔ مشتری):{' '}
-            <code dir="ltr">{progress.installationId}</code></p>
+            <code dir="ltr">{progress.installationCode}</code></p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={download}>دریافت فایل قفل</Button>
+            <Button type="button" onClick={() => download(progress.envelopeJson!, `farano-lock-${progress.installationId}.json`)}>دریافت فایل قفل</Button>
+            {progress.packageJson && <Button type="button"
+              onClick={() => download(progress.packageJson!, `faranou-provisioning-${progress.requestId}.json`)}>دریافت فایل راه‌اندازی شرکت</Button>}
             <Button type="button" variant="outline" onClick={() => window.location.reload()}>مشتری بعدی</Button>
           </div>
         </div>
-      ) : (
+      )}
+
+      {!finished && (
         <Button type="submit" disabled={busy}>
           {busy ? 'در حال ساخت قفل…' : started ? 'ادامه از مرحلهٔ ناموفق' : 'ثبت و ساخت قفل'}
         </Button>

@@ -1,13 +1,16 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Server-generated display numbers (D-127 §3): <c>CUS-0001</c>, <c>INS-0001</c>, <c>LIC-0001</c>.
+/// Server-generated display numbers (D-127 §3): <c>CUS-0001</c>, <c>LIC-0001</c> and, with a random part
+/// (<see cref="WithRandomSuffix"/>), <c>INS-0001-K7Q2M9XB</c>.
 /// Next value is MAX(numeric suffix of values matching <c>PREFIX-digits</c>) + 1. Uniqueness is still
 /// arbitrated by the unique index; callers retry a bounded number of times on a unique violation,
-/// and only for numbers the server generated.
+/// and only for numbers the server generated. For installations the whole code is unique, not the number in it:
+/// two concurrent creates may share a number.
 /// </summary>
 /// <remarks>
 /// Generation and parsing share one cap (<see cref="MaxSuffixDigits"/> = 9 digits). An EXPLICIT client value
@@ -25,6 +28,17 @@ public static class VendorBusinessNumbering
     public const int MaxSuffixDigits = 9;
     public const int MaxExplicitSuffixDigits = 6;
     public const long MaxSequence = 999_999_999;
+    /// <summary>No 0/O, 1/I/L or U: the code is read aloud and typed into the customer installer.</summary>
+    private const string SuffixAlphabet = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
+    private const int RandomSuffixLength = 8;
+
+    /// <summary>
+    /// <c>INS-0001-K7Q2M9XB</c>. The installation code is the identity every signed file carries (D-161). A plain
+    /// counter starts again when the Vendor database is rebuilt, and a file signed for a new customer would then
+    /// be accepted by an earlier customer's installation; the random part prevents that.
+    /// </summary>
+    public static string WithRandomSuffix(string installationNumber) =>
+        installationNumber + "-" + RandomNumberGenerator.GetString(SuffixAlphabet, RandomSuffixLength);
 
     public static string Format(string prefix, long sequence)
     {
@@ -41,6 +55,10 @@ public static class VendorBusinessNumbering
             !value.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase))
             return false;
         suffix = value.AsSpan(prefix.Length + 1);
+        var separator = suffix.Length - RandomSuffixLength - 1;
+        if (separator > 0 && prefix == InstallationPrefix && suffix[separator] == '-' &&
+            suffix[(separator + 1)..].IndexOfAnyExcept(SuffixAlphabet) < 0)
+            suffix = suffix[..separator];
         foreach (var ch in suffix)
         {
             if (!char.IsAsciiDigit(ch)) return false;

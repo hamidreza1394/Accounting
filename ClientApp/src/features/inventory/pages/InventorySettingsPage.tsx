@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { UnauthenticatedError } from '@/api/client';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
+import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { useFormGuard } from '@/lib/formGuard';
 import { loadSettings, saveSettings, toRequest } from '../api';
 import { AttributeDialog } from '../components/AttributeDialog';
@@ -39,6 +40,11 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
   const [attempt, setAttempt] = useState(0);
   const errorBox = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<{ key: string; before: Attribute } | null>(null);
+  // Workspace tabs stay mounted while hidden, but a dialog is drawn outside its tab. It is taken down while
+  // another tab is active and comes back with the same draft.
+  const tabs = useOptionalWorkspaceTabs();
+  const paneKey = useContext(PaneTabKeyContext);
+  const paneActive = tabs === null || paneKey === null || tabs.state.activeKey === paneKey;
   const unauthenticated = useRef(onUnauthenticated);
   unauthenticated.current = onUnauthenticated;
 
@@ -234,9 +240,10 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
         )}
       </div>
 
-      {open && openAttribute ? (
+      {paneActive && open && openAttribute ? (
         <AttributeDialog
           attribute={openAttribute}
+          tabKey={paneKey ?? undefined}
           autoCode={draft.autoCode}
           readOnly={readOnly || saving}
           locked={openAttribute.id !== null && snapshot.lockedAttributeIds.includes(openAttribute.id)}

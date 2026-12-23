@@ -87,7 +87,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             CreatedAtUtc = DateTimeOffset.UtcNow
         };
         db.LicenseSubjects.Add(subject);
-        var payload = new LicensePayload(3, license.Id.ToString("D"), installationId.ToString("D"),
+        var payload = new LicensePayload(3, license.Id.ToString("D"), "INS-TEST-0001",
             license.ProductCode, LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, license.ValidFromUtc,
             null, 0, 2, new LicenseLimits(5, []))
         {
@@ -205,7 +205,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             CreatedAtUtc = DateTimeOffset.UtcNow
         };
         db.LicenseSubjects.Add(subject);
-        var payload = new LicensePayload(3, license.Id.ToString("D"), installationId.ToString("D"),
+        var payload = new LicensePayload(3, license.Id.ToString("D"), "INS-TEST-0001",
             license.ProductCode, LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, license.ValidFromUtc,
             null, 0, 2, new LicenseLimits(5, []))
         {
@@ -935,7 +935,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
                 var installation = new VendorInstallation
                 {
                     Id = Guid.NewGuid(), CustomerId = customer.Id, Customer = customer,
-                    InstallationCode = $"I-{Guid.NewGuid():N}"[..14], Name = "Test installation",
+                    InstallationCode = "INS-TEST-0001", Name = "Test installation",
                     Environment = "Production", Status = "Active", CreatedAtUtc = now
                 };
                 var draft = companyScoped ? AssertVendorCompanyDraft() : null;

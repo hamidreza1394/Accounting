@@ -630,7 +630,7 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         // Every other amendment path evaluates the current envelope normally. Signature, canonical
         // payload, NotBefore and installation binding remain mandatory in both cases.
         var validation = inspector.Validate(
-            envelope, installation.Id.ToString("D"), publicKey.ToArray(), allowExpiredTerm: allowExpiredCloudRenewal);
+            envelope, installation.InstallationCode, publicKey.ToArray(), allowExpiredTerm: allowExpiredCloudRenewal);
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return (null, StatusCodes.Status409Conflict, "amendment_signature_or_payload_invalid");
@@ -638,7 +638,7 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         var payload = validation.Payload;
         if (payload.Sequence != storedEnvelope.Sequence ||
             !string.Equals(payload.LicenseId, license.Id.ToString("D"), StringComparison.Ordinal) ||
-            !string.Equals(payload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(payload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
             return (null, StatusCodes.Status409Conflict, "amendment_envelope_binding_invalid");
 
         return (payload, StatusCodes.Status200OK, null);

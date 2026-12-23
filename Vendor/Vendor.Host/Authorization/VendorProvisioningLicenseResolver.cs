@@ -173,7 +173,7 @@ public sealed class VendorProvisioningLicenseResolver(
             deploymentModel is null
                 ? SubjectEntitlementEnforcementPolicy.Disabled
                 : new SubjectEntitlementEnforcementPolicy(true, deploymentModel));
-        var validation = validator.Validate(envelope, currentInstallation.Id.ToString("D"));
+        var validation = validator.Validate(envelope, currentInstallation.InstallationCode);
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return VendorProvisioningLicenseBindingResult.Conflict("provisioning_license_signature_or_payload_invalid");
@@ -182,7 +182,7 @@ public sealed class VendorProvisioningLicenseResolver(
         if (!Guid.TryParseExact(payload.LicenseId, "D", out var payloadLicenseId) ||
             payloadLicenseId != license.Id ||
             payload.Sequence != storedEnvelope.Sequence ||
-            !string.Equals(payload.InstallationId, currentInstallation.Id.ToString("D"), StringComparison.Ordinal) ||
+            !string.Equals(payload.InstallationId, currentInstallation.InstallationCode, StringComparison.Ordinal) ||
             !string.Equals(payload.ProductCode, license.ProductCode, StringComparison.Ordinal) ||
             !string.Equals(payload.LicenseKind, license.LicenseKind, StringComparison.Ordinal) ||
             payload.GraceDays != license.GraceDays ||

@@ -33,7 +33,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         fixture.License.CompanyEntitlementsDraftJson = json;
         Assert.True(VendorLicensePayloadBuilder.TryBuild(
             fixture.License, fixture.Installation, IssuedAt, out var payload, out error, fixture.Subjects), error);
-        return await SignAsync(payload!, fixture.Installation.Id.ToString("D"));
+        return await SignAsync(payload!, fixture.Installation.InstallationCode);
     }
 
     private static async Task<IssuedV3> IssueCloudAsync(DateTimeOffset financeEnd, DateTimeOffset salesEnd, DateTimeOffset contractEnd)
@@ -58,7 +58,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         fixture.License.CompanyEntitlementsDraftJson = json;
         Assert.True(VendorLicensePayloadBuilder.TryBuild(
             fixture.License, fixture.Installation, IssuedAt, out var payload, out error, fixture.Subjects), error);
-        return await SignAsync(payload!, fixture.Installation.Id.ToString("D"));
+        return await SignAsync(payload!, fixture.Installation.InstallationCode);
     }
 
     private static async Task<IssuedV3> SignAsync(LicensePayload payload, string installationId)

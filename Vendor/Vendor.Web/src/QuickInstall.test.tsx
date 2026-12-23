@@ -7,15 +7,36 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   status, headers: { 'Content-Type': 'application/json' },
 });
 
-function api(licenseFails: () => boolean) {
+const signedPackage = { formatVersion: 1, keyId: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 's' };
+
+function fillAndSubmit() {
+  fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+  fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
+  fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+}
+
+/** Answers the first call to `url` with `broken` after the server has handled it, then serves normally. */
+function breakOnce(url: string, broken: () => Response) {
+  const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+  let done = false;
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const answer = await served(input, init);
+    if (String(input) !== url || done) return answer;
+    done = true;
+    return broken();
+  });
+}
+
+function api(licenseFails: () => boolean, signingFails: () => boolean = () => false) {
   const posts: string[] = [];
   const licenses: { productCode?: string }[] = [];
+  const companies: { companyName?: string }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
     if (init?.method === 'POST') posts.push(url);
     if (url === '/api/vendor/customers/') return json({ id: 'c1' }, 201);
-    if (url === '/api/vendor/installations/') return json({ id: 'i1' }, 201);
+    if (url === '/api/vendor/installations/') return json({ id: 'i1', installationCode: 'INS-0001' }, 201);
     if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
     if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
     if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
@@ -24,9 +45,13 @@ function api(licenseFails: () => boolean) {
     if (url.endsWith('/approval-request')) return json({ id: 'a1', rowVersion: 'r2' }, 202);
     if (url === '/api/vendor/approvals/a1/decision') return json({});
     if (url === '/api/vendor/licenses/l1/envelope/export') return new Response('{"kid":"k"}');
+    if (url === '/api/vendor/provisioning-requests/') { companies.push(JSON.parse(String(init?.body))); return json({ id: 'p1' }, 201); }
+    if (url === '/api/vendor/provisioning-requests/p1') return json({ status: 'AwaitingSigner', rowVersion: 'r3' });
+    if (url === '/api/vendor/approvals/pending/provisioning/p1') return json({ status: 'None' });
+    if (url === '/api/vendor/provisioning-requests/p1/package/export') return signingFails() ? json({ error: 'signing_unavailable' }, 503) : json(signedPackage);
     return json({}, 404);
   }));
-  return Object.assign(posts, { licenses });
+  return Object.assign(posts, { licenses, companies });
 }
 
 describe('QuickInstall', () => {
@@ -37,6 +62,7 @@ describe('QuickInstall', () => {
     const posts = api(() => fails);
     render(<QuickInstall />);
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
 
     const alert = await screen.findByRole('alert');
@@ -49,7 +75,23 @@ describe('QuickInstall', () => {
     expect(posts.filter(url => url === '/api/vendor/customers/')).toHaveLength(1);
     expect(posts.filter(url => url === '/api/vendor/installations/')).toHaveLength(1);
     expect(posts).toContain('/api/vendor/approvals/a1/decision');
+    expect(screen.getByText('INS-0001')).toBeInTheDocument();
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
+  });
+
+  it('defines the company of a natural person from their own name', async () => {
+    const posts = api(() => false);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نوع شخص'), { target: { value: 'Individual' } });
+    fireEvent.change(screen.getByLabelText('نام و نام خانوادگی'), { target: { value: 'سارا نمونه' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'sara@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(posts.companies).toEqual([expect.objectContaining({
+      companyName: 'سارا نمونه', companyType: 'independent', initialAdminUserName: 'manager', subsystems: ['finance'],
+    })]);
+    expect(posts).toContain('/api/vendor/provisioning-requests/p1/package/export');
   });
 
   it('finds the record of a lost answer instead of creating it twice', async () => {
@@ -73,6 +115,7 @@ describe('QuickInstall', () => {
     });
     render(<QuickInstall />);
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('ثبت مشتری');
     fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
@@ -96,6 +139,7 @@ describe('QuickInstall', () => {
     });
     render(<QuickInstall />);
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('نتیجهٔ این مرحله معلوم نیست');
     expect(screen.getByLabelText('فروش')).toBeDisabled();
@@ -105,6 +149,7 @@ describe('QuickInstall', () => {
     expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
     expect(posts.licenses).toHaveLength(2);
     expect(posts.licenses[1]).toEqual(posts.licenses[0]);
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
     expect(hasUnsavedChanges()).toBe(false);
   });
 
@@ -116,6 +161,7 @@ describe('QuickInstall', () => {
         ? Promise.resolve(json({ status: 'PendingElsewhere' })) : served(input, init));
     render(<QuickInstall />);
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('کاربر دیگری');
@@ -126,11 +172,103 @@ describe('QuickInstall', () => {
     const posts = api(() => false);
     render(<QuickInstall />);
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     const until = screen.getByLabelText('پایان اعتبار (خالی = دائمی)');
     fireEvent.change(until, { target: { value: '۱۴۰۵/' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('تاریخ');
+    expect(posts).toHaveLength(0);
+  });
+
+  it('still hands out the lock when the company package cannot be signed', async () => {
+    api(() => false, () => true);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعریف خودکار شرکت');
+    expect(screen.getByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
+  });
+
+  it('replays the same company request after a lost answer and keeps its fields locked meanwhile', async () => {
+    const posts = api(() => false);
+    breakOnce('/api/vendor/provisioning-requests/', () => { throw new TypeError('network'); });
+    render(<QuickInstall />);
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('نتیجهٔ این مرحله معلوم نیست');
+    expect(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(posts.companies).toHaveLength(2);
+    expect(posts.companies[1]).toEqual(posts.companies[0]);
+  });
+
+  it('lets the operator correct the company input after the server refused it', async () => {
+    const posts = api(() => false);
+    breakOnce('/api/vendor/provisioning-requests/', () => json({ error: 'invalid_provisioning_admin_email' }, 400));
+    render(<QuickInstall />);
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ایمیل مدیر معتبر نیست');
+    const email = screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری');
+    expect(email).toBeEnabled();
+    fireEvent.change(email, { target: { value: 'boss@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(posts.companies[1]).toMatchObject({ initialAdminEmail: 'boss@example.com' });
+  });
+
+  it('keeps the same company request when a refusal follows a lost answer', async () => {
+    const posts = api(() => false);
+    const served = fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>;
+    let calls = 0;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const answer = await served(input, init);
+      if (String(input) !== '/api/vendor/provisioning-requests/') return answer;
+      calls += 1;
+      if (calls === 1) throw new TypeError('network');
+      // The server refuses for a passing reason; the first request may still be stored.
+      return calls === 2 ? json({ error: 'provisioning_target_inactive' }, 409) : answer;
+    });
+    render(<QuickInstall />);
+    fillAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('ارتباط با سرور');
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByText(/مشتری یا نصب فعال نیست/)).toBeInTheDocument();
+    expect(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+    expect(posts.companies).toHaveLength(3);
+    expect(new Set(posts.companies.map(item => JSON.stringify(item))).size).toBe(1);
+  });
+
+  it('does not accept a cut-off company package as finished', async () => {
+    api(() => false);
+    breakOnce('/api/vendor/provisioning-requests/p1/package/export', () => new Response('{"keyId":"k"', { status: 200 }));
+    render(<QuickInstall />);
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ناقص دریافت شد');
+    expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).toBeInTheDocument();
+  });
+
+  it('creates nothing when no selected subsystem can set up a company', async () => {
+    const posts = api(() => false);
+    render(<QuickInstall />);
+    fireEvent.click(screen.getByLabelText('مالی'));
+    fireEvent.click(screen.getByLabelText('حقوق و دستمزد'));
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('به‌تنهایی قابل راه‌اندازی نیست');
     expect(posts).toHaveLength(0);
   });
 });

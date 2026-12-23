@@ -683,7 +683,7 @@ public sealed class VendorLicenseAmendmentPayloadBuilderTests
     {
         var customer = new VendorCustomer { Id = Guid.NewGuid(), Status = "Active" };
         var installation = new VendorInstallation
-        {
+        { InstallationCode = "INS-TEST-0001",
             Id = Guid.NewGuid(), CustomerId = customer.Id, Status = "Active"
         };
         var license = new VendorLicense
@@ -696,7 +696,7 @@ public sealed class VendorLicenseAmendmentPayloadBuilderTests
         var payload = new LicensePayload(
             FormatVersion: 1,
             LicenseId: license.Id.ToString("D"),
-            InstallationId: installation.Id.ToString("D"),
+            InstallationId: installation.InstallationCode,
             ProductCode: license.ProductCode,
             LicenseKind: license.LicenseKind,
             IssuedAtUtc: IssuedAt,

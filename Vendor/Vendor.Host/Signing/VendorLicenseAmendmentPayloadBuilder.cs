@@ -37,7 +37,7 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             license.CustomerId != customer.Id ||
             installation.CustomerId != customer.Id ||
             !string.Equals(currentPayload.LicenseId, license.Id.ToString("D"), StringComparison.Ordinal) ||
-            !string.Equals(currentPayload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(currentPayload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
         {
             return Fail("license_installation_mismatch", out errorCode);
         }
@@ -155,7 +155,7 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             license.CustomerId != customer.Id ||
             installation.CustomerId != customer.Id ||
             !string.Equals(currentPayload.LicenseId, license.Id.ToString("D"), StringComparison.Ordinal) ||
-            !string.Equals(currentPayload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(currentPayload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
         {
             return Fail("license_installation_mismatch", out errorCode);
         }
@@ -409,7 +409,7 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             license.CustomerId != customer.Id ||
             installation.CustomerId != customer.Id ||
             !string.Equals(currentPayload.LicenseId, license.Id.ToString("D"), StringComparison.Ordinal) ||
-            !string.Equals(currentPayload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(currentPayload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
         {
             return Fail("license_installation_mismatch", out errorCode);
         }

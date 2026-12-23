@@ -290,6 +290,209 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
         }
     }
 
+    /// <summary>
+    /// The lock file (L) and the company setup package (P, made for license sequence 1) give the same modules in
+    /// every order. L2 is the license after the customer bought «sales»; «inventory» is licensed but not packaged.
+    /// </summary>
+    [Theory]
+    [InlineData("L1 P", "finance")]
+    [InlineData("P L1", "finance")]
+    // The license could not be evaluated while the package was applied; importing it again completes the modules.
+    [InlineData("L1 P? L1", "finance")]
+    [InlineData("L1 P L2", "finance,sales")]
+    [InlineData("P L1 L2", "finance,sales")]
+    [InlineData("L1 L2 P", "finance,sales")]
+    [InlineData("L1 L2 P L2", "finance,sales")]
+    // Several customers share the installation: the purchase is not attributed to any one of them.
+    [InlineData("P L1", "finance", true)]
+    [InlineData("L1 P L2", "finance", true)]
+    [InlineData("L1 L2 P", "finance", true)]
+    public async Task ModulesDoNotDependOnTheOrderOfTheTwoFiles(string order, string expected, bool shared = false)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        TenantMigrationSqlServerValidationTests.Target.Validate(IntegrationDatabase.SqlServerConnectionString!);
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = new Harness("FaranouTests_ModOrder_" + Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            await using (var context = harness.CreateContext())
+            {
+                await context.Database.MigrateAsync(ct);
+                harness.AddIdentity(context);
+                context.Add(new PermissionDefinition { Code = "sales.orders.view", Name = "نمایش سفارش" });
+                if (shared)
+                {
+                    harness.Settings.AllowAnyCustomerReference = true;
+                    context.Tenants.Add(new Tenant
+                    {
+                        Name = "مشتری اشتراکی", CustomerReference = harness.Settings.CustomerReference, IsActive = true
+                    });
+                }
+
+                await context.SaveChangesAsync(ct);
+            }
+
+            var package = harness.NewPackage("order-admin", companyReference: null, [LicenseSubsystemCodes.Finance]);
+            foreach (var file in order.Split(' '))
+            {
+                await using var context = harness.CreateContext();
+                if (file[0] == 'P')
+                {
+                    var applied = await harness
+                        .CreateProvisioningService(context, file == "P?" ? new UnavailableEvaluator() : null)
+                        .ApplyAsync(package, ct);
+                    Assert.True(applied.Success, applied.ErrorCode);
+                    continue;
+                }
+
+                string[] subsystems = file == "L1"
+                    ? [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Inventory]
+                    : [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Inventory, LicenseSubsystemCodes.Sales];
+                var imported = await harness.ImportLegacyLicenseAsync(context, file == "L1" ? 1 : 2, subsystems, ct);
+                Assert.True(imported.Success, imported.ErrorCode);
+            }
+
+            await using var verify = harness.CreateContext();
+            var company = await verify.Companies.SingleAsync(item => item.Name == "شرکت order-admin", ct);
+            var active = await verify.CompanyModuleActivations.AsNoTracking()
+                .Where(item => item.CompanyId == company.Id && item.IsEnabled)
+                .Select(item => item.SubsystemCode).ToListAsync(ct);
+            Assert.Equal(expected.Split(','), active.Order(StringComparer.Ordinal));
+            Assert.Equal(active.Count, await verify.CompanyModuleActivations.CountAsync(ct));
+            // A bought module comes with its permissions, otherwise the administrator could not use it.
+            Assert.Equal(expected.Contains("sales"), await verify.Set<CompanyRolePermission>().AnyAsync(
+                item => item.Role!.CompanyId == company.Id && item.Permission!.Code == "sales.orders.view", ct));
+        }
+        finally
+        {
+            await using var cleanup = harness.CreateContext();
+            await cleanup.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData(2, "offline_revocation_unavailable", 2, "provisioning_license_unavailable")]
+    [InlineData(1, "license_state_unavailable", null, "provisioning_apply_busy")]
+    public async Task APackageThatWouldLoseModulesToAnUnreadableLicenseIsNotApplied(
+        int installedSequence, string evaluationError, int? evaluatedSequence, string expectedError)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        TenantMigrationSqlServerValidationTests.Target.Validate(IntegrationDatabase.SqlServerConnectionString!);
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = new Harness("FaranouTests_ModUnread_" + Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            await using var context = harness.CreateContext();
+            await context.Database.MigrateAsync(ct);
+            harness.AddIdentity(context);
+            await context.SaveChangesAsync(ct);
+            string[] subsystems = [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Sales];
+            for (var sequence = 1; sequence <= installedSequence; sequence++)
+                Assert.True((await harness.ImportLegacyLicenseAsync(context, sequence, subsystems[..sequence], ct)).Success);
+            var package = harness.NewPackage("unread-admin", companyReference: null, [LicenseSubsystemCodes.Finance]);
+
+            var refused = await harness.CreateProvisioningService(context, new UnavailableEvaluator(evaluationError, evaluatedSequence))
+                .ApplyAsync(package, ct);
+            Assert.Equal(expectedError, refused.ErrorCode);
+            Assert.False(await context.Companies.AnyAsync(ct));
+
+            // The same package works, with every module, once the license can be read.
+            Assert.True((await harness.CreateProvisioningService(context).ApplyAsync(package, ct)).Success);
+            Assert.Equal(subsystems[..installedSequence], await context.CompanyModuleActivations.AsNoTracking()
+                .Select(item => item.SubsystemCode).Order().ToListAsync(ct));
+
+            // Its stored answer stays available even while the license cannot be evaluated.
+            var repeated = await harness.CreateProvisioningService(context, new UnavailableEvaluator(evaluationError, evaluatedSequence))
+                .ApplyAsync(package, ct);
+            Assert.True(repeated.Success, repeated.ErrorCode);
+            Assert.NotNull(repeated.Acknowledgement);
+        }
+        finally
+        {
+            await using var cleanup = harness.CreateContext();
+            await cleanup.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALicenseImportedWhileThePackageIsAppliedMakesThePackageRetry(bool firstLicenseInstalled)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        TenantMigrationSqlServerValidationTests.Target.Validate(IntegrationDatabase.SqlServerConnectionString!);
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = new Harness("FaranouTests_ModRace_" + Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            await using var context = harness.CreateContext();
+            await context.Database.MigrateAsync(ct);
+            harness.AddIdentity(context);
+            await context.SaveChangesAsync(ct);
+            if (firstLicenseInstalled)
+                await harness.ImportLegacyLicenseAsync(context, 1, [LicenseSubsystemCodes.Finance], ct);
+            var package = harness.NewPackage("race-admin", companyReference: null, [LicenseSubsystemCodes.Finance]);
+
+            // The license is committed right after the package evaluated what was installed before it.
+            var interleaved = new AfterEvaluation(new Template.Tests.TestSupport.RowBackedLicenseEvaluator(context), async () =>
+            {
+                await using var other = harness.CreateContext();
+                Assert.True((await harness.ImportLegacyLicenseAsync(
+                    other, 2, [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Sales], ct)).Success);
+            });
+            var refused = await harness.CreateProvisioningService(context, interleaved).ApplyAsync(package, ct);
+            Assert.Equal("provisioning_apply_busy", refused.ErrorCode);
+            Assert.False(await context.Companies.AnyAsync(ct));
+
+            Assert.True((await harness.CreateProvisioningService(context).ApplyAsync(package, ct)).Success);
+            string[] expected = firstLicenseInstalled
+                ? [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Sales]
+                : [LicenseSubsystemCodes.Finance];
+            Assert.Equal(
+                expected,
+                await context.CompanyModuleActivations.AsNoTracking()
+                    .Select(item => item.SubsystemCode).Order().ToListAsync(ct));
+        }
+        finally
+        {
+            await using var cleanup = harness.CreateContext();
+            await cleanup.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class UnavailableEvaluator(string errorCode = "offline_revocation_unavailable", int? sequence = 1)
+        : ICustomerLicenseRuntimeEvaluator
+    {
+        public Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
+            string localInstallationId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(CustomerLicenseRuntimeResult.Rejected(errorCode, sequence is null ? null : LicenseId, sequence));
+    }
+
+    private sealed class AfterEvaluation(ICustomerLicenseRuntimeEvaluator inner, Func<Task> then) : ICustomerLicenseRuntimeEvaluator
+    {
+        public async Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
+            string localInstallationId, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.EvaluateCurrentAsync(localInstallationId, cancellationToken);
+            await then();
+            return result;
+        }
+    }
+
+    private sealed class AcceptingValidator(LicensePayload payload) : ICustomerLicenseEnvelopeValidator
+    {
+        public Task<LicenseValidationResult> ValidateAsync(
+            LicenseEnvelope envelope, string localInstallationId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(LicenseValidationResult.Ok(LicenseStatus.Valid, payload));
+    }
+
+    private sealed class ValidIdentityProof : IInstallationIdentityProofVerifier
+    {
+        public Task<InstallationIdentityProofStatus> VerifyAsync(
+            InstallationIdentity identity, CancellationToken cancellationToken = default) =>
+            Task.FromResult(InstallationIdentityProofStatus.Valid);
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly ECDsa _vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -332,7 +535,8 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
             return new Data.DatabaseContext(options);
         }
 
-        public CustomerProvisioningApplyService CreateProvisioningService(Data.DatabaseContext database) =>
+        public CustomerProvisioningApplyService CreateProvisioningService(
+            Data.DatabaseContext database, ICustomerLicenseRuntimeEvaluator? evaluator = null) =>
             new(
                 database,
                 new CustomerProvisioningPackageVerifier(
@@ -345,7 +549,7 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                 new PasswordHashService(),
                 TimeProvider.System,
                 NullLogger<CustomerProvisioningApplyService>.Instance,
-                licenseEvaluator: new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database));
+                licenseEvaluator: evaluator ?? new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database));
 
         public CompanyModuleActivationService CreateModuleService(Data.DatabaseContext database) =>
             new(
@@ -354,9 +558,7 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                 Options.Create(Settings),
                 TimeProvider.System);
 
-        public async Task SeedLicenseAsync(
-            Data.DatabaseContext database,
-            params CompanyLicenseEntitlement[] entitlements)
+        public InstallationIdentity AddIdentity(Data.DatabaseContext database)
         {
             var identity = new InstallationIdentity
             {
@@ -371,6 +573,33 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                 State = InstallationIdentity.StateCurrent,
             };
             database.InstallationIdentities.Add(identity);
+            return identity;
+        }
+
+        public Task<CustomerLicenseImportResult> ImportLegacyLicenseAsync(
+            Data.DatabaseContext database, int sequence, string[] subsystems, CancellationToken cancellationToken)
+        {
+            var payload = new LicensePayload(
+                LicensePayload.LegacyFormatVersion, LicenseId, Settings.InstallationId, "FARANOU",
+                LicensePayload.KindPerpetual, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), null, null, 0,
+                sequence, new LicenseLimits(5, subsystems));
+            var envelope = new LicenseEnvelope(
+                LicensePayload.LegacyFormatVersion, "license-key-1", LicenseAlgorithms.EcdsaP256Sha256,
+                CanonicalJson.SerializePayload(payload), "c2lnbmF0dXJl");
+            return new CustomerLicenseImportService(
+                    database, new AcceptingValidator(payload), new ValidIdentityProof(), TimeProvider.System,
+                    NullLogger<CustomerLicenseImportService>.Instance, provisioningSettings: Options.Create(Settings))
+                .ImportAsync(
+                    System.Text.Json.JsonSerializer.Serialize(
+                        envelope, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),
+                    Settings.InstallationId, null, cancellationToken);
+        }
+
+        public async Task SeedLicenseAsync(
+            Data.DatabaseContext database,
+            params CompanyLicenseEntitlement[] entitlements)
+        {
+            var identity = AddIdentity(database);
 
             _currentPayload = new LicensePayload(
                 LicensePayload.CurrentFormatVersion,

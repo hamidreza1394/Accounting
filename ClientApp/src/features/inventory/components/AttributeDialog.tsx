@@ -7,6 +7,8 @@ const focusable = 'button:not([disabled]), input:not([disabled]), select:not([di
 
 export type AttributeDialogProps = {
   attribute: Attribute;
+  /** The workspace tab that owns the dialog, although it is drawn outside of it. */
+  tabKey?: string | undefined;
   autoCode: boolean;
   readOnly: boolean;
   /** An item variant already uses this attribute. */
@@ -17,7 +19,7 @@ export type AttributeDialogProps = {
 };
 
 /** Values of a flat attribute, or the level structure of a tree attribute. */
-export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChange, onConfirm, onCancel }: AttributeDialogProps) {
+export function AttributeDialog({ attribute, tabKey, autoCode, readOnly, locked, onChange, onConfirm, onCancel }: AttributeDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef(onCancel);
@@ -97,7 +99,7 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
 
   return createPortal(
     <div className="inv veil">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={trapFocus} className="dialog">
+      <div ref={dialogRef} data-tab-dialog={tabKey} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={trapFocus} className="dialog">
         <header className="dialog-head">
           <span className="dialog-icon"><Icon name="tree" size={23} /></span>
           <div>

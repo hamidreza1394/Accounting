@@ -5,6 +5,8 @@
  */
 import { commonStatusMessage, errorCodeOf, getJson, readErrorBody, sendJson } from './vendorApi';
 import { isoDateToUtcInstant } from './jalali';
+import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, suggestFiscalPeriodTitle } from './fiscalPeriod';
+import { SUBSYSTEM_CATALOG } from './subsystemCatalog';
 
 export type QuickInstallInput = {
   customerType: 'Individual' | 'Legal';
@@ -15,6 +17,9 @@ export type QuickInstallInput = {
   deploymentType: 'Dedicated' | 'Cloud';
   validFrom: string;
   validUntil: string;
+  /** First administrator of the company the customer software creates. */
+  adminUserName: string;
+  adminEmail: string;
   support: { startsAt: string; endsAt: string } | null;
 };
 
@@ -22,9 +27,17 @@ export type QuickInstallProgress = {
   customerId?: string;
   contractId?: string;
   installationId?: string;
+  /** The one installation identifier the customer software is configured with. */
+  installationCode?: string;
   licenseId?: string;
   issued?: boolean;
   envelopeJson?: string;
+  requestId?: string;
+  /** The company request that may already be stored; it is replayed unchanged until the answer is known. */
+  companyRequest?: Record<string, unknown>;
+  provisioningId?: string;
+  approval?: { id: string; rowVersion?: string };
+  packageJson?: string;
   /** The create whose answer was lost; its retry looks for the saved record before posting again. */
   uncertain?: { step: string };
   /** Written to the customer notes, so a lost create answer can be matched to exactly this registration. */
@@ -32,8 +45,13 @@ export type QuickInstallProgress = {
 };
 
 export const LICENSE_STEP = 'ثبت لایسنس';
+export const COMPANY_STEP = 'تعریف خودکار شرکت';
 
 type Saved = { id: string; notes?: string | null };
+
+/** Subsystems the first-run package can carry; the others are licensed but not set up by it. */
+export const packageSubsystems = (codes: string[]) =>
+  codes.filter(code => SUBSYSTEM_CATALOG.some(entry => entry.code === code && entry.provisionable));
 
 export class QuickInstallError extends Error {
   constructor(readonly step: string, message: string) {
@@ -61,10 +79,15 @@ const CODE_MESSAGES: Record<string, string> = {
   license_envelope_signing_key_untrusted: 'کلید امضای این لایسنس در Trust سرور Vendor معتبر نیست.',
   license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
-  approval_already_pending: 'صدور این لایسنس نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
+  approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
   idempotency_key_mismatch: 'برای این نصب قبلاً لایسنسی با مشخصات دیگر ثبت شده است.',
   license_envelope_not_ready: 'فایل قفل هنوز آماده نیست؛ صدور کامل نشده است.',
+  invalid_provisioning_configuration: 'نام شرکت یا نام کاربری مدیر (۳ تا ۶۴ نویسه) معتبر نیست.',
+  invalid_provisioning_admin_email: 'ایمیل مدیر معتبر نیست.',
+  invalid_provisioning_subsystems: 'زیرسیستم‌های انتخاب‌شده در بستهٔ راه‌اندازی قابل استفاده نیستند.',
+  provisioning_request_id_conflict: 'درخواست راه‌اندازی قبلاً با مشخصات دیگری ثبت شده است؛ آن را در صفحهٔ «راه‌اندازی» ببینید.',
+  provisioning_target_inactive: 'مشتری یا نصب فعال نیست.',
 };
 
 export function quickInstallMessage(status: number, code: string, field?: unknown): string {
@@ -114,6 +137,80 @@ export async function issueLicense(licenseId: string): Promise<void> {
     { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
 }
 
+/** `sendJson` answers `{}` for an unreadable body, so a cut-off download must not count as a finished file. */
+function signedFile(value: unknown): string {
+  const file = (value ?? {}) as Record<string, unknown>;
+  if (['keyId', 'algorithm', 'payloadJson', 'signatureBase64'].some(key => typeof file[key] !== 'string' || !file[key])) {
+    throw new Error('فایل راه‌اندازی ناقص دریافت شد؛ دوباره دکمه را بزنید تا دریافت تکرار شود.');
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+/** Company (named after the customer), fiscal year and first admin, signed for the customer software. */
+async function setUpCompany(
+  input: QuickInstallInput,
+  progress: QuickInstallProgress,
+  save: (patch: QuickInstallProgress) => void,
+): Promise<void> {
+  if (!progress.provisioningId) {
+    // Kept before the request, so a lost answer is retried with the same content instead of a second company.
+    if (!progress.companyRequest) {
+      const start = defaultFiscalPeriodStart();
+      const end = computeFiscalPeriodEnd(start) ?? '';
+      const requestId = crypto.randomUUID();
+      save({ requestId, companyRequest: {
+        requestId,
+        customerId: progress.customerId,
+        installationId: progress.installationId,
+        licenseId: progress.licenseId,
+        companyName: input.name.trim(),
+        companyType: 'independent',
+        initialAdminUserName: input.adminUserName.trim(),
+        initialAdminEmail: input.adminEmail.trim(),
+        subsystems: packageSubsystems(input.subsystems),
+        fiscalPeriodTitle: suggestFiscalPeriodTitle(start, end),
+        fiscalPeriodStartDate: start,
+        fiscalPeriodEndDate: end,
+        parentCompanyReference: null,
+      } });
+    }
+    try {
+      const provisioningId = created(await post('/api/vendor/provisioning-requests/', progress.companyRequest));
+      delete progress.uncertain;
+      save({ provisioningId });
+    } catch (reason) {
+      const { status, code } = reason as { status?: number; code?: string };
+      // The server checks the input before anything is stored, so this refusal always proves nothing was;
+      // any other 4xx proves it only while no earlier answer was lost.
+      const refused = code?.startsWith('invalid_provisioning_') ||
+        (!progress.uncertain && status !== undefined && status >= 400 && status < 500);
+      if (refused) {
+        delete progress.uncertain;
+        delete progress.companyRequest;
+        save({});
+      } else save({ uncertain: { step: COMPANY_STEP } });
+      throw reason;
+    }
+  }
+
+  const url = `/api/vendor/provisioning-requests/${progress.provisioningId}`;
+  const request = await getJson<{ status: string; rowVersion: string }>(url, fail);
+  if (request.status === 'AwaitingSigner') {
+    if (!progress.approval) {
+      // A request whose answer was lost is picked up again instead of failing as "already pending".
+      const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
+        `/api/vendor/approvals/pending/provisioning/${progress.provisioningId}`, fail);
+      const approval = pending.status === 'Pending'
+        ? pending
+        : await post<{ id?: string; rowVersion?: string }>(`${url}/approval-request`, { rowVersion: request.rowVersion });
+      save({ approval: { ...approval, id: created(approval) } });
+    }
+    await post(`/api/vendor/approvals/${progress.approval!.id}/decision`,
+      { decision: 'Approved', rowVersion: progress.approval!.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
+  }
+  save({ packageJson: signedFile(await post(`${url}/package/export`, {})) });
+}
+
 async function exportEnvelope(licenseId: string): Promise<string> {
   const response = await fetch(`/api/vendor/licenses/${licenseId}/envelope/export`, {
     credentials: 'same-origin', cache: 'no-store',
@@ -140,10 +237,10 @@ async function customerByToken(token: string): Promise<string | undefined> {
 }
 
 /** This flow created the customer, so its only record of the given kind is the one being looked for. */
-async function onlyRecordOf(resource: 'contracts' | 'installations', customerId: string): Promise<string | undefined> {
+async function onlyRecordOf(resource: 'contracts' | 'installations', customerId: string): Promise<Saved | undefined> {
   const page = await getJson<{ items: Saved[] }>(
     `/api/vendor/${resource}/?customerId=${customerId}&page=1&pageSize=1`, fail);
-  return page.items[0]?.id;
+  return page.items[0];
 }
 
 export async function runQuickInstall(
@@ -156,14 +253,17 @@ export async function runQuickInstall(
     onProgress({ ...progress });
   };
   const name = input.name.trim();
-  const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown) =>
+  const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown,
+    onCreated?: (value: unknown) => void) =>
     step(label, async () => {
       if (progress.uncertain?.step === label) {
         const found = await find();
         if (found) { delete progress.uncertain; return found; }
       }
       try {
-        const id = created(await post(url, payload));
+        const value = await post<{ id?: unknown }>(url, payload);
+        const id = created(value);
+        onCreated?.(value);
         delete progress.uncertain;
         return id;
       } catch (reason) {
@@ -194,7 +294,7 @@ export async function runQuickInstall(
 
   if (input.support && !progress.contractId) {
     const support = input.support;
-    const id = await createOnce('ثبت قرارداد پشتیبانی', () => onlyRecordOf('contracts', progress.customerId!), '/api/vendor/contracts/', {
+    const id = await createOnce('ثبت قرارداد پشتیبانی', async () => (await onlyRecordOf('contracts', progress.customerId!))?.id, '/api/vendor/contracts/', {
       customerId: progress.customerId,
       contractNumber: `SUP-${input.support!.startsAt.replaceAll('-', '')}-1`,
       startsAtUtc: isoDateToUtcInstant(support.startsAt),
@@ -207,13 +307,21 @@ export async function runQuickInstall(
   }
 
   if (!progress.installationId) {
-    const id = await createOnce('ثبت نصب', () => onlyRecordOf('installations', progress.customerId!), '/api/vendor/installations/', {
+    let installationCode = '';
+    const keepCode = (value: unknown) => {
+      installationCode = (value as { installationCode?: string } | undefined)?.installationCode ?? '';
+    };
+    const id = await createOnce('ثبت نصب', async () => {
+      const record = await onlyRecordOf('installations', progress.customerId!);
+      keepCode(record);
+      return record?.id;
+    }, '/api/vendor/installations/', {
       customerId: progress.customerId,
       name: `نصب ${name}`.slice(0, 200),
       environment: 'Production',
       deploymentType: input.deploymentType,
-    });
-    save({ installationId: id });
+    }, keepCode);
+    save({ installationId: id, installationCode });
   }
 
   if (!progress.licenseId) {
@@ -243,5 +351,11 @@ export async function runQuickInstall(
     save({ issued: true });
   }
 
-  save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
+  if (!progress.envelopeJson) {
+    save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
+  }
+
+  if (!progress.packageJson) {
+    await step(COMPANY_STEP, () => setUpCompany(input, progress, save));
+  }
 }

@@ -391,12 +391,22 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
     {
         public bool HasItems { get; init; }
         public HashSet<Guid> UsedAttributes { get; } = [];
+        /// <summary>Runs once, inside the save, after the settings it compares with have been read.</summary>
+        public Func<Task>? DuringSave { get; set; }
 
         public Task<bool> HasItemsAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
             Task.FromResult(HasItems);
 
-        public Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlySet<Guid>>(UsedAttributes);
+        public async Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken)
+        {
+            if (DuringSave is { } run)
+            {
+                DuringSave = null;
+                await run();
+            }
+
+            return UsedAttributes;
+        }
     }
 
     private WebApplicationFactory<Program> HostWith(IInventoryItemRegistry items) =>
@@ -478,5 +488,36 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         copy["attributes"] = new System.Text.Json.Nodes.JsonArray();
         var first = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = copy });
         Assert.Equal("inventory_attribute_locked", await TradeHttp.DetailAsync(first));
+    }
+
+    [Fact]
+    public async Task TheCopiedPeriodCannotChangeWhileANewPeriodIsFirstSaved()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "Row locks are checked on SQL Server only.");
+        var items = new FakeItems();
+        using var host = HostWith(items);
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup, host);
+        await TradeHttp.SendAsync(client, HttpMethod.Post, Url, Body(setup.PeriodId, null));
+        var next = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
+            db, setup.Company, "next", TradeHttp.End.AddDays(1), TradeHttp.End.AddYears(1), FiscalPeriodStatus.Open));
+        await TradeHttp.SelectContextAsync(client, setup.Company.Id, next);
+        var inherited = await GetAsync(client);
+        var copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString();
+
+        // Another user edits the earlier period at the worst moment: after its version was compared.
+        Microsoft.Data.SqlClient.SqlException? blocked = null;
+        items.DuringSave = () => factory.WithDatabaseAsync(async db =>
+        {
+            blocked = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => db.Database.ExecuteSqlAsync(
+                $"SET LOCK_TIMEOUT 200; UPDATE InventoryCodingSettings SET WarehouseCodeLength = 5 WHERE FiscalPeriodId = {setup.PeriodId}", Token));
+        });
+        var first = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new
+        {
+            periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = inherited.GetProperty("settings"),
+        });
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(1222, blocked?.Number);
     }
 }

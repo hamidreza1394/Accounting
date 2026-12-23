@@ -141,7 +141,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
                 using var json = await ReadJsonAsync(response, ct);
-                Assert.Equal("INS-0001", json.RootElement.GetProperty("installationCode").GetString());
+                Assert.Matches("^INS-0001-[A-Z2-9]{8}$", json.RootElement.GetProperty("installationCode").GetString());
                 Assert.Equal("Production", json.RootElement.GetProperty("environment").GetString());
                 Assert.Equal("Dedicated", json.RootElement.GetProperty("deploymentType").GetString());
                 installationId = json.RootElement.GetProperty("id").GetGuid();
@@ -160,7 +160,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
                 using var json = await ReadJsonAsync(response, ct);
-                Assert.Equal("INS-0002", json.RootElement.GetProperty("installationCode").GetString());
+                Assert.Matches("^INS-0002-[A-Z2-9]{8}$", json.RootElement.GetProperty("installationCode").GetString());
                 foreignInstallationId = json.RootElement.GetProperty("id").GetGuid();
             }
 

@@ -98,7 +98,7 @@ public sealed class VendorActivationBundleAssembler(
                 new EcdsaP256Sha256Verifier(),
                 new LicenseEvaluator(timeProvider),
                 new SubjectEntitlementEnforcementPolicy(true, LicenseDeploymentModels.Dedicated))
-            .Validate(envelope, installation.Id.ToString("D"));
+            .Validate(envelope, installation.InstallationCode);
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return VendorActivationBundleResult.Failure("activation_bundle_license_invalid");
@@ -106,7 +106,7 @@ public sealed class VendorActivationBundleAssembler(
         var payload = validation.Payload;
         if (!string.Equals(payload.LicenseId, licenseId.ToString("D"), StringComparison.Ordinal) ||
             payload.Sequence != stored.Sequence ||
-            !string.Equals(payload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(payload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
             return VendorActivationBundleResult.Failure("activation_bundle_binding_mismatch");
 
         var companies = (payload.CompanyEntitlements ?? Array.Empty<CompanyLicenseEntitlement?>())

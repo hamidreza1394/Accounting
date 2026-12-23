@@ -38,7 +38,7 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             license.InstallationId != installation.Id || license.CustomerId != customer.Id ||
             installation.CustomerId != customer.Id ||
             !string.Equals(currentPayload.LicenseId, license.Id.ToString("D"), StringComparison.Ordinal) ||
-            !string.Equals(currentPayload.InstallationId, installation.Id.ToString("D"), StringComparison.Ordinal))
+            !string.Equals(currentPayload.InstallationId, installation.InstallationCode, StringComparison.Ordinal))
             return Fail("license_installation_mismatch", out errorCode);
         if (!string.Equals(customer.Status, "Active", StringComparison.Ordinal) ||
             !string.Equals(installation.Status, "Active", StringComparison.Ordinal) ||
