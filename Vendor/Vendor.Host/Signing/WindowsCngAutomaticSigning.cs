@@ -107,8 +107,14 @@ public static class WindowsCngAutomaticSigning
         foreach (var pin in current.Concat(pins.Where(p => !current.Contains(p))).ToArray())
         {
             // A revoked earlier key stays untrusted, but must not stop the key that replaced it.
-            if (!current.Contains(pin) && IsRevoked(FindTrust(existing, pin)))
+            if (!current.Contains(pin) && FindTrust(existing, pin) is { } listed && IsRevoked(listed))
+            {
+                // The trust stores refuse an entry without key material, even a revoked one.
+                if (string.IsNullOrWhiteSpace(listed["PublicKeySubjectPublicKeyInfoBase64"]))
+                    settings[$"{listed.Path}:PublicKeySubjectPublicKeyInfoBase64"] = pin.PublicKey;
                 continue;
+            }
+
             var error = AddTrust(existing, settings, nextIndex, pin);
             if (error is not null)
                 return new Result(null, error);
