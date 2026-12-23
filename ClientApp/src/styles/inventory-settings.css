@@ -7,7 +7,7 @@
   --inv-c5: #35607a; --inv-c6: #256a5f; --inv-c7: #2b4f76; --inv-c8: #2f6d73; --inv-c9: #425f70;
   --inv-digit0: #1c3d5a; --inv-digit1: #155a75; --inv-digit2: #0f665e; --inv-digit-serial: #8a5a0a;
   --inv-ink: #1f2933; --inv-title: #14304a; --inv-navy: #1c3d5a; --inv-teal: #1d6a70; --inv-teal-ink: #14545a;
-  --inv-sub: #5b6b7b; --inv-quiet: #4a5b6c; --inv-page: #f2f7f8; --inv-line: #dfe8ec; --inv-field: #d5e0e6;
+  --inv-sub: #5b6b7b; --inv-quiet: #4a5b6c; --inv-line: #dfe8ec; --inv-field: #d5e0e6;
   --inv-row-line: #c9dae0; --inv-soft: #eef6f6; --inv-mint: #e5f2f3; --inv-mint-line: #b9dcdd;
   --inv-serial: #a9741a; --inv-serial-soft: #fdf8ee; --inv-serial-line: #e6c583; --inv-gold: #ffd98f;
   --inv-danger: #8c1d18; --inv-danger-line: #f0c4c4; --inv-danger-soft: #fdf4f4;
@@ -22,11 +22,11 @@
 .inv [data-c='4'] { --c: var(--inv-c4); } .inv [data-c='5'] { --c: var(--inv-c5); }
 .inv [data-c='6'] { --c: var(--inv-c6); } .inv [data-c='7'] { --c: var(--inv-c7); }
 .inv [data-c='8'] { --c: var(--inv-c8); } .inv [data-c='9'] { --c: var(--inv-c9); }
-.inv [data-c='serial'] { --c: var(--inv-serial); }
 
 .inv button { cursor: pointer; }
 .inv button:disabled { cursor: not-allowed; opacity: .45; }
 .inv .goldbtn:disabled, .inv .primary:disabled { opacity: .65; }
+.inv .seg button[aria-pressed='true']:disabled { opacity: .8; }
 .inv :focus-visible { outline: 3px solid var(--inv-teal); outline-offset: 2px; }
 .inv .sub { color: var(--inv-sub); font-size: 13px; }
 .inv .mini { color: var(--inv-sub); font-size: 12px; white-space: nowrap; }
@@ -108,7 +108,7 @@
 .inv .cols > .grow { flex: 1 1 150px; min-width: 0; }
 .inv .cols > .kind { flex: 1 1 220px; }
 .inv .th-wrap { display: none; }
-.inv .th { padding: 0 25px 0 18px; padding-inline: 25px 18px; color: #4a6272; font-size: 12.5px; font-weight: 700; }
+.inv .th { padding-inline: 25px 18px; color: #4a6272; font-size: 12.5px; font-weight: 700; }
 .inv .sites { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 12px; }
 .inv .site { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .inv .site > div:first-child { flex: 1 1 180px; }
@@ -165,7 +165,7 @@
 
 /* Values and tree dialog */
 .inv.veil { position: fixed; z-index: 50; inset: 0; overflow-y: auto; padding: 16px; background: rgba(12, 30, 44, .55); }
-.inv .dialog { width: 940px; max-width: 100%; margin: 0 auto; overflow: hidden; border-radius: 22px; background: #f6fafa; box-shadow: 0 40px 70px -30px rgba(5, 25, 40, .75); }
+.inv .dialog { display: flex; flex-direction: column; width: 940px; max-width: 100%; max-height: calc(100dvh - 32px); margin: 0 auto; overflow: hidden; border-radius: 22px; background: #f6fafa; box-shadow: 0 40px 70px -30px rgba(5, 25, 40, .75); }
 .inv .dialog:focus, .inv .dialog:focus-visible { outline: none; }
 .inv .dialog-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px; background: linear-gradient(115deg, #12314d, #164e63 55%, #1d6a70); color: #fff; }
 .inv .dialog-head > div { flex: 1; min-width: 0; }
@@ -173,7 +173,7 @@
 .inv .dialog-head p { margin: 0; color: #cfe6ea; font-size: 12.5px; }
 .inv .dialog-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 13px; background: rgba(255, 255, 255, .12); color: var(--inv-gold); }
 .inv .glass { padding: 3px 14px; border: 1px solid rgba(255, 255, 255, .24); border-radius: 99px; background: rgba(255, 255, 255, .13); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-.inv .dialog-body { container-type: inline-size; padding: 16px 20px; }
+.inv .dialog-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; container-type: inline-size; padding: 16px 20px; }
 .inv .path { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 14px; border: 1px solid var(--inv-line); border-radius: 14px; background: #fff; }
 .inv .path .sub b { color: var(--inv-teal-ink); font-size: 15px; }
 .inv .branch { display: flex; align-items: center; gap: 6px; }

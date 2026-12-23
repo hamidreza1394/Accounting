@@ -167,17 +167,19 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
           ))}
         </nav>
         <div className={`box ${errors.length > 0 ? 'invalid' : 'ready'}`} aria-live="polite">
-          <b>{errors.length > 0 ? `${faNumber(errors.length)} مورد باید اصلاح شود` : readOnly ? '✓ تنظیمات کامل است' : '✓ آماده ذخیره'}</b>
+          <b>{errors.length > 0 ? `${faNumber(errors.length)} مورد باید اصلاح شود` : canSave ? '✓ آماده ذخیره' : '✓ تنظیمات کامل است'}</b>
           {errors.slice(0, shownErrors).map((message, i) => <div key={i} className="problem">{message}</div>)}
           {errors.length === 0 ? <div className="sub">عنوان‌ها و کدها کامل است.</div> : null}
           {errors.length > shownErrors ? <div className="sub">و {faNumber(errors.length - shownErrors)} مورد دیگر</div> : null}
         </div>
         <div className="box">
-          <span className={`badge ${structureLocked ? 'locked' : 'open'}`}>{structureLocked ? 'دارای کالا · قفل' : 'بدون کالا · باز'}</span>
+          <span className={`badge ${structureLocked ? 'locked' : 'open'}`}>{snapshot.locked ? 'دارای کالا · قفل' : structureLocked ? 'برخی ویژگی‌ها · قفل' : 'بدون کالا · باز'}</span>
           <div className="sub">
-            {structureLocked
+            {snapshot.locked
               ? 'در این دوره کالا تعریف شده است؛ لایه‌های کدینگ، ردیف کالا و جداکننده قابل تغییر نیست. هر ویژگی پس از استفاده در ترکیب کالا جداگانه قفل می‌شود.'
-              : 'بعد از تعریف اولین کالا، لایه‌های کدینگ قفل می‌شود و هر ویژگی پس از استفاده در ترکیب کالا.'}{' '}
+              : structureLocked
+                ? 'ویژگی‌هایی که در ترکیب کالا استفاده شده‌اند قفل هستند؛ بقیهٔ ساختار قابل تغییر است.'
+                : 'بعد از تعریف اولین کالا، لایه‌های کدینگ قفل می‌شود و هر ویژگی پس از استفاده در ترکیب کالا.'}{' '}
             تنظیمات {snapshot.periodTitle} به دوره بعد کپی می‌شود.
           </div>
         </div>
