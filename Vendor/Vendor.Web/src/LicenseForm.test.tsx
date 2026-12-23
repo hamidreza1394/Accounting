@@ -305,11 +305,12 @@ describe('Vendor license metadata form', () => {
       expect(postedBody(fetchMock)).toBeUndefined();
     });
 
-    it('requires a descriptor and keeps capabilities tied to their owning module', async () => {
+    it('rejects an over-long descriptor and keeps capabilities tied to their owning module', async () => {
       const fetchMock = createFetch();
       vi.stubGlobal('fetch', fetchMock);
       await renderCreate();
       fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+      fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'ب'.repeat(201) } });
       fireEvent.click(screen.getByRole('button', { name: createButton }));
       expect(await screen.findByRole('alert')).toHaveTextContent('شناسه توصیفی');
 
@@ -323,6 +324,11 @@ describe('Vendor license metadata form', () => {
       expect(screen.queryByRole('button', { name: 'حذف قابلیت صندوق فروش (POS) — شرکت 1' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: createButton }));
       await waitFor(() => expect(postedBody(fetchMock)).toBeDefined());
+    });
+
+    it('names a company with a blank descriptor after its row', () => {
+      const built = buildCompanyPayload([{ key: 'c1', descriptor: '  ', modules: [], maxUsers: '1', features: [] }]);
+      expect('companies' in built && built.companies[0]?.descriptor).toBe('شرکت 1');
     });
 
     it('still rejects a capability whose owning module is missing (restored-draft defense)', () => {

@@ -13,4 +13,9 @@ public static class VendorRowLocks
     public static Task InstallationAsync(VendorDbContext db, Guid id, CancellationToken cancellationToken) =>
         db.Installations.FromSql($"SELECT * FROM VendorInstallations WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE Id = {id}")
             .AsNoTracking().Select(item => item.Id).ToListAsync(cancellationToken);
+
+    /// <summary>Keeps the customer row (its existence and status) unchanged until the transaction ends.</summary>
+    public static Task CustomerAsync(VendorDbContext db, Guid id, CancellationToken cancellationToken) =>
+        db.Customers.FromSql($"SELECT * FROM VendorCustomers WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE Id = {id}")
+            .AsNoTracking().Select(item => item.Id).ToListAsync(cancellationToken);
 }

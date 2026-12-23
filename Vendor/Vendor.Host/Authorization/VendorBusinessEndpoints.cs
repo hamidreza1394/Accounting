@@ -641,6 +641,57 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
+        // Delete is for records entered by mistake: business records keep a Restrict foreign key to the customer,
+        // so SQL Server itself refuses the delete when any of them exists. Approvals have no foreign key, so a
+        // pending one is checked here. Only setup drafts (wizard progress) are removed with the customer.
+        customerMutations.MapPost("/{id:guid}/delete", async (
+            Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
+            IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
+            IVendorAuditWriter audit, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            // Enforced by exception, not by a caller-derived flag (CWE-807); see the customer status change.
+            try { await antiforgery.ValidateRequestAsync(context); }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
+            var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
+                VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+            if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
+            var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            // A status-change request takes the same lock, so none can appear between this check and the delete.
+            await VendorRowLocks.CustomerAsync(db, id, ct);
+            if (await db.ApprovalRequests.AnyAsync(value => value.ResourceType == "customer" &&
+                    value.ResourceId == id && value.Status == "Pending", ct))
+                return Results.Conflict(new { error = "customer_has_pending_approval" });
+            db.CustomerSetups.RemoveRange(await db.CustomerSetups.Where(value => value.CustomerId == id).ToListAsync(ct));
+            db.Customers.Remove(item);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
+            catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 547 })
+            {
+                return Results.Conflict(new { error = "customer_has_records" });
+            }
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.deleted",
+                nameof(VendorCustomer), id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
+                // The row is gone, so the number (never the name) is what identifies it later.
+                VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(
+                    new { field = "customerNumber", from = item.CustomerNumber }), out var metadata) ? metadata : null), ct);
+            await tx.CommitAsync(ct);
+            return Results.NoContent();
+        });
+
         var installationMutations = endpoints.MapGroup("/api/vendor/installations")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
         installationMutations.MapPut("/{id:guid}", async (
@@ -1726,3 +1777,5 @@ public sealed record VendorPageResponse<T>(IReadOnlyList<T> Items, int Page, int
     public bool HasPreviousPage => Page > 1;
     public bool HasNextPage => Page < TotalPages;
 }
+
+public sealed record DeleteCustomerRequest(string? RowVersion);

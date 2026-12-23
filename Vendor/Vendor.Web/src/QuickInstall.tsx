@@ -53,7 +53,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   }
 
   function dateProblem(): string | null {
-    if (progress.licenseId) return null;
+    // With an unknown result the same request is replayed; today's date must not block that.
+    if (progress.licenseId || progress.uncertain) return null;
     if (hasInvalidDate) return 'یکی از تاریخ‌ها نادرست یا ناقص است.';
     if (!form.validFrom) return 'شروع اعتبار را وارد کنید.';
     if (form.validFrom > today()) return 'شروع اعتبار نباید در آینده باشد.';

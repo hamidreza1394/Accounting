@@ -5646,3 +5646,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 - D-157: فرم واحد با تأیید خودکار و فایل قفل؛ رد لایسنس تکراری روی یک نصب.
 - Vitest ۶۵۵ موفق؛ `Vendor.Host.Tests` برابر ۱۵۸۱ موفق، ۴۰ ناموفق محیطی (همان اجرای پایه)، ۶۵ Skip؛ تست جدید جدا ۱ موفق. Windows و سمت مشتری اجرا نشد.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-simple-install.md`.
+
+## 2026-12-23 — حذف مشتری و تغییر زیرسیستم Vendor (`UNNUMBERED`)
+
+- D-158. `Vendor.Host.Tests`: ۱۵۸۷ موفق، ۴۰ ناموفق محیطی، ۶۵ Skip؛ Vitest ۶۶۰ موفق. Windows و سمت مشتری اجرا نشد.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-customer-and-subsystems.md`.

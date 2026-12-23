@@ -161,6 +161,8 @@ public static class VendorApprovalEndpoints
                 context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
             var canIssue = canReview && (await authorization.AuthorizeAsync(
                 context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue))).Succeeded;
+            var customerNames = await ResolveCustomerNamesAsync(
+                db, authorization, context.User, rows.Select(row => (row.ResourceType, row.ResourceId)).ToList(), ct);
             var items = new List<VendorApprovalResponse>(rows.Count);
             foreach (var row in rows)
             {
@@ -184,7 +186,8 @@ public static class VendorApprovalEndpoints
                     canReadAmendment ? row.RequestedUpdatesUntilUtc : null,
                     canReadAmendment ? row.BaseSequence : null,
                     canReadAmendment ? row.Reason : null,
-                    canReadAmendment ? row.RequestedEntitlementsJson : null));
+                    canReadAmendment ? row.RequestedEntitlementsJson : null,
+                    customerNames.GetValueOrDefault(row.ResourceId)));
             }
             return Results.Ok(new VendorPageResponse<VendorApprovalResponse>(
                 items, paging.Page, paging.PageSize, totalCount));
@@ -241,6 +244,12 @@ public static class VendorApprovalEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (request.ResourceType == "customer")
+            {
+                // The customer may have been deleted since it was read; its approval could never be decided.
+                await VendorRowLocks.CustomerAsync(db, request.ResourceId, ct);
+                if (!await db.Customers.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
+            }
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),
@@ -296,16 +305,19 @@ public static class VendorApprovalEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
-            var resourceType = await db.ApprovalRequests.AsNoTracking()
+            var target = await db.ApprovalRequests.AsNoTracking()
                 .Where(item => item.Id == id)
-                .Select(item => item.ResourceType)
+                .Select(item => new { item.ResourceType, item.ResourceId })
                 .SingleOrDefaultAsync(ct);
-            if (resourceType is null) return Results.NotFound();
+            if (target is null) return Results.NotFound();
+            var resourceType = target.ResourceType;
 
             // Provisioning issuance must hold a serializable view of the license row and its latest
             // signed sequence until the package signature and approval decision commit together.
             await using var tx = await db.Database.BeginTransactionAsync(
                 resourceType == "provisioning" ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted, ct);
+            // Same order as customer deletion (customer, then approvals), so the two cannot deadlock.
+            if (resourceType == "customer") await VendorRowLocks.CustomerAsync(db, target.ResourceId, ct);
             var approval = await db.ApprovalRequests.SingleOrDefaultAsync(item => item.Id == id, ct);
             if (approval is null) return Results.NotFound();
             if (approval.ResourceType is not ("customer" or "installation" or "license" or "provisioning" or "salesOrderPayment" or "licenseAmendment"))
@@ -630,6 +642,53 @@ public static class VendorApprovalEndpoints
         return endpoints;
     }
 
+    /// <summary>
+    /// Customer display name per approval resource, so a reviewer can tell whose request it is. A name is
+    /// returned only when the caller may read that customer.
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> ResolveCustomerNamesAsync(
+        VendorDbContext db, IAuthorizationService authorization, System.Security.Claims.ClaimsPrincipal user,
+        IReadOnlyCollection<(string Type, Guid Id)> resources, CancellationToken ct)
+    {
+        // Distinct: one resource can have several approvals in its history on the same page.
+        Guid[] IdsOf(string type) => resources.Where(item => item.Type == type).Select(item => item.Id).Distinct().ToArray();
+        var customers = IdsOf("customer");
+        var installations = IdsOf("installation");
+        var licenses = IdsOf("license");
+        var payments = IdsOf("salesOrderPayment");
+        var amendments = IdsOf("licenseAmendment");
+        var provisioning = IdsOf("provisioning");
+
+        var owners = customers.ToDictionary(id => id, id => id);
+        void Add(IEnumerable<KeyValuePair<Guid, Guid>> pairs)
+        {
+            foreach (var pair in pairs) owners[pair.Key] = pair.Value;
+        }
+        Add(await db.Installations.AsNoTracking().Where(item => installations.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.CustomerId, ct));
+        Add(await db.Licenses.AsNoTracking().Where(item => licenses.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.CustomerId, ct));
+        Add(await db.PaymentRecords.AsNoTracking().Where(item => payments.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.Order.CustomerId, ct));
+        Add(await db.LicenseAmendmentRequests.AsNoTracking().Where(item => amendments.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.CustomerId, ct));
+        Add(await db.ProvisioningRequests.AsNoTracking().Where(item => provisioning.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.CustomerId, ct));
+
+        var allowed = new List<Guid>();
+        foreach (var customerId in owners.Values.Distinct())
+        {
+            var access = await authorization.AuthorizeAsync(user,
+                new VendorResourceDescriptor("customer", customerId),
+                VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersRead));
+            if (access.Succeeded) allowed.Add(customerId);
+        }
+        var names = await db.Customers.AsNoTracking().Where(item => allowed.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.DisplayName, ct);
+        return owners.Where(pair => names.ContainsKey(pair.Value))
+            .ToDictionary(pair => pair.Key, pair => names[pair.Value]);
+    }
+
     private static string PermissionFor(string resourceType) => resourceType switch
     {
         "customer" => VendorPermissionCatalog.CustomersManage,
@@ -688,4 +747,5 @@ public sealed record VendorApprovalResponse(
     Guid? ReviewedByUserId, DateTimeOffset? ReviewedAtUtc, string? ReviewComment,
     string RowVersion, int? RequestedMaxCompanies = null,
     DateTimeOffset? RequestedSupportUntilUtc = null, DateTimeOffset? RequestedUpdatesUntilUtc = null,
-    int? BaseSequence = null, string? Reason = null, string? RequestedEntitlementsJson = null);
+    int? BaseSequence = null, string? Reason = null, string? RequestedEntitlementsJson = null,
+    string? CustomerName = null);

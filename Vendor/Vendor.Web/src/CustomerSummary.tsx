@@ -127,7 +127,7 @@ export function CustomerSummary({ customerId, canManage, onContinueSetup, onStar
       <div className="flex flex-wrap gap-2">
         {summary.activeSetupId
           ? <Button type="button" onClick={() => onContinueSetup(summary.activeSetupId!)}>ادامه راه‌اندازی</Button>
-          : canManage && <Button type="button" variant="outline" onClick={onStartSetup}>شروع راه‌اندازی</Button>}
+          : canManage && software !== 'Active' && software !== 'AwaitingActivation' && <Button type="button" variant="outline" onClick={onStartSetup}>شروع راه‌اندازی</Button>}
         <Button type="button" variant="outline" onClick={() => setReload(value => value + 1)}><RefreshCw size={15} /> تازه‌سازی</Button>
       </div>
     </CardContent>

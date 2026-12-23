@@ -6,6 +6,7 @@ type Approval = {
   id: string;
   resourceType: 'customer' | 'installation' | 'salesOrderPayment' | 'licenseAmendment' | 'license' | 'provisioning';
   resourceId: string;
+  customerName?: string | null;
   targetStatus: 'Active' | 'Suspended' | 'Verified' | 'Rejected' | 'Issued' | 'Revoked' | string;
   requestedByUserId: string;
   requestedAtUtc: string;
@@ -255,11 +256,11 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
           : items.length === 0 ? <p className="py-6 text-sm text-muted-foreground">درخواست در انتظاری وجود ندارد.</p>
           : <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
             <thead><tr className="border-b text-right">
-              <th scope="col" className="px-3 py-3 font-medium">منبع</th><th scope="col" className="px-3 py-3 font-medium">شناسه</th>
+              <th scope="col" className="px-3 py-3 font-medium">مشتری</th><th scope="col" className="px-3 py-3 font-medium">منبع</th><th scope="col" className="px-3 py-3 font-medium">شناسه</th>
               <th scope="col" className="px-3 py-3 font-medium">وضعیت پیشنهادی</th><th scope="col" className="px-3 py-3 font-medium">درخواست‌کننده</th>
               <th scope="col" className="px-3 py-3 font-medium">زمان ثبت</th><th scope="col" className="px-3 py-3 font-medium">عملیات</th>
             </tr></thead><tbody>{items.map(item => <tr key={item.id} className="border-b last:border-0">
-              <td className="px-3 py-3">{resourceLabels[item.resourceType] ?? item.resourceType}</td>
+              <td className="px-3 py-3"><bdi>{item.customerName ?? '—'}</bdi></td><td className="px-3 py-3">{resourceLabels[item.resourceType] ?? item.resourceType}</td>
               <td className="px-3 py-3 font-mono text-xs" dir="ltr" title={item.resourceId}>{item.resourceId.slice(0, 8)}</td>
               <td className="px-3 py-3">{targetLabel(item)}</td>
               <td className="px-3 py-3 font-mono text-xs" dir="ltr" title={item.requestedByUserId}>{item.requestedByUserId.slice(0, 8)}</td>
