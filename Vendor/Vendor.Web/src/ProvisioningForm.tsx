@@ -373,7 +373,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || hasInvalidDate) return;
+    if (busy || approvalBusyId !== null || hasInvalidDate) return;
     setSubmitAttempted(true);
     setNotice('');
     if (licenseLoading || parentsLoading || licenseError) {
@@ -440,6 +440,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         }
         throw new Error(publicError(response.status, code));
       }
+      const saved = await response.json().catch(() => null) as ProvisioningRequest | null;
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
@@ -459,7 +460,11 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       // The license stays selected, so offer all of its allowed subsystems again.
       setSubsystems(selectableSubsystemCodes(selectedLicense?.subsystems ?? []));
       setRefreshKey(current => current + 1);
-      onSaved();
+      // Approval is automatic. Callers may close this form in onSaved, so it runs only after the
+      // decision; on failure the form stays open with the message and the manual action.
+      if (!canRequestApproval) onSaved();
+      else if (saved?.id && saved.rowVersion) await requestApproval(saved);
+      else throw new Error('درخواست ثبت شد، اما پاسخ سرور کامل نبود و تأیید خودکار انجام نشد. از فهرست درخواست‌های همین فرم آن را تأیید کنید.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست ناموفق بود.');
     } finally {
@@ -545,7 +550,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       setRefreshKey(current => current + 1);
       onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'درخواست و تأیید ناموفق بود.');
+      // The request itself is stored; a lost answer may even hide a completed approval.
+      const detail = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'پاسخ سرور نرسید.';
+      setError(`${detail} درخواست در سامانه ثبت است؛ دوباره ثبت نکنید. وضعیت آن را در فهرست همین فرم ببینید و اگر تأیید نشده، همان‌جا تأیید کنید.`);
       // Reload the authoritative server state. If the decision committed but its response was lost,
       // the row will no longer be Pending; otherwise the same operator gets a resume action.
       setRefreshKey(current => current + 1);
@@ -946,7 +953,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           {error && <div role="alert" className="flex w-full items-start gap-2 text-sm text-destructive"><AlertCircle size={18} className="mt-0.5 shrink-0"/><p>{error}</p></div>}
           {notice && <p role="status" className="w-full text-sm leading-6 text-muted-foreground">{notice}</p>}
           {missingFields.length > 0 && <p id="provisioning-submit-help" className="w-full text-xs text-muted-foreground">ثبت انجام نشد؛ موارد ناقص بالای فرم فهرست شده‌اند.</p>}
-          <Button type="submit" size="lg" disabled={busy || loading || hasInvalidDate || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
+          <Button type="submit" size="lg" disabled={busy || approvalBusyId !== null || loading || hasInvalidDate || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
             {busy ? <><LoaderCircle size={16} className="animate-spin"/> در حال ثبت…</>
               : reviewing ? <><Check size={16}/> ثبت نهایی درخواست راه‌اندازی</>
               : 'بررسی پیش از ثبت'}

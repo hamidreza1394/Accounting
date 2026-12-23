@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
@@ -123,6 +123,13 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
   const [customerLabel, setCustomerLabel] = useState('');
   const [installationCode, setInstallationCode] = useState(draft ? draft.installationCode : initial?.installationCode ?? '');
   const [name, setName] = useState(draft ? draft.name : initial?.name ?? '');
+  // The system fills the name from the customer until the operator types one.
+  const nameTyped = useRef(draft?.touched === true || Boolean(draft?.name));
+  const customerDisplay = fixed ? fixedCustomer?.label : customerOptions.find(option => option.value === customerId)?.label;
+  useEffect(() => {
+    if (editing || nameTyped.current || !customerDisplay) return;
+    setName(`نصب ${customerDisplay.replace(/^.*? — /, '')}`.slice(0, 200));
+  }, [editing, customerDisplay]);
   const [environment, setEnvironment] = useState(draft ? draft.environment : initial?.environment ?? 'Production');
   const [deploymentType, setDeploymentType] = useState<DeploymentType | ''>(
     draft ? draft.deploymentType
@@ -320,7 +327,7 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
           <VendorField id="installation-name" label="نام نصب" required
             hint="عنوانی خوانا برای شما، مثلاً «سرور مرکزی تهران»؛ بعداً قابل ویرایش است.">
             <input required maxLength={200} autoComplete="off" className={inputClass}
-              value={name} onChange={event => setName(event.target.value)} disabled={busy} />
+              value={name} onChange={event => { nameTyped.current = true; setName(event.target.value); }} disabled={busy} />
           </VendorField>
           <fieldset className="grid gap-2 md:col-span-2">
             <legend className={'text-sm font-medium' + (deploymentRequired ? ' vw-required' : '')}>

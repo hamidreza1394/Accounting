@@ -5651,3 +5651,13 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 - D-158. `Vendor.Host.Tests`: ۱۵۸۷ موفق، ۴۰ ناموفق محیطی، ۶۵ Skip؛ Vitest ۶۶۰ موفق. Windows و سمت مشتری اجرا نشد.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-customer-and-subsystems.md`.
+
+## 2026-12-23 — تأیید خودکار و پر شدن خودکار فرم‌های Vendor (`UNNUMBERED`)
+
+- D-159: صدور و راه‌اندازی بدون کلیک تأیید؛ نام نصب و اتصال لایسنس خودکار.
+- Vitest ۶۶۳ موفق؛ typecheck و build موفق؛ مرورگر واقعی، Windows و تست سرور اجرا نشد.
+
+## 2026-12-23 — بازبینی و اصلاح PRهای #1037 تا #1040 (`UNNUMBERED`)
+
+- قفل ردیف مشتری و نصب در ساخت، صدور و بازصدور لایسنس و حذف مشتری؛ صدور برای مشتری غیرفعال رد می‌شود؛ کلید قدیمی ابطال‌شده جلوی کلید جانشین را نمی‌گیرد؛ تلاش دوبارهٔ نصب سریع رکورد تکراری نمی‌سازد.
+- نتیجهٔ تست و موارد باز: `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-approval.md` بخش «بازبینی دوم».

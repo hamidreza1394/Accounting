@@ -515,6 +515,8 @@ describe('Vendor license metadata form', () => {
       expect(screen.getByText(/به‌صورت خودکار، یکتا و مقاوم در برابر تداخل/)).toBeInTheDocument();
       expect(screen.getByLabelText('حداکثر شرکت')).toBeRequired();
       expect(screen.getByLabelText('شماره لایسنس')).not.toBeRequired();
+      // The customer's only installation is attached without a click.
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' })).toHaveValue('installation-1'));
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' })).toHaveValue('contract-1'));
       // کد محصول از کاتالوگ سرور می‌آید؛ مقدار اولیه سقف شرکت هم از پلن پر می‌شود.
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-BASE'));
@@ -535,6 +537,50 @@ describe('Vendor license metadata form', () => {
       const body = JSON.parse(String(call[1]?.body));
       expect(body).toMatchObject({ customerId: 'customer-1', contractId: 'contract-1', licenseNumber: '', maxCompanies: 3 });
       expect(typeof body.idempotencyKey).toBe('string');
+    });
+  });
+
+  describe('automatic choice of the only active installation', () => {
+    const row = (id: string, status: string, customerId = 'customer-1') =>
+      ({ id, customerId, installationCode: id.toUpperCase(), name: 'نصب', status });
+
+    function stubInstallations(installations: (customerId: string) => ReturnType<typeof row>[], totalCount?: number) {
+      const customers = page([
+        { id: 'customer-1', customerNumber: 'C-001', displayName: 'الف' },
+        { id: 'customer-2', customerNumber: 'C-002', displayName: 'ب' },
+      ]);
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+        if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customers));
+        if (url.startsWith('/api/vendor/installations/?')) {
+          const body = page(installations(new URL(url, 'http://localhost').searchParams.get('customerId')!));
+          return Promise.resolve(response(totalCount === undefined ? body : { ...body, totalCount, hasNextPage: true }));
+        }
+        return Promise.resolve(response({}, 404));
+      }));
+      render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations onCancel={vi.fn()} onSaved={vi.fn()} />);
+    }
+    const select = () => screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' });
+
+    it('ignores inactive installations', async () => {
+      stubInstallations(() => [row('active', 'Active'), row('old', 'Retired')]);
+      await waitFor(() => expect(select()).toHaveValue('active'));
+    });
+
+    it('chooses nothing while more pages may hold another active one', async () => {
+      stubInstallations(() => [row('active', 'Active')], 101);
+      await screen.findByRole('option', { name: /ACTIVE/ });
+      expect(select()).toHaveValue('');
+    });
+
+    it('keeps an explicit clear and decides again for another customer', async () => {
+      stubInstallations(customerId => [row(`only-${customerId}`, 'Active', customerId)]);
+      await waitFor(() => expect(select()).toHaveValue('only-customer-1'));
+      fireEvent.change(select(), { target: { value: '' } });
+      expect(select()).toHaveValue('');
+      fireEvent.change(screen.getByRole('combobox', { name: 'مشتری تجاری' }), { target: { value: 'customer-2' } });
+      await waitFor(() => expect(select()).toHaveValue('only-customer-2'));
     });
   });
 

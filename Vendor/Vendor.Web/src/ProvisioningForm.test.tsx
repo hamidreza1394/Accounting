@@ -27,6 +27,71 @@ function response(body: unknown, status = 200) {
 }
 
 describe('Vendor customer provisioning form', () => {
+  // 0 = the create response carries no rowVersion, so nothing can be approved automatically.
+  it.each([200, 503, 0])('approves a new request by itself and closes only when the decision answered %i successfully', async decisionStatus => {
+    let created = false;
+    let decided = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') {
+        return response({ items: [{ id: 'install-1', installationCode: 'INSTALL-01', name: 'نصب اصلی', status: 'Active' }] });
+      }
+      if (url === '/api/vendor/provisioning-requests/eligible-licenses?customerId=customer-1&installationId=install-1') {
+        return response({ items: [{
+          licenseId: 'license-1', licenseNumber: 'LIC-001', productCode: 'FARANOU',
+          sequence: 7, subsystems: ['finance', 'sales'],
+        }] });
+      }
+      if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') {
+        return response({ items: created ? [{
+          id: 'provision-1', requestId: 'request-1', status: 'AwaitingSigner',
+          createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
+          payloadSha256: 'a'.repeat(64),
+        }] : [] });
+      }
+      if (url === '/api/auth/antiforgery') return response({ requestToken: 'csrf-provisioning' });
+      if (url === '/api/vendor/provisioning-requests/' && init?.method === 'POST') {
+        created = true;
+        return response({ id: 'provision-1', status: 'AwaitingSigner', ...(decisionStatus ? { rowVersion: 'AQ==' } : {}) }, 201);
+      }
+      if (url === '/api/vendor/provisioning-requests/provision-1/approval-request') {
+        return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Ag==' }, 202);
+      }
+      if (url === '/api/vendor/approvals/approval-1/decision') {
+        decided = true;
+        return response(decisionStatus === 200 ? { id: 'approval-1' } : { error: 'service_unavailable' }, decisionStatus);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('crypto', { randomUUID: vi.fn().mockReturnValueOnce('request-1').mockReturnValue('request-2') });
+
+    const onSaved = vi.fn();
+    render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه" onCancel={vi.fn()} onSaved={onSaved} canRequestApproval />);
+
+    const form = screen.getByRole('button', { name: 'بررسی پیش از ثبت' }).closest('form');
+    expect(form).not.toHaveAttribute('novalidate');
+
+    await waitFor(() => expect(combobox('نصب مقصد')).toHaveAttribute('data-value', 'install-1'));
+    await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-1'));
+    expect(combobox('نوع شرکت')).toHaveAttribute('data-value', 'independent');
+    await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
+
+    fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت حسابداری نمونه' } });
+    fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
+    fireEvent.change(textbox('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
+    fireEvent.click(screen.getByLabelText('فروش'));
+    await submitWithReview();
+
+    if (decisionStatus) await waitFor(() => expect(decided).toBe(true));
+    if (decisionStatus === 200) await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    else {
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(onSaved).not.toHaveBeenCalled();
+      if (!decisionStatus) expect(decided).toBe(false);
+    }
+  });
+
   it('submits only setup metadata with antiforgery and shows the truthful awaiting-signer state', async () => {
     let created = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { issueLicense } from '@/lib/quickInstall';
+import { commonStatusMessage, getJson } from '@/lib/vendorApi';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -274,6 +276,10 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [setupStatusFilter, setSetupStatusFilter] = useState('all');
   const [customerSort, setCustomerSort] = useState<{ key: CustomerSortKey; direction: 'asc' | 'desc' } | null>(null);
   const [notice, setNotice] = useState('');
+  // Kept apart from `error`, which every list reload clears.
+  // One message per license: finishing one issuance must not hide the failure of another.
+  const [issueErrors, setIssueErrors] = useState<Record<string, string>>({});
+  const [issuing, setIssuing] = useState<string[]>([]);
   // The section whose rows are in `data`. A different section must never render them, even for the
   // frame before its own request resolves.
   const [dataSection, setDataSection] = useState<BusinessSection | null>(null);
@@ -325,6 +331,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingContract(null);
     setShowLicenseForm(false);
     setEditingLicense(null);
+    setSubsystemsLicense(null);
+    setIssueErrors({});
     setNotice('');
     setError('');
     closeCustomerStatus();
@@ -546,10 +554,43 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
   }
 
-  function licenseSaved() {
+  async function autoIssue(licenseId: string) {
+    // The answer may arrive after the operator moved to another section; it belongs only to this one.
+    const here = () => previousSectionRef.current === 'licenses';
+    const report = (notice: string) => { if (here()) setNotice(notice); };
+    const fail = (message: string) => { if (here()) setIssueErrors(current => ({ ...current, [licenseId]: message })); };
+    fail('');
+    setIssuing(current => [...current, licenseId]);
+    try {
+      const license = await getJson<{ installationId?: string | null }>(
+        `/api/vendor/licenses/${licenseId}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.');
+      // Without an installation the server refuses the decision and leaves a pending request behind.
+      if (!license.installationId) {
+        report('لایسنس پیش‌نویس ثبت شد. برای صدور، نصب آن را مشخص کنید.');
+        return;
+      }
+      report('لایسنس ثبت شد؛ در حال تأیید و صدور خودکار…');
+      await issueLicense(licenseId);
+      report('لایسنس ثبت، تأیید و صادر شد.');
+    } catch (reason) {
+      report('');
+      fail(`لایسنس ثبت شد ولی صدور خودکار ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
+    } finally {
+      setIssuing(current => current.filter(id => id !== licenseId));
+    }
+    if (here()) setReloadKey(current => current + 1);
+  }
+
+  function licenseSaved(saved?: { id?: string }) {
     setShowLicenseForm(false);
     setEditingLicense(null);
     setNotice(editingLicense ? 'اطلاعات لایسنس پیش‌نویس به‌روزرسانی شد.' : 'لایسنس پیش‌نویس ثبت شد.');
+    // A new license is issued right away; the server still records the request and its approval.
+    // The issue permission is enough for one's own request (D-109).
+    if (!editingLicense && permissions.includes('vendor.licenses.issue')) {
+      if (saved?.id) void autoIssue(saved.id);
+      else setIssueErrors({ unknown: 'لایسنس ثبت شد ولی شناسهٔ آن از سرور نرسید؛ صدور خودکار انجام نشد. در فهرست، دکمهٔ «صدور» همان لایسنس را بزنید.' });
+    }
     setPage(1);
     setData(null);
     setLoading(true);
@@ -763,7 +804,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     const result = await confirmAndDeleteCustomer(row.id, String(row.displayName ?? row.customerNumber ?? ''), row.rowVersion);
     if (!result) return;
     setNotice(result.message);
-    if (result.deleted) setReloadKey(current => current + 1);
+    if (result.deleted || result.unknown) setReloadKey(current => current + 1);
   }
 
   function customerRowActions(row: Row): RowActionItem[] {
@@ -815,6 +856,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     </div>
 
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+    {Object.entries(issueErrors).filter(([, message]) => message).map(([id, message]) =>
+      <p key={id} role="alert" className="text-sm leading-7 text-destructive">{message}</p>)}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
@@ -931,6 +974,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Issued' && row.formatVersion === 1 && typeof row.id === 'string' && typeof row.rowVersion === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => setSubsystemsLicense({ id: String(row.id), number: String(row.licenseNumber ?? ''), rowVersion: String(row.rowVersion), subsystems: Array.isArray(row.subsystems) ? row.subsystems.filter((item): item is string => typeof item === 'string') : [] })} aria-label={`زیرسیستم‌های لایسنس ${String(row.licenseNumber ?? '')}`}>زیرسیستم‌ها</Button>}
+                {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Draft' && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" disabled={issuing.includes(row.id)} onClick={() => void autoIssue(String(row.id))} aria-label={`صدور لایسنس ${String(row.licenseNumber ?? '')}`}>صدور</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
               </div>}</td>}
             </tr>)}</tbody>

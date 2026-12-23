@@ -331,8 +331,8 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             license.Id, license.RowVersion, ["finance"], Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
 
         Assert.True(result.Succeeded, result.ErrorCode);
-        // Both attempts to suspend during signing ran into the row locks (SQL Server error 1222).
-        Assert.Equal([1222, 1222], signer.Errors);
+        // Every attempt to change the owner or the license during signing ran into the row locks (SQL Server error 1222).
+        Assert.Equal([1222, 1222, 1222], signer.Errors);
     }
 
     [Theory]
@@ -1020,7 +1020,9 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             foreach (var sql in new[]
                      {
                          "SET LOCK_TIMEOUT 300; UPDATE VendorCustomers SET Status = 'Suspended';",
-                         "SET LOCK_TIMEOUT 300; UPDATE VendorInstallations SET Status = 'Suspended';"
+                         "SET LOCK_TIMEOUT 300; UPDATE VendorInstallations SET Status = 'Suspended';",
+                         // The lock a new approval or amendment request for this license waits on.
+                         "SET LOCK_TIMEOUT 300; UPDATE VendorLicenses SET GraceDays = GraceDays;"
                      })
             {
                 await using var connection = new SqlConnection(connectionString);
