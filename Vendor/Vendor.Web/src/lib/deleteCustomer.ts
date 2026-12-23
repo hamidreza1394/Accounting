@@ -1,0 +1,30 @@
+const messages: Record<string, string> = {
+  customer_has_records: 'این مشتری حذف نشد چون سابقه دارد (نصب، لایسنس، قرارداد، سفارش یا درخواست). برای توقف کار با او «تعلیق مشتری» را بزنید.',
+  stale_row_version: 'اطلاعات مشتری هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید و دوباره تلاش کنید.',
+  invalid_antiforgery_token: 'نشست شما تازه نیست؛ صفحه را بارگذاری مجدد کنید.',
+};
+
+/** Asks for confirmation and deletes a customer. Returns null when the operator cancels. */
+export async function confirmAndDeleteCustomer(
+  id: string, name: string, rowVersion: string,
+): Promise<{ deleted: boolean; message: string } | null> {
+  if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟ این کار برگشت ندارد.`)) return null;
+  const failed = (message: string) => ({ deleted: false, message });
+  try {
+    const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
+    const token = tokenResponse.ok ? ((await tokenResponse.json()) as { requestToken?: string }).requestToken : undefined;
+    if (!token) return failed('دریافت توکن امنیتی ناموفق بود؛ دوباره وارد شوید.');
+    const response = await fetch(`/api/vendor/customers/${encodeURIComponent(id)}/delete`, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+      body: JSON.stringify({ rowVersion }),
+    });
+    if (response.ok) return { deleted: true, message: `مشتری «${name}» حذف شد.` };
+    if (response.status === 403) return failed('مجوز حذف مشتری را ندارید.');
+    if (response.status === 404) return failed('این مشتری پیدا نشد؛ فهرست را تازه‌سازی کنید.');
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    return failed(messages[body?.error ?? ''] ?? `حذف مشتری ناموفق بود (کد ${body?.error ?? response.status}).`);
+  } catch {
+    return failed('ارتباط با سرور برقرار نشد؛ مشتری حذف نشده است.');
+  }
+}

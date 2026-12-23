@@ -17,6 +17,7 @@ import {
   type CustomerStatusApproval,
   type CustomerStatusTarget,
 } from '@/components/CustomerStatusDialog';
+import { confirmAndDeleteCustomer } from '@/lib/deleteCustomer';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -176,6 +177,12 @@ function setupSummaryFor(row: Row): SetupSummary | null | undefined {
       !(typeof summary.currentStep === 'number' || summary.currentStep === null) ||
       !(typeof summary.updatedAtUtc === 'string' || summary.updatedAtUtc === null)) return undefined;
   return summary as SetupSummary;
+}
+
+/** A customer whose software already has an issued or active license has nothing left to set up. */
+function needsSetup(row: Row): boolean {
+  const status = setupSummaryFor(row)?.softwareStatus;
+  return status !== 'Active' && status !== 'AwaitingActivation';
 }
 
 function setupStatusLabel(summary: SetupSummary | null | undefined): string {
@@ -749,13 +756,21 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
   }
 
+  async function deleteCustomer(row: Row) {
+    if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') return;
+    const result = await confirmAndDeleteCustomer(row.id, String(row.displayName ?? row.customerNumber ?? ''), row.rowVersion);
+    if (!result) return;
+    setNotice(result.message);
+    if (result.deleted) setReloadKey(current => current + 1);
+  }
+
   function customerRowActions(row: Row): RowActionItem[] {
     const canOpenRowProfile = canOpenProfile && typeof row.id === 'string';
     const items: RowActionItem[] = [];
     if (canOpenRowProfile) {
       items.push({ id: 'profile', label: 'پروندهٔ مشتری', onSelect: () => onOpenCustomer!(String(row.id)) });
     }
-    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string') {
+    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && needsSetup(row)) {
       items.push({ id: 'setup', label: 'راه‌اندازی گام‌به‌گام', onSelect: () => onStartSetup(String(row.id)) });
     }
     if (canProvisionCustomers && typeof row.id === 'string') {
@@ -771,6 +786,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         destructive: row.status === 'Active',
         onSelect: () => openCustomerStatus(row),
       });
+    }
+    if (canManageCustomers && typeof row.rowVersion === 'string') {
+      items.push({ id: 'delete', label: 'حذف مشتری', destructive: true, onSelect: () => void deleteCustomer(row) });
     }
     return items;
   }
@@ -902,7 +920,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
               </td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
-                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
+                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && needsSetup(row) && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
                 {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                  {canProvisionCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openProvisioning(row)} aria-label={`تنظیم راه‌اندازی مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}>راه‌اندازی اولیه</Button>}
                 {canManageInstallations && <Button type="button" variant="outline" size="sm" onClick={() => openEditInstallation(row)} aria-label={`ویرایش نصب ${String(row.name ?? row.installationCode ?? '')}`}><Pencil size={15}/> ویرایش</Button>}

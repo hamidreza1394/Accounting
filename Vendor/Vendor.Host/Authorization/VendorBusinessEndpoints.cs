@@ -627,6 +627,44 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
+        // Delete is for records entered by mistake: every business record keeps a Restrict foreign key to the
+        // customer, so SQL Server itself refuses the delete when any of them exists. Only setup drafts (wizard
+        // progress, no business meaning on their own) are removed together with the customer.
+        customerMutations.MapPost("/{id:guid}/delete", async (
+            Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
+            IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
+            IVendorAuditWriter audit, CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
+                VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+            if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
+            var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            db.CustomerSetups.RemoveRange(await db.CustomerSetups.Where(value => value.CustomerId == id).ToListAsync(ct));
+            db.Customers.Remove(item);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
+            catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 547 })
+            {
+                return Results.Conflict(new { error = "customer_has_records" });
+            }
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.deleted",
+                nameof(VendorCustomer), id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
+            await tx.CommitAsync(ct);
+            return Results.NoContent();
+        });
+
         var installationMutations = endpoints.MapGroup("/api/vendor/installations")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
         installationMutations.MapPut("/{id:guid}", async (
@@ -1583,6 +1621,7 @@ public sealed record CreateCustomerRequest(string? CustomerNumber, string? Legal
 /// A direct operational status change: the caller already holds the manage permission on the resource,
 /// so only the transition and the expected version are needed. No approval request is created.
 /// </summary>
+public sealed record DeleteCustomerRequest(string? RowVersion);
 public sealed record SetVendorResourceStatusRequest(string? TargetStatus, string? RowVersion);
 
 /// <summary>Fresh state after a direct status change, so the caller can refresh its row without a second read.</summary>
