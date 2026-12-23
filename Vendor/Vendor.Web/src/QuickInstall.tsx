@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 
 const INPUT = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm';
 // TRADE_IMPORT is company-scoped (D-059) and cannot be sold on this installation-level path.
@@ -22,7 +23,13 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
   const started = Boolean(progress.customerId || progress.uncertain);
   const { hasInvalidDate, bind } = useDateFieldValidity();
-  const set = (patch: Partial<QuickInstallInput>) => setForm(current => ({ ...current, ...patch }));
+  const [touched, setTouched] = useState(false);
+  // Leaving loses the ids of the finished steps, so the shell asks first until the lock is ready.
+  useUnsavedChanges((touched || busy || started) && !progress.envelopeJson);
+  const set = (patch: Partial<QuickInstallInput>) => {
+    setTouched(true);
+    setForm(current => ({ ...current, ...patch }));
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -94,7 +101,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </label>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
+      <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
         <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
           <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
         </div>
@@ -103,7 +110,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.licenseId)} className="space-y-2">
+      <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.licenseId)} className="space-y-2">
         <legend className="text-sm font-semibold">زیرسیستم‌ها</legend>
         <div className="flex flex-wrap gap-4">
           {SUBSYSTEMS.map(entry => (

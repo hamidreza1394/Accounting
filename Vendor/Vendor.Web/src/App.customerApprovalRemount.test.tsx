@@ -34,7 +34,7 @@ function page(items: Record<string, unknown>[]) {
 const PERMISSIONS = [
   'vendor.customers.read',
   'vendor.customers.manage',
-  'vendor.installations.manage',
+  'vendor.installations.read', 'vendor.installations.manage',
   'vendor.licenses.read',
   'vendor.licenses.manage',
   'vendor.licenses.issue',
