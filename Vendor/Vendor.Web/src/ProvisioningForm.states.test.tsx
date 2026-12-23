@@ -252,6 +252,8 @@ describe('validation and submission', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
 
+    // The name is prefilled from the customer; clearing it must still be caught.
+    fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findByText('پیش از ثبت، این موارد را کامل یا اصلاح کنید')).toBeInTheDocument();
     for (const link of ['نام شرکت', 'نام کاربری مدیر اولیه', 'ایمیل مدیر اولیه']) {
@@ -344,8 +346,8 @@ describe('redesigned layout', () => {
       expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
     }
     const steps = screen.getByRole('navigation', { name: 'مراحل تنظیم راه‌اندازی' });
-    expect(within(steps).getByText('۲ از ۴ بخش کامل است')).toBeInTheDocument();
-    expect(within(steps).getByRole('link', { name: /اطلاعات شرکت/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(steps).getByText('۳ از ۴ بخش کامل است')).toBeInTheDocument();
+    expect(within(steps).getByRole('link', { name: /مدیر اولیه/ })).toHaveAttribute('aria-current', 'step');
 
     fillRequired();
     expect(within(steps).getByText('۴ از ۴ بخش کامل است')).toBeInTheDocument();

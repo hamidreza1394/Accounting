@@ -216,7 +216,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [parentsLoading, setParentsLoading] = useState(false);
   const [installationId, setInstallationId] = useState('');
   const [licenseId, setLicenseId] = useState('');
-  const [companyName, setCompanyName] = useState('');
+  // The company is named after the customer by default (a natural person gets one in their own name).
+  const defaultCompanyName = customerName.replace(/^.*? — /, '').slice(0, 200);
+  const [companyName, setCompanyName] = useState(defaultCompanyName);
   const [companyType, setCompanyType] = useState('independent');
   const [initialFiscal] = useState(initialFiscalPeriod);
   const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState(initialFiscal.title);
@@ -444,7 +446,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
-      setCompanyName('');
+      setCompanyName(defaultCompanyName);
       setAdminUserName('');
       setAdminEmail('');
       setCompanyType('independent');
@@ -727,8 +729,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   // Unsaved Changes Guard (PR-C): this form is unmounted by a section change, so its typed draft must
   // be registered before the host may navigate away. The rule lives in `isProvisioningDraftDirty`.
   const draftDirty = useMemo(() => isProvisioningDraftDirty({
-    touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited,
-  }), [touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited]);
+    touched, companyName: companyName === defaultCompanyName ? '' : companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited,
+  }), [touched, companyName, defaultCompanyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited]);
   useUnsavedChanges(draftDirty, `provisioning-draft-${customerId}`);
   useEffect(() => {
     setConfirmReady(false);

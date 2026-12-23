@@ -5,6 +5,8 @@
  */
 import { commonStatusMessage, errorCodeOf, getJson, readErrorBody, sendJson } from './vendorApi';
 import { isoDateToUtcInstant } from './jalali';
+import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, suggestFiscalPeriodTitle } from './fiscalPeriod';
+import { SUBSYSTEM_CATALOG } from './subsystemCatalog';
 
 export type QuickInstallInput = {
   customerType: 'Individual' | 'Legal';
@@ -15,6 +17,9 @@ export type QuickInstallInput = {
   deploymentType: 'Dedicated' | 'Cloud';
   validFrom: string;
   validUntil: string;
+  /** First administrator of the company the customer software creates. */
+  adminUserName: string;
+  adminEmail: string;
   support: { startsAt: string; endsAt: string } | null;
 };
 
@@ -25,7 +30,15 @@ export type QuickInstallProgress = {
   licenseId?: string;
   issued?: boolean;
   envelopeJson?: string;
+  requestId?: string;
+  provisioningId?: string;
+  approval?: { id: string; rowVersion?: string };
+  packageJson?: string;
 };
+
+/** Subsystems the first-run package can carry; the others are licensed but not set up by it. */
+export const packageSubsystems = (codes: string[]) =>
+  codes.filter(code => SUBSYSTEM_CATALOG.some(entry => entry.code === code && entry.provisionable));
 
 export class QuickInstallError extends Error {
   constructor(readonly step: string, message: string) {
@@ -56,6 +69,10 @@ const CODE_MESSAGES: Record<string, string> = {
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
   idempotency_key_mismatch: 'برای این نصب قبلاً لایسنسی با مشخصات دیگر ثبت شده است.',
   license_envelope_not_ready: 'فایل قفل هنوز آماده نیست؛ صدور کامل نشده است.',
+  invalid_provisioning_configuration: 'نام شرکت یا نام کاربری مدیر (۳ تا ۶۴ نویسه) معتبر نیست.',
+  invalid_provisioning_admin_email: 'ایمیل مدیر معتبر نیست.',
+  invalid_provisioning_subsystems: 'زیرسیستم‌های انتخاب‌شده در بستهٔ راه‌اندازی قابل استفاده نیستند.',
+  provisioning_target_inactive: 'مشتری یا نصب فعال نیست.',
 };
 
 export function quickInstallMessage(status: number, code: string, field?: unknown): string {
@@ -100,6 +117,50 @@ export async function issueLicense(licenseId: string): Promise<void> {
       `/api/vendor/licenses/${licenseId}/approval-request`, { action: 'issue', rowVersion: license.rowVersion });
   await post(`/api/vendor/approvals/${created(approval)}/decision`,
     { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
+}
+
+/** Company (named after the customer), fiscal year and first admin, signed for the customer software. */
+async function setUpCompany(
+  input: QuickInstallInput,
+  progress: QuickInstallProgress,
+  save: (patch: QuickInstallProgress) => void,
+): Promise<void> {
+  if (!progress.provisioningId) {
+    // Kept before the request, so a lost answer is retried with the same id instead of a second company.
+    if (!progress.requestId) save({ requestId: crypto.randomUUID() });
+    const start = defaultFiscalPeriodStart();
+    const end = computeFiscalPeriodEnd(start) ?? '';
+    save({
+      provisioningId: created(await post('/api/vendor/provisioning-requests/', {
+        requestId: progress.requestId,
+        customerId: progress.customerId,
+        installationId: progress.installationId,
+        licenseId: progress.licenseId,
+        companyName: input.name.trim(),
+        companyType: 'independent',
+        initialAdminUserName: input.adminUserName.trim(),
+        initialAdminEmail: input.adminEmail.trim(),
+        subsystems: packageSubsystems(input.subsystems),
+        fiscalPeriodTitle: suggestFiscalPeriodTitle(start, end),
+        fiscalPeriodStartDate: start,
+        fiscalPeriodEndDate: end,
+        parentCompanyReference: null,
+      })),
+    });
+  }
+
+  const url = `/api/vendor/provisioning-requests/${progress.provisioningId}`;
+  const request = await getJson<{ status: string; rowVersion: string }>(url, fail);
+  if (request.status === 'AwaitingSigner') {
+    if (!progress.approval) {
+      const approval = await post<{ id?: string; rowVersion?: string }>(
+        `${url}/approval-request`, { rowVersion: request.rowVersion });
+      save({ approval: { ...approval, id: created(approval) } });
+    }
+    await post(`/api/vendor/approvals/${progress.approval!.id}/decision`,
+      { decision: 'Approved', rowVersion: progress.approval!.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
+  }
+  save({ packageJson: JSON.stringify(await post(`${url}/package/export`, {}), null, 2) });
 }
 
 async function exportEnvelope(licenseId: string): Promise<string> {
@@ -184,5 +245,11 @@ export async function runQuickInstall(
     save({ issued: true });
   }
 
-  save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
+  if (!progress.envelopeJson) {
+    save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
+  }
+
+  if (!progress.packageJson && packageSubsystems(input.subsystems).length > 0) {
+    await step('تعریف خودکار شرکت', () => setUpCompany(input, progress, save));
+  }
 }
