@@ -52,6 +52,10 @@ public sealed class StorageCenter : Seedwork.Entity
 	/// <summary>Optional analytic-account information. Accounting is not built yet, so these are plain values.</summary>
 	public string TafsiliCode { get; set; } = string.Empty;
 	public string TafsiliTitle { get; set; } = string.Empty;
+	public string TafsiliSecondTitle { get; set; } = string.Empty;
+	public string TafsiliClassification { get; set; } = string.Empty;
+	public string TafsiliParentCode { get; set; } = string.Empty;
+	public string TafsiliCurrency { get; set; } = string.Empty;
 
 	public DateTime CreatedAtUtc { get; set; }
 	public Guid CreatedByUserId { get; set; }
@@ -60,6 +64,9 @@ public sealed class StorageCenter : Seedwork.Entity
 	public byte[] RowVersion { get; set; } = [];
 
 	public ICollection<StorageCenterDock> Docks { get; set; } = new List<StorageCenterDock>();
+	public ICollection<StorageCenterNote> Notes { get; set; } = new List<StorageCenterNote>();
+	public ICollection<StorageCenterMessage> Messages { get; set; } = new List<StorageCenterMessage>();
+	public ICollection<StorageCenterAttachment> Attachments { get; set; } = new List<StorageCenterAttachment>();
 }
 
 public sealed class StorageCenterDock : Seedwork.Entity
@@ -71,6 +78,55 @@ public sealed class StorageCenterDock : Seedwork.Entity
 	public string Name { get; set; } = string.Empty;
 	public bool IsActive { get; set; } = true;
 	public bool IsDefault { get; set; }
+	public ICollection<StorageCenterDockWarehouse> Warehouses { get; set; } = new List<StorageCenterDockWarehouse>();
+}
+
+/// <summary>A dock serving a warehouse of the same center.</summary>
+public sealed class StorageCenterDockWarehouse : Seedwork.Entity
+{
+	public Guid TenantId { get; set; }
+	public Guid CompanyId { get; set; }
+	public Guid DockId { get; set; }
+	public StorageCenterDock? Dock { get; set; }
+	public Guid WarehouseId { get; set; }
+}
+
+public sealed class StorageCenterNote : Seedwork.Entity
+{
+	public Guid TenantId { get; set; }
+	public Guid CompanyId { get; set; }
+	public Guid CenterId { get; set; }
+	public StorageCenter? Center { get; set; }
+	public string Title { get; set; } = string.Empty;
+	public string Text { get; set; } = string.Empty;
+	public bool IsPinned { get; set; }
+	public DateTime CreatedAtUtc { get; set; }
+	public Guid CreatedByUserId { get; set; }
+}
+
+/// <summary>A line of the conversation about a center; once sent it is never changed.</summary>
+public sealed class StorageCenterMessage : Seedwork.Entity
+{
+	public Guid TenantId { get; set; }
+	public Guid CompanyId { get; set; }
+	public Guid CenterId { get; set; }
+	public StorageCenter? Center { get; set; }
+	public string Text { get; set; } = string.Empty;
+	public DateTime CreatedAtUtc { get; set; }
+	public Guid CreatedByUserId { get; set; }
+}
+
+public sealed class StorageCenterAttachment : Seedwork.Entity
+{
+	public Guid TenantId { get; set; }
+	public Guid CompanyId { get; set; }
+	public Guid CenterId { get; set; }
+	public StorageCenter? Center { get; set; }
+	public string FileName { get; set; } = string.Empty;
+	public int Size { get; set; }
+	public byte[] Content { get; set; } = [];
+	public DateTime CreatedAtUtc { get; set; }
+	public Guid CreatedByUserId { get; set; }
 }
 
 /// <summary>

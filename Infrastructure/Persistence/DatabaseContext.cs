@@ -74,6 +74,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenter> StorageCenters { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDock> StorageCenterDocks { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.Warehouse> Warehouses { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockWarehouse> StorageCenterDockWarehouses { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterNote> StorageCenterNotes { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterMessage> StorageCenterMessages { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterAttachment> StorageCenterAttachments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployee> CompanyEmployees { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeeAssignment> CompanyEmployeeAssignments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }

@@ -45,7 +45,11 @@ public sealed class TenantCompanyOwnershipContractTests
 		"InventoryCodingSettings.TenantId",
 		"InventoryRegion.TenantId",
 		"StorageCenter.TenantId",
+		"StorageCenterAttachment.TenantId",
 		"StorageCenterDock.TenantId",
+		"StorageCenterDockWarehouse.TenantId",
+		"StorageCenterMessage.TenantId",
+		"StorageCenterNote.TenantId",
 		"Warehouse.TenantId",
 	];
 
@@ -68,7 +72,11 @@ public sealed class TenantCompanyOwnershipContractTests
 		"InventoryCodingSettings.CompanyId",
 		"InventoryRegion.CompanyId",
 		"StorageCenter.CompanyId",
+		"StorageCenterAttachment.CompanyId",
 		"StorageCenterDock.CompanyId",
+		"StorageCenterDockWarehouse.CompanyId",
+		"StorageCenterMessage.CompanyId",
+		"StorageCenterNote.CompanyId",
 		"Warehouse.CompanyId",
 		"SecurityAuditEvent.CompanyId",
 		"UserCompanyMembership.CompanyId",

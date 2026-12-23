@@ -19,6 +19,10 @@ internal sealed class StorageCenterConfiguration : IEntityTypeConfiguration<Doma
 		builder.Property(x => x.Address).HasMaxLength(1000).IsRequired();
 		builder.Property(x => x.TafsiliCode).HasMaxLength(20).IsUnicode(false).IsRequired();
 		builder.Property(x => x.TafsiliTitle).HasMaxLength(200).IsRequired();
+		builder.Property(x => x.TafsiliSecondTitle).HasMaxLength(200).IsRequired();
+		builder.Property(x => x.TafsiliClassification).HasMaxLength(20).IsRequired();
+		builder.Property(x => x.TafsiliParentCode).HasMaxLength(20).IsUnicode(false).IsRequired();
+		builder.Property(x => x.TafsiliCurrency).HasMaxLength(3).IsUnicode(false).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
 		builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
 		builder.HasIndex(x => new { x.CompanyId, x.NormalizedName }).IsUnique();
@@ -30,6 +34,18 @@ internal sealed class StorageCenterConfiguration : IEntityTypeConfiguration<Doma
 			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
 			.OnDelete(DeleteBehavior.Restrict);
 		builder.HasMany(x => x.Docks).WithOne(x => x.Center)
+			.HasForeignKey(x => new { x.CenterId, x.CompanyId })
+			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
+			.OnDelete(DeleteBehavior.Cascade);
+		builder.HasMany(x => x.Notes).WithOne(x => x.Center)
+			.HasForeignKey(x => new { x.CenterId, x.CompanyId })
+			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
+			.OnDelete(DeleteBehavior.Cascade);
+		builder.HasMany(x => x.Messages).WithOne(x => x.Center)
+			.HasForeignKey(x => new { x.CenterId, x.CompanyId })
+			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
+			.OnDelete(DeleteBehavior.Cascade);
+		builder.HasMany(x => x.Attachments).WithOne(x => x.Center)
 			.HasForeignKey(x => new { x.CenterId, x.CompanyId })
 			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
 			.OnDelete(DeleteBehavior.Cascade);

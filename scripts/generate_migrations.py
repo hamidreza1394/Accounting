@@ -57,7 +57,7 @@ DELTA_MIGRATION_NAME = "SeedTradeBusinessProfilePermissions"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261223174405"
+CURRENT_MIGRATION_ID = "20261223175339"
 CURRENT_MIGRATION_NAME = "AddStorageCenters"
 CURRENT_MIGRATION_CLASS = "AddStorageCenters"
 
@@ -239,7 +239,7 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
-    "20261223174405": (
+    "20261223175339": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000001', 'inventory.storage-centers.view', N'مشاهده مراکز نگهداری کالا', N'اجازه مشاهده فهرست، جزئیات و سوابق مراکز نگهداری، بخش‌ها و انبارها.', 30004, SYSDATETIME());",
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000002', 'inventory.storage-centers.create', N'تعریف مرکز نگهداری کالا', N'اجازه تعریف مرکز نگهداری، بخش و انبار.', 30005, SYSDATETIME());",

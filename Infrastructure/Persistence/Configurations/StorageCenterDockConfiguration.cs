@@ -11,6 +11,9 @@ internal sealed class StorageCenterDockConfiguration : IEntityTypeConfiguration<
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.Property(x => x.Name).HasMaxLength(100).IsRequired();
+		builder.HasMany(x => x.Warehouses).WithOne(x => x.Dock)
+			.HasForeignKey(x => x.DockId)
+			.OnDelete(DeleteBehavior.Cascade);
 		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
 	}
 }

@@ -93,7 +93,8 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     private static object Center(
         Setup setup, string name, string? code = null, string? rowVersion = null, Guid[]? warehouses = null,
         object[]? docks = null, Guid? regionId = null, string phone = "021-88123456", string postalCode = "", string tafsili = "",
-        string address = "نشانی آزمون") => new
+        string address = "نشانی آزمون", string? status = null, string? statusReason = null,
+        object[]? notes = null, object[]? messages = null, object[]? dockPairs = null) => new
         {
             periodId = setup.PeriodId,
             rowVersion,
@@ -108,6 +109,11 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
             tafsiliTitle = "",
             warehouseIds = warehouses ?? [],
             docks = docks ?? [],
+            status,
+            statusReason,
+            notes = notes ?? [],
+            messages = messages ?? [],
+            dockPairs = dockPairs ?? [],
         };
 
     private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
@@ -119,6 +125,12 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
 
     private static async Task<JsonElement> CreateAsync(HttpClient client, object body) =>
         await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, Url, body));
+
+    private static async Task<JsonElement> CreateOrUpdateAsync(HttpClient client, string id, object body) =>
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{id}", body));
+
+    private static Task<HttpResponseMessage> UploadAsync(HttpClient client, Setup setup, string path, string name, byte[] bytes) =>
+        TradeHttp.SendAsync(client, HttpMethod.Post, path, new { periodId = setup.PeriodId, name, content = Convert.ToBase64String(bytes) });
 
     private static async Task<Guid> WarehouseAsync(HttpClient client, Setup setup, string name) =>
         (await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, Warehouses, new { periodId = setup.PeriodId, name })))
@@ -224,14 +236,15 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(center)}",
                 Center(setup, "مرکز یک", "01", Version(center))),
             HttpStatusCode.Conflict, "storage_warehouse_in_use");
-        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(center)}/status",
-                new { periodId = setup.PeriodId, rowVersion = Version(center), status = "inactive", reason = "تعطیل" }),
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(center)}",
+                Center(setup, "مرکز یک", "01", Version(center), [warehouse], status: "inactive", statusReason: "تعطیل")),
             HttpStatusCode.Conflict, "storage_center_has_stock");
-        var suspended = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(center)}/status",
-            new { periodId = setup.PeriodId, rowVersion = Version(center), status = "suspended", reason = "تعمیرات" }));
+        var suspended = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(center)}",
+            Center(setup, "مرکز یک", "01", Version(center), [warehouse], status: "suspended", statusReason: "تعمیرات")));
         Assert.Equal("suspended", suspended.GetProperty("status").GetString());
         var history = await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}/history", Token));
-        Assert.Contains(history.EnumerateArray(), x => x.GetProperty("eventType").GetString() == "StorageCenterStatusChanged");
+        Assert.Contains(history.EnumerateArray(), x => x.GetProperty("changes").EnumerateArray()
+            .Any(change => change.GetProperty("field").GetString() == "وضعیت" && change.GetProperty("new").GetString() == "معلق"));
     }
 
     [Fact]
@@ -340,10 +353,85 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         var editor = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission);
         using var writing = await SignInAsync(editor);
         var center = await CreateAsync(writing, Center(editor, "مرکز"));
-        await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Post, $"{Url}/{Id(center)}/status",
-            new { periodId = editor.PeriodId, rowVersion = Version(center), status = "suspended", reason = "x" }), HttpStatusCode.Forbidden);
+        await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Put, $"{Url}/{Id(center)}",
+                Center(editor, "مرکز", "01", Version(center), status: "suspended", statusReason: "x")),
+            HttpStatusCode.Forbidden, "storage_deactivate_forbidden");
         await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Post, $"{Url}/{Id(center)}/delete",
             new { periodId = editor.PeriodId, rowVersion = Version(center) }), HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task NotesMessagesAndDockPairs_AreKeptEditedAndRecorded()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var warehouse = await WarehouseAsync(client, setup, "انبار مواد");
+        object[] docks = [new { name = "جایگاه یک", isActive = true, isDefault = true }];
+        var created = await CreateAsync(client, Center(setup, "مرکز", warehouses: [warehouse], docks: docks,
+            notes: [new { title = "نکته", text = "متن", isPinned = true }],
+            messages: [new { text = "سلام" }],
+            dockPairs: [new { warehouseId = warehouse, dockName = "جایگاه یک" }]));
+        var note = Assert.Single(created.GetProperty("notes").EnumerateArray());
+        Assert.True(note.GetProperty("isPinned").GetBoolean());
+        Assert.NotEqual(string.Empty, note.GetProperty("author").GetString());
+        Assert.Single(created.GetProperty("messages").EnumerateArray());
+        Assert.Equal(warehouse, Assert.Single(created.GetProperty("dockPairs").EnumerateArray()).GetProperty("warehouseId").GetGuid());
+
+        var updated = await CreateOrUpdateAsync(client, Id(created), Center(setup, "مرکز", "01", Version(created), [warehouse], docks,
+            notes: [new { id = note.GetProperty("id").GetGuid(), title = "نکتهٔ تازه", text = "متن", isPinned = false }],
+            messages: [new { text = "دوم" }]));
+        Assert.Equal("نکتهٔ تازه", Assert.Single(updated.GetProperty("notes").EnumerateArray()).GetProperty("title").GetString());
+        Assert.Equal(2, updated.GetProperty("messages").GetArrayLength());
+        Assert.Equal(0, updated.GetProperty("dockPairs").GetArrayLength());
+
+        // A pair must use a warehouse and a dock of this center; a note id must belong to it.
+        foreach (var bad in new[]
+        {
+            Center(setup, "مرکز", "01", Version(updated), [warehouse], docks,
+                dockPairs: [new { warehouseId = Guid.NewGuid(), dockName = "جایگاه یک" }]),
+            Center(setup, "مرکز", "01", Version(updated), [warehouse], docks,
+                notes: [new { id = Guid.NewGuid(), title = "ساختگی", text = "", isPinned = false }]),
+        })
+        {
+            await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(created)}", bad), HttpStatusCode.BadRequest);
+        }
+    }
+
+    [Fact]
+    public async Task AttachmentsAreStoredDownloadedAsBytes_Limited_AndScopedToTheCompany()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var center = await CreateAsync(client, Center(setup, "مرکز"));
+        var path = $"{Url}/{Id(center)}/attachments";
+
+        var uploaded = await UploadAsync(client, setup, path, "../نامه.html", [1, 2, 3]);
+        Assert.Equal(HttpStatusCode.NoContent, uploaded.StatusCode);
+        var file = Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token)))
+            .GetProperty("attachments").EnumerateArray());
+        Assert.Equal("نامه.html", file.GetProperty("name").GetString());
+        Assert.Equal(3, file.GetProperty("size").GetInt32());
+
+        var download = await client.GetAsync($"{path}/{Id(file)}", Token);
+        Assert.Equal("application/octet-stream", download.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal([1, 2, 3], await download.Content.ReadAsByteArrayAsync(Token));
+
+        await RefusedAsync(await UploadAsync(client, setup, path, "big.bin", new byte[(5 * 1024 * 1024) + 1]),
+            HttpStatusCode.RequestEntityTooLarge);
+
+        var kept = await UploadAsync(client, setup, path, "دیگر.txt", [9]);
+        Assert.Equal(HttpStatusCode.NoContent, kept.StatusCode);
+        var removed = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(file)}/delete");
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        await RefusedAsync(await client.GetAsync($"{path}/{Id(file)}", Token), HttpStatusCode.NotFound);
+        file = Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token)))
+            .GetProperty("attachments").EnumerateArray());
+
+        // Seeding the other company replaces the test licence, so only reads by the owner follow this.
+        var other = await SeedAsync();
+        using var stranger = await SignInAsync(other);
+        await RefusedAsync(await stranger.GetAsync($"{path}/{Id(file)}", Token), HttpStatusCode.NotFound);
     }
 
     [Fact]

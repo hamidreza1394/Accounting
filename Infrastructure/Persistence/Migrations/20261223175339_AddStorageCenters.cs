@@ -73,6 +73,10 @@ namespace Data.Migrations
                     Address = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
                     TafsiliCode = table.Column<string>(type: "varchar(20)", unicode: false, maxLength: 20, nullable: false),
                     TafsiliTitle = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    TafsiliSecondTitle = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    TafsiliClassification = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false),
+                    TafsiliParentCode = table.Column<string>(type: "varchar(20)", unicode: false, maxLength: 20, nullable: false),
+                    TafsiliCurrency = table.Column<string>(type: "varchar(3)", unicode: false, maxLength: 3, nullable: false),
                     CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
                     CreatedByUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     UpdatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
@@ -106,6 +110,39 @@ namespace Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "StorageCenterAttachments",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    TenantId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CompanyId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CenterId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    FileName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    Size = table.Column<int>(type: "int", nullable: false),
+                    Content = table.Column<byte[]>(type: "varbinary(max)", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    CreatedByUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Ordering = table.Column<int>(type: "int", nullable: false),
+                    InsertDateTime = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StorageCenterAttachments", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterAttachments_StorageCenters_CenterId_CompanyId",
+                        columns: x => new { x.CenterId, x.CompanyId },
+                        principalTable: "StorageCenters",
+                        principalColumns: new[] { "Id", "CompanyId" },
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterAttachments_Tenants_TenantId",
+                        column: x => x.TenantId,
+                        principalTable: "Tenants",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "StorageCenterDocks",
                 columns: table => new
                 {
@@ -130,6 +167,70 @@ namespace Data.Migrations
                         onDelete: ReferentialAction.Cascade);
                     table.ForeignKey(
                         name: "FK_StorageCenterDocks_Tenants_TenantId",
+                        column: x => x.TenantId,
+                        principalTable: "Tenants",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "StorageCenterMessages",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    TenantId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CompanyId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CenterId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Text = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    CreatedByUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Ordering = table.Column<int>(type: "int", nullable: false),
+                    InsertDateTime = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StorageCenterMessages", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterMessages_StorageCenters_CenterId_CompanyId",
+                        columns: x => new { x.CenterId, x.CompanyId },
+                        principalTable: "StorageCenters",
+                        principalColumns: new[] { "Id", "CompanyId" },
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterMessages_Tenants_TenantId",
+                        column: x => x.TenantId,
+                        principalTable: "Tenants",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "StorageCenterNotes",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    TenantId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CompanyId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CenterId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Title = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    Text = table.Column<string>(type: "nvarchar(2000)", maxLength: 2000, nullable: false),
+                    IsPinned = table.Column<bool>(type: "bit", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    CreatedByUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Ordering = table.Column<int>(type: "int", nullable: false),
+                    InsertDateTime = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StorageCenterNotes", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterNotes_StorageCenters_CenterId_CompanyId",
+                        columns: x => new { x.CenterId, x.CompanyId },
+                        principalTable: "StorageCenters",
+                        principalColumns: new[] { "Id", "CompanyId" },
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterNotes_Tenants_TenantId",
                         column: x => x.TenantId,
                         principalTable: "Tenants",
                         principalColumn: "Id",
@@ -174,6 +275,41 @@ namespace Data.Migrations
                         onDelete: ReferentialAction.Restrict);
                 });
 
+            migrationBuilder.CreateTable(
+                name: "StorageCenterDockWarehouses",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    TenantId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    CompanyId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    DockId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    WarehouseId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Ordering = table.Column<int>(type: "int", nullable: false),
+                    InsertDateTime = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StorageCenterDockWarehouses", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterDockWarehouses_StorageCenterDocks_DockId",
+                        column: x => x.DockId,
+                        principalTable: "StorageCenterDocks",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterDockWarehouses_Tenants_TenantId",
+                        column: x => x.TenantId,
+                        principalTable: "Tenants",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_StorageCenterDockWarehouses_Warehouses_WarehouseId",
+                        column: x => x.WarehouseId,
+                        principalTable: "Warehouses",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
             migrationBuilder.CreateIndex(
                 name: "IX_InventoryRegions_CompanyId_ParentId",
                 table: "InventoryRegions",
@@ -190,6 +326,16 @@ namespace Data.Migrations
                 column: "TenantId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterAttachments_CenterId_CompanyId",
+                table: "StorageCenterAttachments",
+                columns: new[] { "CenterId", "CompanyId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterAttachments_TenantId",
+                table: "StorageCenterAttachments",
+                column: "TenantId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_StorageCenterDocks_CenterId_CompanyId",
                 table: "StorageCenterDocks",
                 columns: new[] { "CenterId", "CompanyId" });
@@ -197,6 +343,42 @@ namespace Data.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_StorageCenterDocks_TenantId",
                 table: "StorageCenterDocks",
+                column: "TenantId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterDockWarehouses_DockId_WarehouseId",
+                table: "StorageCenterDockWarehouses",
+                columns: new[] { "DockId", "WarehouseId" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterDockWarehouses_TenantId",
+                table: "StorageCenterDockWarehouses",
+                column: "TenantId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterDockWarehouses_WarehouseId",
+                table: "StorageCenterDockWarehouses",
+                column: "WarehouseId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterMessages_CenterId_CompanyId",
+                table: "StorageCenterMessages",
+                columns: new[] { "CenterId", "CompanyId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterMessages_TenantId",
+                table: "StorageCenterMessages",
+                column: "TenantId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterNotes_CenterId_CompanyId",
+                table: "StorageCenterNotes",
+                columns: new[] { "CenterId", "CompanyId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterNotes_TenantId",
+                table: "StorageCenterNotes",
                 column: "TenantId");
 
             migrationBuilder.CreateIndex(
@@ -258,6 +440,18 @@ namespace Data.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1223-4d00-8000-000000000001', 'f47a2026-1223-4d00-8000-000000000002', 'f47a2026-1223-4d00-8000-000000000003', 'f47a2026-1223-4d00-8000-000000000004', 'f47a2026-1223-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);");
+
+            migrationBuilder.DropTable(
+                name: "StorageCenterAttachments");
+
+            migrationBuilder.DropTable(
+                name: "StorageCenterDockWarehouses");
+
+            migrationBuilder.DropTable(
+                name: "StorageCenterMessages");
+
+            migrationBuilder.DropTable(
+                name: "StorageCenterNotes");
 
             migrationBuilder.DropTable(
                 name: "StorageCenterDocks");
