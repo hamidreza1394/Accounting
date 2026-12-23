@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Faranou.Vendor.Host.Signing;
 using Microsoft.Extensions.Configuration;
 using Xunit;
@@ -101,24 +102,46 @@ public sealed class WindowsCngAutomaticSigningTests
     [Fact]
     public void ARevokedEarlierKeyStaysUntrustedAndDoesNotBlockItsReplacement()
     {
+        static string NewPublicKey()
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            return Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+        }
+
         List<WindowsCngAutomaticSigning.Pin> pins =
         [
-            new("license", "vendor-license-v0", "L0"),
-            new("provisioning", "vendor-provisioning-v0", "P0"),
-            new("operational-command", "vendor-operational-v0", "O0"),
+            new("license", "old-license-v1", NewPublicKey()),
+            new("provisioning", "old-provisioning-v1", NewPublicKey()),
+            new("operational-command", "old-operational-v1", NewPublicKey()),
         ];
-        var existing = Config(
-            ("Licensing:TrustedSigningKeys:vendor-license-v0:Revoked", "true"),
-            ("ProvisioningSigningTrust:Keys:0:KeyId", "vendor-provisioning-v0"),
+        // The operator revokes by key id only; the public key of an automatic key lives in the pin file.
+        (string, string)[] revoked =
+        [
+            ("Licensing:TrustedSigningKeys:old-license-v1:Revoked", "true"),
+            ("ProvisioningSigningTrust:Keys:0:KeyId", "old-provisioning-v1"),
             ("ProvisioningSigningTrust:Keys:0:Revoked", "true"),
-            ("OperationalCommandSigningTrust:Keys:0:KeyId", "vendor-operational-v0"),
-            ("OperationalCommandSigningTrust:Keys:0:Revoked", "true"));
+            ("OperationalCommandSigningTrust:Keys:0:KeyId", "old-operational-v1"),
+            ("OperationalCommandSigningTrust:Keys:0:Revoked", "true"),
+        ];
+        var report = Report.Replace("\"L\"", $"\"{NewPublicKey()}\"").Replace("\"P\"", $"\"{NewPublicKey()}\"")
+            .Replace("\"O\"", $"\"{NewPublicKey()}\"");
 
         var settings = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string?>>(
-            WindowsCngAutomaticSigning.BuildConfiguration(existing, Report, pins).Configuration);
+            WindowsCngAutomaticSigning.BuildConfiguration(Config(revoked), report, pins).Configuration);
 
         Assert.Equal("AA", settings["Signing:CertificateStore:LicenseKey:Thumbprint"]);
-        Assert.DoesNotContain(settings.Values, value => value is "L0" or "P0" or "O0");
-        Assert.Equal("vendor-provisioning-v1", settings["ProvisioningSigningTrust:Keys:1:KeyId"]);
+        // The real trust stores must start, refuse the revoked key and accept its replacement.
+        var merged = new ConfigurationBuilder().AddConfiguration(Config(revoked)).AddInMemoryCollection(settings).Build();
+        var license = new LicenseSigningTrustStore(merged);
+        Assert.False(license.TryGetTrustedPublicKey("old-license-v1", out _));
+        Assert.True(license.TryGetTrustedPublicKey("vendor-license-v1", out _));
+        var provisioning = new ProvisioningPackageSigningTrustStore(merged.GetSection("ProvisioningSigningTrust:Keys")
+            .Get<ProvisioningPackageSigningTrustedKeyOptions[]>()!);
+        Assert.False(provisioning.TryGetTrustedPublicKey("old-provisioning-v1", out _));
+        Assert.True(provisioning.TryGetTrustedPublicKey("vendor-provisioning-v1", out _));
+        var operational = new OperationalCommandSigningTrustStore(merged.GetSection("OperationalCommandSigningTrust:Keys")
+            .Get<OperationalCommandSigningTrustedKeyOptions[]>()!);
+        Assert.False(operational.TryGetTrustedPublicKey("old-operational-v1", out _));
+        Assert.True(operational.TryGetTrustedPublicKey("vendor-operational-v1", out _));
     }
 }
