@@ -130,12 +130,12 @@ export function buildSubjectPayload(
   for (const [index, subject] of subjects.entries()) {
     const row = `Subject ${index + 1}`;
     const reference = subject.subjectReference?.trim() ?? '';
-    const descriptor = subject.descriptor.trim();
+    const descriptor = subject.descriptor.trim() || row;
     if (!reference || !['legal', 'individual'].includes(subject.subjectKind)) {
       return { error: `${row}: Subject ذخیره‌شده معتبر نیست؛ فهرست را تازه‌سازی کنید.` };
     }
-    if (!descriptor || descriptor.length > 200 || /[\u0000-\u001F\u007F-\u009F]/.test(descriptor)) {
-      return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ۲۰۰ نویسه و بدون نویسه کنترلی.` };
+    if (descriptor.length > 200 || /[\u0000-\u001F\u007F-\u009F]/.test(descriptor)) {
+      return { error: `${row}: شناسه توصیفی باید حداکثر ۲۰۰ نویسه و بدون نویسه کنترلی.` };
     }
     // An individual Subject may be registered with modules=[] and no Company before its
     // accounting scope exists (D-137/B10). This is a valid Draft/payload shape, not a grant
@@ -299,7 +299,7 @@ export function SubjectEntitlementsEditor({
   }
 
   async function createSubject() {
-    if (disabled || creating || !customerId || !descriptor.trim()) return;
+    if (disabled || creating || !customerId) return;
     setCreating(true);
     setError('');
     try {
@@ -311,7 +311,7 @@ export function SubjectEntitlementsEditor({
       const response = await fetch('/api/vendor/license-subjects/', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token.requestToken },
-        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() }),
+        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() || (kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی') }),
       });
       if (!response.ok) {
         let code = '';
@@ -412,9 +412,9 @@ export function SubjectEntitlementsEditor({
       </label>
       <label className="space-y-1 text-sm">
         <span>شناسه توصیفی Subject جدید</span>
-        <input className={inputClass} maxLength={200} value={descriptor} onChange={event => setDescriptor(event.target.value)} disabled={disabled || creating} />
+        <input className={inputClass} maxLength={200} placeholder="اختیاری" value={descriptor} onChange={event => setDescriptor(event.target.value)} disabled={disabled || creating} />
       </label>
-      <Button type="button" variant="outline" disabled={disabled || creating || !descriptor.trim() || !customerId} onClick={createSubject}>
+      <Button type="button" variant="outline" disabled={disabled || creating || !customerId} onClick={createSubject}>
         {creating ? 'در حال ثبت…' : 'ثبت Subject'}
       </Button>
     </div>
