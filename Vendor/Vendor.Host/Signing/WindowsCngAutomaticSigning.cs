@@ -51,9 +51,17 @@ public static class WindowsCngAutomaticSigning
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(pinPath))!);
                 // Written beside the target and moved over it, so a failed write keeps the previous history.
-                var pending = pinPath + ".tmp";
-                File.WriteAllText(pending, JsonSerializer.Serialize(pins));
-                File.Move(pending, pinPath, overwrite: true);
+                // The name is unique because two hosts of the same Windows user may start together.
+                var pending = $"{pinPath}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllText(pending, JsonSerializer.Serialize(pins));
+                    File.Move(pending, pinPath, overwrite: true);
+                }
+                finally
+                {
+                    File.Delete(pending);
+                }
             }
 
             return result;
