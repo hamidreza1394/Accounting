@@ -120,6 +120,8 @@ export const VENDOR_SECTION_PERMISSIONS: Readonly<Record<VendorSection, readonly
   quickInstall: [
     VENDOR_PERMISSIONS.customersManage, VENDOR_PERMISSIONS.installationsManage,
     VENDOR_PERMISSIONS.licensesManage, VENDOR_PERMISSIONS.licensesIssue, VENDOR_PERMISSIONS.licensesRead,
+    // Needed to find a record whose create answer was lost.
+    VENDOR_PERMISSIONS.customersRead, VENDOR_PERMISSIONS.installationsRead,
   ],
   readiness: [VENDOR_PERMISSIONS.customersRead],
   installations: [VENDOR_PERMISSIONS.installationsRead],

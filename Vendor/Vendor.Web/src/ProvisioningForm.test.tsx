@@ -27,7 +27,8 @@ function response(body: unknown, status = 200) {
 }
 
 describe('Vendor customer provisioning form', () => {
-  it.each([200, 503])('approves a new request by itself and closes only when the decision answered %i successfully', async decisionStatus => {
+  // 0 = the create response carries no rowVersion, so nothing can be approved automatically.
+  it.each([200, 503, 0])('approves a new request by itself and closes only when the decision answered %i successfully', async decisionStatus => {
     let created = false;
     let decided = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,7 +52,7 @@ describe('Vendor customer provisioning form', () => {
       if (url === '/api/auth/antiforgery') return response({ requestToken: 'csrf-provisioning' });
       if (url === '/api/vendor/provisioning-requests/' && init?.method === 'POST') {
         created = true;
-        return response({ id: 'provision-1', status: 'AwaitingSigner', rowVersion: 'AQ==' }, 201);
+        return response({ id: 'provision-1', status: 'AwaitingSigner', ...(decisionStatus ? { rowVersion: 'AQ==' } : {}) }, 201);
       }
       if (url === '/api/vendor/provisioning-requests/provision-1/approval-request') {
         return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Ag==' }, 202);
@@ -82,11 +83,12 @@ describe('Vendor customer provisioning form', () => {
     fireEvent.click(screen.getByLabelText('فروش'));
     await submitWithReview();
 
-    await waitFor(() => expect(decided).toBe(true));
+    if (decisionStatus) await waitFor(() => expect(decided).toBe(true));
     if (decisionStatus === 200) await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     else {
       expect(await screen.findByRole('alert')).toBeInTheDocument();
       expect(onSaved).not.toHaveBeenCalled();
+      if (!decisionStatus) expect(decided).toBe(false);
     }
   });
 

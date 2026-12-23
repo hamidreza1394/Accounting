@@ -486,6 +486,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return VendorLicenseAmendmentIssuanceResult.Conflict("invalid_subsystems");
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Until commit, no approval or amendment request can appear for this license after the checks below.
+        await VendorRowLocks.LicenseAsync(db, licenseId, cancellationToken);
         var license = await db.Licenses.SingleOrDefaultAsync(item => item.Id == licenseId, cancellationToken);
         if (license is null)
             return VendorLicenseAmendmentIssuanceResult.NotFound("license_not_found");
@@ -504,6 +506,10 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                 item.ResourceId == licenseId && item.Status == "Pending", cancellationToken))
             return VendorLicenseAmendmentIssuanceResult.Conflict("license_approval_pending");
 
+        // Held until commit: a suspension decided meanwhile waits, so no lock file is signed for a suspended owner.
+        await VendorRowLocks.CustomerAsync(db, license.CustomerId, cancellationToken);
+        if (license.InstallationId is { } lockedInstallationId)
+            await VendorRowLocks.InstallationAsync(db, lockedInstallationId, cancellationToken);
         var installation = license.InstallationId is { } installationId
             ? await db.Installations.SingleOrDefaultAsync(item => item.Id == installationId, cancellationToken)
             : null;

@@ -17,6 +17,10 @@ const messages: Record<string, string> = {
   amendment_signature_or_payload_invalid: 'لایسنس فعلی معتبر نیست یا منقضی شده است؛ ابتدا آن را تمدید کنید.',
 };
 
+/** Codes sold on this installation-level path; the server refuses every other one. */
+const OFFERED = SUBSYSTEM_CATALOG.filter(entry => entry.code !== 'TRADE_IMPORT');
+const labelOf = (code: string) => SUBSYSTEM_CATALOG.find(entry => entry.code === code)?.label ?? code;
+
 type Props = {
   license: { id: string; number: string; rowVersion: string; subsystems: string[] };
   onClose: (changed: boolean) => void;
@@ -28,6 +32,25 @@ export function LicenseSubsystems({ license, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  // Codes of the signed license that cannot be sold here stay visible, so the operator can remove them.
+  const unsupported = license.subsystems.filter(code => !OFFERED.some(entry => entry.code === code));
+  const blocked = unsupported.filter(code => selected.includes(code));
+  const added = selected.filter(code => !license.subsystems.includes(code));
+  const removed = license.subsystems.filter(code => !selected.includes(code));
+
+  function toggle(code: string, checked: boolean) {
+    setError('');
+    setSelected(checked ? [...selected, code] : selected.filter(item => item !== code));
+  }
+
+  function review() {
+    if (blocked.length > 0) return setError('زیرسیستم‌های علامت‌خوردهٔ «پشتیبانی نمی‌شود» را بردارید؛ سرور قفل جدید را با آن‌ها نمی‌سازد.');
+    if (added.length === 0 && removed.length === 0) return setError(messages.subsystems_unchanged!);
+    setError('');
+    setConfirming(true);
+  }
   const path = `/api/vendor/licenses/${encodeURIComponent(license.id)}`;
 
   async function failureOf(response: Response): Promise<string> {
@@ -35,6 +58,10 @@ export function LicenseSubsystems({ license, onClose }: Props) {
     const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? '';
     return messages[code] ?? `عملیات ناموفق بود (کد ${code || response.status}).`;
   }
+
+  /** The stored lock stays available after a reload or a lost answer, not only right after a save. */
+  const downloadButton = <Button type="button" variant={done ? 'default' : 'outline'} disabled={busy}
+    onClick={() => void download()}>{done ? 'دریافت فایل قفل' : 'دریافت فایل قفل فعلی'}</Button>;
 
   async function save() {
     setBusy(true);
@@ -51,9 +78,13 @@ export function LicenseSubsystems({ license, onClose }: Props) {
       if (!response.ok) throw new Error(await failureOf(response));
       setDone(true);
     } catch (reason) {
-      setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'ارتباط با سرور برقرار نشد.');
+      // The change may be stored; closing then reloads the list, so the next try starts from the real state.
+      const lost = reason instanceof TypeError;
+      if (lost) setUnknown(true);
+      setError(!lost && reason instanceof Error ? reason.message : 'پاسخ سرور نرسید؛ شاید قفل ساخته شده باشد. فرم را ببندید و وضعیت لایسنس را در فهرست ببینید.');
     } finally {
       setBusy(false);
+      setConfirming(false);
     }
   }
 
@@ -74,20 +105,31 @@ export function LicenseSubsystems({ license, onClose }: Props) {
 
   return <section className="space-y-3 rounded-md border border-border p-4" aria-label="تغییر زیرسیستم‌ها">
     <h2 className="font-semibold">زیرسیستم‌های لایسنس <bdi dir="ltr">{license.number}</bdi></h2>
-    <fieldset disabled={busy || done} className="flex flex-wrap gap-4">
-      {SUBSYSTEM_CATALOG.filter(entry => entry.code !== 'TRADE_IMPORT').map(entry => <label key={entry.code} className="flex items-center gap-2 text-sm">
+    <fieldset disabled={busy || done || confirming} className="flex flex-wrap gap-4">
+      {OFFERED.map(entry => <label key={entry.code} className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={selected.includes(entry.code)}
-          onChange={event => setSelected(event.target.checked ? [...selected, entry.code] : selected.filter(code => code !== entry.code))} />
+          onChange={event => toggle(entry.code, event.target.checked)} />
         {entry.label}
+      </label>)}
+      {unsupported.map(code => <label key={code} className="flex items-center gap-2 text-sm text-destructive">
+        <input type="checkbox" checked={selected.includes(code)} disabled={!selected.includes(code)}
+          onChange={event => toggle(code, event.target.checked)} />
+        {labelOf(code)} (در این مسیر پشتیبانی نمی‌شود)
       </label>)}
     </fieldset>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {done && <p role="status" className="text-sm">قفل جدید ساخته شد. فایل را دریافت و در برنامهٔ مشتری وارد کنید؛ تا آن زمان برنامه با قفل قبلی کار می‌کند. زیرسیستمِ تازه‌اضافه‌شده باید برای هر شرکت در برنامهٔ مشتری هم فعال شود.</p>}
+    {confirming && <div role="group" aria-label="تأیید تغییر زیرسیستم‌ها" className="space-y-1 rounded-md border border-border p-3 text-sm">
+      {added.length > 0 && <p>اضافه می‌شود: <b>{added.map(labelOf).join('، ')}</b></p>}
+      {removed.length > 0 && <p>حذف می‌شود: <b>{removed.map(labelOf).join('، ')}</b></p>}
+      <p>لایسنس دوباره امضا و قفل جدید ساخته می‌شود.</p>
+    </div>}
     <div className="flex flex-wrap gap-2">
-      {done
-        ? <Button type="button" onClick={() => void download()}>دریافت فایل قفل</Button>
-        : <Button type="button" disabled={busy || selected.length === 0} onClick={() => void save()}>{busy ? 'در حال ساخت قفل…' : 'ذخیره و ساخت قفل جدید'}</Button>}
-      <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(done)}>بستن</Button>
+      {!done && <Button type="button" disabled={busy || selected.length === 0} onClick={() => confirming ? void save() : review()}>
+          {busy ? 'در حال ساخت قفل…' : confirming ? 'تأیید و ساخت قفل جدید' : 'ذخیره و ساخت قفل جدید'}</Button>}
+      {!confirming && downloadButton}
+      {confirming && !busy && <Button type="button" variant="outline" onClick={() => setConfirming(false)}>بازگشت و اصلاح</Button>}
+      <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(done || unknown)}>بستن</Button>
     </div>
   </section>;
 }
