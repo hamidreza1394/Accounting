@@ -53,12 +53,15 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
     setDraft(null);
     setLoadError(null);
     setSaveErrors([]);
-    setUnresolved(null);
     loadSettings(controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
         if (next.periodId.toLowerCase() !== periodId.toLowerCase()) setLoadError(contextChanged);
-        else show(next);
+        else {
+          // Only a fresh answer settles an unknown save; the route remounts the page for another period.
+          setUnresolved(null);
+          show(next);
+        }
       },
       (reason: unknown) => {
         if (controller.signal.aborted || (reason instanceof UnauthenticatedError && unauthenticated.current(reason))) return;
@@ -211,7 +214,7 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
 
       {saveErrors.length > 0 ? (
         <div ref={errorBox} role="alert" className="alert">
-          <div>ذخیره انجام نشد</div>
+          <div>ذخیره تأیید نشد</div>
           {saveErrors.slice(0, shownErrors).map((message, i) => <div key={i} className="font-normal">{message}</div>)}
           {saveErrors.length > shownErrors ? <div className="font-normal">و {faNumber(saveErrors.length - shownErrors)} مورد دیگر</div> : null}
           <button type="button" className="ghost" onClick={() => setAttempt((value) => value + 1)}>
