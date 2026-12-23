@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "SeedTradeBusinessProfilePermissions"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261222170452"
-CURRENT_MIGRATION_NAME = "AddInventoryCodingSettings"
-CURRENT_MIGRATION_CLASS = "AddInventoryCodingSettings"
+CURRENT_MIGRATION_ID = "20261223174405"
+CURRENT_MIGRATION_NAME = "AddStorageCenters"
+CURRENT_MIGRATION_CLASS = "AddStorageCenters"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,18 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    "20261223174405": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000001', 'inventory.storage-centers.view', N'مشاهده مراکز نگهداری کالا', N'اجازه مشاهده فهرست، جزئیات و سوابق مراکز نگهداری، بخش‌ها و انبارها.', 30004, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000002', 'inventory.storage-centers.create', N'تعریف مرکز نگهداری کالا', N'اجازه تعریف مرکز نگهداری، بخش و انبار.', 30005, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000003', 'inventory.storage-centers.edit', N'ویرایش مرکز نگهداری کالا', N'اجازه ویرایش مرکز نگهداری، بخش و انبار.', 30006, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000004', 'inventory.storage-centers.deactivate', N'تغییر وضعیت مرکز نگهداری کالا', N'اجازه فعال، معلق یا غیرفعال کردن مرکز نگهداری.', 30007, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.storage-centers.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1223-4d00-8000-000000000005', 'inventory.storage-centers.delete', N'حذف مرکز نگهداری کالا', N'اجازه حذف مرکز نگهداری و بخش استفاده‌نشده.', 30008, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1223-4d00-8000-000000000001', 'f47a2026-1223-4d00-8000-000000000002', 'f47a2026-1223-4d00-8000-000000000003', 'f47a2026-1223-4d00-8000-000000000004', 'f47a2026-1223-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
     "20261222170452": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.settings.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1222-4d00-8000-000000000001', 'inventory.settings.view', N'مشاهده تنظیمات انبار و کالا', N'اجازه مشاهده تنظیمات کدینگ کالا، ویژگی‌ها و کد انبار در دوره مالی.', 30001, SYSDATETIME());",

@@ -1,0 +1,93 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SelectedContext, Session } from '@/api/types';
+import { AppShell } from '@/components/AppShell';
+import { resetFormsForTests } from '@/lib/formGuard';
+import type { AccessSnapshot } from '@/lib/permissions';
+import { useParams } from '@/lib/router';
+import { antiforgeryRoute, stubApi } from '@/test/api';
+import { StorageCenterForm } from '../storage/StorageCenterForm';
+
+const session: Session = { username: 'hamid', fullName: 'حمید رضایی', accountKind: 'User', isAdministrator: false };
+const access: AccessSnapshot = { status: 'ready', isInstallationAdministrator: true, companyId: 'company-1', companyCodes: [] };
+const context: SelectedContext = {
+  company: { id: 'company-1', name: 'شرکت نمونه', nationalId: null, roleName: 'مدیر سیستم' },
+  fiscalPeriod: { id: 'p1', title: '۱۴۰۵', startDate: '2026-03-21', endDate: '2027-03-20', status: 'Open', isSelectable: true, accessMode: 'readWrite' },
+};
+const rights = { canCreate: true, canEdit: true, canDeactivate: true, canDelete: true, onUnauthenticated: () => true };
+const routes = [
+  { path: '/', element: () => <h1>داشبورد</h1>, title: 'داشبورد' },
+  { path: '/inventory/storage-centers/new', element: () => <StorageCenterForm centerId={null} {...rights} />, title: 'مرکز نگهداری جدید' },
+  { path: '/inventory/storage-centers/:centerId', element: () => <StorageCenterForm centerId={useParams()['centerId'] ?? ''} {...rights} />, title: 'مرکز نگهداری' },
+] as const;
+
+const saved = {
+  periodId: 'p1', allowsWrites: true, id: 'c1', rowVersion: 'v1', code: '01', codeLocked: false, name: 'مرکز تهران', status: 'active', statusReason: '',
+  regionId: null, keeperName: '', phone: '', postalCode: '', address: '', tafsiliCode: '', tafsiliTitle: '', warehouseIds: [], docks: [],
+  createdAtUtc: '2026-12-01T08:00:00Z', updatedAtUtc: '2026-12-01T08:00:00Z',
+};
+const api = () =>
+  stubApi({
+    ...antiforgeryRoute,
+    'GET /api/v1/inventory/storage-centers/options': {
+      status: 200,
+      body: { periodId: 'p1', allowsWrites: true, codeLength: 2, nextCode: '01', warehouseCodeLength: 2, nextWarehouseCode: '01', regions: [], warehouses: [] },
+    },
+    'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: saved },
+    'POST /api/v1/inventory/storage-centers': { status: 200, body: saved },
+  });
+
+const tabbar = () => screen.getByRole('navigation', { name: 'تب‌های کاری باز' });
+const tabNames = () =>
+  within(tabbar())
+    .getAllByRole('button')
+    .filter((button) => button.className.includes('faranou-tab-button'))
+    .map((button) => button.textContent?.trim());
+
+async function fillAndPress(button: string) {
+  window.history.pushState(null, '', '/app/inventory/storage-centers/new');
+  render(
+    <AppShell session={session} context={context} access={access} routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn()}>
+      <main />
+    </AppShell>,
+  );
+  const user = userEvent.setup();
+  await user.type(await screen.findByRole('textbox', { name: 'عنوان' }), 'مرکز تهران');
+  await user.click(screen.getByRole('button', { name: button }));
+}
+
+afterEach(() => {
+  cleanup();
+  window.history.pushState(null, '', '/app/');
+  resetFormsForTests();
+  vi.unstubAllGlobals();
+});
+
+describe('storage center tabs', () => {
+  it('moves a created center to its own tab and closes the new-record tab', async () => {
+    api();
+    await fillAndPress('ذخیره');
+
+    await waitFor(() => expect(tabNames()).toHaveLength(1));
+    expect(window.location.pathname).toBe('/app/inventory/storage-centers/c1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes the tab after save and close without asking about unsaved changes', async () => {
+    api();
+    await fillAndPress('ذخیره و بستن');
+
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps one empty form after save and new', async () => {
+    api();
+    await fillAndPress('ذخیره و جدید');
+
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'عنوان' }) as HTMLInputElement).value).toBe('');
+    expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
+  });
+});

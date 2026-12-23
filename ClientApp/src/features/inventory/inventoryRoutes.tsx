@@ -1,7 +1,7 @@
 import { lazy, useContext } from 'react';
 import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
-import type { Route } from '@/lib/router';
+import { useParams, type Route } from '@/lib/router';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -23,6 +23,53 @@ function InventorySettingsRoute() {
   );
 }
 
+const LazyStorageCentersPage = lazy(() =>
+  import('./storage/StorageCentersPage').then((module) => ({ default: module.StorageCentersPage })),
+);
+const LazyStorageCenterForm = lazy(() =>
+  import('./storage/StorageCenterForm').then((module) => ({ default: module.StorageCenterForm })),
+);
+const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
+
+function useStorageRoute() {
+  const data = useContext(AppRouteDataContext);
+  if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
+  const companyId = data.context.company.id;
+  return {
+    contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    canCreate: can(data.access, 'inventory.storage-centers.create', companyId),
+    canEdit: can(data.access, 'inventory.storage-centers.edit', companyId),
+    canDeactivate: can(data.access, 'inventory.storage-centers.deactivate', companyId),
+    canDelete: can(data.access, 'inventory.storage-centers.delete', companyId),
+    onUnauthenticated: data.onUnauthenticated,
+  };
+}
+
+function StorageCentersRoute() {
+  const route = useStorageRoute();
+  return <LazyStorageCentersPage key={route.contextKey} canCreate={route.canCreate} onUnauthenticated={route.onUnauthenticated} />;
+}
+
+function NewStorageCenterRoute() {
+  const { contextKey, ...props } = useStorageRoute();
+  return <LazyStorageCenterForm key={contextKey} centerId={null} {...props} />;
+}
+
+function StorageCenterRoute() {
+  const { contextKey, ...props } = useStorageRoute();
+  const centerId = useParams()['centerId'] ?? '';
+  return <LazyStorageCenterForm key={`${contextKey}:${centerId}`} centerId={centerId} {...props} />;
+}
+
+function RegionsRoute() {
+  const { contextKey, ...props } = useStorageRoute();
+  return <LazyRegionsPage key={contextKey} {...props} />;
+}
+
 export const inventoryRoutes: readonly Route[] = [
+  { path: '/inventory/storage-centers', element: StorageCentersRoute, title: 'مراکز نگهداری کالا', permission: 'inventory.storage-centers.view' },
+  { path: '/inventory/storage-centers/new', element: NewStorageCenterRoute, title: 'مرکز نگهداری جدید', permission: 'inventory.storage-centers.create' },
+  { path: '/inventory/storage-centers/:centerId', element: StorageCenterRoute, title: 'مرکز نگهداری', permission: 'inventory.storage-centers.view' },
+  { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },
 ];

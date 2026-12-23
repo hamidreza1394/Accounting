@@ -27,6 +27,9 @@ import {
   Users,
   Wallet,
   type LucideIcon,
+  List,
+  ListTree,
+  Warehouse,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
 import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
@@ -97,6 +100,9 @@ export const navigation: NavEntry[] = [
       tone: 'violet',
       children: [
         { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings', section: 'تنظیمات', sectionIcon: Settings2 },
+        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', section: 'اطلاعات پایه — معرفی', sectionIcon: Boxes },
+        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', section: 'اطلاعات پایه — معرفی', sectionIcon: Boxes },
+        { label: 'فهرست مراکز نگهداری کالا', icon: List, to: '/inventory/storage-centers', section: 'اطلاعات پایه — فهرست‌ها', sectionIcon: List },
         { label: 'کالا و انبارها', icon: Boxes },
       ],
     },
@@ -291,6 +297,11 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return canAccess('hr.employees.view');
         case '/inventory/settings':
           return canAccess('inventory.settings.view');
+        case '/inventory/storage-centers/new':
+          return canAccess('inventory.storage-centers.create');
+        case '/inventory/storage-centers':
+        case '/inventory/regions':
+          return canAccess('inventory.storage-centers.view');
         case '/trade/parties':
           return tradeAccess.status === 'ready' && tradeAccess.can('party.view');
         case '/trade/products':

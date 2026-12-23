@@ -173,6 +173,20 @@ public static class InventorySettingsEndpoints
 		await using var transaction = create && database.Database.IsRelational()
 			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
 			: null;
+		// Code lengths are fixed from the first storage center and warehouse of the company on.
+		var centerCode = await database.StorageCenters
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var warehouseCode = await database.Warehouses
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		if ((centerCode is not null && draft.StorageCenterCodeLength != centerCode.Length)
+			|| (warehouseCode is not null && draft.WarehouseCodeLength != warehouseCode.Length))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_code_length_locked",
+				"طول کد انبار یا مرکز نگهداری پس از تعریف اولین مورد قابل تغییر نیست.");
+		}
+
 		var settings = await WithChildren(database.InventoryCodingSettings)
 			.SingleOrDefaultAsync(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId && x.FiscalPeriodId == periodId, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;

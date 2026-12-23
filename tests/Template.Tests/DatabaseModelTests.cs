@@ -70,6 +70,7 @@ public sealed class DatabaseModelTests
 				"InventoryCodingLayers",
 				"InventoryCodingSettings",
 				"InventoryItemAttributes",
+				"InventoryRegions",
 				"LoginLogs",
 				"MenuItems",
 				"OwnershipRelationships",
@@ -81,11 +82,14 @@ public sealed class DatabaseModelTests
 				"ProvisioningRequestClaims",
 				"Roles",
 				"SecurityAuditEvents",
+				"StorageCenterDocks",
+				"StorageCenters",
 				"Tenants",
 				"UserCompanyMemberships",
 				"UserSessions",
 				"Users",
 				"VendorOperationalCommandInbox",
+				"Warehouses",
 			},
 			tables);
 	}
