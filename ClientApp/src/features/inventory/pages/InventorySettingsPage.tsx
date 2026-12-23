@@ -11,17 +11,21 @@ import { LayersSection } from '../components/LayersSection';
 import { RulesSection } from '../components/RulesSection';
 import { errorMessages, offlineBeforeSend } from '../errors';
 import { faNumber, settingsErrors, type Attribute, type CodingSettings, type SettingsSnapshot } from '../model';
+import '@/styles/inventory-settings.css';
 
 export type InventorySettingsPageProps = {
+  companyName: string;
   /** UI hints only; the server authorizes every request again. Creating is the first save of a fiscal period. */
   canCreate: boolean;
   canEdit: boolean;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
+const shownErrors = 5;
+
 const fingerprint = (settings: CodingSettings): string => JSON.stringify(toRequest(settings, null));
 
-export function InventorySettingsPage({ canCreate, canEdit, onUnauthenticated }: InventorySettingsPageProps) {
+export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnauthenticated }: InventorySettingsPageProps) {
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [draft, setDraft] = useState<CodingSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -59,7 +63,7 @@ export function InventorySettingsPage({ canCreate, canEdit, onUnauthenticated }:
 
   // The save buttons are far from the list of problems, so bring it into view.
   useEffect(() => {
-    if (saveErrors.length > 0) errorBox.current?.scrollIntoView?.({ block: 'nearest' });
+    if (saveErrors.length > 0) errorBox.current?.scrollIntoView?.({ block: 'center' });
   }, [saveErrors]);
 
   const dirty = snapshot !== null && draft !== null && fingerprint(draft) !== fingerprint(snapshot.settings);
@@ -128,63 +132,56 @@ export function InventorySettingsPage({ canCreate, canEdit, onUnauthenticated }:
     change({ ...draft, attributes: draft.attributes.map((item) => (item.key === next.key ? next : item)) });
   const sectionProps = { settings: draft, onChange: change, readOnly: readOnly || saving, locked: snapshot.locked };
 
+  const saveText = saving ? 'در حال ذخیره…' : 'ذخیره تغییرات';
   const actions = readOnly ? null : (
     <>
-      <Button type="button" variant="outline" size="lg" className="border-white/40 bg-white/10 text-white hover:bg-white/20 hover:text-white" disabled={!dirty || saving} onClick={revert}>
-        انصراف
-      </Button>
-      <Button type="button" variant="lic-gold" size="lg" disabled={!canSave} onClick={() => void save()}>
-        {saving ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
-      </Button>
+      <button type="button" className="glassbtn" disabled={!dirty || saving} onClick={revert}>انصراف</button>
+      <button type="button" className="goldbtn" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
     </>
   );
+  const structureLocked = snapshot.locked || snapshot.lockedAttributeIds.length > 0;
+  let footNote = `تنظیمات برای دوره مالی ${snapshot.periodTitle} ذخیره می‌شود.`;
+  if (readOnly) footNote = 'نمایش فقط خواندنی';
+  else if (snapshot.locked) footNote = 'ساختار کد قفل است؛ عنوان‌ها و مقادیر قابل ویرایش‌اند.';
 
   return (
-    <div className="flex flex-col gap-4">
-      <CodeBand settings={draft} periodTitle={snapshot.periodTitle} actions={actions} />
-
-      {saveErrors.length > 0 ? (
-        <div ref={errorBox} role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft px-4 py-3 text-danger">
-          <b className="block">ذخیره انجام نشد</b>
-          <ul className="text-sm">
-            {saveErrors.slice(0, 5).map((message, i) => (
-              <li key={i}>{message}</li>
-            ))}
-          </ul>
-          {saveErrors.length > 5 ? <p className="text-sm">و {faNumber(saveErrors.length - 5)} مورد دیگر</p> : null}
-          <Button type="button" variant="outline" size="lg" className="mt-2" onClick={() => setAttempt((value) => value + 1)}>
-            بارگذاری اطلاعات تازه (تغییرات ذخیره‌نشده حذف می‌شود)
-          </Button>
-        </div>
-      ) : null}
+    <div className="inv page">
+      <CodeBand settings={draft} companyName={companyName} periodTitle={snapshot.periodTitle} actions={actions} />
 
       {!snapshot.allowsWrites ? <Alert tone="info">تنظیمات دوره مالی بسته فقط قابل مشاهده است.</Alert> : null}
       {snapshot.allowsWrites && !permitted ? (
         <Alert tone="info">{snapshot.saved ? 'شما اجازه ویرایش تنظیمات انبار را ندارید.' : 'شما اجازه ایجاد تنظیمات انبار را ندارید.'}</Alert>
       ) : null}
       {snapshot.copiedFromPeriodTitle ? (
-        <p className="rounded-2xl border border-line bg-warning-soft px-4 py-3 text-sm font-bold text-warning">
+        <p className="notice">
           این دوره هنوز تنظیمات ندارد؛ تنظیمات دوره «{snapshot.copiedFromPeriodTitle}» نمایش داده شده است. پس از بازبینی، ذخیره کنید.
         </p>
       ) : null}
-      {snapshot.locked ? (
-        <p className="rounded-2xl border border-line bg-warning-soft px-4 py-3 text-sm font-bold text-warning">
-          در این دوره کالا تعریف شده است؛ لایه‌های کدینگ، ردیف کالا و جداکننده قابل تغییر نیست. ویژگی‌ای که در ترکیب کالا استفاده شده نیز جداگانه قفل است.
-        </p>
-      ) : null}
 
-      <nav aria-label="بخش‌های صفحه" className="flex flex-wrap gap-2">
-        {[['layers', 'لایه‌های کالا'], ['attrs', 'ویژگی‌ها'], ['rules', 'قواعد']].map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className="h-11 rounded-xl border border-line bg-white px-5 font-bold text-title outline-none hover:border-teal-deep focus-visible:ring-3 focus-visible:ring-teal-deep"
-            onClick={() => document.getElementById(id ?? '')?.scrollIntoView({ block: 'start' })}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      <div className="info">
+        <nav className="box nav" aria-label="بخش‌های صفحه">
+          {[['layers', 'لایه‌های کالا'], ['attrs', 'ویژگی‌ها'], ['rules', 'قواعد']].map(([id, label], i) => (
+            <button key={id} type="button" onClick={() => document.getElementById(id ?? '')?.scrollIntoView({ block: 'start' })}>
+              <i aria-hidden="true">{faNumber(i + 1)}</i>{label}
+            </button>
+          ))}
+        </nav>
+        <div className={`box ${errors.length > 0 ? 'invalid' : 'ready'}`} aria-live="polite">
+          <b>{errors.length > 0 ? `${faNumber(errors.length)} مورد باید اصلاح شود` : readOnly ? '✓ تنظیمات کامل است' : '✓ آماده ذخیره'}</b>
+          {errors.slice(0, shownErrors).map((message, i) => <div key={i} className="problem">{message}</div>)}
+          {errors.length === 0 ? <div className="sub">عنوان‌ها و کدها کامل است.</div> : null}
+          {errors.length > shownErrors ? <div className="sub">و {faNumber(errors.length - shownErrors)} مورد دیگر</div> : null}
+        </div>
+        <div className="box">
+          <span className={`badge ${structureLocked ? 'locked' : 'open'}`}>{structureLocked ? 'دارای کالا · قفل' : 'بدون کالا · باز'}</span>
+          <div className="sub">
+            {structureLocked
+              ? 'در این دوره کالا تعریف شده است؛ لایه‌های کدینگ، ردیف کالا و جداکننده قابل تغییر نیست. هر ویژگی پس از استفاده در ترکیب کالا جداگانه قفل می‌شود.'
+              : 'بعد از تعریف اولین کالا، لایه‌های کدینگ قفل می‌شود و هر ویژگی پس از استفاده در ترکیب کالا.'}{' '}
+            تنظیمات {snapshot.periodTitle} به دوره بعد کپی می‌شود.
+          </div>
+        </div>
+      </div>
 
       <LayersSection {...sectionProps} />
       <AttributesSection
@@ -197,18 +194,24 @@ export function InventorySettingsPage({ canCreate, canEdit, onUnauthenticated }:
       />
       <RulesSection {...sectionProps} />
 
-      <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 shadow-lg">
-        <p className="me-auto text-sm text-sub">
-          {readOnly ? 'نمایش فقط خواندنی' : `تنظیمات برای دوره مالی ${snapshot.periodTitle} ذخیره می‌شود.`}
-        </p>
-        <p role="status" className="font-bold text-teal-deep">{saved && !dirty ? 'تنظیمات ذخیره شد.' : ''}</p>
+      {saveErrors.length > 0 ? (
+        <div ref={errorBox} role="alert" className="alert">
+          <div>ذخیره انجام نشد</div>
+          {saveErrors.slice(0, shownErrors).map((message, i) => <div key={i} className="font-normal">{message}</div>)}
+          {saveErrors.length > shownErrors ? <div className="font-normal">و {faNumber(saveErrors.length - shownErrors)} مورد دیگر</div> : null}
+          <button type="button" className="ghost" onClick={() => setAttempt((value) => value + 1)}>
+            بارگذاری اطلاعات تازه (تغییرات ذخیره‌نشده حذف می‌شود)
+          </button>
+        </div>
+      ) : null}
+
+      <div className="savebar">
+        <span className="sub">{footNote}</span>
+        <span role="status">{saved && !dirty ? 'تنظیمات ذخیره شد.' : ''}</span>
         {readOnly ? null : (
           <>
-            {errors.length > 0 ? <span className="text-sm font-bold text-danger">{faNumber(errors.length)} مورد باید اصلاح شود</span> : null}
-            <Button type="button" variant="outline" size="lg" disabled={!dirty || saving} onClick={revert}>انصراف</Button>
-            <Button type="button" size="lg" disabled={!canSave} onClick={() => void save()}>
-              {saving ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
-            </Button>
+            <button type="button" className="ghost" disabled={!dirty || saving} onClick={revert}>انصراف</button>
+            <button type="button" className="primary" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
           </>
         )}
       </div>

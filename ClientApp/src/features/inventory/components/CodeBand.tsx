@@ -1,20 +1,20 @@
 import type { ReactNode } from 'react';
 import { capacity, faNumber, kindLabel, sampleCode, type CodeKind, type CodingSettings } from '../model';
-import { accent } from './controls';
+import { Icon } from './controls';
 
-type Segment = { key: string; title: string; code: string; kind: CodeKind; length: number; digits: string };
+type Segment = { key: string; title: string; code: string; kind: CodeKind; length: number; tone: string };
 
 const sampleIndexes = [1, 3, 7, 2];
 
 /** Page header: title, actions and a live preview of the item code built from the current settings. */
-export function CodeBand({ settings, periodTitle, actions }: { settings: CodingSettings; periodTitle: string; actions: ReactNode }) {
+export function CodeBand({ settings, companyName, periodTitle, actions }: { settings: CodingSettings; companyName: string; periodTitle: string; actions: ReactNode }) {
   const segments: Segment[] = settings.layers.map((layer, i) => ({
     key: layer.key,
     title: layer.title.trim() || 'بدون عنوان',
     code: sampleCode(layer.length, layer.kind, sampleIndexes[i] ?? 1),
     kind: layer.kind,
     length: layer.length,
-    digits: accent(i).digits,
+    tone: String(i % 3),
   }));
   if (settings.itemSerial.enabled) {
     segments.push({
@@ -23,7 +23,7 @@ export function CodeBand({ settings, periodTitle, actions }: { settings: CodingS
       code: sampleCode(settings.itemSerial.length, settings.itemSerial.kind),
       kind: settings.itemSerial.kind,
       length: settings.itemSerial.length,
-      digits: 'text-warning border-t-warning',
+      tone: 'serial',
     });
   }
 
@@ -46,48 +46,43 @@ export function CodeBand({ settings, periodTitle, actions }: { settings: CodingS
   ];
 
   return (
-    <header className="flex flex-col gap-4 rounded-3xl bg-linear-to-l from-night via-navy to-teal-deep p-5 text-white shadow-lg">
-      <div className="flex flex-wrap items-center gap-3">
+    <header className="band">
+      <div className="band-top">
+        <span className="band-icon"><Icon name="box" size={27} /></span>
         <div>
-          <h1 className="text-2xl font-extrabold">ساختار کدینگ کالا و ویژگی</h1>
-          <p className="text-xs text-on-navy">انبار ‹ تنظیمات ‹ تنظیمات انبار، کالا و ویژگی — دوره مالی {periodTitle}</p>
+          <h1>ساختار کدینگ کالا و ویژگی</h1>
+          <div className="band-path">انبار ‹ تنظیمات ‹ تنظیمات انبار، کالا و ویژگی — {companyName}، دوره مالی {periodTitle}</div>
         </div>
-        <div className="ms-auto flex flex-wrap gap-2">{actions}</div>
+        <div className="band-actions">{actions}</div>
       </div>
 
-      <section aria-label="پیش‌نمایش زنده کد کالا" className="rounded-2xl bg-white p-4 text-title">
-        <div dir="ltr" className="flex items-start gap-1.5 overflow-x-auto pb-1">
+      <section className="plate" aria-label="پیش‌نمایش زنده کد کالا">
+        <div dir="ltr" className="ruler">
           {segments.map((segment) => (
-            <div key={segment.key} className="min-w-24 flex-1 text-center">
-              <div className={`whitespace-nowrap rounded-xl border border-line border-t-4 bg-wash-top px-2 text-3xl font-extrabold leading-[3.6rem] tracking-widest ${segment.digits}`}>
-                {segment.code}
-              </div>
-              <div aria-hidden="true" className="mx-2 mt-1.5 h-2 rounded-b-md border-2 border-t-0 border-line" />
-              <div dir="rtl" className="text-sm font-extrabold">{segment.title}</div>
-              <div dir="rtl" className="text-xs text-sub">
-                {kindLabel[segment.kind]}، {faNumber(segment.length)} رقم
-              </div>
+            <div key={segment.key} className="cell" style={{ flex: `${Math.max(2, segment.code.length)} 1 0` }}>
+              <div className="digits" data-d={segment.tone}>{segment.code}</div>
+              <div className="dim" aria-hidden="true" />
+              <div dir="rtl" className="cell-title">{segment.title}</div>
+              <div dir="rtl" className="mini">{kindLabel[segment.kind]} · {faNumber(segment.length)}</div>
             </div>
           ))}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
-          <b className="text-sm">کد کامل همراه ویژگی‌ها</b>
-          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-extrabold tracking-wide">
-            <bdi className="rounded-lg bg-navy px-3 py-0.5 text-white">{itemCode}</bdi>
+        <div className="full-code">
+          <b>کد کامل همراه ویژگی‌ها</b>
+          <div dir="ltr" className="code-parts">
+            <bdi className="code-item">{itemCode}</bdi>
             {suffix ? (
               <>
-                <span aria-hidden="true" className="text-faint">/</span>
-                <bdi className="rounded-lg border border-teal/30 bg-teal-soft px-3 py-0.5 text-teal-deep">{suffix}</bdi>
+                <span aria-hidden="true" className="code-slash">/</span>
+                <bdi className="code-suffix">{suffix}</bdi>
               </>
             ) : null}
           </div>
-          <ul className="ms-auto flex flex-wrap gap-2">
+          <div className="stats">
             {stats.map((stat) => (
-              <li key={stat.label} className="rounded-full border border-line px-3 text-xs">
-                {stat.label} <b className="text-teal-deep">{stat.value}</b>
-              </li>
+              <span key={stat.label} className="chip">{stat.label} <b>{stat.value}</b></span>
             ))}
-          </ul>
+          </div>
         </div>
       </section>
     </header>

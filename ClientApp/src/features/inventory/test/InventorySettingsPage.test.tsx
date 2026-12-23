@@ -49,7 +49,7 @@ function serve(get: unknown, put: () => Response | Promise<Response> = () => jso
 }
 
 const page = ({ canCreate = true, canEdit = true } = {}) =>
-  render(<InventorySettingsPage canCreate={canCreate} canEdit={canEdit} onUnauthenticated={() => true} />);
+  render(<InventorySettingsPage companyName="شرکت نمونه" canCreate={canCreate} canEdit={canEdit} onUnauthenticated={() => true} />);
 const save = () => screen.getAllByRole('button', { name: 'ذخیره تغییرات' })[0] as HTMLButtonElement;
 const title = () => screen.findByRole('textbox', { name: 'عنوان لایه ۱' });
 
@@ -128,7 +128,7 @@ describe('InventorySettingsPage', () => {
     page();
     await title();
 
-    await user.click(screen.getByRole('button', { name: 'ساختار درختی' }));
+    await user.click(screen.getByRole('button', { name: 'ویرایش ساختار' }));
     const dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('button', { name: '+ افزودن لایه' }));
     await user.click(dialog.getByRole('button', { name: 'افزایش طول کد لایه درختی ۲' }));

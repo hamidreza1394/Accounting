@@ -1,11 +1,9 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '@/components/ui/button';
 import { attributeErrors, codeError, duplicated, faNumber, kindLabel, levelSum, limits, newKey, normalizeCode, sampleCode, type Attribute, type AttributeValue, type Layer } from '../model';
-import { accent, addClass, inputClass, KindSegment, RemoveButton, Stepper } from './controls';
+import { accent, Icon, KindSegment, RemoveButton, Stepper } from './controls';
 
 const focusable = 'button:not([disabled]), input:not([disabled]), select:not([disabled])';
-const indents = ['', 'ms-4', 'ms-8', 'ms-12', 'ms-16', 'ms-20', 'ms-24', 'ms-28', 'ms-32', 'ms-36'];
 
 export type AttributeDialogProps = {
   attribute: Attribute;
@@ -90,98 +88,98 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
   else if (tree && room < 1) addText = 'طول کد ویژگی پر شده است؛ برای لایه تازه آن را بیشتر کنید';
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-night/60 p-3">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={trapFocus}
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-wash-top shadow-2xl outline-none"
-      >
-        <header className="flex items-center gap-3 bg-linear-to-l from-night via-navy to-teal-deep px-5 py-4 text-white">
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-lg font-extrabold">{tree ? `ساختار درختی «${title}»` : `مقادیر «${title}»`}</h2>
-            <p className="text-xs text-on-navy">
+    <div className="inv veil">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={trapFocus} className="dialog">
+        <header className="dialog-head">
+          <span className="dialog-icon"><Icon name="tree" size={23} /></span>
+          <div>
+            <h2 id={titleId}>{tree ? `ساختار درختی «${title}»` : `مقادیر «${title}»`}</h2>
+            <p>
               {tree
                 ? 'برای هر لایه عنوان، نوع و طول کد را مشخص کنید.'
                 : `مقادیر مجاز و کد هرکدام (${kindLabel[attribute.kind]}، تا ${faNumber(attribute.length)} نویسه).`}
             </p>
           </div>
-          <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold">
-            {tree ? `${faNumber(count)} از ${faNumber(max)} لایه` : `${faNumber(count)} مقدار`}
-          </span>
+          <span className="glass">{tree ? `${faNumber(count)} از ${faNumber(max)} لایه` : `${faNumber(count)} مقدار`}</span>
+          <button type="button" className="glassbtn square" aria-label="بستن بدون اعمال تغییر" onClick={onCancel}>×</button>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-4">
-          {tree ? (
-            <p className="rounded-xl border border-line bg-white px-4 py-2 text-sm text-sub">
-              مجموع طول کد: <b className="text-teal-deep">{faNumber(levelSum(attribute.levels))} از {faNumber(attribute.length)}</b>
-            </p>
-          ) : null}
-
-          {tree
-            ? attribute.levels.map((level, i) => (
-                <div key={level.key} className={`flex flex-wrap items-center gap-2.5 rounded-2xl border border-line bg-white p-2.5 ${indents[i] ?? ''}`}>
-                  <span aria-hidden="true" className={`flex size-9 items-center justify-center rounded-xl font-extrabold text-white ${accent(i).badge}`}>{faNumber(i + 1)}</span>
-                  <input
-                    className={`${inputClass} flex-1 basis-40`}
-                    aria-label={`عنوان لایه درختی ${faNumber(i + 1)}`}
-                    aria-invalid={!level.title.trim() || duplicated(attribute.levels.map((item) => item.title), level.title)}
-                    placeholder={`عنوان لایه ${faNumber(i + 1)}`}
-                    maxLength={limits.title}
-                    readOnly={readOnly}
-                    value={level.title}
-                    onChange={(event) => setLevel(level.key, { title: event.target.value })}
-                  />
-                  <div className="w-60">
-                    <KindSegment label={`نوع کد لایه درختی ${faNumber(i + 1)}`} value={level.kind} disabled={frozen} onChange={(kind) => setLevel(level.key, { kind })} />
-                  </div>
-                  <Stepper label={`طول کد لایه درختی ${faNumber(i + 1)}`} value={level.length} min={1} max={level.length + room} disabled={frozen} onChange={(length) => setLevel(level.key, { length })} />
-                  <RemoveButton label={`حذف لایه درختی ${faNumber(i + 1)}`} disabled={frozen} onClick={() => onChange({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
+        <div className="dialog-body">
+          <div className="stack">
+            {tree ? (
+              <div className="path">
+                <div className="items">
+                  {attribute.levels.map((level, i) => (
+                    <span key={level.key} className="items">
+                      {i > 0 ? <span aria-hidden="true" className="arrow">‹</span> : null}
+                      <span className="tag tree">{level.title.trim() || `لایه ${faNumber(i + 1)}`}</span>
+                    </span>
+                  ))}
                 </div>
-              ))
-            : attribute.values.map((value, i) => {
-                const saved = locked && value.id !== null;
-                return (
-                  <div key={value.key} className="flex items-center gap-2.5 rounded-2xl border border-line bg-white p-2.5">
-                    <span aria-hidden="true" className={`flex size-9 shrink-0 items-center justify-center rounded-xl font-extrabold text-white ${accent(i).badge}`}>{faNumber(i + 1)}</span>
-                    <input
-                      className={`${inputClass} flex-1`}
-                      aria-label={`عنوان مقدار ${faNumber(i + 1)}`}
-                      aria-invalid={!value.title.trim() || duplicated(attribute.values.map((item) => item.title), value.title)}
-                      placeholder="عنوان مقدار"
-                      maxLength={limits.title}
-                      readOnly={readOnly}
-                      value={value.title}
-                      onChange={(event) => setValue(value.key, { title: event.target.value })}
-                    />
-                    <input
-                      className={`${inputClass} !w-28 text-center`}
-                      dir="ltr"
-                      aria-label={`کد مقدار ${faNumber(i + 1)}`}
-                      aria-invalid={codeError(value.code, attribute.kind, attribute.length) !== '' || duplicated(attribute.values.map((item) => item.code), value.code)}
-                      placeholder="کد"
-                      readOnly={readOnly || saved}
-                      value={value.code}
-                      onChange={(event) => setValue(value.key, { code: normalizeCode(event.target.value) })}
-                    />
-                    <RemoveButton label={`حذف مقدار ${faNumber(i + 1)}`} disabled={readOnly || saved} onClick={() => onChange({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
+                <span className="sub">مجموع طول کد: <b>{faNumber(levelSum(attribute.levels))} از {faNumber(attribute.length)}</b></span>
+              </div>
+            ) : null}
+
+            {tree
+              ? attribute.levels.map((level, i) => (
+                  <div key={level.key} className="branch" style={{ '--depth': i } as CSSProperties}>
+                    {i > 0 ? <span className="elbow" aria-hidden="true" /> : null}
+                    <div className="node" data-c={accent(i)}>
+                      <span aria-hidden="true" className="num small">{faNumber(i + 1)}</span>
+                      <input
+                        type="text"
+                        aria-label={`عنوان لایه درختی ${faNumber(i + 1)}`}
+                        aria-invalid={!level.title.trim() || duplicated(attribute.levels.map((item) => item.title), level.title)}
+                        placeholder={`عنوان لایه ${faNumber(i + 1)}`}
+                        maxLength={limits.title}
+                        readOnly={readOnly}
+                        value={level.title}
+                        onChange={(event) => setLevel(level.key, { title: event.target.value })}
+                      />
+                      <KindSegment label={`نوع کد لایه درختی ${faNumber(i + 1)}`} value={level.kind} disabled={frozen} onChange={(kind) => setLevel(level.key, { kind })} />
+                      <Stepper label={`طول کد لایه درختی ${faNumber(i + 1)}`} value={level.length} min={1} max={level.length + room} disabled={frozen} onChange={(length) => setLevel(level.key, { length })} />
+                      <RemoveButton label={`حذف لایه درختی ${faNumber(i + 1)}`} disabled={frozen} onClick={() => onChange({ ...attribute, levels: attribute.levels.filter((item) => item.key !== level.key) })} />
+                    </div>
                   </div>
-                );
-              })}
-          <button type="button" className={`${addClass} shrink-0`} disabled={readOnly || full} onClick={add}>
-            {addText}
-          </button>
+                ))
+              : attribute.values.map((value, i) => {
+                  const saved = locked && value.id !== null;
+                  return (
+                    <div key={value.key} className="node" data-c={accent(i)}>
+                      <span aria-hidden="true" className="num small">{faNumber(i + 1)}</span>
+                      <input
+                        type="text"
+                        aria-label={`عنوان مقدار ${faNumber(i + 1)}`}
+                        aria-invalid={!value.title.trim() || duplicated(attribute.values.map((item) => item.title), value.title)}
+                        placeholder="عنوان مقدار"
+                        maxLength={limits.title}
+                        readOnly={readOnly}
+                        value={value.title}
+                        onChange={(event) => setValue(value.key, { title: event.target.value })}
+                      />
+                      <input
+                        type="text"
+                        className="code"
+                        dir="ltr"
+                        aria-label={`کد مقدار ${faNumber(i + 1)}`}
+                        aria-invalid={codeError(value.code, attribute.kind, attribute.length) !== '' || duplicated(attribute.values.map((item) => item.code), value.code)}
+                        placeholder="کد"
+                        readOnly={readOnly || saved}
+                        value={value.code}
+                        onChange={(event) => setValue(value.key, { code: normalizeCode(event.target.value) })}
+                      />
+                      <RemoveButton label={`حذف مقدار ${faNumber(i + 1)}`} disabled={readOnly || saved} onClick={() => onChange({ ...attribute, values: attribute.values.filter((item) => item.key !== value.key) })} />
+                    </div>
+                  );
+                })}
+            <button type="button" className="add" disabled={readOnly || full} onClick={add}>{addText}</button>
+          </div>
         </div>
 
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white px-5 py-3">
-          {error && !readOnly ? <p role="alert" className="me-auto text-sm font-bold text-danger">{error}</p> : null}
-          <Button type="button" variant="outline" size="lg" onClick={onCancel}>{readOnly ? 'بستن' : 'انصراف'}</Button>
-          {readOnly ? null : (
-            <Button type="button" size="lg" className="min-w-40" disabled={error !== ''} onClick={onConfirm}>تأیید</Button>
-          )}
+        <footer className="dialog-foot">
+          {error && !readOnly ? <span role="alert">{error}</span> : null}
+          <button type="button" className="ghost" onClick={onCancel}>{readOnly ? 'بستن' : 'انصراف'}</button>
+          {readOnly ? null : <button type="button" className="primary" disabled={error !== ''} onClick={onConfirm}>تأیید</button>}
         </footer>
       </div>
     </div>,

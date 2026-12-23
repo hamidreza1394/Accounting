@@ -22,49 +22,43 @@ const separators = [
 
 export function RulesSection({ settings, onChange, readOnly, locked }: SectionProps) {
   const toggle = (rule: Rule) => (
-    <li key={rule.key} className="flex items-center gap-3 border-t border-line px-4 py-3">
-      <span className="flex-1">
+    <div key={rule.key} className="rule">
+      <div>
         <b className="block">{rule.label}</b>
-        <span className="text-sm text-sub">{rule.hint}</span>
-      </span>
+        <span className="sub">{rule.hint}</span>
+      </div>
       <Switch
         label={rule.label}
         checked={settings.rules[rule.key]}
         disabled={readOnly}
         onChange={(value) => onChange({ ...settings, rules: { ...settings.rules, [rule.key]: value } })}
       />
-    </li>
+    </div>
   );
 
   return (
-    <Section id="rules" title="قواعد کدگذاری" subtitle="حرف فارسی در کد مجاز نیست؛ حروف کوچک و بزرگ انگلیسی یکی حساب می‌شوند.">
-      <div className="grid items-start gap-3 md:grid-cols-2">
-        <div className="overflow-hidden rounded-2xl border border-line">
-          <h3 className="bg-teal-soft px-4 py-2 text-sm font-bold text-teal-deep">قواعد کد</h3>
-          <ul>
-            <li className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
-              <span className="flex-1">
-                <b className="block">جداکننده بخش‌ها</b>
-                <span className="text-sm text-sub">بین لایه‌های کد</span>
-              </span>
-              <select
-                aria-label="جداکننده بخش‌ها"
-                className="h-11 rounded-xl border border-line bg-white px-3 outline-none focus-visible:ring-3 focus-visible:ring-teal-deep disabled:opacity-50"
-                value={settings.separator}
-                disabled={readOnly || locked}
-                onChange={(event) => onChange({ ...settings, separator: event.target.value })}
-              >
+    <Section id="rules" icon="sliders" title="قواعد کدگذاری" subtitle="حرف فارسی در کد مجاز نیست؛ حروف کوچک و بزرگ انگلیسی یکی حساب می‌شوند.">
+      <div className="rules">
+        <div className="rule-box">
+          <h3>قواعد کد</h3>
+          <div className="rule">
+            <div>
+              <b className="block">جداکننده بخش‌ها</b>
+              <span className="sub">بین لایه‌های کد</span>
+            </div>
+            <div className="pick">
+              <select aria-label="جداکننده بخش‌ها" value={settings.separator} disabled={readOnly || locked} onChange={(event) => onChange({ ...settings, separator: event.target.value })}>
                 {separators.map((item) => (
                   <option key={item.value} value={item.value}>{item.label}</option>
                 ))}
               </select>
-            </li>
-            {codeRules.map(toggle)}
-          </ul>
+            </div>
+          </div>
+          {codeRules.map(toggle)}
         </div>
-        <div className="overflow-hidden rounded-2xl border border-line">
-          <h3 className="bg-teal-soft px-4 py-2 text-sm font-bold text-teal-deep">قواعد نام کالا</h3>
-          <ul>{nameRules.map(toggle)}</ul>
+        <div className="rule-box">
+          <h3>قواعد نام کالا</h3>
+          {nameRules.map(toggle)}
         </div>
       </div>
     </Section>
