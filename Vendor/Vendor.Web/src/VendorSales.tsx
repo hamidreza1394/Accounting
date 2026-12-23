@@ -225,12 +225,18 @@ async function readError(response: Response): Promise<string> {
 async function approveNow(created: Response): Promise<void> {
   const approval = await created.json() as { id?: string; rowVersion?: string };
   if (!approval.id || !approval.rowVersion) throw new Error('درخواست ثبت شد اما شناسهٔ تصمیم از سرور دریافت نشد.');
-  const response = await fetch(`/api/vendor/approvals/${approval.id}/decision`, {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await mutationToken() },
-    body: JSON.stringify({ decision: 'Approved', rowVersion: approval.rowVersion }),
-  });
-  if (!response.ok) throw new Error(`${await readError(response)} درخواست ثبت‌شده در مسیر /approvals در انتظار تکمیل است.`);
+  try {
+    const response = await fetch(`/api/vendor/approvals/${approval.id}/decision`, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await mutationToken() },
+      body: JSON.stringify({ decision: 'Approved', rowVersion: approval.rowVersion }),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+  } catch (reason) {
+    // The request exists already: point to it instead of inviting a second one.
+    const detail = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'ارتباط با سرور قطع شد.';
+    throw new Error(`${detail} درخواست ثبت شده است؛ آن را از مسیر /approvals تکمیل کنید و دوباره ثبت نکنید.`);
+  }
 }
 
 async function mutationToken(): Promise<string> {
@@ -660,6 +666,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
       await openOrderDetail(row.orderId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ارسال برای تأیید ناموفق بود.');
+      // The row may already be waiting for a decision; show its real state.
+      await openOrderDetail(row.orderId);
     } finally { setBusyAmendment(false); }
   }
 
@@ -730,6 +738,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
       // verify permission (D-108); without it the request stays for an operator who has it.
       if (permissions.includes('vendor.payments.verify')) {
         await approveNow(response);
+        await load();
         setNotice(action === 'verify' ? 'پرداخت تأیید شد.' : 'پرداخت رد شد.');
       } else {
         setNotice('درخواست ثبت شد؛ حساب شما مجوز تأیید پرداخت ندارد. کاربر دارای مجوز از نشانی /approvals تأیید می‌کند.');
