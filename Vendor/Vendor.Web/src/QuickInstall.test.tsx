@@ -6,7 +6,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   status, headers: { 'Content-Type': 'application/json' },
 });
 
-function api(licenseFails: () => boolean) {
+function api(licenseFails: () => boolean, signingFails: () => boolean = () => false) {
   const posts: string[] = [];
   const licenses: { productCode?: string }[] = [];
   const companies: { companyName?: string }[] = [];
@@ -26,7 +26,8 @@ function api(licenseFails: () => boolean) {
     if (url === '/api/vendor/licenses/l1/envelope/export') return new Response('{"kid":"k"}');
     if (url === '/api/vendor/provisioning-requests/') { companies.push(JSON.parse(String(init?.body))); return json({ id: 'p1' }, 201); }
     if (url === '/api/vendor/provisioning-requests/p1') return json({ status: 'AwaitingSigner', rowVersion: 'r3' });
-    if (url === '/api/vendor/provisioning-requests/p1/package/export') return json({ keyId: 'k' });
+    if (url === '/api/vendor/approvals/pending/provisioning/p1') return json({ status: 'None' });
+    if (url === '/api/vendor/provisioning-requests/p1/package/export') return signingFails() ? json({ error: 'signing_unavailable' }, 503) : json({ keyId: 'k' });
     return json({}, 404);
   }));
   return Object.assign(posts, { licenses, companies });
@@ -82,5 +83,17 @@ describe('QuickInstall', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('تاریخ');
     expect(posts).toHaveLength(0);
+  });
+
+  it('still hands out the lock when the company package cannot be signed', async () => {
+    api(() => false, () => true);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
+    fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعریف خودکار شرکت');
+    expect(screen.getByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
   });
 });

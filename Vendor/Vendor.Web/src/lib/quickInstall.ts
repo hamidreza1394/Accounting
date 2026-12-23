@@ -65,13 +65,14 @@ const CODE_MESSAGES: Record<string, string> = {
   license_envelope_not_currently_valid: 'اعتبار لایسنس هنوز شروع نشده یا پایان یافته است.',
   license_envelope_signing_key_untrusted: 'کلید امضای این لایسنس در Trust سرور Vendor معتبر نیست.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
-  approval_already_pending: 'صدور این لایسنس نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
+  approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
   idempotency_key_mismatch: 'برای این نصب قبلاً لایسنسی با مشخصات دیگر ثبت شده است.',
   license_envelope_not_ready: 'فایل قفل هنوز آماده نیست؛ صدور کامل نشده است.',
   invalid_provisioning_configuration: 'نام شرکت یا نام کاربری مدیر (۳ تا ۶۴ نویسه) معتبر نیست.',
   invalid_provisioning_admin_email: 'ایمیل مدیر معتبر نیست.',
   invalid_provisioning_subsystems: 'زیرسیستم‌های انتخاب‌شده در بستهٔ راه‌اندازی قابل استفاده نیستند.',
+  provisioning_request_id_conflict: 'درخواست راه‌اندازی قبلاً با مشخصات دیگری ثبت شده است؛ آن را در صفحهٔ «راه‌اندازی» ببینید.',
   provisioning_target_inactive: 'مشتری یا نصب فعال نیست.',
 };
 
@@ -153,8 +154,12 @@ async function setUpCompany(
   const request = await getJson<{ status: string; rowVersion: string }>(url, fail);
   if (request.status === 'AwaitingSigner') {
     if (!progress.approval) {
-      const approval = await post<{ id?: string; rowVersion?: string }>(
-        `${url}/approval-request`, { rowVersion: request.rowVersion });
+      // A request whose answer was lost is picked up again instead of failing as "already pending".
+      const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
+        `/api/vendor/approvals/pending/provisioning/${progress.provisioningId}`, fail);
+      const approval = pending.status === 'Pending'
+        ? pending
+        : await post<{ id?: string; rowVersion?: string }>(`${url}/approval-request`, { rowVersion: request.rowVersion });
       save({ approval: { ...approval, id: created(approval) } });
     }
     await post(`/api/vendor/approvals/${progress.approval!.id}/decision`,

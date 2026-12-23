@@ -161,9 +161,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       )}
 
-      {finished ? (
+      {progress.envelopeJson && (
         <div role="status" className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p><b>قفل ساخته شد.</b></p>
+          {!finished && <p>تعریف شرکت هنوز کامل نشده است؛ فایل قفل آماده و قابل دریافت است.</p>}
           {progress.packageJson && <p>در برنامهٔ مشتری اول فایل قفل و سپس فایل راه‌اندازی شرکت را وارد کنید. فایل راه‌اندازی مهلت محدود دارد.</p>}
           <p>شناسهٔ نصب (در تنظیم <span dir="ltr">Provisioning:InstallationId</span> برنامهٔ مشتری):{' '}
             <code dir="ltr">{progress.installationId}</code></p>
@@ -174,7 +175,9 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
             <Button type="button" variant="outline" onClick={() => window.location.reload()}>مشتری بعدی</Button>
           </div>
         </div>
-      ) : (
+      )}
+
+      {!finished && (
         <Button type="submit" disabled={busy}>
           {busy ? 'در حال ساخت قفل…' : started ? 'ادامه از مرحلهٔ ناموفق' : 'ثبت و ساخت قفل'}
         </Button>
