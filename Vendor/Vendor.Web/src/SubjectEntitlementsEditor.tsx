@@ -64,7 +64,7 @@ export type SubjectEntitlementRequest = {
   features?: CompanyFeature[] | null;
 };
 
-type PageResponse<T> = { items: T[]; hasNextPage: boolean };
+type PageResponse<T> = { items: T[]; hasNextPage: boolean; totalCount?: number };
 type Props = {
   customerId: string;
   subjects: SubjectDraft[];
@@ -236,6 +236,7 @@ export function SubjectEntitlementsEditor({
   const [available, setAvailable] = useState<SubjectResponse[]>([]);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [kind, setKind] = useState<SubjectKind>('legal');
@@ -257,6 +258,7 @@ export function SubjectEntitlementsEditor({
       if (!active) return;
       setAvailable(body.items.filter(item => item.status === 'Active'));
       setHasNextPage(body.hasNextPage === true);
+      setTotalCount(body.totalCount ?? body.items.length);
     }).catch(reason => {
       if (active) { setAvailable([]); setError(reason instanceof Error ? reason.message : 'دریافت Subjectها ناموفق بود.'); }
     }).finally(() => { if (active) setLoading(false); });
@@ -298,6 +300,17 @@ export function SubjectEntitlementsEditor({
     onSubjectsChange(next);
   }
 
+  /** «شخص حقوقی», then «شخص حقوقی ۲», … so subjects without an own description stay distinguishable. */
+  function defaultDescriptor(): string {
+    const base = kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی';
+    const used = new Set([...available, ...subjects].map(item => item.descriptor));
+    // Only one page is loaded: beyond it, numbering starts after every stored subject.
+    const morePages = page > 1 || hasNextPage;
+    let candidate = morePages ? `${base} ${(totalCount + 1).toLocaleString('fa-IR')}` : base;
+    for (let number = morePages ? totalCount + 2 : 2; used.has(candidate); number++) candidate = `${base} ${number.toLocaleString('fa-IR')}`;
+    return candidate;
+  }
+
   async function createSubject() {
     if (disabled || creating || !customerId) return;
     setCreating(true);
@@ -311,7 +324,7 @@ export function SubjectEntitlementsEditor({
       const response = await fetch('/api/vendor/license-subjects/', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token.requestToken },
-        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() || (kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی') }),
+        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() || defaultDescriptor() }),
       });
       if (!response.ok) {
         let code = '';

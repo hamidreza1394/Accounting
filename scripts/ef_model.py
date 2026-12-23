@@ -1321,7 +1321,9 @@ def derive_model(repository_root: str) -> dict[str, Any]:
         for index in entity["indexes"]:
             covering.append((list(index["columns"]), bool(index["unique"])))
 
-        for foreign_key in entity["foreign_keys"]:
+        # Longest first: EF Core removes the index of a shorter foreign key once a longer
+        # one that starts with the same columns gets its index, in either declaration order.
+        for foreign_key in sorted(entity["foreign_keys"], key=lambda item: -len(item["columns"])):
             columns = list(foreign_key["columns"])
             unique = bool(foreign_key.get("unique"))
 

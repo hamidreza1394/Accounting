@@ -2171,7 +2171,7 @@ export default function App() {
             </Suspense>
           ) : activeSection === 'quickInstall' ? (
             <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری…</p>}>
-              <QuickInstall canSupport={permissions.includes('vendor.contracts.manage')} />
+              <QuickInstall canSupport={['vendor.contracts.manage', 'vendor.contracts.read'].every(code => permissions.includes(code))} />
             </Suspense>
           ) : activeSection === 'approvals' ? (
             <Suspense

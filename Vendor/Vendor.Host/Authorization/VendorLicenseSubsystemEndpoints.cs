@@ -19,8 +19,12 @@ public static class VendorLicenseSubsystemEndpoints
             VendorLicenseAmendmentIssuanceService issuance, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (!await antiforgery.IsRequestValidAsync(context))
+            // Enforced by exception, not by a caller-derived flag (CWE-807); see the customer status change.
+            try { await antiforgery.ValidateRequestAsync(context); }
+            catch (AntiforgeryValidationException)
+            {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
             // It edits and signs a license, so both permissions are required, each scoped to this license.
             foreach (var permission in new[]
                      { VendorPermissionCatalog.LicensesManage, VendorPermissionCatalog.LicensesIssue })

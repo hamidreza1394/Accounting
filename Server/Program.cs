@@ -284,6 +284,9 @@ if (!setupRequired)
     // Register it only after the shared connection is configured; setup mode stays DB-free.
     builder.Services.AddTradePersistence(connectionString!);
 
+    // Replaced by the real item store when item definition is built (D-155).
+    builder.Services.AddScoped<Infrastructure.Inventory.IInventoryItemRegistry, Infrastructure.Inventory.NoInventoryItemRegistry>();
+
     // The single server-side decision point for company access. It reads the
     // memberships from the database on each request; it never trusts a client company id.
     builder.Services.Configure<Infrastructure.Tenancy.TenantResolutionSettings>(

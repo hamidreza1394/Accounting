@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Server.Api.Inventory;
 using Server.Api.Trade;
 
 namespace Server.Api;
@@ -83,6 +84,7 @@ public static class ApiEndpoints
                 api.MapGet("/companies/{companyId:guid}/overview", GetCompanyOverviewAsync);
                 api.MapWorkContextEndpoints();
                 api.MapTradeEndpoints();
+                api.MapInventorySettingsEndpoints();
                 api.MapCustomerBoundaryEndpoints();
                 api.MapGet("/provisioning/enrollment/antiforgery", GetAntiforgeryToken)
                         .AllowAnonymous()

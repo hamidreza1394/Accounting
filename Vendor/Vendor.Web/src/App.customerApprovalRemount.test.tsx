@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 
@@ -34,7 +34,7 @@ function page(items: Record<string, unknown>[]) {
 const PERMISSIONS = [
   'vendor.customers.read',
   'vendor.customers.manage',
-  'vendor.installations.manage',
+  'vendor.installations.read', 'vendor.installations.manage',
   'vendor.licenses.read',
   'vendor.licenses.manage',
   'vendor.licenses.issue',
@@ -126,6 +126,11 @@ afterEach(() => {
 });
 
 describe('customer status approval across a real unmount', () => {
+  // The lazy pages are loaded up front: compiling them on a busy CI runner can outlast any query timeout.
+  beforeAll(async () => {
+    await Promise.all([import('./QuickInstall'), import('./BusinessLists')]);
+  }, 120_000);
+
   it('recovers the Pending approval of the server after leaving and re-entering the business pages', async () => {
     const api = installApi();
     render(<App />);

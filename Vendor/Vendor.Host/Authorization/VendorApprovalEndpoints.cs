@@ -244,6 +244,12 @@ public static class VendorApprovalEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (request.ResourceType == "customer")
+            {
+                // The customer may have been deleted since it was read; its approval could never be decided.
+                await VendorRowLocks.CustomerAsync(db, request.ResourceId, ct);
+                if (!await db.Customers.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
+            }
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),
@@ -299,16 +305,35 @@ public static class VendorApprovalEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
-            var resourceType = await db.ApprovalRequests.AsNoTracking()
+            var target = await db.ApprovalRequests.AsNoTracking()
                 .Where(item => item.Id == id)
-                .Select(item => item.ResourceType)
+                .Select(item => new { item.ResourceType, item.ResourceId })
                 .SingleOrDefaultAsync(ct);
-            if (resourceType is null) return Results.NotFound();
+            if (target is null) return Results.NotFound();
+            var resourceType = target.ResourceType;
 
             // Provisioning issuance must hold a serializable view of the license row and its latest
             // signed sequence until the package signature and approval decision commit together.
             await using var tx = await db.Database.BeginTransactionAsync(
                 resourceType == "provisioning" ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted, ct);
+            // Same order as customer deletion (customer, then approvals), so the two cannot deadlock.
+            if (resourceType == "customer") await VendorRowLocks.CustomerAsync(db, target.ResourceId, ct);
+            else if (resourceType == "license") await VendorRowLocks.LicenseAsync(db, target.ResourceId, ct);
+            else if (resourceType == "licenseAmendment")
+            {
+                // An amendment signs too: neither its license nor the owner may change until it commits.
+                var owner = await (from amendment in db.LicenseAmendmentRequests.AsNoTracking()
+                                   where amendment.Id == target.ResourceId
+                                   join license in db.Licenses.AsNoTracking() on amendment.LicenseId equals license.Id
+                                   select new { license.Id, license.CustomerId, license.InstallationId }).SingleOrDefaultAsync(ct);
+                if (owner is not null)
+                {
+                    await VendorRowLocks.LicenseAsync(db, owner.Id, ct);
+                    await VendorRowLocks.CustomerAsync(db, owner.CustomerId, ct);
+                    if (owner.InstallationId is { } installationId)
+                        await VendorRowLocks.InstallationAsync(db, installationId, ct);
+                }
+            }
             var approval = await db.ApprovalRequests.SingleOrDefaultAsync(item => item.Id == id, ct);
             if (approval is null) return Results.NotFound();
             if (approval.ResourceType is not ("customer" or "installation" or "license" or "provisioning" or "salesOrderPayment" or "licenseAmendment"))
@@ -600,6 +625,10 @@ public static class VendorApprovalEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // A subsystem change may have re-signed the license since it was read; its approval could never be decided.
+            await VendorRowLocks.LicenseAsync(db, id, ct);
+            if (!await db.Licenses.AnyAsync(item => item.Id == id && item.RowVersion == expectedResourceVersion, ct))
+                return Results.Conflict(new { error = "stale_row_version" });
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),

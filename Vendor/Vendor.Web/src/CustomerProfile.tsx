@@ -237,7 +237,10 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
     const result = await confirmAndDeleteCustomer(customer.id, customer.displayName, customer.rowVersion);
     if (!result) return;
     if (result.deleted) onBack();
-    else setNotice(result.message);
+    else {
+      if (result.unknown) refreshCustomer();
+      setNotice(result.message);
+    }
   }
   function openStatus() {
     if (!customer || !customer.rowVersion || !customer.status || editingCustomer || customerLoading || error) return;

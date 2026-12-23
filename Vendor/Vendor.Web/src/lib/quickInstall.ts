@@ -1,7 +1,7 @@
 /**
  * «نصب سریع»: the existing audited Vendor endpoints run in order with one click. Every confirmed step
- * keeps its record id, so a retry continues from the failed step. Only the license create is
- * idempotent: if an answer is lost in transit the operator is told to check the list first.
+ * keeps its record id, so a retry continues from the failed step. The license create is idempotent;
+ * for the other creates a retry after a lost answer first looks for the record the server may have saved.
  */
 import { commonStatusMessage, errorCodeOf, getJson, readErrorBody, sendJson } from './vendorApi';
 import { isoDateToUtcInstant } from './jalali';
@@ -36,7 +36,15 @@ export type QuickInstallProgress = {
   provisioningId?: string;
   approval?: { id: string; rowVersion?: string };
   packageJson?: string;
+  /** The create whose answer was lost; its retry looks for the saved record before posting again. */
+  uncertain?: { step: string };
+  /** Written to the customer notes, so a lost create answer can be matched to exactly this registration. */
+  token?: string;
 };
+
+export const LICENSE_STEP = 'ثبت لایسنس';
+
+type Saved = { id: string; notes?: string | null };
 
 /** Subsystems the first-run package can carry; the others are licensed but not set up by it. */
 export const packageSubsystems = (codes: string[]) =>
@@ -66,6 +74,7 @@ const CODE_MESSAGES: Record<string, string> = {
   license_term_invalid: 'بازهٔ اعتبار لایسنس معتبر نیست؛ پایان باید پس از شروع باشد.',
   license_envelope_not_currently_valid: 'اعتبار لایسنس هنوز شروع نشده یا پایان یافته است.',
   license_envelope_signing_key_untrusted: 'کلید امضای این لایسنس در Trust سرور Vendor معتبر نیست.',
+  license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
   approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
@@ -92,7 +101,7 @@ async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
     const status = (reason as { status?: number }).status;
     const code = (reason as { code?: string }).code ?? '';
     const message = reason instanceof TypeError
-      ? 'ارتباط با سرور Vendor قطع شد. ممکن است رکورد این مرحله ثبت شده باشد؛ پیش از تکرار، فهرست مربوط را بررسی کنید.'
+      ? 'ارتباط با سرور Vendor قطع شد. ممکن است رکورد این مرحله ثبت شده باشد؛ دوباره دکمه را بزنید تا رکورد ثبت‌شده پیدا شود یا ثبت تکرار شود.'
       : status && body?.field ? quickInstallMessage(status, code, body.field) : (reason as Error).message;
     throw new QuickInstallError(name, message);
   }
@@ -114,6 +123,9 @@ export async function issueLicense(licenseId: string): Promise<void> {
   if (license.status === 'Issued') return;
   const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
     `/api/vendor/approvals/pending/license/${licenseId}`, fail);
+  if (pending.status === 'PendingElsewhere') {
+    throw new Error('درخواست صدور این لایسنس را کاربر دیگری ثبت کرده و در انتظار تصمیم است؛ تا تعیین تکلیف آن در صفحهٔ تأییدها ادامه ندهید.');
+  }
   const approval = pending.status === 'Pending'
     ? pending
     : await post<{ id?: string; rowVersion?: string }>(
@@ -181,6 +193,27 @@ async function exportEnvelope(licenseId: string): Promise<string> {
   return response.text();
 }
 
+/** The registration token stored in the notes identifies the customer; a name could belong to someone else. */
+async function customerByToken(token: string): Promise<string | undefined> {
+  const pageOf = (page: number) => getJson<{ items: Saved[]; totalPages: number }>(
+    `/api/vendor/customers/?page=${page}&pageSize=100`, fail);
+  const idIn = (items: Saved[]) => items.find(item => item.notes?.includes(token))?.id;
+  const first = await pageOf(1);
+  // A new number is usually on the last page, but explicit numbers may sort after it.
+  for (let page = first.totalPages; page > 1; page--) {
+    const id = idIn((await pageOf(page)).items);
+    if (id) return id;
+  }
+  return idIn(first.items);
+}
+
+/** This flow created the customer, so its only record of the given kind is the one being looked for. */
+async function onlyRecordOf(resource: 'contracts' | 'installations', customerId: string): Promise<Saved | undefined> {
+  const page = await getJson<{ items: Saved[] }>(
+    `/api/vendor/${resource}/?customerId=${customerId}&page=1&pageSize=1`, fail);
+  return page.items[0];
+}
+
 export async function runQuickInstall(
   input: QuickInstallInput,
   progress: QuickInstallProgress,
@@ -191,20 +224,48 @@ export async function runQuickInstall(
     onProgress({ ...progress });
   };
   const name = input.name.trim();
+  const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown,
+    onCreated?: (value: unknown) => void) =>
+    step(label, async () => {
+      if (progress.uncertain?.step === label) {
+        const found = await find();
+        if (found) { delete progress.uncertain; return found; }
+      }
+      try {
+        const value = await post<{ id?: unknown }>(url, payload);
+        const id = created(value);
+        onCreated?.(value);
+        delete progress.uncertain;
+        return id;
+      } catch (reason) {
+        const status = (reason as { status?: number }).status;
+        // Only a 4xx proves that nothing was stored; a lost or unreadable answer does not.
+        if (status === undefined || status < 400 || status >= 500) save({ uncertain: { step: label } });
+        else if (progress.uncertain) {
+          // Not found and now refused outright: nothing was stored, so the input may be corrected.
+          delete progress.uncertain;
+          save({});
+        }
+        throw reason;
+      }
+    });
 
   if (!progress.customerId) {
-    const id = await step('ثبت مشتری', async () => created(await post('/api/vendor/customers/', {
+    if (!progress.token) save({ token: crypto.randomUUID() });
+    const token = progress.token!;
+    const id = await createOnce('ثبت مشتری', () => customerByToken(token), '/api/vendor/customers/', {
       legalName: name,
       customerType: input.customerType,
       [input.customerType === 'Legal' ? 'nationalId' : 'nationalCode']: input.nationalNumber.trim() || null,
       mobile: input.mobile.trim() || null,
-    })));
+      notes: `نصب سریع؛ کد ثبت: ${token}`,
+    });
     save({ customerId: id });
   }
 
   if (input.support && !progress.contractId) {
     const support = input.support;
-    const id = await step('ثبت قرارداد پشتیبانی', async () => created(await post('/api/vendor/contracts/', {
+    const id = await createOnce('ثبت قرارداد پشتیبانی', async () => (await onlyRecordOf('contracts', progress.customerId!))?.id, '/api/vendor/contracts/', {
       customerId: progress.customerId,
       contractNumber: `SUP-${input.support!.startsAt.replaceAll('-', '')}-1`,
       startsAtUtc: isoDateToUtcInstant(support.startsAt),
@@ -212,29 +273,36 @@ export async function runQuickInstall(
       currencyCode: 'IRR',
       contractType: 'Support',
       title: 'قرارداد پشتیبانی',
-    })));
+    });
     save({ contractId: id });
   }
 
   if (!progress.installationId) {
-    const installation = await step('ثبت نصب', async () => {
-      const value = await post<{ id?: unknown; installationCode?: string }>('/api/vendor/installations/', {
-        customerId: progress.customerId,
-        name: `نصب ${name}`.slice(0, 200),
-        environment: 'Production',
-        deploymentType: input.deploymentType,
-      });
-      return { installationId: created(value), installationCode: value.installationCode ?? '' };
-    });
-    save(installation);
+    let installationCode = '';
+    const keepCode = (value: unknown) => {
+      installationCode = (value as { installationCode?: string } | undefined)?.installationCode ?? '';
+    };
+    const id = await createOnce('ثبت نصب', async () => {
+      const record = await onlyRecordOf('installations', progress.customerId!);
+      keepCode(record);
+      return record?.id;
+    }, '/api/vendor/installations/', {
+      customerId: progress.customerId,
+      name: `نصب ${name}`.slice(0, 200),
+      environment: 'Production',
+      deploymentType: input.deploymentType,
+    }, keepCode);
+    save({ installationId: id, installationCode });
   }
 
   if (!progress.licenseId) {
-    const id = await step('ثبت لایسنس', async () => {
+    const productCode = await step(LICENSE_STEP, async () => {
       const defaults = await getJson<{ resolvedProductCode?: string; products?: { code: string }[] }>(
         `/api/vendor/license-defaults?customerId=${progress.customerId}`, fail);
-      const productCode = defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
-      return created(await post('/api/vendor/licenses/', {
+      return defaults.resolvedProductCode ?? defaults.products?.[0]?.code;
+    });
+    // The idempotency key replays a license whose answer was lost, so nothing has to be looked up.
+    const id = await createOnce(LICENSE_STEP, async () => undefined, '/api/vendor/licenses/', {
         customerId: progress.customerId,
         contractId: progress.contractId ?? null,
         installationId: progress.installationId,
@@ -245,7 +313,6 @@ export async function runQuickInstall(
         subsystems: input.subsystems,
         validFromUtc: isoDateToUtcInstant(input.validFrom),
         validUntilUtc: input.validUntil ? isoDateToUtcInstant(input.validUntil) : null,
-      }));
     });
     save({ licenseId: id });
   }

@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
-import { packageSubsystems, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
+import { LICENSE_STEP, packageSubsystems, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 
 const INPUT = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm';
 // TRADE_IMPORT is company-scoped (D-059) and cannot be sold on this installation-level path.
 const SUBSYSTEMS = SUBSYSTEM_CATALOG.filter(entry => entry.code !== 'TRADE_IMPORT');
 
+// UTC on purpose: the server validates in UTC, so a Tehran date after midnight would not be valid yet.
 const today = () => new Date().toISOString().slice(0, 10);
 const nextYear = () => new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
 
@@ -20,11 +22,18 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [progress, setProgress] = useState<QuickInstallProgress>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
-  const started = Boolean(progress.customerId);
+  const started = Boolean(progress.customerId || progress.uncertain);
+  const licenseUncertain = progress.uncertain?.step === LICENSE_STEP;
   const { hasInvalidDate, bind } = useDateFieldValidity();
   const needsCompany = packageSubsystems(form.subsystems).length > 0;
   const finished = Boolean(progress.envelopeJson) && (!needsCompany || Boolean(progress.packageJson));
-  const set = (patch: Partial<QuickInstallInput>) => setForm(current => ({ ...current, ...patch }));
+  const [touched, setTouched] = useState(false);
+  // Leaving loses the ids of the finished steps, so the shell asks first until every file is ready.
+  useUnsavedChanges((touched || busy || started) && !finished);
+  const set = (patch: Partial<QuickInstallInput>) => {
+    setTouched(true);
+    setForm(current => ({ ...current, ...patch }));
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -50,7 +59,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   }
 
   function dateProblem(): string | null {
-    if (progress.licenseId) return null;
+    // With an unknown result the same request is replayed; today's date must not block that.
+    if (progress.licenseId || licenseUncertain) return null;
     if (hasInvalidDate) return 'یکی از تاریخ‌ها نادرست یا ناقص است.';
     if (!form.validFrom) return 'شروع اعتبار را وارد کنید.';
     if (form.validFrom > today()) return 'شروع اعتبار نباید در آینده باشد.';
@@ -110,16 +120,16 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </p>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
-        <div className="text-sm"><span>شروع اعتبار</span>
+      <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
+        <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
           <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
         </div>
-        <div className="text-sm"><span>پایان اعتبار (خالی = دائمی)</span>
+        <div className="text-sm"><label htmlFor="quick-until">پایان اعتبار (خالی = دائمی)</label>
           <JalaliDateField id="quick-until" onValidityChange={bind('until')} value={form.validUntil} onChange={value => set({ validUntil: value })} />
         </div>
       </fieldset>
 
-      <fieldset disabled={busy || Boolean(progress.licenseId)} className="space-y-2">
+      <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="space-y-2">
         <legend className="text-sm font-semibold">زیرسیستم‌ها</legend>
         <div className="flex flex-wrap gap-4">
           {SUBSYSTEMS.map(entry => (
@@ -134,7 +144,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       </fieldset>
 
-      <fieldset disabled={!canSupport || busy || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
+      <fieldset disabled={!canSupport || busy || Boolean(progress.uncertain) || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.support !== null}
             onChange={e => set({ support: e.target.checked ? { startsAt: today(), endsAt: nextYear() } : null })} />
@@ -142,11 +152,11 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </label>
         {form.support && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="text-sm"><span>شروع پشتیبانی</span>
+            <div className="text-sm"><label htmlFor="quick-support-from">شروع پشتیبانی</label>
               <JalaliDateField id="quick-support-from" onValidityChange={bind('supportFrom')} value={form.support.startsAt}
                 onChange={value => set({ support: { ...form.support!, startsAt: value } })} />
             </div>
-            <div className="text-sm"><span>پایان پشتیبانی</span>
+            <div className="text-sm"><label htmlFor="quick-support-to">پایان پشتیبانی</label>
               <JalaliDateField id="quick-support-to" onValidityChange={bind('supportTo')} value={form.support.endsAt}
                 onChange={value => set({ support: { ...form.support!, endsAt: value } })} />
             </div>
@@ -157,7 +167,9 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
       {error && (
         <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
           <b>خطا در مرحلهٔ «{error.step}»:</b> {error.message}
-          {started && <p className="mt-1">مراحل قبلی ذخیره شده‌اند؛ پس از رفع مشکل دوباره دکمه را بزنید.</p>}
+          {started && <p className="mt-1">{progress.uncertain
+            ? 'نتیجهٔ این مرحله معلوم نیست؛ دوباره دکمه را بزنید تا اول رکورد ثبت‌شده پیدا شود.'
+            : 'مراحل قبلی ذخیره شده‌اند؛ پس از رفع مشکل دوباره دکمه را بزنید.'}</p>}
         </div>
       )}
 

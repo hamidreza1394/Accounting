@@ -228,7 +228,8 @@ export function LicenseForm({
   // Provenance of the reference selections: only an untouched (inherited) value may follow a
   // later setup re-link; an explicit operator choice — including an explicit clear — is kept.
   const [contractTouched, setContractTouched] = useState(initialDraft?.contractTouched === true);
-  const installationAutoFilled = useRef(false);
+  // Set by the automatic choice and by any operator choice, an explicit clear included; reset per customer.
+  const installationDecided = useRef(false);
   const [installationTouched, setInstallationTouched] = useState(initialDraft?.installationTouched === true);
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [installationRecords, setInstallationRecords] = useState<Installation[]>([]);
@@ -499,11 +500,13 @@ export function LicenseForm({
         return [noInstallation, ...merged.filter(option => option.value !== noInstallation.value)];
       });
       setInstallationPages({ hasPreviousPage: page.hasPreviousPage, hasNextPage: page.hasNextPage, totalCount: page.totalCount });
-      // A new license is attached to the customer's only installation without asking.
-      if (!editing && !initialDraft && !installationAutoFilled.current && page.totalCount === 1 && owned.length === 1 && owned[0]!.status === 'Active') {
-        // Once only, so a later "no installation" choice by the operator is never overwritten.
-        installationAutoFilled.current = true;
-        setInstallationId(current => current || owned[0]!.id);
+      // A new license is attached to the customer's only active installation without asking. Inactive
+      // ones do not count; the whole list must be on this page to know that it is the only one.
+      const activeOwned = owned.filter(item => item.status === 'Active');
+      if (!editing && !initialDraft && !installationDecided.current &&
+          page.totalCount === owned.length && activeOwned.length === 1) {
+        installationDecided.current = true;
+        setInstallationId(current => current || activeOwned[0]!.id);
       }
     }).catch(reason => {
       if (active) {
@@ -576,6 +579,7 @@ export function LicenseForm({
     setContractPage(1);
     setContractPages({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
     setInstallationId('');
+    installationDecided.current = false;
     setInstallationRecords([]);
     // Subject/Company references are customer-owned. Never carry a selection into another customer.
     setSubjects([]);
@@ -921,6 +925,7 @@ export function LicenseForm({
               options={installationSelectOptions} value={installationId} required={subjectScoped}
               onValueChange={value => {
                 setInstallationId(value);
+                installationDecided.current = true;
                 setInstallationTouched(true);
                 setSelectedInstallationOption(installationSelectOptions.find(option => option.value === value) ?? null);
               }}

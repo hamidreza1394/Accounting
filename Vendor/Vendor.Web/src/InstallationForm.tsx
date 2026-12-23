@@ -124,7 +124,7 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
   const [installationCode, setInstallationCode] = useState(draft ? draft.installationCode : initial?.installationCode ?? '');
   const [name, setName] = useState(draft ? draft.name : initial?.name ?? '');
   // The system fills the name from the customer until the operator types one.
-  const nameTyped = useRef(Boolean(draft?.name));
+  const nameTyped = useRef(draft?.touched === true || Boolean(draft?.name));
   const customerDisplay = fixed ? fixedCustomer?.label : customerOptions.find(option => option.value === customerId)?.label;
   useEffect(() => {
     if (editing || nameTyped.current || !customerDisplay) return;
