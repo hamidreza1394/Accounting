@@ -650,8 +650,12 @@ public static class VendorBusinessEndpoints
             IVendorAuditWriter audit, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (!await antiforgery.IsRequestValidAsync(context))
+            // Enforced by exception, not by a caller-derived flag (CWE-807); see the customer status change.
+            try { await antiforgery.ValidateRequestAsync(context); }
+            catch (AntiforgeryValidationException)
+            {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
             if (!access.Succeeded) return Results.Forbid();
