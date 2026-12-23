@@ -8,6 +8,7 @@ const INPUT = 'h-10 w-full rounded-md border border-input bg-background px-3 tex
 // TRADE_IMPORT is company-scoped (D-059) and cannot be sold on this installation-level path.
 const SUBSYSTEMS = SUBSYSTEM_CATALOG.filter(entry => entry.code !== 'TRADE_IMPORT');
 
+// UTC on purpose: the server validates in UTC, so a Tehran date after midnight would not be valid yet.
 const today = () => new Date().toISOString().slice(0, 10);
 const nextYear = () => new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
 
@@ -117,7 +118,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       </fieldset>
 
-      <fieldset disabled={!canSupport || busy || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
+      <fieldset disabled={!canSupport || busy || Boolean(progress.uncertain) || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.support !== null}
             onChange={e => set({ support: e.target.checked ? { startsAt: today(), endsAt: nextYear() } : null })} />
@@ -140,7 +141,9 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
       {error && (
         <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
           <b>خطا در مرحلهٔ «{error.step}»:</b> {error.message}
-          {started && <p className="mt-1">مراحل قبلی ذخیره شده‌اند؛ پس از رفع مشکل دوباره دکمه را بزنید.</p>}
+          {started && <p className="mt-1">{progress.uncertain
+            ? 'نتیجهٔ این مرحله معلوم نیست؛ دوباره دکمه را بزنید تا اول رکورد ثبت‌شده پیدا شود.'
+            : 'مراحل قبلی ذخیره شده‌اند؛ پس از رفع مشکل دوباره دکمه را بزنید.'}</p>}
         </div>
       )}
 

@@ -153,14 +153,21 @@ export async function runQuickInstall(
     step(label, async () => {
       if (progress.uncertain?.step === label) {
         const found = await find(progress.uncertain.since);
-        if (found) return found;
+        if (found) { delete progress.uncertain; return found; }
       }
       const since = progress.uncertain?.step === label ? progress.uncertain.since : Date.now();
       try {
-        return created(await post(url, payload));
+        const id = created(await post(url, payload));
+        delete progress.uncertain;
+        return id;
       } catch (reason) {
         const status = (reason as { status?: number }).status;
         if (reason instanceof TypeError || (status !== undefined && status >= 500)) save({ uncertain: { step: label, since } });
+        else if (progress.uncertain) {
+          // Not found and now refused outright: nothing was stored, so the input may be corrected.
+          delete progress.uncertain;
+          save({});
+        }
         throw reason;
       }
     });
