@@ -19,7 +19,8 @@ export const offlineBeforeSend = 'اینترنت شما قطع است؛ درخو
 
 /** The most precise Persian reason that can be proven from the failure; never a browser or server internal text. */
 export function errorMessages(reason: unknown, action: 'load' | 'save'): string[] {
-  if (reason instanceof TimeoutError) {
+  // An unreadable answer to a save says nothing about whether it was stored.
+  if (reason instanceof TimeoutError || (action === 'save' && (reason instanceof ContractError || reason instanceof SyntaxError))) {
     return [
       action === 'save'
         ? 'نتیجه ذخیره مشخص نیست؛ صفحه را تازه کنید و وضعیت تنظیمات را بررسی کنید.'

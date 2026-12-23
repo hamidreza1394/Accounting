@@ -186,7 +186,10 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         var response = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, Body(setup.PeriodId, null, "  ", 9));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
-        Assert.Equal(2, problem.GetProperty("errors").GetProperty("settings").GetArrayLength());
+        var messages = problem.GetProperty("errors").GetProperty("settings").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal(2, messages.Count);
+        Assert.Contains(messages, x => x.Contains("خالی است", StringComparison.Ordinal));
+        Assert.Contains(messages, x => x.Contains("طول کد", StringComparison.Ordinal));
         Assert.False((await GetAsync(client)).GetProperty("saved").GetBoolean());
     }
 
@@ -205,6 +208,9 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         var response = await GetAsync(client);
         Assert.False(response.GetProperty("saved").GetBoolean());
         Assert.Equal(JsonValueKind.Null, response.GetProperty("copiedFromPeriodTitle").ValueKind);
+        var titles = response.GetProperty("settings").GetProperty("layers").EnumerateArray().Select(x => x.GetProperty("title").GetString());
+        Assert.Equal(["گروه اصلی", "گروه فرعی", "طبقه کالا"], titles);
+        Assert.Equal(0, response.GetProperty("settings").GetProperty("attributes").GetArrayLength());
     }
 
     [Fact]
@@ -224,7 +230,11 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         var form = System.Text.Json.Nodes.JsonNode.Parse(inherited.GetProperty("settings").GetRawText())!;
         Assert.Equal("سال قبل", form["layers"]![0]!["title"]!.GetValue<string>());
         form["layers"]![0]!["title"] = "سال جدید";
-        var put = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, settings = form });
+        // A form that was not started from the current version of the earlier settings is refused.
+        var stale = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion = "AAAA", settings = form });
+        Assert.Equal("inventory_concurrency_conflict", await TradeHttp.DetailAsync(stale));
+        var copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString();
+        var put = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = form });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 
         await TradeHttp.SelectContextAsync(client, setup.Company.Id, setup.PeriodId);
@@ -306,8 +316,10 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         var next = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
             db, setup.Company, "next", TradeHttp.End.AddDays(1), TradeHttp.End.AddYears(1), FiscalPeriodStatus.Open));
         await TradeHttp.SelectContextAsync(client, setup.Company.Id, next);
-        var form = System.Text.Json.Nodes.JsonNode.Parse((await GetAsync(client)).GetProperty("settings").GetRawText())!;
-        var put = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, settings = form });
+        var inherited = await GetAsync(client);
+        var form = System.Text.Json.Nodes.JsonNode.Parse(inherited.GetProperty("settings").GetRawText())!;
+        var copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString();
+        var put = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = form });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 
         await factory.WithDatabaseAsync(async db =>
@@ -351,6 +363,28 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Url, Token)).StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task UsedAttributesKeepTheirRelativeOrder()
+    {
+        var items = new FakeItems();
+        using var host = HostWith(items);
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup, host);
+        await TradeHttp.SendAsync(client, HttpMethod.Post, Url, Body(setup.PeriodId, null));
+        await factory.WithDatabaseAsync(async db => items.UsedAttributes.UnionWith(await db.InventoryCodingSettings
+            .Where(x => x.CompanyId == setup.Company.Id).SelectMany(x => x.Attributes).Select(x => x.StableKey).ToListAsync(Token)));
+        var saved = await GetAsync(client);
+        var form = System.Text.Json.Nodes.JsonNode.Parse(saved.GetProperty("settings").GetRawText())!;
+        var attributes = form["attributes"]!.AsArray();
+        var first = attributes[0]!;
+        attributes.RemoveAt(0);
+        attributes.Add(first);
+
+        var refused = await UpdateAsync(client, setup, saved.GetProperty("rowVersion").GetString(), form);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("inventory_attribute_locked", await TradeHttp.DetailAsync(refused));
     }
 
     private sealed class FakeItems : IInventoryItemRegistry
@@ -438,9 +472,11 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
         var next = await factory.WithDatabaseAsync(db => TestData.AddFiscalPeriodAsync(
             db, setup.Company, "next", TradeHttp.End.AddDays(1), TradeHttp.End.AddYears(1), FiscalPeriodStatus.Open));
         await TradeHttp.SelectContextAsync(client, setup.Company.Id, next);
-        var copy = System.Text.Json.Nodes.JsonNode.Parse((await GetAsync(client)).GetProperty("settings").GetRawText())!;
+        var inherited = await GetAsync(client);
+        var copy = System.Text.Json.Nodes.JsonNode.Parse(inherited.GetProperty("settings").GetRawText())!;
+        var copiedFromRowVersion = inherited.GetProperty("copiedFromRowVersion").GetString();
         copy["attributes"] = new System.Text.Json.Nodes.JsonArray();
-        var first = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, settings = copy });
+        var first = await TradeHttp.SendAsync(client, HttpMethod.Post, Url, new { periodId = next, rowVersion = (string?)null, copiedFromRowVersion, settings = copy });
         Assert.Equal("inventory_attribute_locked", await TradeHttp.DetailAsync(first));
     }
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { faNumber, kindLabel, type CodeKind } from '../model';
 
 /** Row accent: one of the ten named colours of `styles/inventory-settings.css`. */
@@ -38,11 +38,26 @@ export function Stepper({
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
+  const group = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  // A button that reaches its bound is disabled and would drop the keyboard focus; the other one takes it.
+  useEffect(() => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    const [less, more] = group.current?.querySelectorAll('button') ?? [];
+    if (value <= min) more?.focus();
+    else if (value >= max) less?.focus();
+  }, [value, min, max]);
+  const step = (next: number) => {
+    pressed.current = true;
+    onChange(next);
+  };
+
   return (
-    <div role="group" aria-label={label} className="step">
-      <button type="button" aria-label={`کاهش ${label}`} disabled={disabled || value <= min} onClick={() => onChange(value - 1)}>−</button>
+    <div ref={group} role="group" aria-label={label} className="step">
+      <button type="button" aria-label={`کاهش ${label}`} disabled={disabled || value <= min} onClick={() => step(value - 1)}>−</button>
       <output>{faNumber(value)}</output>
-      <button type="button" aria-label={`افزایش ${label}`} disabled={disabled || value >= max} onClick={() => onChange(value + 1)}>+</button>
+      <button type="button" aria-label={`افزایش ${label}`} disabled={disabled || value >= max} onClick={() => step(value + 1)}>+</button>
     </div>
   );
 }

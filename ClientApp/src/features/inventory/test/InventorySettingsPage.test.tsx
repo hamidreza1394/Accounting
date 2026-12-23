@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resetFormsForTests } from '@/lib/formGuard';
+import { resetFormsForTests, workspaceStatus } from '@/lib/formGuard';
 import { InventorySettingsPage } from '../pages/InventorySettingsPage';
 
 const body = (overrides: Record<string, unknown> = {}) => ({
@@ -20,6 +20,7 @@ const body = (overrides: Record<string, unknown> = {}) => ({
   saved: true,
   rowVersion: 'AAAAAAAAB9E=',
   copiedFromPeriodTitle: null,
+  copiedFromRowVersion: null,
   locked: false,
   lockedAttributeIds: [],
   allowsWrites: true,
@@ -194,5 +195,29 @@ describe('InventorySettingsPage', () => {
 
     expect(screen.getByText(/تنظیمات دوره «۱۴۰۴» نمایش داده شده است/)).toBeTruthy();
     expect(save().disabled).toBe(false);
+  });
+
+  it('sends back the version of the copied settings and keeps guarding a failed first save', async () => {
+    const calls = serve(body({ saved: false, rowVersion: null, copiedFromPeriodTitle: '۱۴۰۴', copiedFromRowVersion: 'AAAAAAAAB8M=' }), () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const user = userEvent.setup();
+    page();
+    await title();
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(JSON.parse(String(calls[0]?.body)).copiedFromRowVersion).toBe('AAAAAAAAB8M=');
+    expect(workspaceStatus()).toBe('error');
+  });
+
+  it('moves the focus to the other stepper button when a bound is reached', async () => {
+    serve(body());
+    const user = userEvent.setup();
+    page();
+    await title();
+    const group = screen.getAllByRole('group').find((item) => item.className === 'step') as HTMLElement;
+    const [less, more] = [...group.querySelectorAll('button')] as [HTMLButtonElement, HTMLButtonElement];
+    while (!less.disabled) await user.click(less);
+    expect(document.activeElement).toBe(more);
   });
 });

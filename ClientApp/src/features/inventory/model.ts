@@ -38,6 +38,8 @@ export type SettingsSnapshot = {
   saved: boolean;
   rowVersion: string | null;
   copiedFromPeriodTitle: string | null;
+  /** Version of the copied settings; sent with the first save so a stale copy is refused. */
+  copiedFromRowVersion: string | null;
   /** Items exist: layers, item serial and separator are frozen. */
   locked: boolean;
   /** Attributes used by an item variant; only these are frozen. */

@@ -171,7 +171,8 @@ public static class InventoryCodingRules
 	private static void ValidateAttribute(List<string> errors, InventoryAttributeDraft attribute, int index)
 	{
 		var title = NormalizeTitle(attribute.Title);
-		var name = title.Length == 0 ? $"ویژگی {Fa(index + 1)}" : $"ویژگی «{title}»";
+		// A title beyond the limit is not repeated: it would multiply the size of the answer by the number of messages.
+		var name = title.Length is 0 or > MaxTitleLength ? $"ویژگی {Fa(index + 1)}" : $"ویژگی «{title}»";
 		var kind = ParseKind(attribute.Kind);
 		if (kind is null)
 		{
@@ -220,6 +221,10 @@ public static class InventoryCodingRules
 			if (code.Length == 0)
 			{
 				errors.Add($"{name}: کد یک مقدار وارد نشده است.");
+			}
+			else if (code.Length > MaxAttributeLength)
+			{
+				errors.Add($"{name}: طول کد یک مقدار از {Fa(attribute.Length)} بیشتر است.");
 			}
 			else if (!Matches(code, kind.Value))
 			{
@@ -292,7 +297,7 @@ public static class InventoryCodingRules
 	public static string CodingSignature(InventoryCodingDraft draft)
 	{
 		ArgumentNullException.ThrowIfNull(draft);
-		var serial = draft.ItemSerial is { Enabled: true } enabled ? $"{enabled.Kind}{enabled.Length}" : "none";
+		var serial = draft.ItemSerial is { } item ? $"{item.Enabled}{item.Kind}{item.Length}" : "none";
 		return string.Join('|', (draft.Layers ?? [])
 			.Select(layer => $"L{layer.Id}{layer.Kind}{layer.Length}")
 			.Prepend(serial)

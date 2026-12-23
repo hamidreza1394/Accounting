@@ -91,6 +91,7 @@ export function parseSnapshot(value: unknown): SettingsSnapshot {
     saved: flag(body['saved']),
     rowVersion: optionalText(body['rowVersion']),
     copiedFromPeriodTitle: optionalText(body['copiedFromPeriodTitle']),
+    copiedFromRowVersion: optionalText(body['copiedFromRowVersion']),
     locked: flag(body['locked']),
     lockedAttributeIds: list(body['lockedAttributeIds']).map(text),
     allowsWrites: flag(body['allowsWrites']),
@@ -100,11 +101,12 @@ export function parseSnapshot(value: unknown): SettingsSnapshot {
 }
 
 /** The request body: the client-only row keys never leave the browser. */
-export function toRequest(settings: CodingSettings, rowVersion: string | null, periodId = ''): unknown {
+export function toRequest(settings: CodingSettings, rowVersion: string | null, periodId = '', copiedFromRowVersion: string | null = null): unknown {
   const bare = <T extends { key: string }>({ key: _key, ...rest }: T) => rest;
   return {
     rowVersion,
     periodId,
+    copiedFromRowVersion,
     settings: {
       ...settings,
       layers: settings.layers.map(bare),
@@ -117,19 +119,31 @@ export function toRequest(settings: CodingSettings, rowVersion: string | null, p
   };
 }
 
-function withTimeout<T>(work: Promise<T>): Promise<T> {
+/** Covers the whole exchange, body included; the request itself is aborted when the time is up. */
+function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  outer?.addEventListener('abort', abort);
   return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new TimeoutError()), requestTimeoutMs);
-    work.then(resolve, reject).finally(() => window.clearTimeout(timer));
+    const timer = window.setTimeout(() => {
+      reject(new TimeoutError());
+      abort();
+    }, requestTimeoutMs);
+    work(controller.signal).then(resolve, reject).finally(() => {
+      window.clearTimeout(timer);
+      outer?.removeEventListener('abort', abort);
+    });
   });
 }
 
 export async function loadSettings(signal?: AbortSignal): Promise<SettingsSnapshot> {
-  return parseSnapshot(await withTimeout(getJson(path, signal)));
+  return parseSnapshot(await withTimeout((own) => getJson(path, own), signal));
 }
 
 /** The first save of a period creates its settings (POST); later ones edit them (PUT). Each has its own permission. */
-export async function saveSettings(settings: CodingSettings, { saved, rowVersion, periodId }: SettingsSnapshot): Promise<SettingsSnapshot> {
-  const response = await withTimeout(sendJson(saved ? 'PUT' : 'POST', path, toRequest(settings, rowVersion, periodId)));
-  return parseSnapshot(await response.json());
+export async function saveSettings(settings: CodingSettings, { saved, rowVersion, periodId, copiedFromRowVersion }: SettingsSnapshot): Promise<SettingsSnapshot> {
+  return parseSnapshot(await withTimeout(async (signal) => {
+    const response = await sendJson(saved ? 'PUT' : 'POST', path, toRequest(settings, rowVersion, periodId, copiedFromRowVersion), signal);
+    return response.json() as Promise<unknown>;
+  }));
 }

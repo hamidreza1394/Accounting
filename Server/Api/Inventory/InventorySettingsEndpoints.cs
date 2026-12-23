@@ -64,11 +64,14 @@ public static class InventorySettingsEndpoints
 		// the user saves; items and stock are never carried over by this.
 		string? copiedFrom = null;
 		var source = saved;
+		var copied = source is null;
 		if (source is null)
 		{
 			(source, copiedFrom) = await PreviousAsync(database, tenantId, scope.CompanyId, period.StartDate, cancellationToken);
 		}
 
+		// Sent back with the first save, so a copy that became stale meanwhile is refused instead of saved.
+		var copiedVersion = copied && source is not null ? Convert.ToBase64String(source.RowVersion) : null;
 		source ??= Default();
 		var locked = await items.HasItemsAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
 		var used = await items.GetUsedAttributeKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
@@ -77,6 +80,7 @@ public static class InventorySettingsEndpoints
 			Saved: saved is not null,
 			RowVersion: saved is null ? null : Convert.ToBase64String(saved.RowVersion),
 			CopiedFromPeriodTitle: copiedFrom,
+			CopiedFromRowVersion: copiedVersion,
 			Locked: locked,
 			LockedAttributeIds: source.Attributes.Where(x => used.Contains(x.StableKey)).Select(x => x.Id).ToList(),
 			AllowsWrites: scope.AllowsWrites,
@@ -175,6 +179,11 @@ public static class InventorySettingsEndpoints
 				.Select(x => x.StartDate)
 				.SingleAsync(cancellationToken);
 			var (previous, _) = await PreviousAsync(database, tenantId, scope.CompanyId, startDate, cancellationToken);
+			if (request.CopiedFromRowVersion != (previous is null ? null : Convert.ToBase64String(previous.RowVersion)))
+			{
+				return Conflict();
+			}
+
 			if (previous is not null)
 			{
 				baseline = previous;
@@ -206,6 +215,16 @@ public static class InventorySettingsEndpoints
 
 			// Each attribute is locked on its own, once an item variant uses it.
 			var used = await items.GetUsedAttributeKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
+			var usedIds = baseline.Attributes.Where(x => used.Contains(x.StableKey)).Select(x => x.Id).ToHashSet();
+			// The code of an item variant follows the order of its attributes, so their relative order is locked too.
+			if (!current.Attributes!.Select(x => x.Id).Where(x => usedIds.Contains(x!.Value))
+				.SequenceEqual(draft.Attributes!.Select(x => x.Id).Where(x => x is { } id && usedIds.Contains(id)))
+				&& usedIds.All(id => draft.Attributes!.Any(x => x.Id == id)))
+			{
+				return Problem(StatusCodes.Status409Conflict, "inventory_attribute_locked",
+					"ترتیب ویژگی‌های استفاده‌شده در ترکیب کالا قابل تغییر نیست.");
+			}
+
 			foreach (var attribute in baseline.Attributes.Where(x => used.Contains(x.StableKey)))
 			{
 				if (!InventoryCodingRules.KeepsStructure(
@@ -221,6 +240,11 @@ public static class InventorySettingsEndpoints
 		Apply(settings, draft, carried);
 		settings.UpdatedAtUtc = now;
 		settings.UpdatedByUserId = scope.UserId;
+		if (!create)
+		{
+			// Always write the root row, so its rowversion is checked even when only child rows or nothing changed.
+			database.Entry(settings).Property(x => x.UpdatedAtUtc).IsModified = true;
+		}
 
 		database.SecurityAuditEvents.Add(new SecurityAuditEvent
 		{
@@ -268,7 +292,7 @@ public static class InventorySettingsEndpoints
 				from candidate in database.InventoryCodingSettings.AsNoTracking()
 				join other in database.FiscalPeriods.AsNoTracking() on candidate.FiscalPeriodId equals other.Id
 				where candidate.CompanyId == companyId && candidate.TenantId == tenantId && other.StartDate < startDate
-				orderby other.StartDate descending
+				orderby other.StartDate descending, other.EndDate descending, candidate.Id
 				select new { candidate.Id, other.Title })
 			.FirstOrDefaultAsync(cancellationToken);
 		return previous is null
@@ -332,10 +356,12 @@ public static class InventorySettingsEndpoints
 			Put(layer.Id, $"{layer.Title}|{layer.Kind}|{layer.Length}");
 		}
 
+		var position = 0;
 		foreach (var attribute in draft.Attributes!)
 		{
-			ordinal = 0;
+			ordinal = position++;
 			Put(attribute.Id, $"{attribute.Title}|{attribute.Kind}|{attribute.Length}|{attribute.IsTree}");
+			ordinal = 0;
 			foreach (var value in attribute.Values!)
 			{
 				Put(value.Id, $"{value.Title}|{value.Code}");
@@ -499,13 +525,14 @@ public static class InventorySettingsEndpoints
 		TypedResults.Problem(title: title, detail: code, statusCode: status);
 }
 
-public sealed record SaveInventorySettingsRequest(InventoryCodingDraft? Settings, string? RowVersion, Guid? PeriodId);
+public sealed record SaveInventorySettingsRequest(InventoryCodingDraft? Settings, string? RowVersion, Guid? PeriodId, string? CopiedFromRowVersion = null);
 
 public sealed record InventorySettingsResponse(
 	InventoryCodingDraft Settings,
 	bool Saved,
 	string? RowVersion,
 	string? CopiedFromPeriodTitle,
+	string? CopiedFromRowVersion,
 	bool Locked,
 	IReadOnlyList<Guid> LockedAttributeIds,
 	bool AllowsWrites,

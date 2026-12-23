@@ -77,7 +77,9 @@ export function AttributeDialog({ attribute, autoCode, readOnly, locked, onChang
       const used = new Set(attribute.values.map((item) => normalizeCode(item.code)));
       let next = 1;
       while (used.has(sampleCode(attribute.length, 'numeric', next))) next += 1;
-      code = sampleCode(attribute.length, 'numeric', next);
+      const candidate = sampleCode(attribute.length, 'numeric', next);
+      // No automatic code of this length is left: the user types one or enlarges the code.
+      if (candidate.length <= attribute.length) code = candidate;
     }
     onChange({ ...attribute, values: [...attribute.values, { key: newKey(), id: null, title: '', code }] });
   };

@@ -78,6 +78,16 @@ public sealed class InventoryCodingRulesTests
     }
 
     [Fact]
+    public void OversizedTextIsNotRepeatedInTheMessages()
+    {
+        var huge = new string('9', 5_000);
+        var errors = InventoryCodingRules.Validate(Valid(Flat(huge, "numeric", 2,
+            Enumerable.Range(0, 50).Select(_ => new InventoryValueDraft(null, "", huge)).ToArray())));
+        Assert.NotEmpty(errors);
+        Assert.All(errors, x => Assert.True(x.Length < 200, x));
+    }
+
+    [Fact]
     public void CodingSignature_IgnoresTitlesAndAttributes_ButNotTheCoding()
     {
         var draft = Valid(Flat("رنگ", "numeric", 2));
@@ -88,6 +98,10 @@ public sealed class InventoryCodingRulesTests
         Assert.NotEqual(signature, InventoryCodingRules.CodingSignature(draft with { Layers = [layer with { Length = 3 }] }));
         Assert.NotEqual(signature, InventoryCodingRules.CodingSignature(draft with { Separator = "." }));
         Assert.NotEqual(signature, InventoryCodingRules.CodingSignature(draft with { ItemSerial = new InventorySerialDraft(true, "numeric", 5) }));
+        // A disabled serial still keeps its stored kind and length.
+        Assert.NotEqual(
+            InventoryCodingRules.CodingSignature(draft with { ItemSerial = new InventorySerialDraft(false, "numeric", 4) }),
+            InventoryCodingRules.CodingSignature(draft with { ItemSerial = new InventorySerialDraft(false, "numeric", 5) }));
     }
 
     [Fact]

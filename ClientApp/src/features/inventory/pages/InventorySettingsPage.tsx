@@ -70,7 +70,8 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
   const guard = useFormGuard({
     dirty,
     saving,
-    errorMessage: dirty ? (saveErrors[0] ?? null) : null,
+    // Also without edits: the first save of a period may fail with an unknown outcome.
+    errorMessage: saveErrors[0] ?? null,
     title: 'تنظیمات انبار، کالا و ویژگی',
   });
 
@@ -90,6 +91,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
   const readOnly = !permitted || !snapshot.allowsWrites;
   const errors = settingsErrors(draft);
   // A period that has nothing saved yet can be saved unchanged (defaults or the copy of the previous period).
+  const canRevert = !saving && (dirty || saveErrors.length > 0);
   const canSave = !readOnly && !saving && (dirty || !snapshot.saved);
 
   const change = (next: CodingSettings) => {
@@ -135,7 +137,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
   const saveText = saving ? 'در حال ذخیره…' : 'ذخیره تغییرات';
   const actions = readOnly ? null : (
     <>
-      <button type="button" className="glassbtn" disabled={!dirty || saving} onClick={revert}>انصراف</button>
+      <button type="button" className="glassbtn" disabled={!canRevert} onClick={revert}>انصراف</button>
       <button type="button" className="goldbtn" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
     </>
   );
@@ -212,7 +214,7 @@ export function InventorySettingsPage({ companyName, canCreate, canEdit, onUnaut
         <span role="status">{saved && !dirty ? 'تنظیمات ذخیره شد.' : ''}</span>
         {readOnly ? null : (
           <>
-            <button type="button" className="ghost" disabled={!dirty || saving} onClick={revert}>انصراف</button>
+            <button type="button" className="ghost" disabled={!canRevert} onClick={revert}>انصراف</button>
             <button type="button" className="primary" disabled={!canSave} onClick={() => void save()}>{saveText}</button>
           </>
         )}
