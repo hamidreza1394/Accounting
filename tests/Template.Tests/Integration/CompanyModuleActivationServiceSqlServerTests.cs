@@ -402,7 +402,7 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                 .Select(item => item.SubsystemCode).Order().ToListAsync(ct));
 
             // Its stored answer stays available even while the license cannot be evaluated.
-            var repeated = await harness.CreateProvisioningService(context, new UnavailableEvaluator(sequence: installedSequence))
+            var repeated = await harness.CreateProvisioningService(context, new UnavailableEvaluator(evaluationError, evaluatedSequence))
                 .ApplyAsync(package, ct);
             Assert.True(repeated.Success, repeated.ErrorCode);
             Assert.NotNull(repeated.Acknowledgement);

@@ -171,23 +171,6 @@ public sealed class CustomerProvisioningApplyService
         if (!await TryAcquireTransactionLockAsync(ApplyLockResource, cancellationToken))
             return Failure("provisioning_apply_busy");
 
-        // A license imported after the evaluation above saw no company to activate its modules for, and this
-        // package would still use the old license. Reading the row here also keeps it from changing until commit.
-        var installedLicense = await _database.InstalledLicenses.AsNoTracking()
-            .Where(item => item.InstallationId == _settings.InstallationId &&
-                item.State == Domain.InstalledLicense.StateCurrent)
-            .Select(item => new { item.LicenseId, item.Sequence })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (runtimeEvaluation is not null)
-        {
-            var changedMeanwhile = installedLicense is not null && (runtimeEvaluation.Sequence is { } evaluatedSequence
-                ? installedLicense.Sequence != evaluatedSequence ||
-                  !string.Equals(installedLicense.LicenseId, runtimeEvaluation.LicenseId, StringComparison.Ordinal)
-                : runtimeEvaluation.ErrorCode is "license_missing" or "license_state_unavailable");
-            if (changedMeanwhile)
-                return Failure("provisioning_apply_busy");
-        }
-
         var storedAcknowledgement = await FindAcknowledgementAsync(payload.RequestId, cancellationToken);
         if (storedAcknowledgement is not null)
         {
@@ -242,9 +225,26 @@ public sealed class CustomerProvisioningApplyService
         if (existingNonce)
             return Failure("provisioning_nonce_replayed");
 
+        // A package applied before has got its stored answer by now; the checks below are for a new one.
+        // A license imported after the evaluation above saw no company to activate its modules for, and this
+        // package would still use the old license. Reading the row here also keeps it from changing until commit.
+        var installedLicense = await _database.InstalledLicenses.AsNoTracking()
+            .Where(item => item.InstallationId == _settings.InstallationId &&
+                item.State == Domain.InstalledLicense.StateCurrent)
+            .Select(item => new { item.LicenseId, item.Sequence })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (runtimeEvaluation is not null)
+        {
+            var changedMeanwhile = installedLicense is not null && (runtimeEvaluation.Sequence is { } evaluatedSequence
+                ? installedLicense.Sequence != evaluatedSequence ||
+                  !string.Equals(installedLicense.LicenseId, runtimeEvaluation.LicenseId, StringComparison.Ordinal)
+                : runtimeEvaluation.ErrorCode is "license_missing" or "license_state_unavailable");
+            if (changedMeanwhile)
+                return Failure("provisioning_apply_busy");
+        }
+
         // The package was made for an earlier licence version, and what was bought since then can only be read
-        // from a licence that evaluates. Nothing is stored, so the package can be applied once it does. A package
-        // applied before has already got its stored answer above.
+        // from a licence that evaluates. Nothing is stored, so the package can be applied once it does.
         if (runtimeEvaluation is { IsUsable: false } && payload.CompanyReference is null &&
             !_settings.AllowAnyCustomerReference &&
             installedLicense is not null && installedLicense.Sequence > payload.Sequence &&

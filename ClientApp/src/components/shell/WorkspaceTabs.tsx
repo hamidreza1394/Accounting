@@ -325,8 +325,8 @@ export function WorkspaceTabPanes() {
     const pane = container.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(activeKey)}"]`);
     if (!pane) return;
     const focusHeading = (): boolean => {
-      // A dialog of this pane that just came back has taken the focus; the page behind it must not take it away.
-      if (document.activeElement?.closest('[aria-modal="true"]')) return true;
+      // A dialog of this very tab that just came back has taken the focus; the page behind it must not take it away.
+      if (document.activeElement?.closest<HTMLElement>('[data-tab-dialog]')?.dataset['tabDialog'] === activeKey) return true;
       const heading = pane.querySelector('h1');
       if (!heading) return false;
       heading.tabIndex = -1;

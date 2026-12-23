@@ -243,6 +243,7 @@ export function InventorySettingsPage({ companyName, periodId, canCreate, canEdi
       {paneActive && open && openAttribute ? (
         <AttributeDialog
           attribute={openAttribute}
+          tabKey={paneKey ?? undefined}
           autoCode={draft.autoCode}
           readOnly={readOnly || saving}
           locked={openAttribute.id !== null && snapshot.lockedAttributeIds.includes(openAttribute.id)}
