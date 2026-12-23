@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commonStatusMessage, sendJson, SIGNING_UNAVAILABLE_MESSAGE } from './vendorApi';
+import { commonStatusMessage, sendJson, SIGNING_KEY_UNTRUSTED_MESSAGE, SIGNING_UNAVAILABLE_MESSAGE } from './vendorApi';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -19,6 +19,12 @@ describe('signer outage message', () => {
     'names the signer for %s instead of the database outage text', async code => {
       answer(503, { error: code });
       await expect(post()).rejects.toThrow(SIGNING_UNAVAILABLE_MESSAGE);
+    });
+
+  it.each(['amendment_signing_key_untrusted', 'activation_bundle_revocation_key_untrusted'])(
+    'names the signing trust for %s instead of the database outage text', async code => {
+      answer(503, { error: code });
+      await expect(post()).rejects.toThrow(SIGNING_KEY_UNTRUSTED_MESSAGE);
     });
 
   it('keeps the transport message for any other 503', async () => {
