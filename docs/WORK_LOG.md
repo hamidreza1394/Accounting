@@ -5598,3 +5598,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 - D-160. Vitest ۶۶۵ موفق؛ typecheck و build موفق؛ تست سرور، مرورگر واقعی، Windows و سمت مشتری اجرا نشد.
 - مانع باز: تفاوت `InstallationId` لایسنس و بستهٔ راه‌اندازی.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.
+
+## 2026-12-23 — شناسهٔ نصب واحد و فعال‌سازی زیرسیستم تازه (`UNNUMBERED`)
+
+- D-161. نتیجهٔ تست‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.
