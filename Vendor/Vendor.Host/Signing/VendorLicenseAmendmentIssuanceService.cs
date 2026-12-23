@@ -504,6 +504,10 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                 item.ResourceId == licenseId && item.Status == "Pending", cancellationToken))
             return VendorLicenseAmendmentIssuanceResult.Conflict("license_approval_pending");
 
+        // Held until commit: a suspension decided meanwhile waits, so no lock file is signed for a suspended owner.
+        await VendorRowLocks.CustomerAsync(db, license.CustomerId, cancellationToken);
+        if (license.InstallationId is { } lockedInstallationId)
+            await VendorRowLocks.InstallationAsync(db, lockedInstallationId, cancellationToken);
         var installation = license.InstallationId is { } installationId
             ? await db.Installations.SingleOrDefaultAsync(item => item.Id == installationId, cancellationToken)
             : null;

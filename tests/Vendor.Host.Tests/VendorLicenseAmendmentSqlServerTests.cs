@@ -305,6 +305,8 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         var row = await fixture.Db.SignedLicenseEnvelopes.AsNoTracking()
             .OrderByDescending(item => item.Sequence).FirstAsync(ct);
         var envelope = JsonSerializer.Deserialize<LicenseEnvelope>(row.EnvelopeJson)!;
+        Assert.True(new EcdsaP256Sha256Verifier().TryVerify(
+            envelope, fixture.SigningKey.ExportSubjectPublicKeyInfo(), out var signatureError), signatureError);
         Assert.True(CanonicalJson.TryParsePayload(envelope.PayloadJson, out var payload, out _));
         Assert.Equal(before.Id.ToString("D"), payload!.LicenseId);
         Assert.Equal(2, payload.Sequence);
@@ -313,6 +315,24 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         var audit = await fixture.Db.AuditEvents.AsNoTracking()
             .SingleAsync(item => item.ActionCode == "vendor.license.subsystems-changed", ct);
         Assert.Contains("finance,sales", audit.MetadataJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SubsystemChangeKeepsTheOwnerStatusUnchangedWhileItSigns()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync(companyScoped: false);
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var license = await fixture.Db.Licenses.AsNoTracking().SingleAsync(ct);
+        var signer = new SuspendingSigner(fixture.SigningKey, fixture.ConnectionString);
+
+        var result = await fixture.CreateService(failAudit: false, signer).ReissueSubsystemsAsync(
+            license.Id, license.RowVersion, ["finance"], Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
+
+        Assert.True(result.Succeeded, result.ErrorCode);
+        // Both attempts to suspend during signing ran into the row locks (SQL Server error 1222).
+        Assert.Equal([1222, 1222], signer.Errors);
     }
 
     [Theory]
@@ -691,8 +711,10 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         public required ECDsa SigningKey { get; init; }
         private Guid _pendingAmendmentRequestId;
 
-        public VendorLicenseAmendmentIssuanceService CreateService(bool failAudit) => new(
-            Db, new VendorLicenseEnvelopeFactory(new TestSigner(SigningKey)), BuildTrustStore(),
+        public required string ConnectionString { get; init; }
+
+        public VendorLicenseAmendmentIssuanceService CreateService(bool failAudit, ILicenseSigningProvider? signer = null) => new(
+            Db, new VendorLicenseEnvelopeFactory(signer ?? new TestSigner(SigningKey)), BuildTrustStore(),
             failAudit ? new FailingAuditWriter() : new VendorAuditWriter(Db, TimeProvider.System), TimeProvider.System);
 
         private LicenseSigningTrustStore BuildTrustStore() => new(new ConfigurationBuilder()
@@ -947,7 +969,7 @@ public sealed class VendorLicenseAmendmentSqlServerTests
                 var envelopeFactory = new VendorLicenseEnvelopeFactory(new TestSigner(key));
                 var fixture = new AmendmentFixture
                 {
-                    Provider = provider, Scope = scope, Db = db, SigningKey = key,
+                    Provider = provider, Scope = scope, Db = db, SigningKey = key, ConnectionString = connection,
                     LicenseIssuance = new VendorLicenseIssuanceService(
                         db, envelopeFactory, new VendorAuditWriter(db, TimeProvider.System), TimeProvider.System),
                     Issuance = new VendorLicenseAmendmentIssuanceService(
@@ -986,6 +1008,29 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             ValueTask.FromResult(LicenseSigningResult.Success(
                 TestKeyId, LicenseAlgorithms.EcdsaP256Sha256,
                 key.SignData(payload.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+    }
+
+    /// <summary>Tries to suspend the customer and the installation from another connection while signing.</summary>
+    private sealed class SuspendingSigner(ECDsa key, string connectionString) : ILicenseSigningProvider
+    {
+        public List<int> Errors { get; } = [];
+
+        public async ValueTask<LicenseSigningResult> SignAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default)
+        {
+            foreach (var sql in new[]
+                     {
+                         "SET LOCK_TIMEOUT 300; UPDATE VendorCustomers SET Status = 'Suspended';",
+                         "SET LOCK_TIMEOUT 300; UPDATE VendorInstallations SET Status = 'Suspended';"
+                     })
+            {
+                await using var connection = new SqlConnection(connectionString);
+                await connection.OpenAsync(ct);
+                await using var command = new SqlCommand(sql, connection);
+                try { await command.ExecuteNonQueryAsync(ct); Errors.Add(0); }
+                catch (SqlException exception) { Errors.Add(exception.Number); }
+            }
+            return await new TestSigner(key).SignAsync(payload, ct);
+        }
     }
 
     private sealed class FailingAuditWriter : IVendorAuditWriter

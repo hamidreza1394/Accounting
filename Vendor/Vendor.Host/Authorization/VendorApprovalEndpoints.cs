@@ -244,6 +244,12 @@ public static class VendorApprovalEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (request.ResourceType == "customer")
+            {
+                // The customer may have been deleted since it was read; its approval could never be decided.
+                await VendorRowLocks.CustomerAsync(db, request.ResourceId, ct);
+                if (!await db.Customers.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
+            }
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),

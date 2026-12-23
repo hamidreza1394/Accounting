@@ -298,6 +298,15 @@ export function SubjectEntitlementsEditor({
     onSubjectsChange(next);
   }
 
+  /** «شخص حقوقی», then «شخص حقوقی ۲», … so subjects without an own description stay distinguishable. */
+  function defaultDescriptor(): string {
+    const base = kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی';
+    const used = new Set([...available, ...subjects].map(item => item.descriptor));
+    let candidate = base;
+    for (let number = 2; used.has(candidate); number++) candidate = `${base} ${number.toLocaleString('fa-IR')}`;
+    return candidate;
+  }
+
   async function createSubject() {
     if (disabled || creating || !customerId) return;
     setCreating(true);
@@ -311,7 +320,7 @@ export function SubjectEntitlementsEditor({
       const response = await fetch('/api/vendor/license-subjects/', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token.requestToken },
-        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() || (kind === 'legal' ? 'شخص حقوقی' : 'شخص حقیقی') }),
+        body: JSON.stringify({ customerId, subjectKind: kind, descriptor: descriptor.trim() || defaultDescriptor() }),
       });
       if (!response.ok) {
         let code = '';

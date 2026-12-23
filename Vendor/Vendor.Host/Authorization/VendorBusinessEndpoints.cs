@@ -665,6 +665,8 @@ public static class VendorBusinessEndpoints
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            // A status-change request takes the same lock, so none can appear between this check and the delete.
+            await VendorRowLocks.CustomerAsync(db, id, ct);
             if (await db.ApprovalRequests.AnyAsync(value => value.ResourceType == "customer" &&
                     value.ResourceId == id && value.Status == "Pending", ct))
                 return Results.Conflict(new { error = "customer_has_pending_approval" });
