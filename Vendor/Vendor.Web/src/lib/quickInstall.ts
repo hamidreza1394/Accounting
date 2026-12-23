@@ -33,6 +33,8 @@ export type QuickInstallProgress = {
   issued?: boolean;
   envelopeJson?: string;
   requestId?: string;
+  /** The company request that may already be stored; it is replayed unchanged until the answer is known. */
+  companyRequest?: Record<string, unknown>;
   provisioningId?: string;
   approval?: { id: string; rowVersion?: string };
   packageJson?: string;
@@ -43,6 +45,7 @@ export type QuickInstallProgress = {
 };
 
 export const LICENSE_STEP = 'ثبت لایسنس';
+export const COMPANY_STEP = 'تعریف خودکار شرکت';
 
 type Saved = { id: string; notes?: string | null };
 
@@ -134,6 +137,15 @@ export async function issueLicense(licenseId: string): Promise<void> {
     { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
 }
 
+/** `sendJson` answers `{}` for an unreadable body, so a cut-off download must not count as a finished file. */
+function signedFile(value: unknown): string {
+  const file = (value ?? {}) as Record<string, unknown>;
+  if (['keyId', 'algorithm', 'payloadJson', 'signatureBase64'].some(key => typeof file[key] !== 'string' || !file[key])) {
+    throw new Error('فایل راه‌اندازی ناقص دریافت شد؛ دوباره دکمه را بزنید تا دریافت تکرار شود.');
+  }
+  return JSON.stringify(value, null, 2);
+}
+
 /** Company (named after the customer), fiscal year and first admin, signed for the customer software. */
 async function setUpCompany(
   input: QuickInstallInput,
@@ -141,13 +153,13 @@ async function setUpCompany(
   save: (patch: QuickInstallProgress) => void,
 ): Promise<void> {
   if (!progress.provisioningId) {
-    // Kept before the request, so a lost answer is retried with the same id instead of a second company.
-    if (!progress.requestId) save({ requestId: crypto.randomUUID() });
-    const start = defaultFiscalPeriodStart();
-    const end = computeFiscalPeriodEnd(start) ?? '';
-    save({
-      provisioningId: created(await post('/api/vendor/provisioning-requests/', {
-        requestId: progress.requestId,
+    // Kept before the request, so a lost answer is retried with the same content instead of a second company.
+    if (!progress.companyRequest) {
+      const start = defaultFiscalPeriodStart();
+      const end = computeFiscalPeriodEnd(start) ?? '';
+      const requestId = crypto.randomUUID();
+      save({ requestId, companyRequest: {
+        requestId,
         customerId: progress.customerId,
         installationId: progress.installationId,
         licenseId: progress.licenseId,
@@ -160,8 +172,25 @@ async function setUpCompany(
         fiscalPeriodStartDate: start,
         fiscalPeriodEndDate: end,
         parentCompanyReference: null,
-      })),
-    });
+      } });
+    }
+    try {
+      const provisioningId = created(await post('/api/vendor/provisioning-requests/', progress.companyRequest));
+      delete progress.uncertain;
+      save({ provisioningId });
+    } catch (reason) {
+      const { status, code } = reason as { status?: number; code?: string };
+      // The server checks the input before anything is stored, so this refusal always proves nothing was;
+      // any other 4xx proves it only while no earlier answer was lost.
+      const refused = code?.startsWith('invalid_provisioning_') ||
+        (!progress.uncertain && status !== undefined && status >= 400 && status < 500);
+      if (refused) {
+        delete progress.uncertain;
+        delete progress.companyRequest;
+        save({});
+      } else save({ uncertain: { step: COMPANY_STEP } });
+      throw reason;
+    }
   }
 
   const url = `/api/vendor/provisioning-requests/${progress.provisioningId}`;
@@ -179,7 +208,7 @@ async function setUpCompany(
     await post(`/api/vendor/approvals/${progress.approval!.id}/decision`,
       { decision: 'Approved', rowVersion: progress.approval!.rowVersion, comment: 'تأیید خودکار صدور توسط همان اپراتور مجاز' });
   }
-  save({ packageJson: JSON.stringify(await post(`${url}/package/export`, {}), null, 2) });
+  save({ packageJson: signedFile(await post(`${url}/package/export`, {})) });
 }
 
 async function exportEnvelope(licenseId: string): Promise<string> {
@@ -326,7 +355,7 @@ export async function runQuickInstall(
     save({ envelopeJson: await step('دریافت فایل قفل', () => exportEnvelope(progress.licenseId!)) });
   }
 
-  if (!progress.packageJson && packageSubsystems(input.subsystems).length > 0) {
-    await step('تعریف خودکار شرکت', () => setUpCompany(input, progress, save));
+  if (!progress.packageJson) {
+    await step(COMPANY_STEP, () => setUpCompany(input, progress, save));
   }
 }

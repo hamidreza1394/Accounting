@@ -285,7 +285,7 @@ public static class VendorBusinessEndpoints
                             db.Installations.AsNoTracking().Select(value => value.InstallationCode),
                             VendorBusinessNumbering.InstallationPrefix, attempt, ct);
                     if (generated is null) return SequenceExhausted();
-                    item.InstallationCode = generated;
+                    item.InstallationCode = VendorBusinessNumbering.WithRandomSuffix(generated);
                 }
                 try
                 {

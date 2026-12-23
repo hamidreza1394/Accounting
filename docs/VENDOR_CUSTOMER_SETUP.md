@@ -66,7 +66,7 @@
 | فیلد | دسته |
 |---|---|
 | مشتری، `Name`، `DeploymentType` (`Dedicated`/`Cloud`) | Required |
-| `InstallationCode` | Required (سیستمی): خودکار با الگوی `INS-0001` اگر خالی باشد؛ پس از ایجاد تغییرناپذیر (`installation_code_immutable`) |
+| `InstallationCode` | Required (سیستمی): خودکار با الگوی `INS-0001-K7Q2M9XB` (شماره + بخش تصادفی، D-161) اگر خالی باشد؛ پس از ایجاد تغییرناپذیر (`installation_code_immutable`) |
 | `Id` (شناسهٔ پایدار) | سیستمی؛ جدا از کد نمایشی |
 | `Environment` | موجود؛ پیش‌فرض `Production` |
 | `Domain`، `Hostname`، `OperatingSystem`، `ProductVersion`، `Edition`، `Notes` | Optional |

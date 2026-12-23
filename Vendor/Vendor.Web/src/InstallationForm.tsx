@@ -319,7 +319,7 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
           <VendorField id="installation-code" label="کد نصب"
             hint={editing
               ? 'کد نصب پس از ثبت تغییر نمی‌کند، چون در بستهٔ امضاشدهٔ راه‌اندازی استفاده می‌شود.'
-              : 'شناسهٔ نمایشی و یکتای نصب که در مجوز و بستهٔ راه‌اندازی می‌آید. در صورت خالی‌بودن خودکار ساخته می‌شود (مثلاً INS-0001).'}>
+              : 'شناسهٔ نمایشی و یکتای نصب که در مجوز و بستهٔ راه‌اندازی می‌آید. در صورت خالی‌بودن خودکار ساخته می‌شود (مثلاً INS-0001-K7Q2M9XB).'}>
             <input maxLength={64} autoComplete="off" dir="ltr" readOnly={editing}
               className={inputClass + ' text-left'}
               value={installationCode} onChange={event => setInstallationCode(event.target.value)} disabled={busy} />

@@ -82,7 +82,11 @@ export const normalizeCode = (value: string): string =>
 export const duplicated = (all: string[], value: string): boolean =>
   normalizeTitle(value) !== '' && all.filter((other) => normalizeTitle(other) === normalizeTitle(value)).length > 1;
 
-const normalizeTitle = (value: string): string => value.trim().replace(/ي/g, 'ی').replace(/ك/g, 'ک').toUpperCase();
+/** One letter at a time, like the server's ordinal comparison: `toUpperCase` alone would turn ß into SS. */
+const upperOrdinal = (value: string): string =>
+  Array.from(value, (letter) => (letter.toUpperCase().length === letter.length ? letter.toUpperCase() : letter)).join('');
+
+const normalizeTitle = (value: string): string => upperOrdinal(value.trim().replace(/ي/g, 'ی').replace(/ك/g, 'ک'));
 
 export const faNumber = (value: number): string => value.toLocaleString('fa-IR');
 

@@ -853,6 +853,21 @@ public sealed class AccountingScopeProvisioningTests
                 TenantId = tenantId, CompanyId = company.Id, SubsystemCode = "treasury",
                 IsEnabled = false, Source = CompanyModuleActivationSources.Administration
             });
+        // A company no setup package created here is never touched, whatever roles it has.
+        var otherCompany = new Company { TenantId = tenantId, Name = "شرکت دیگر" };
+        database.AddRange(otherCompany,
+            new CompanyRole
+            {
+                TenantId = tenantId, CompanyId = otherCompany.Id, Company = otherCompany,
+                Code = "company-admin", Name = "مدیر شرکت", IsSystemRole = true, IsActive = true
+            },
+            new ProvisioningRequestClaim
+            {
+                RequestId = Guid.NewGuid(), NonceHash = new string('1', 64), PayloadSha256 = new string('2', 64),
+                CompanyType = "independent", SubsystemsJson = "[]", CustomerReference = "CUS-1",
+                InstallationId = InstallationId, CompanyId = company.Id, FiscalPeriodId = Guid.NewGuid(),
+                AdminUserId = Guid.NewGuid(), EnrollmentTokenHash = new string('3', 64)
+            });
         await database.SaveChangesAsync(ct);
 
         LicensePayload Payload(int sequence, params string[] subsystems) => new(
@@ -867,9 +882,10 @@ public sealed class AccountingScopeProvisioningTests
         Assert.True(Assert.Single(activations, item => item.SubsystemCode == "inventory").IsEnabled);
         Assert.False(Assert.Single(activations, item => item.SubsystemCode == "treasury").IsEnabled);
         Assert.DoesNotContain(activations, item => item.SubsystemCode == "sales");
+        Assert.DoesNotContain(activations, item => item.CompanyId == otherCompany.Id);
         Assert.Equal(2, await database.Set<CompanyRolePermission>().CountAsync(item => item.RoleId == role.Id, ct));
         var audit = Assert.Single(await database.SecurityAuditEvents.AsNoTracking()
-            .Where(item => item.EventType == "ModuleActivationPurchased").ToListAsync(ct));
+            .Where(item => item.EventType == "ModulesActivatedByLicense").ToListAsync(ct));
         Assert.Equal(company.Id, audit.CompanyId);
     }
 

@@ -128,6 +128,25 @@ public sealed class CustomerProvisioningApplyService
         CustomerProvisioningPackage package,
         CancellationToken cancellationToken)
     {
+        try
+        {
+            return await ApplyOnceAsync(package, cancellationToken);
+        }
+        catch (Exception exception) when (Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+        {
+            // Deadlock victim or lock timeout, for example against a license import: the transaction was rolled back.
+            _database.ChangeTracker.Clear();
+            _logger.LogWarning(
+                "A provisioning package lost a lock race and can be retried. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return Failure("provisioning_apply_busy");
+        }
+    }
+
+    private async Task<CustomerProvisioningApplyResult> ApplyOnceAsync(
+        CustomerProvisioningPackage package,
+        CancellationToken cancellationToken)
+    {
         if (!_verifier.TryVerify(package, out var payload, out var verificationError) || payload is null)
             return Failure(verificationError);
 
@@ -151,6 +170,23 @@ public sealed class CustomerProvisioningApplyService
             IsolationLevel.Serializable, cancellationToken);
         if (!await TryAcquireTransactionLockAsync(ApplyLockResource, cancellationToken))
             return Failure("provisioning_apply_busy");
+
+        // A license imported after the evaluation above saw no company to activate its modules for, and this
+        // package would still use the old license. Reading the row here also keeps it from changing until commit.
+        if (runtimeEvaluation is not null)
+        {
+            var installedLicense = await _database.InstalledLicenses.AsNoTracking()
+                .Where(item => item.InstallationId == _settings.InstallationId &&
+                    item.State == Domain.InstalledLicense.StateCurrent)
+                .Select(item => new { item.LicenseId, item.Sequence })
+                .FirstOrDefaultAsync(cancellationToken);
+            var changedMeanwhile = installedLicense is not null && (runtimeEvaluation.Sequence is { } evaluatedSequence
+                ? installedLicense.Sequence != evaluatedSequence ||
+                  !string.Equals(installedLicense.LicenseId, runtimeEvaluation.LicenseId, StringComparison.Ordinal)
+                : runtimeEvaluation.ErrorCode == "license_missing");
+            if (changedMeanwhile)
+                return Failure("provisioning_apply_busy");
+        }
 
         var storedAcknowledgement = await FindAcknowledgementAsync(payload.RequestId, cancellationToken);
         if (storedAcknowledgement is not null)
@@ -477,8 +513,18 @@ public sealed class CustomerProvisioningApplyService
             CreatedAtUtc = now
         };
 
+        // No usable evaluation (or no evaluator): no legacy licence, fail-closed.
+        var legacyLicense = payload.CompanyReference is null && runtimeEvaluation is
+            { IsUsable: true, ValidatedPayload: { FormatVersion: LicensePayload.LegacyFormatVersion } evaluatedLegacy }
+            ? evaluatedLegacy
+            : null;
+        // The package can be older than the installed licence; what was bought in between belongs to it too.
+        var grantedSubsystems = payload.Subsystems
+            .Union(await ResolvePurchasedSincePackageAsync(payload, legacyLicense, cancellationToken), StringComparer.Ordinal)
+            .ToArray();
+
         var permissionCodes = CustomerProvisioningSubsystemCatalog.ResolveExistingPermissionCodes(
-            payload.Subsystems,
+            grantedSubsystems,
             await _database.PermissionDefinitions.AsNoTracking()
                 .Select(permission => permission.Code)
                 .ToListAsync(cancellationToken));
@@ -529,15 +575,9 @@ public sealed class CustomerProvisioningApplyService
         }
         else
         {
-            // No usable evaluation (or no evaluator): no legacy licence, fail-closed.
-            var legacyLicense = runtimeEvaluation is
-                { IsUsable: true, ValidatedPayload: { FormatVersion: LicensePayload.LegacyFormatVersion } evaluatedLegacy }
-                ? evaluatedLegacy
-                : null;
-
             entitledProvisionedSubsystems = legacyLicense is null
                 ? Array.Empty<string>()
-                : payload.Subsystems.Where(code =>
+                : grantedSubsystems.Where(code =>
                     Domain.CompanyModuleSubsystems.IsAllowed(code) &&
                     EntitlementPolicyEngine.EvaluateLegacySubsystem(legacyLicense, code).Allowed);
         }
@@ -577,7 +617,7 @@ public sealed class CustomerProvisioningApplyService
             await _database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (!Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
         {
             await transaction.RollbackAsync(cancellationToken);
             _database.ChangeTracker.Clear();
@@ -596,6 +636,26 @@ public sealed class CustomerProvisioningApplyService
         }
 
         return new CustomerProvisioningApplyResult(true, false, null, signedAcknowledgement, enrollmentToken);
+    }
+
+    /// <summary>
+    /// Subsystems the installed v1 licence sells beyond the licence version the package was made for. Unknown
+    /// when that version was never imported here; then only the package's own subsystems apply.
+    /// </summary>
+    private async Task<string[]> ResolvePurchasedSincePackageAsync(
+        CustomerProvisioningPayload payload, LicensePayload? currentLicense, CancellationToken cancellationToken)
+    {
+        // On a shared installation a purchase of one customer never switches a module on for another.
+        if (currentLicense is null || _settings.AllowAnyCustomerReference ||
+            !string.Equals(currentLicense.LicenseId, payload.LicenseId, StringComparison.Ordinal))
+            return [];
+
+        var packageLicense = await _database.InstalledLicenses.AsNoTracking()
+            .Where(item => item.InstallationId == payload.InstallationId &&
+                item.LicenseId == payload.LicenseId && item.Sequence == payload.Sequence)
+            .Select(item => item.PayloadJson)
+            .SingleOrDefaultAsync(cancellationToken);
+        return Licensing.CustomerLicenseImportService.PurchasedSubsystems(packageLicense, currentLicense);
     }
 
     public async Task<CustomerProvisioningTokenReissueResult> ReissueEnrollmentTokenAsync(

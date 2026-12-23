@@ -178,6 +178,10 @@ public sealed class CustomerLicenseImportService
                 current.Sequence == payload.Sequence &&
                 string.Equals(current.PayloadDigest, payloadDigest, StringComparison.Ordinal))
             {
+                // Importing the same file again also completes the package modules of a company whose setup
+                // package was applied while this license could not be evaluated.
+                await ActivateLicensedModulesAsync(
+                    null, payload, _timeProvider.GetUtcNow().UtcDateTime, actorUserId, cancellationToken);
                 await _database.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
                     await transaction.CommitAsync(cancellationToken);
@@ -234,8 +238,7 @@ public sealed class CustomerLicenseImportService
                 now,
                 new { payload.Sequence, payloadDigest, validation.Status }));
 
-            if (current is not null)
-                await ActivatePurchasedSubsystemsAsync(current.PayloadJson, payload, now, actorUserId, cancellationToken);
+            await ActivateLicensedModulesAsync(current?.PayloadJson, payload, now, actorUserId, cancellationToken);
 
             await _database.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
@@ -296,118 +299,146 @@ public sealed class CustomerLicenseImportService
     }
 
     /// <summary>
-    /// A replacement installation-wide (v1) license may add subsystems the customer bought later. Those, and only
-    /// those, are switched on for the provisioned companies together with their administrator permissions.
+    /// Switches on the modules of the companies already provisioned on this installation, for a v1 license:
+    /// what their setup package asked for (the package may have arrived before the license), and what this
+    /// license adds to the one it replaces. The result is the same whichever file was imported first.
     /// Existing activation rows are never touched, so a module an administrator turned off stays off.
     /// </summary>
-    private async Task ActivatePurchasedSubsystemsAsync(
-        string previousPayloadJson, LicensePayload payload, DateTime now, Guid? actorUserId,
+    private async Task ActivateLicensedModulesAsync(
+        string? previousPayloadJson, LicensePayload payload, DateTime now, Guid? actorUserId,
         CancellationToken cancellationToken)
     {
         if (payload.FormatVersion != LicensePayload.LegacyFormatVersion)
             return;
 
-        var previous = JsonSerializer.Deserialize<LicensePayload>(previousPayloadJson, JsonOptions);
-        if (previous?.FormatVersion != LicensePayload.LegacyFormatVersion)
+        // Only companies a signed setup package created here; no other company is ever touched.
+        var claims = await _database.ProvisioningRequestClaims.AsNoTracking()
+            .Where(claim => claim.InstallationId == payload.InstallationId)
+            .Select(claim => new { claim.CompanyId, claim.SubsystemsJson })
+            .ToListAsync(cancellationToken);
+        if (claims.Count == 0)
             return;
 
-        var purchased = payload.Limits.Subsystems
-            .Except(previous.Limits.Subsystems, StringComparer.Ordinal)
-            .Where(Domain.CompanyModuleSubsystems.IsAllowed)
-            .ToArray();
-        if (purchased.Length == 0)
-            return;
-
+        var purchased = PurchasedSubsystems(previousPayloadJson, payload);
         // A shared installation hosts several customers under one license: one customer's purchase must not
         // switch a module on for the others, so activation stays a per-company decision there.
-        if (_provisioningSettings?.Value.AllowAnyCustomerReference == true)
+        if (purchased.Length > 0 && _provisioningSettings?.Value.AllowAnyCustomerReference == true)
         {
             _logger.LogWarning(
                 "Purchased subsystems of license {LicenseId} were not activated automatically: this is a shared installation.",
                 payload.LicenseId);
-            return;
+            purchased = [];
         }
 
+        var companyIds = claims.Select(claim => claim.CompanyId).Distinct().ToArray();
         // A company provisioned without a registered tenant has a null TenantId; the module gate matches it as such.
-        var roles = await _database.CompanyRoles
-            .Include(role => role.RolePermissions)
-            .Where(role => role.Code == "company-admin" && role.IsSystemRole && role.IsActive)
-            .ToListAsync(cancellationToken);
-        if (roles.Count == 0)
-        {
-            _logger.LogWarning(
-                "Purchased subsystems of license {LicenseId} were not activated: no company administrator role exists yet.",
-                payload.LicenseId);
-            return;
-        }
-
-        var allCodes = await _database.PermissionDefinitions.AsNoTracking()
-            .Select(permission => permission.Code)
-            .ToListAsync(cancellationToken);
-        var codes = Infrastructure.Provisioning.CustomerProvisioningSubsystemCatalog
-            .ResolveExistingPermissionCodes(purchased, allCodes);
-        var permissions = await _database.PermissionDefinitions
-            .Where(permission => codes.Contains(permission.Code))
-            .ToListAsync(cancellationToken);
-
-        var companyIds = roles.Select(role => role.CompanyId).ToArray();
+        var tenants = await _database.Companies.AsNoTracking()
+            .Where(company => companyIds.Contains(company.Id))
+            .ToDictionaryAsync(company => company.Id, company => company.TenantId, cancellationToken);
         var existing = await _database.CompanyModuleActivations.AsNoTracking()
             .Where(item => companyIds.Contains(item.CompanyId))
             .Select(item => new { item.CompanyId, item.SubsystemCode })
             .ToListAsync(cancellationToken);
+        var roles = purchased.Length == 0
+            ? []
+            : await _database.CompanyRoles
+                .Include(role => role.RolePermissions)
+                .Where(role => companyIds.Contains(role.CompanyId) &&
+                    role.Code == "company-admin" && role.IsSystemRole && role.IsActive)
+                .ToListAsync(cancellationToken);
+        var permissions = await PermissionsOfAsync(purchased, cancellationToken);
 
-        foreach (var role in roles)
+        foreach (var (companyId, tenantId) in tenants)
         {
-            var activated = new List<string>();
-            var granted = new List<string>();
-            foreach (var code in purchased)
+            var packaged = claims.Where(claim => claim.CompanyId == companyId)
+                .SelectMany(claim => JsonSerializer.Deserialize<string[]>(claim.SubsystemsJson) ?? []);
+            var activated = packaged.Concat(purchased)
+                .Distinct(StringComparer.Ordinal)
+                .Where(code => EntitlementPolicyEngine.EvaluateLegacySubsystem(payload, code).Allowed &&
+                    Domain.CompanyModuleSubsystems.IsAllowed(code) &&
+                    !existing.Any(item => item.CompanyId == companyId && item.SubsystemCode == code))
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            foreach (var code in activated)
             {
-                if (existing.Any(item => item.CompanyId == role.CompanyId && item.SubsystemCode == code))
-                    continue;
-
                 _database.CompanyModuleActivations.Add(new Domain.CompanyModuleActivation
                 {
-                    TenantId = role.TenantId,
-                    CompanyId = role.CompanyId,
+                    TenantId = tenantId,
+                    CompanyId = companyId,
                     SubsystemCode = code,
                     IsEnabled = true,
                     Source = Domain.CompanyModuleActivationSources.Provisioning,
                     CreatedAtUtc = now,
                     UpdatedAtUtc = now
                 });
-                activated.Add(code);
             }
 
-            foreach (var permission in permissions.Where(permission =>
-                         role.RolePermissions.All(item => item.PermissionId != permission.Id)))
+            var grantedCount = 0;
+            foreach (var role in roles.Where(role => role.CompanyId == companyId))
             {
-                _database.Add(new Domain.CompanyRolePermission
+                foreach (var permission in permissions.Where(permission =>
+                             role.RolePermissions.All(item => item.PermissionId != permission.Id)))
                 {
-                    RoleId = role.Id,
-                    Role = role,
-                    PermissionId = permission.Id,
-                    Permission = permission
-                });
-                granted.Add(permission.Code);
+                    _database.Add(new Domain.CompanyRolePermission
+                    {
+                        RoleId = role.Id,
+                        Role = role,
+                        PermissionId = permission.Id,
+                        Permission = permission
+                    });
+                    grantedCount++;
+                }
             }
 
-            if (activated.Count == 0 && granted.Count == 0)
+            if (activated.Length == 0 && grantedCount == 0)
                 continue;
 
             _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
             {
                 UserId = actorUserId,
-                TenantId = role.TenantId,
-                CompanyId = role.CompanyId,
-                EventType = "ModuleActivationPurchased",
+                TenantId = tenantId,
+                CompanyId = companyId,
+                EventType = "ModulesActivatedByLicense",
                 EntityType = nameof(Domain.CompanyModuleActivation),
-                EntityId = role.CompanyId.ToString("D"),
+                EntityId = companyId.ToString("D"),
                 OccurredAtUtc = now,
                 DetailsJson = JsonSerializer.Serialize(
                     // A count, not the codes: DetailsJson is capped and a long list would fail the whole import.
-                    new { payload.LicenseId, payload.Sequence, activated, grantedCount = granted.Count }, JsonOptions)
+                    new { payload.LicenseId, payload.Sequence, activated, grantedCount }, JsonOptions)
             });
         }
+    }
+
+    /// <summary>What <paramref name="current"/> sells beyond an earlier v1 license of the same installation.</summary>
+    internal static string[] PurchasedSubsystems(string? previousPayloadJson, LicensePayload current)
+    {
+        if (previousPayloadJson is null || current.FormatVersion != LicensePayload.LegacyFormatVersion)
+            return [];
+
+        var previous = JsonSerializer.Deserialize<LicensePayload>(previousPayloadJson, JsonOptions);
+        return previous?.FormatVersion != LicensePayload.LegacyFormatVersion
+            ? []
+            : current.Limits.Subsystems
+                .Except(previous.Limits.Subsystems, StringComparer.Ordinal)
+                .Where(code => EntitlementPolicyEngine.EvaluateLegacySubsystem(current, code).Allowed &&
+                    Domain.CompanyModuleSubsystems.IsAllowed(code))
+                .ToArray();
+    }
+
+    private async Task<List<Domain.PermissionDefinition>> PermissionsOfAsync(
+        string[] subsystems, CancellationToken cancellationToken)
+    {
+        if (subsystems.Length == 0)
+            return [];
+
+        var codes = Infrastructure.Provisioning.CustomerProvisioningSubsystemCatalog.ResolveExistingPermissionCodes(
+            subsystems,
+            await _database.PermissionDefinitions.AsNoTracking()
+                .Select(permission => permission.Code)
+                .ToListAsync(cancellationToken));
+        return await _database.PermissionDefinitions
+            .Where(permission => codes.Contains(permission.Code))
+            .ToListAsync(cancellationToken);
     }
 
     private async Task<CustomerLicenseImportResult> RejectWithinTransactionAsync(

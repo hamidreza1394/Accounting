@@ -65,6 +65,8 @@ type PageResponse<T> = { items: T[] };
 type Props = {
   customerId: string;
   customerName: string;
+  /** The customer's bare name, the default company name; absent while it is not known. `customerName` may be a label. */
+  defaultCompanyName?: string;
   onCancel: () => void;
   onSaved: () => void;
   canRequestApproval?: boolean;
@@ -202,7 +204,7 @@ const COMPANY_TYPE_OPTIONS: readonly SelectOption[] = [
   { value: 'subsidiary', label: 'تابعه', description: 'زیرمجموعهٔ یک شرکت مادر راه‌اندازی‌شده' },
 ];
 
-export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
+export function ProvisioningForm({ customerId, customerName, defaultCompanyName: customerOwnName = '', onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [requests, setRequests] = useState<ProvisioningRequest[]>([]);
@@ -217,8 +219,10 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [installationId, setInstallationId] = useState('');
   const [licenseId, setLicenseId] = useState('');
   // The company is named after the customer by default (a natural person gets one in their own name).
-  const defaultCompanyName = customerName.replace(/^.*? — /, '').slice(0, 200);
-  const [companyName, setCompanyName] = useState(defaultCompanyName);
+  const defaultCompanyName = customerOwnName.slice(0, 200);
+  // Null until the operator types, so a customer name that arrives late still becomes the default.
+  const [typedCompanyName, setCompanyName] = useState<string | null>(null);
+  const companyName = typedCompanyName ?? defaultCompanyName;
   const [companyType, setCompanyType] = useState('independent');
   const [initialFiscal] = useState(initialFiscalPeriod);
   const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState(initialFiscal.title);
@@ -446,7 +450,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
       setNotice('تنظیمات در سامانه مرکزی ذخیره شد. هنوز بسته‌ای امضا یا به مشتری تحویل نشده و ایجاد شرکت/مدیر مشتری تأیید نشده است.');
       setRequestId(newRequestId());
-      setCompanyName(defaultCompanyName);
+      setCompanyName(null);
       setAdminUserName('');
       setAdminEmail('');
       setCompanyType('independent');

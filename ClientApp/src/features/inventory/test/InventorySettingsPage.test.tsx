@@ -1,7 +1,9 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppShell } from '@/components/AppShell';
 import { resetFormsForTests, workspaceStatus } from '@/lib/formGuard';
+import { duplicated } from '../model';
 import { InventorySettingsPage } from '../pages/InventorySettingsPage';
 
 const body = (overrides: Record<string, unknown> = {}) => ({
@@ -229,5 +231,47 @@ describe('InventorySettingsPage', () => {
     page();
     expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('takes its dialog down while another workspace tab is active and brings it back with the draft', async () => {
+    serve(body());
+    const user = userEvent.setup();
+    window.history.pushState(null, '', '/app/');
+    const Settings = () => <InventorySettingsPage periodId="p1" companyName="شرکت نمونه" canCreate canEdit onUnauthenticated={() => true} />;
+    const routes = [
+      { path: '/', element: () => <a href="/app/inventory/settings">رفتن به تنظیمات</a>, title: 'داشبورد' },
+      { path: '/inventory/settings', element: Settings, title: 'تنظیمات' },
+    ];
+    render(
+      <AppShell
+        session={{ username: 'u', fullName: 'کاربر', accountKind: 'User', isAdministrator: false }}
+        context={{
+          company: { id: 'c1', name: 'شرکت نمونه', nationalId: null, roleName: 'مدیر' },
+          fiscalPeriod: { id: 'p1', title: '۱۴۰۵', startDate: '2026-03-21', endDate: '2027-03-20', status: 'Open', isSelectable: true, accessMode: 'readWrite' },
+        }}
+        access={{ status: 'ready', isInstallationAdministrator: true, companyId: 'c1', companyCodes: [] }}
+        routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}>
+        <main />
+      </AppShell>,
+    );
+    window.history.pushState(null, '', '/app/inventory/settings');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await user.click(await screen.findByRole('button', { name: 'ویرایش ساختار' }));
+    const level = await screen.findByRole('textbox', { name: 'عنوان لایه درختی ۱' });
+    await user.type(level, ' تازه');
+
+    window.history.back();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    window.history.forward();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(await screen.findByRole('textbox', { name: 'عنوان لایه درختی ۱' })).toHaveProperty('value', 'برند تازه');
+  });
+
+  it('compares titles like the server: ß and SS are different, letter case is not', () => {
+    expect(duplicated(['Straße', 'STRASSE'], 'Straße')).toBe(false);
+    expect(duplicated(['Color', 'COLOR'], 'Color')).toBe(true);
+    expect(duplicated(['كالا', 'کالا'], 'کالا')).toBe(true);
   });
 });

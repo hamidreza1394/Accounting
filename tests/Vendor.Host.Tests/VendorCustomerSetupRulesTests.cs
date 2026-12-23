@@ -192,6 +192,25 @@ public sealed class VendorCustomerSetupRulesTests
     }
 
     [Fact]
+    public void InstallationCodeIsNotRepeatedAfterTheVendorDatabaseIsRebuilt()
+    {
+        // Both start from an empty database, like the first customer before and after a rebuild.
+        var before = VendorBusinessNumbering.WithRandomSuffix(VendorBusinessNumbering.Next("INS", [])!);
+        var after = VendorBusinessNumbering.WithRandomSuffix(VendorBusinessNumbering.Next("INS", [])!);
+
+        Assert.Matches("^INS-0001-[A-Z2-9]{8}$", before);
+        Assert.NotEqual(before, after);
+        Assert.True(VendorBusinessMutationRules.IsLicensableInstallationCode(before));
+        // The counter keeps running over suffixed and older plain codes.
+        Assert.Equal("INS-0002", VendorBusinessNumbering.Next("INS", [before]));
+        Assert.Equal("INS-0008", VendorBusinessNumbering.Next("INS", [before, "INS-0007"]));
+        // Restoring a customer with the original code is allowed; poisoning the counter through the suffix is not.
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("INS", before));
+        Assert.True(VendorBusinessNumbering.IsReservedExplicitNumber("INS", "INS-999999999-ABCDEFGH"));
+        Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-0001-ABCDEFGH", out _));
+    }
+
+    [Fact]
     public void GenerationAndParsingShareTheNineDigitCap()
     {
         Assert.True(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-999999999", out var max));

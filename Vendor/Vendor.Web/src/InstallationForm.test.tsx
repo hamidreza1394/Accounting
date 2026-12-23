@@ -123,7 +123,7 @@ describe('Vendor installation form', () => {
     render(<InstallationForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001 — شرکت نمونه' }}
       onCancel={vi.fn()} onSaved={onSaved} />);
 
-    expect(screen.getByText(/در صورت خالی‌بودن خودکار ساخته می‌شود \(مثلاً INS-0001\)/)).toBeInTheDocument();
+    expect(screen.getByText(/در صورت خالی‌بودن خودکار ساخته می‌شود \(مثلاً INS-0001-K7Q2M9XB\)/)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /اختصاصی/ })).toBeRequired();
     fireEvent.change(screen.getByLabelText('نام نصب'), { target: { value: 'سرور مرکزی' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت نصب' }));

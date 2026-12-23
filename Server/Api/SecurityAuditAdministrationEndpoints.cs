@@ -40,6 +40,7 @@ public static class SecurityAuditAdministrationEndpoints
             ["CompanyModuleActivated"] = "فعال‌سازی ماژول شرکت",
             ["CompanyModuleDeactivated"] = "غیرفعال‌سازی ماژول شرکت",
             ["CompanyModuleActivationDenied"] = "رد تغییر ماژول خارج از سقف مجوز",
+            ["ModulesActivatedByLicense"] = "فعال‌سازی ماژول با ورود مجوز",
             ["UserCompanyRoleAssigned"] = "تخصیص نقش به کاربر",
             ["WorkContextSelectionDenied"] = "رد انتخاب زمینه کاری",
             ["CorporateGroupAccessDenied"] = "رد دسترسی گروه شرکتی",
