@@ -163,4 +163,14 @@ describe('Vendor installation form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره تغییرات' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('کد نصب پس از ثبت قابل تغییر نیست');
   });
+
+  it('fills the installation name from the customer until the operator types one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }))));
+    render(<InstallationForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001 — شرکت نمونه' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const name = screen.getByRole('textbox', { name: /نام نصب/ });
+    await waitFor(() => expect(name).toHaveValue('نصب شرکت نمونه'));
+    fireEvent.change(name, { target: { value: 'سرور مرکزی' } });
+    expect(name).toHaveValue('سرور مرکزی');
+  });
 });

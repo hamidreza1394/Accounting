@@ -498,6 +498,8 @@ export function LicenseForm({
         return [noInstallation, ...merged.filter(option => option.value !== noInstallation.value)];
       });
       setInstallationPages({ hasPreviousPage: page.hasPreviousPage, hasNextPage: page.hasNextPage, totalCount: page.totalCount });
+      // A new license is attached to the customer's only installation without asking.
+      if (!editing && !initialDraft && page.totalCount === 1 && owned.length === 1) setInstallationId(current => current || owned[0]!.id);
     }).catch(reason => {
       if (active) {
         setInstallationOptions([noInstallation]);

@@ -515,6 +515,8 @@ describe('Vendor license metadata form', () => {
       expect(screen.getByText(/به‌صورت خودکار، یکتا و مقاوم در برابر تداخل/)).toBeInTheDocument();
       expect(screen.getByLabelText('حداکثر شرکت')).toBeRequired();
       expect(screen.getByLabelText('شماره لایسنس')).not.toBeRequired();
+      // The customer's only installation is attached without a click.
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' })).toHaveValue('installation-1'));
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' })).toHaveValue('contract-1'));
       // کد محصول از کاتالوگ سرور می‌آید؛ مقدار اولیه سقف شرکت هم از پلن پر می‌شود.
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-BASE'));
