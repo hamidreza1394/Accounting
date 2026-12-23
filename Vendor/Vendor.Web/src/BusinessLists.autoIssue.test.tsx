@@ -91,4 +91,26 @@ describe('automatic issuance after saving a license from the list (D-159)', () =
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(screen.queryByText(/صدور خودکار ناموفق بود/)).not.toBeInTheDocument();
   });
+
+  it('issues a saved draft from its row and keeps the failure of another license', async () => {
+    stub({ decisionStatus: 409 });
+    const inner = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/licenses/?')) {
+        return response({
+          items: [{ id: 'license-7', licenseNumber: 'LIC-7', status: 'Draft', rowVersion: 'AQ==' }],
+          page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+        }) as unknown as Response;
+      }
+      if (url === '/api/vendor/licenses/license-7') return response({ installationId: 'i', status: 'Issued', rowVersion: 'AQ==' }) as unknown as Response;
+      return inner(input, init);
+    });
+    await saveNewLicense();
+    await screen.findByText(/صدور خودکار ناموفق بود/);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'صدور لایسنس LIC-7' }));
+    expect(await screen.findByText('لایسنس ثبت، تأیید و صادر شد.')).toBeInTheDocument();
+    expect(screen.getByText(/صدور خودکار ناموفق بود/)).toBeInTheDocument();
+  });
 });

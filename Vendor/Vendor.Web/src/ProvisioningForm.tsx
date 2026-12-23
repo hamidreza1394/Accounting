@@ -550,7 +550,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       setRefreshKey(current => current + 1);
       onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'درخواست و تأیید ناموفق بود.');
+      // The request itself is stored; a lost answer may even hide a completed approval.
+      const detail = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'پاسخ سرور نرسید.';
+      setError(`${detail} درخواست در سامانه ثبت است؛ دوباره ثبت نکنید. وضعیت آن را در فهرست همین فرم ببینید و اگر تأیید نشده، همان‌جا تأیید کنید.`);
       // Reload the authoritative server state. If the decision committed but its response was lost,
       // the row will no longer be Pending; otherwise the same operator gets a resume action.
       setRefreshKey(current => current + 1);
