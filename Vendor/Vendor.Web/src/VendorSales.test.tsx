@@ -179,6 +179,22 @@ describe('Vendor sales and payments workspace', () => {
     expect(decision!.init!.headers).toMatchObject({ 'X-CSRF-TOKEN': 'csrf-sales' });
   });
 
+  it('points to the stored request and refreshes the lists when the decision answer is lost', async () => {
+    const { fetchMock, calls } = baseFetchMock({
+      '/api/vendor/payments/payment-1/approval-request': () => Promise.resolve(response({ id: 'approval-9', rowVersion: 'AQIDBAUGBwg=' }, 202)),
+      '/api/vendor/approvals/approval-9/decision': () => Promise.reject(new TypeError('Failed to fetch')),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<VendorSales permissions={[...allPermissions, 'vendor.payments.verify']} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'جزئیات' }))[0]!);
+    const listReads = () => calls.filter(call => call.url.startsWith('/api/vendor/receivables')).length;
+    const before = listReads();
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست تأیید' }));
+
+    expect(await screen.findByText(/درخواست ثبت شده است؛ آن را از مسیر \/approvals تکمیل کنید/)).toBeInTheDocument();
+    expect(listReads()).toBeGreaterThan(before);
+  });
+
   it('surfaces safe Persian messages for backend rejections (currency mismatch, already decided)', async () => {
     const { fetchMock } = baseFetchMock({
       '/api/vendor/sales-orders/order-1/payments': () => Promise.resolve(response({ error: 'payment_currency_mismatch' }, 400)),
