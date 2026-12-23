@@ -267,7 +267,8 @@ describe('InventorySettingsPage', () => {
     window.history.forward();
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(await screen.findByRole('textbox', { name: 'عنوان لایه درختی ۱' })).toHaveProperty('value', 'برند تازه');
-    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    // The focus moves in an effect, which may run just after the dialog is drawn.
+    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
   });
 
   it('compares titles like the server: ß and SS are different, letter case is not', () => {
