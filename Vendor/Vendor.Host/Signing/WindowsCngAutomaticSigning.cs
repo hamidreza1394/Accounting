@@ -50,7 +50,10 @@ public static class WindowsCngAutomaticSigning
             if (result.Configuration is not null)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(pinPath))!);
-                File.WriteAllText(pinPath, JsonSerializer.Serialize(pins));
+                // Written beside the target and moved over it, so a failed write keeps the previous history.
+                var pending = pinPath + ".tmp";
+                File.WriteAllText(pending, JsonSerializer.Serialize(pins));
+                File.Move(pending, pinPath, overwrite: true);
             }
 
             return result;
@@ -103,6 +106,9 @@ public static class WindowsCngAutomaticSigning
         var nextIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var pin in current.Concat(pins.Where(p => !current.Contains(p))).ToArray())
         {
+            // A revoked earlier key stays untrusted, but must not stop the key that replaced it.
+            if (!current.Contains(pin) && IsRevoked(FindTrust(existing, pin)))
+                continue;
             var error = AddTrust(existing, settings, nextIndex, pin);
             if (error is not null)
                 return new Result(null, error);
@@ -112,22 +118,30 @@ public static class WindowsCngAutomaticSigning
         return new Result(settings, null);
     }
 
+    /// <summary>The indexed trust list of a purpose; null for license keys, whose trust is keyed by KeyId.</summary>
+    private static string? TrustSectionOf(Pin pin) => pin.Purpose switch
+    {
+        "provisioning" => "ProvisioningSigningTrust:Keys",
+        "operational-command" => "OperationalCommandSigningTrust:Keys",
+        _ => null,
+    };
+
+    private static IConfigurationSection? FindTrust(IConfiguration existing, Pin pin) =>
+        TrustSectionOf(pin) is { } section
+            ? existing.GetSection(section).GetChildren()
+                .FirstOrDefault(entry => string.Equals(entry["KeyId"], pin.KeyId, StringComparison.Ordinal))
+            : existing.GetSection($"Licensing:TrustedSigningKeys:{pin.KeyId}");
+
+    /// <summary>Any value other than an explicit "false" counts as revoked.</summary>
+    private static bool IsRevoked(IConfigurationSection? trust) =>
+        trust?["Revoked"] is { } revoked && !(bool.TryParse(revoked, out var value) && !value);
+
     private static string? AddTrust(
         IConfiguration existing, Dictionary<string, string?> settings, Dictionary<string, int> nextIndex, Pin pin)
     {
-        var trustSection = pin.Purpose switch
-        {
-            "provisioning" => "ProvisioningSigningTrust:Keys",
-            "operational-command" => "OperationalCommandSigningTrust:Keys",
-            _ => null,
-        };
-        var entries = trustSection is null ? [] : existing.GetSection(trustSection).GetChildren().ToArray();
-        var listed = trustSection is null
-            ? existing.GetSection($"Licensing:TrustedSigningKeys:{pin.KeyId}")
-            : entries.FirstOrDefault(entry => string.Equals(entry["KeyId"], pin.KeyId, StringComparison.Ordinal));
-
-        var revoked = listed?["Revoked"];
-        if (revoked is not null && !(bool.TryParse(revoked, out var isRevoked) && !isRevoked))
+        var trustSection = TrustSectionOf(pin);
+        var listed = FindTrust(existing, pin);
+        if (IsRevoked(listed))
             return $"کلید {pin.KeyId} در Trust باطل‌شده است؛ امضا فعال نشد. یک KeyId نسخهٔ جدید تنظیم کنید.";
 
         var trusted = listed?["PublicKeySubjectPublicKeyInfoBase64"];
@@ -146,7 +160,7 @@ public static class WindowsCngAutomaticSigning
 
         if (!nextIndex.TryGetValue(trustSection, out var next))
         {
-            next = entries
+            next = existing.GetSection(trustSection).GetChildren()
                 .Select(entry => int.TryParse(entry.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index : -1)
                 .DefaultIfEmpty(-1).Max() + 1;
         }

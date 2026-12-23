@@ -1,7 +1,7 @@
 /**
  * «نصب سریع»: the existing audited Vendor endpoints run in order with one click. Every confirmed step
- * keeps its record id, so a retry continues from the failed step. Only the license create is
- * idempotent: if an answer is lost in transit the operator is told to check the list first.
+ * keeps its record id, so a retry continues from the failed step. The license create is idempotent;
+ * for the other creates a retry after a lost answer first looks for the record the server may have saved.
  */
 import { commonStatusMessage, errorCodeOf, getJson, readErrorBody, sendJson } from './vendorApi';
 import { isoDateToUtcInstant } from './jalali';
@@ -25,7 +25,13 @@ export type QuickInstallProgress = {
   licenseId?: string;
   issued?: boolean;
   envelopeJson?: string;
+  /** The create whose answer was lost; its retry looks for the saved record before posting again. */
+  uncertain?: { step: string; since: number };
 };
+
+type Saved = { id: string; displayName?: string; createdAtUtc?: string };
+/** Tolerance between the clocks of the browser and the server when a lost customer is looked up. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 export class QuickInstallError extends Error {
   constructor(readonly step: string, message: string) {
@@ -72,7 +78,7 @@ async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
     const status = (reason as { status?: number }).status;
     const code = (reason as { code?: string }).code ?? '';
     const message = reason instanceof TypeError
-      ? 'ارتباط با سرور Vendor قطع شد. ممکن است رکورد این مرحله ثبت شده باشد؛ پیش از تکرار، فهرست مربوط را بررسی کنید.'
+      ? 'ارتباط با سرور Vendor قطع شد. ممکن است رکورد این مرحله ثبت شده باشد؛ دوباره دکمه را بزنید تا رکورد ثبت‌شده پیدا شود یا ثبت تکرار شود.'
       : status && body?.field ? quickInstallMessage(status, code, body.field) : (reason as Error).message;
     throw new QuickInstallError(name, message);
   }
@@ -94,6 +100,9 @@ export async function issueLicense(licenseId: string): Promise<void> {
   if (license.status === 'Issued') return;
   const pending = await getJson<{ status?: string; id?: string; rowVersion?: string }>(
     `/api/vendor/approvals/pending/license/${licenseId}`, fail);
+  if (pending.status === 'PendingElsewhere') {
+    throw new Error('درخواست صدور این لایسنس را کاربر دیگری ثبت کرده و در انتظار تصمیم است؛ تا تعیین تکلیف آن در صفحهٔ تأییدها ادامه ندهید.');
+  }
   const approval = pending.status === 'Pending'
     ? pending
     : await post<{ id?: string; rowVersion?: string }>(
@@ -113,6 +122,23 @@ async function exportEnvelope(licenseId: string): Promise<string> {
   return response.text();
 }
 
+async function newestCustomer(name: string, since: number): Promise<string | undefined> {
+  // The list is ordered by customer number, so a new customer is on the last page.
+  const pageOf = (page: number) => getJson<{ items: Saved[]; totalPages: number }>(
+    `/api/vendor/customers/?page=${page}&pageSize=100`, fail);
+  const first = await pageOf(1);
+  const last = first.totalPages > 1 ? await pageOf(first.totalPages) : first;
+  return last.items.filter(item => item.displayName === name &&
+    Date.parse(item.createdAtUtc ?? '') >= since - CLOCK_SKEW_MS).at(-1)?.id;
+}
+
+/** This flow created the customer, so its only record of the given kind is the one being looked for. */
+async function onlyRecordOf(resource: 'contracts' | 'installations', customerId: string): Promise<string | undefined> {
+  const page = await getJson<{ items: Saved[] }>(
+    `/api/vendor/${resource}/?customerId=${customerId}&page=1&pageSize=1`, fail);
+  return page.items[0]?.id;
+}
+
 export async function runQuickInstall(
   input: QuickInstallInput,
   progress: QuickInstallProgress,
@@ -123,20 +149,35 @@ export async function runQuickInstall(
     onProgress({ ...progress });
   };
   const name = input.name.trim();
+  const createOnce = (label: string, find: (since: number) => Promise<string | undefined>, url: string, payload: unknown) =>
+    step(label, async () => {
+      if (progress.uncertain?.step === label) {
+        const found = await find(progress.uncertain.since);
+        if (found) return found;
+      }
+      const since = progress.uncertain?.step === label ? progress.uncertain.since : Date.now();
+      try {
+        return created(await post(url, payload));
+      } catch (reason) {
+        const status = (reason as { status?: number }).status;
+        if (reason instanceof TypeError || (status !== undefined && status >= 500)) save({ uncertain: { step: label, since } });
+        throw reason;
+      }
+    });
 
   if (!progress.customerId) {
-    const id = await step('ثبت مشتری', async () => created(await post('/api/vendor/customers/', {
+    const id = await createOnce('ثبت مشتری', since => newestCustomer(name, since), '/api/vendor/customers/', {
       legalName: name,
       customerType: input.customerType,
       [input.customerType === 'Legal' ? 'nationalId' : 'nationalCode']: input.nationalNumber.trim() || null,
       mobile: input.mobile.trim() || null,
-    })));
+    });
     save({ customerId: id });
   }
 
   if (input.support && !progress.contractId) {
     const support = input.support;
-    const id = await step('ثبت قرارداد پشتیبانی', async () => created(await post('/api/vendor/contracts/', {
+    const id = await createOnce('ثبت قرارداد پشتیبانی', () => onlyRecordOf('contracts', progress.customerId!), '/api/vendor/contracts/', {
       customerId: progress.customerId,
       contractNumber: `SUP-${input.support!.startsAt.replaceAll('-', '')}-1`,
       startsAtUtc: isoDateToUtcInstant(support.startsAt),
@@ -144,17 +185,17 @@ export async function runQuickInstall(
       currencyCode: 'IRR',
       contractType: 'Support',
       title: 'قرارداد پشتیبانی',
-    })));
+    });
     save({ contractId: id });
   }
 
   if (!progress.installationId) {
-    const id = await step('ثبت نصب', async () => created(await post('/api/vendor/installations/', {
+    const id = await createOnce('ثبت نصب', () => onlyRecordOf('installations', progress.customerId!), '/api/vendor/installations/', {
       customerId: progress.customerId,
       name: `نصب ${name}`.slice(0, 200),
       environment: 'Production',
       deploymentType: input.deploymentType,
-    })));
+    });
     save({ installationId: id });
   }
 
