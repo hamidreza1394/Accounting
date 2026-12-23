@@ -47,6 +47,7 @@ public static class StorageCenterEndpoints
 		Read(centers.MapGet("/{centerId:guid}", GetAsync));
 		Read(centers.MapGet("/{centerId:guid}/history", HistoryAsync));
 		Write(centers.MapPost("", CreateAsync), CreatePermission);
+		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission);
 
@@ -140,12 +141,18 @@ public static class StorageCenterEndpoints
 			.GroupBy(x => x.StorageCenterId!.Value)
 			.Select(x => new { CenterId = x.Key, Count = x.Count() })
 			.ToDictionaryAsync(x => x.CenterId, x => x.Count, cancellationToken);
+		var defaultDocks = await database.StorageCenterDocks.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.IsDefault)
+			.Select(x => new { x.CenterId, x.Name })
+			.ToListAsync(cancellationToken);
+		var docks = defaultDocks.GroupBy(x => x.CenterId).ToDictionary(x => x.Key, x => x.First().Name);
 		return TypedResults.Ok(new StorageCenterListResponse(
 			scope.PeriodId,
 			scope.AllowsWrites,
 			centers.Select(x => new StorageCenterRow(
 				x.Id, x.Code, x.Name, StatusName(x.Status), x.RegionId, x.KeeperName, x.Phone,
-				linked.GetValueOrDefault(x.Id), x.UpdatedAtUtc)).ToList(),
+				linked.GetValueOrDefault(x.Id), x.UpdatedAtUtc, x.StatusReason,
+				docks.GetValueOrDefault(x.Id, string.Empty), Convert.ToBase64String(x.RowVersion), x.Address)).ToList(),
 			await RegionRowsAsync(database, scope, cancellationToken)));
 	}
 
@@ -670,6 +677,89 @@ public static class StorageCenterEndpoints
 			dock.IsDefault = input.IsDefault;
 			dock.Ordering = ++order;
 		}
+	}
+
+	private static async Task<IResult> ChangeStatusAsync(
+		Guid centerId,
+		HttpContext httpContext,
+		[FromServices] Data.DatabaseContext database,
+		[FromServices] IStorageUsageRegistry usage,
+		[FromServices] TimeProvider timeProvider,
+		CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<ChangeStorageCenterStatusRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		if (request.PeriodId != scope.PeriodId)
+		{
+			return ContextChanged();
+		}
+
+		var status = ParseStatus(request.Status);
+		var reason = StorageCenterRules.Clean(request.Reason);
+		if (status is not { } target)
+		{
+			return Invalid(["وضعیت معتبر نیست."]);
+		}
+
+		if (reason.Length > StorageCenterRules.MaxReason || (reason.Length == 0 && target != StorageCenterStatus.Active))
+		{
+			return Invalid(["دلیل تغییر وضعیت را بنویسید (حداکثر ۵۰۰ نویسه)."]);
+		}
+
+		var center = await Centers(database, scope).SingleOrDefaultAsync(x => x.Id == centerId, cancellationToken);
+		if (center is null)
+		{
+			return NotFound();
+		}
+
+		if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(center.RowVersion))
+		{
+			return Conflict();
+		}
+
+		if (center.Status == target)
+		{
+			return Invalid(["مرکز همین وضعیت را دارد."]);
+		}
+
+		if (target == StorageCenterStatus.Inactive)
+		{
+			var warehouseIds = await Warehouses(database, scope).Where(x => x.StorageCenterId == centerId)
+				.Select(x => x.Id).ToListAsync(cancellationToken);
+			if ((await usage.GetUsedWarehousesAsync(scope.TenantId, scope.CompanyId, warehouseIds, cancellationToken)).Count > 0)
+			{
+				return Problem(StatusCodes.Status409Conflict, "storage_center_has_stock",
+					"مرکز موجودی یا سند دارد و غیرفعال نمی‌شود.");
+			}
+		}
+
+		var now = timeProvider.GetUtcNow().UtcDateTime;
+		var changes = new List<FieldChange> { new("وضعیت", StatusTitle(center.Status), StatusTitle(target)) };
+		if (center.StatusReason != reason)
+		{
+			changes.Add(new FieldChange("دلیل وضعیت", center.StatusReason, reason));
+		}
+
+		center.Status = target;
+		center.StatusReason = reason;
+		center.UpdatedAtUtc = now;
+		center.UpdatedByUserId = scope.UserId;
+		AddHistory(database, httpContext, scope, center.Id, "StorageCenterStatusChanged", now, changes);
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		return await DetailAsync(database, usage, scope, center.Id, cancellationToken);
 	}
 
 	private static async Task<IResult> DeleteAsync(
@@ -1465,6 +1555,8 @@ public sealed record SaveStorageCenterRequest(
 	List<NoteInput>? Notes = null,
 	List<MessageInput>? Messages = null);
 
+public sealed record ChangeStorageCenterStatusRequest(Guid PeriodId, string? RowVersion, string? Status, string? Reason);
+
 public sealed record UploadAttachmentRequest(Guid PeriodId, string? Name, byte[]? Content);
 
 public sealed record DockPairInput(Guid WarehouseId, string? DockName);
@@ -1504,7 +1596,7 @@ public sealed record DockRow(Guid Id, string Name, bool IsActive, bool IsDefault
 
 public sealed record StorageCenterRow(
 	Guid Id, string Code, string Name, string Status, Guid? RegionId, string KeeperName, string Phone, int WarehouseCount,
-	DateTime UpdatedAtUtc);
+	DateTime UpdatedAtUtc, string StatusReason, string DefaultDock, string RowVersion, string Address);
 
 public sealed record StorageCenterListResponse(
 	Guid PeriodId, bool AllowsWrites, List<StorageCenterRow> Items, List<RegionRow> Regions);

@@ -31,6 +31,7 @@ import { Icon } from './icons';
 import { MainTab } from './MainTab';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
+import { printScope } from './printModel';
 import './storage.css';
 
 export type StorageCenterFormProps = {
@@ -407,7 +408,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
           <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
           <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
           <span className="sep" />
-          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => setMessage('طراحی و چاپ «شناسنامهٔ مرکز» در مرحلهٔ بعد اضافه می‌شود.')} />
+          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { printScope.ids = null; printScope.layoutId = 'card'; printScope.centerId = centerId; navigate(`${centersRoute}/print`); }} />
           <span className="flex-1" />
           <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
           <span className="sep" />

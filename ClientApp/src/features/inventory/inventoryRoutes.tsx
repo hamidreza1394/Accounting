@@ -29,6 +29,7 @@ const LazyStorageCentersPage = lazy(() =>
 const LazyStorageCenterForm = lazy(() =>
   import('./storage/StorageCenterForm').then((module) => ({ default: module.StorageCenterForm })),
 );
+const LazyPrintDesigner = lazy(() => import('./storage/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
 function useStorageRoute() {
@@ -47,7 +48,8 @@ function useStorageRoute() {
 
 function StorageCentersRoute() {
   const route = useStorageRoute();
-  return <LazyStorageCentersPage key={route.contextKey} canCreate={route.canCreate} onUnauthenticated={route.onUnauthenticated} />;
+  const { contextKey, canEdit: _canEdit, ...props } = route;
+  return <LazyStorageCentersPage key={contextKey} storageKey={`farano.storageCenters:${contextKey.split(':')[0]}`} {...props} />;
 }
 
 function NewStorageCenterRoute() {
@@ -61,6 +63,21 @@ function StorageCenterRoute() {
   return <LazyStorageCenterForm key={`${contextKey}:${centerId}`} centerId={centerId} {...props} />;
 }
 
+function PrintRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, onUnauthenticated } = useStorageRoute();
+  return (
+    <LazyPrintDesigner
+      key={contextKey}
+      companyName={data!.context.company.name}
+      periodTitle={data!.context.fiscalPeriod.title}
+      userName={data!.session.fullName || data!.session.username}
+      storageKey={`farano.storageCenters:${data!.context.company.id}`}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
+}
+
 function RegionsRoute() {
   const { contextKey, ...props } = useStorageRoute();
   return <LazyRegionsPage key={contextKey} {...props} />;
@@ -69,6 +86,7 @@ function RegionsRoute() {
 export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/storage-centers', element: StorageCentersRoute, title: 'مراکز نگهداری کالا', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/storage-centers/new', element: NewStorageCenterRoute, title: 'مرکز نگهداری جدید', permission: 'inventory.storage-centers.create' },
+  { path: '/inventory/storage-centers/print', element: PrintRoute, title: 'طراحی چاپ مراکز', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/storage-centers/:centerId', element: StorageCenterRoute, title: 'مرکز نگهداری', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },

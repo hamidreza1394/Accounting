@@ -435,6 +435,31 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     }
 
     [Fact]
+    public async Task StatusFromTheList_UsesTheRowVersion_NeedsAReason_AndItsOwnPermission()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await CreateAsync(client, Center(setup, "مرکز", docks: [new { name = "بارانداز", isActive = true, isDefault = true }]));
+        var row = Assert.Single((await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").EnumerateArray());
+        Assert.Equal("بارانداز", row.GetProperty("defaultDock").GetString());
+
+        var path = $"{Url}/{Id(row)}/status";
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, path,
+            new { periodId = setup.PeriodId, rowVersion = Version(row), status = "suspended", reason = "" }), HttpStatusCode.BadRequest);
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, path,
+            new { periodId = setup.PeriodId, rowVersion = Version(row), status = "suspended", reason = "انبارگردانی" }));
+        var after = Assert.Single((await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").EnumerateArray());
+        Assert.Equal("suspended", after.GetProperty("status").GetString());
+        Assert.Equal("انبارگردانی", after.GetProperty("statusReason").GetString());
+
+        var editor = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission);
+        using var writing = await SignInAsync(editor);
+        var center = await CreateAsync(writing, Center(editor, "مرکز"));
+        await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Post, $"{Url}/{Id(center)}/status",
+            new { periodId = editor.PeriodId, rowVersion = Version(center), status = "suspended", reason = "x" }), HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task ClosedPeriodIsReadOnly_AndAnotherCompanySeesNothing()
     {
         var closed = await SeedAsync(FiscalPeriodStatus.Closed);

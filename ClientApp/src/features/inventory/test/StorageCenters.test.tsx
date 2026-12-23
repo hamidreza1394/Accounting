@@ -9,6 +9,8 @@ import { regionTree } from '../storage/regionTree';
 import { RegionsPage } from '../storage/RegionsPage';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 import { StorageCentersPage } from '../storage/StorageCentersPage';
+import { PrintDesigner } from '../storage/PrintDesigner';
+import { code128, qrCode } from '../storage/codes';
 
 const region = (id: string, parentId: string | null, name: string, type: string) => ({
   id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
@@ -69,8 +71,8 @@ const list = {
   allowsWrites: true,
   regions,
   items: [
-    { id: 'c1', code: '01', name: 'مرکز تهران', status: 'active', regionId: 'r2', keeperName: 'علي کریمی', phone: '', warehouseCount: 2, updatedAtUtc: '2026-12-01T08:00:00Z' },
-    { id: 'c2', code: '02', name: 'مرکز شیراز', status: 'inactive', regionId: null, keeperName: '', phone: '', warehouseCount: 0, updatedAtUtc: '2026-12-01T08:00:00Z' },
+    { id: 'c1', code: '01', name: 'مرکز تهران', status: 'active', regionId: 'r2', keeperName: 'علي کریمی', phone: '', warehouseCount: 2, updatedAtUtc: '2026-12-01T08:00:00Z', statusReason: '', defaultDock: 'درب اصلی', rowVersion: 'v1', address: 'خیابان آزمون' },
+    { id: 'c2', code: '02', name: 'مرکز شیراز', status: 'inactive', regionId: null, keeperName: '', phone: '', warehouseCount: 0, updatedAtUtc: '2026-12-01T08:00:00Z', statusReason: 'تعطیلی مرکز', defaultDock: '', rowVersion: 'v7', address: '' },
   ],
 };
 
@@ -97,29 +99,122 @@ describe('regionTree', () => {
   });
 });
 
+describe('codes', () => {
+  // Scannability of both symbologies was checked with an external decoder; these pin the shapes.
+  it('draws a QR of the smallest fitting version and a Code 128 with its checksum', () => {
+    expect(qrCode('01')?.length).toBe(21);
+    expect(qrCode('x'.repeat(200))).toBeNull();
+    expect(code128('01')?.length).toBe(6 + 2 * 6 + 6 + 7);
+    expect(code128('متن')).toBeNull();
+  });
+});
+
 describe('StorageCentersPage', () => {
-  it('marks the status in words and searches Persian text with either Arabic or Persian letters', async () => {
-    stubApi({ 'GET /api/v1/inventory/storage-centers': { status: 200, body: list } });
-    const user = userEvent.setup();
-    inRouter(<StorageCentersPage canCreate onUnauthenticated={() => true} />);
+  const page = async (props: Partial<Parameters<typeof StorageCentersPage>[0]> = {}) => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'POST /api/v1/inventory/storage-centers/c1/status': { status: 200, body: {} },
+      'POST /api/v1/inventory/storage-centers/c2/delete': { status: 409, body: { detail: 'storage_center_in_use' } },
+    });
+    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} {...props} />);
+    await screen.findByRole('table');
+    return api;
+  };
+  const rowNames = () => screen.queryAllByRole('button', { name: /^مرکز (تهران|شیراز)$/ }).map((b) => b.textContent);
+  afterEach(() => window.localStorage.clear());
 
-    const inactive = (await screen.findByText('مرکز شیراز')).closest('tr') as HTMLTableRowElement;
-    expect(within(inactive).getByText('غیرفعال')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'باز کردن' }) as HTMLButtonElement).disabled).toBe(true);
-
-    await user.type(screen.getByRole('textbox', { name: 'جستجو در مراکز' }), 'علی');
-    expect(screen.queryByText('مرکز شیراز')).toBeNull();
-    await user.click(screen.getByText('مرکز تهران'));
-    expect(screen.getByRole('row', { selected: true })).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'باز کردن' }) as HTMLButtonElement).disabled).toBe(false);
+  it('shows the status in words with its reason and filters by segment, search and column', async () => {
+    await page();
+    expect(rowNames()).toEqual(['مرکز شیراز', 'مرکز تهران']);
+    expect(screen.getByText('تعطیلی مرکز')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^غیرفعال/ }));
+    expect(rowNames()).toEqual(['مرکز شیراز']);
+    await userEvent.click(screen.getByRole('button', { name: /^همه/ }));
+    await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
+    expect(rowNames()).toEqual(['مرکز تهران']);
+    await userEvent.clear(screen.getByLabelText('جستجوی سریع'));
+    await userEvent.type(screen.getByLabelText('فیلتر عنوان'), 'شيراز');
+    expect(rowNames()).toEqual(['مرکز شیراز']);
   });
 
-  it('offers no new center in a closed period', async () => {
-    stubApi({ 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
-    inRouter(<StorageCentersPage canCreate onUnauthenticated={() => true} />);
+  it('remembers the chosen columns in this browser', async () => {
+    await page({ storageKey: 'test:list' });
+    await userEvent.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await userEvent.click(screen.getByLabelText('تلفن', { selector: 'input[type="checkbox"]' }));
+    await userEvent.click(screen.getByLabelText('جایگاه پیش‌فرض', { selector: 'input[type="checkbox"]' }));
+    expect(JSON.parse(window.localStorage.getItem('test:list') ?? '{}').hidden).toEqual(['phone']);
+    expect(screen.getByText('درب اصلی')).toBeTruthy();
+  });
 
-    expect(await screen.findByText(/دورهٔ مالی بسته است/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'جدید' })).toBeNull();
+  it('asks a reason before suspending from the list and sends it with the row version', async () => {
+    const api = await page();
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'معلق کردن' }));
+    const dialog = screen.getByRole('dialog', { name: 'معلق کردن' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت' }));
+    expect(within(dialog).getByText(/دلیل را بنویسید/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'انبارگردانی' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت' }));
+    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', rowVersion: 'v1', status: 'suspended', reason: 'انبارگردانی' }]));
+  });
+
+  it('confirms a deletion and reports the refusal of the server instead of removing the row', async () => {
+    await page();
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
+    await userEvent.click(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByRole('button', { name: 'حذف' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'حذف' }));
+    expect(await screen.findByText(/مرکز شیراز: مرکز دارای انبار/)).toBeTruthy();
+    expect(rowNames()).toContain('مرکز شیراز');
+  });
+
+  it('offers no write in a closed period and hides status and delete without permission', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
+    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    expect((screen.getByRole('button', { name: 'جدید' }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    expect(screen.queryByRole('menuitem', { name: 'حذف' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'رونوشت' })).toBeNull();
+  });
+});
+
+describe('PrintDesigner', () => {
+  const designer = async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: list } });
+    inRouter(<PrintDesigner companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />);
+    await screen.findByRole('heading', { name: 'طراحی چاپ' });
+  };
+  afterEach(() => window.localStorage.clear());
+
+  it('prints real centers, adds a movable text and keeps the layout when saved', async () => {
+    await designer();
+    expect(screen.getByText('مرکز تهران')).toBeTruthy();
+    expect(screen.queryByText('مرکز شیراز')).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'افزودن' }));
+    await userEvent.click(screen.getByRole('button', { name: /متن$/ }));
+    const item = screen.getByRole('button', { name: /متن دلخواه؛/ });
+    const left = item.style.left;
+    item.focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('button', { name: /متن دلخواه؛/ }).style.left).not.toBe(left);
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
+    expect(window.localStorage.getItem('test:list:print')).toContain('متن دلخواه');
+  });
+
+  it('manages several layouts and prints the chosen ones', async () => {
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+    await designer();
+    await userEvent.click(screen.getByRole('button', { name: '＋ چاپ جدید' }));
+    expect(screen.getAllByRole('option', { name: /چاپ جدید/ }).length).toBe(1);
+    await userEvent.click(screen.getByRole('button', { name: 'چاپ' }));
+    const dialog = screen.getByRole('dialog', { name: 'تنظیمات چاپ' });
+    await userEvent.click(within(dialog).getByLabelText('فهرست مختصر'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'چاپ' }));
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(document.querySelectorAll('body > .print-root .paper').length).toBe(2);
   });
 });
 

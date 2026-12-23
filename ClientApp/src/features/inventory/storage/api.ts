@@ -36,6 +36,10 @@ export type CenterRow = {
   phone: string;
   warehouseCount: number;
   updatedAtUtc: string;
+  statusReason: string;
+  defaultDock: string;
+  rowVersion: string;
+  address: string;
 };
 export type CenterList = { periodId: string; allowsWrites: boolean; items: CenterRow[]; regions: Region[] };
 export type CenterOptions = {
@@ -159,6 +163,10 @@ export function parseList(value: unknown): CenterList {
         phone: text(item['phone']),
         warehouseCount: int(item['warehouseCount']),
         updatedAtUtc: text(item['updatedAtUtc']),
+        statusReason: text(item['statusReason']),
+        defaultDock: text(item['defaultDock']),
+        rowVersion: text(item['rowVersion']),
+        address: text(item['address']),
       };
     }),
   };
@@ -306,6 +314,10 @@ export async function uploadAttachment(centerId: string, periodId: string, file:
 }
 export async function removeAttachment(centerId: string, id: string): Promise<void> {
   await sendJson('POST', `${attachmentPath(centerId, id)}/delete`);
+}
+
+export async function changeStatus(id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string): Promise<void> {
+  await sendJson('POST', `${centersPath}/${encodeURIComponent(id)}/status`, { periodId, rowVersion, status, reason });
 }
 
 export async function deleteCenter(id: string, periodId: string, rowVersion: string): Promise<void> {
