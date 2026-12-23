@@ -223,9 +223,9 @@ async function readError(response: Response): Promise<string> {
 
 /** The signed-in operator's request is approved immediately (D-109): there is no separate approval step. */
 async function approveNow(created: Response): Promise<void> {
-  const approval = await created.json() as { id?: string; rowVersion?: string };
-  if (!approval.id || !approval.rowVersion) throw new Error('درخواست ثبت شد اما شناسهٔ تصمیم از سرور دریافت نشد.');
   try {
+    const approval = await created.json().catch(() => ({})) as { id?: string; rowVersion?: string };
+    if (!approval.id || !approval.rowVersion) throw new Error('شناسهٔ تصمیم از سرور دریافت نشد.');
     const response = await fetch(`/api/vendor/approvals/${approval.id}/decision`, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await mutationToken() },
@@ -737,13 +737,16 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
       // The decision approves the requested action itself (verify or reject). It needs the separate
       // verify permission (D-108); without it the request stays for an operator who has it.
       if (permissions.includes('vendor.payments.verify')) {
-        await approveNow(response);
+        // The outcome may be stored even when its answer is lost, so everything is refreshed either way.
+        const failure = await approveNow(response).then(() => null, (reason: unknown) => reason);
         await load();
+        await openOrderDetail(payment.orderId);
+        if (failure) throw failure;
         setNotice(action === 'verify' ? 'پرداخت تأیید شد.' : 'پرداخت رد شد.');
       } else {
         setNotice('درخواست ثبت شد؛ حساب شما مجوز تأیید پرداخت ندارد. کاربر دارای مجوز از نشانی /approvals تأیید می‌کند.');
+        await openOrderDetail(payment.orderId);
       }
-      await openOrderDetail(payment.orderId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت درخواست بررسی ناموفق بود.');
     } finally { setBusyOrder(null); }
