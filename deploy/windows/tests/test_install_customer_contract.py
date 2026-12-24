@@ -1,4 +1,7 @@
 import pathlib
+import os
+import shutil
+import subprocess
 import unittest
 
 
@@ -163,12 +166,13 @@ class CustomerInstallerContractTests(unittest.TestCase):
             SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
         self.assertIn("if ($file.Length -gt 65536)", SCRIPT)
         self.assertIn("if ($text -match '(?i)PRIVATE')", SCRIPT)
-        self.assertIn(r"""$json -notmatch '"formatVersion"\s*:\s*1\s*[,}]'""", SCRIPT)
+        self.assertIn("$versionToken -cne '1'", SCRIPT)
         self.assertIn("$purposes = 'licenseKeys', 'provisioningKeys', 'revocationKeys'", SCRIPT)
         self.assertIn("$key.Name -cnotmatch '^[A-Za-z0-9_-]{1,128}$'", SCRIPT)
         self.assertIn("'3059301306072a8648ce3d020106082a8648ce3d03010703420004'", SCRIPT)
         self.assertIn("$ecdsa.ImportParameters($parameters)", SCRIPT)
-        self.assertIn("catch [System.Security.Cryptography.CryptographicException] { return $false }", SCRIPT)
+        self.assertIn("catch { return $false }", SCRIPT)
+        self.assertNotIn("catch { return $true }", SCRIPT)
         self.assertIn("is not an ECDSA P-256 public key. Nothing was changed.", SCRIPT)
 
     def test_rejects_unsafe_paths_and_identifiers(self):
@@ -178,6 +182,20 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertNotIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
 
+    def test_a_relative_data_directory_is_refused_and_a_full_one_is_kept(self):
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            self.skipTest("PowerShell is not available")
+        start = SCRIPT.index("function Get-DataDirectoryValue")
+        function = SCRIPT[start:SCRIPT.index("\nAssert-Elevated", start)]
+        full = "C:\\Data\\Faranou" if os.name == "nt" else "/srv/faranou"
+        for value, accepted in (("data", False), (".\\data", False), ("C:data", False), ("", True), (full, True)):
+            with self.subTest(value=value):
+                script = (function + "\n$c = [pscustomobject]@{ Licensing = [pscustomobject]@{ DataDirectory = '"
+                          + value + "' } }\ntry { $null = Get-DataDirectoryValue $c; 'accepted' } catch { 'refused' }\n")
+                output = subprocess.run([shell, "-NoProfile", "-Command", script],
+                                        capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual("accepted" if accepted else "refused", output)
 
 if __name__ == "__main__":
     unittest.main()

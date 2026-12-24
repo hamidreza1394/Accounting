@@ -251,7 +251,10 @@ exit 7
         $trust.Replace('"l1":"' + $keyA + '"', '"l1":"not-a-key"'),
         $trust.Replace('"l1":"' + $keyA + '"', '"l 1":"' + $keyA + '"'),
         $trust.Replace('"p1":"' + $keyB + '"', '"p1":"' + $keyB + '","extra":1'),
-        '{ half'
+        '{ half',
+        $trust.Replace('"l1":"' + $keyA + '"', '"l\u0031":"' + $keyA + '","l1":"' + $keyA + '"'),
+        $trust.Replace('"formatVersion":1', '"formatVersion":1,"formatVersion":1.0'),
+        $trust.Replace('"formatVersion":1', '"formatVersion":1.0')
     )
     foreach ($packaged in $invalid) {
         $c = New-Case 0

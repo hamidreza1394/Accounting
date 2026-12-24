@@ -16,6 +16,8 @@ public static class VendorTrustFile
     public const string FileName = "vendor-trust.json";
     public const string PathKey = "Licensing:VendorTrustFile";
     private const int MaximumLength = 64 * 1024;
+    private static readonly byte[] P256Prefix =
+        System.Convert.FromHexString("3059301306072A8648CE3D020106082A8648CE3D03010703420004");
 
     private static readonly (string Purpose, string Section)[] Purposes =
     [
@@ -63,8 +65,9 @@ public static class VendorTrustFile
             if (root.ValueKind != JsonValueKind.Object ||
                 root.EnumerateObject().Any(property =>
                     property.Name != "formatVersion" && Purposes.All(item => item.Purpose != property.Name)) ||
+                root.EnumerateObject().GroupBy(property => property.Name, StringComparer.Ordinal).Any(group => group.Count() > 1) ||
                 !root.TryGetProperty("formatVersion", out var version) ||
-                version.ValueKind != JsonValueKind.Number || version.GetInt32() != 1)
+                version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1)
                 throw Invalid("unknown format");
 
             foreach (var (purpose, section) in Purposes)
@@ -98,6 +101,9 @@ public static class VendorTrustFile
         try
         {
             var bytes = System.Convert.FromBase64String(base64);
+            // The publish and install checks require the same form: P-256 with an uncompressed point.
+            if (bytes.Length != 91 || !bytes.AsSpan().StartsWith(P256Prefix))
+                return false;
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(bytes, out var read);
             return read == bytes.Length && key.KeySize == 256;

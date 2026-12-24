@@ -108,6 +108,16 @@ write("private", { ...valid, licenseKeys: { "license-1": generateKeyPairSync("ec
   .privateKey.export({ type: "pkcs8", format: "pem" }) } });
 write("duplicate-id", JSON.stringify(valid).replace('"license-1"', `"license-1":"${key()}","license-1"`));
 write("not-json", "{ half");
+const text = JSON.stringify(valid);
+write("escaped-duplicate-id", text.replace('"license-1"', `"license\\u002d1":"${key()}","license-1"`));
+write("duplicate-format-version", text.replace('"formatVersion":1', '"formatVersion":1,"formatVersion":1.0'));
+write("escaped-duplicate-format-version", text.replace('"formatVersion":1', '"formatVersion":1,"format\\u0056ersion":1'));
+write("duplicate-purpose", text.replace('"licenseKeys":', `"licenseKeys":{"x":"${key()}"},"licenseKeys":`));
+write("decimal-version", text.replace('"formatVersion":1', '"formatVersion":1.0'));
+write("trailing-comma", text.slice(0, -1) + ",}");
+write("comment", "/* note */" + text);
+const offCurve = Buffer.from(key(), "base64"); offCurve[90] ^= 1;
+write("off-curve", { ...valid, licenseKeys: { "license-1": offCurve.toString("base64") } });
 NODE
 
 expect_trust_refused() { # expect_trust_refused <name> <file>
@@ -123,7 +133,9 @@ expect_trust_refused() { # expect_trust_refused <name> <file>
   fi
   echo "ok   trust $name"; passed=$((passed + 1))
 }
-for case in format-version unknown-property empty-purpose missing-purpose bad-id not-a-key p384 rsa private duplicate-id not-json; do
+for case in format-version unknown-property empty-purpose missing-purpose bad-id not-a-key p384 rsa private duplicate-id not-json \
+  escaped-duplicate-id duplicate-format-version escaped-duplicate-format-version duplicate-purpose decimal-version \
+  trailing-comma comment off-curve; do
   expect_trust_refused "$case" "$trust_dir/$case.json"
 done
 if run "$sandbox/work" --vendor-trust-file "$sandbox/trust/absent.json" "$sandbox/outside/trust-out"; then

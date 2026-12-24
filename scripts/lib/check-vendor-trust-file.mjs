@@ -29,9 +29,11 @@ function refusal(text) {
   }
   if (trust === null || typeof trust !== "object" || Array.isArray(trust)) return "unknown format";
   if (Object.keys(trust).some((name) => name !== "formatVersion" && !PURPOSES.includes(name))) return "unknown format";
-  // The server reads the version as an integer: the raw token has to be exactly 1 (JSON.parse sees 1.0 as 1).
-  if (typeof trust.formatVersion !== "number" || trust.formatVersion !== 1 || !/"formatVersion"\s*:\s*1\s*[,}]/.test(json))
-    return "unknown format";
+  // JSON.parse keeps the last of two equal names and reads 1.0 as 1, the server does neither: the names are
+  // compared after decoding (and, like the server's key ids, without case) and the version token must be 1.
+  const scan = scanNames(json);
+  if (scan.duplicate) return "a name is used twice";
+  if (scan.formatVersion !== "1" || typeof trust.formatVersion !== "number") return "unknown format";
 
   for (const purpose of PURPOSES) {
     const keys = trust[purpose];
@@ -45,15 +47,28 @@ function refusal(text) {
     }
   }
 
-  // JSON.parse keeps the last of two identical ids; the server refuses the duplicate. Ids contain no
-  // characters that need escaping, so the raw occurrences of "id": can be counted and compared with the
-  // number of purposes that carry the id.
-  for (const id of new Set(PURPOSES.flatMap((purpose) => Object.keys(trust[purpose]).map((key) => key.toLowerCase())))) {
-    const expected = PURPOSES.filter((purpose) => Object.keys(trust[purpose]).some((key) => key.toLowerCase() === id)).length;
-    const actual = json.match(new RegExp(`"${id}"\\s*:`, "gi"))?.length ?? 0;
-    if (actual !== expected) return "a key entry is not an ECDSA P-256 public key";
-  }
   return null;
+}
+
+// Walks text JSON.parse already accepted: per object, the decoded member names; and the raw top-level formatVersion.
+function scanNames(json) {
+  const stack = [];
+  const tokens = json.match(/"(?:\\.|[^"\\])*"|[{}[\]:,]|[^\s{}[\]:,"]+/g) ?? [];
+  let formatVersion = null;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token === "{") stack.push(new Set());
+    else if (token === "[") stack.push(null);
+    else if (token === "}" || token === "]") stack.pop();
+    else if (token[0] === '"' && tokens[index + 1] === ":") {
+      const name = JSON.parse(token);
+      const names = stack[stack.length - 1];
+      if (names.has(name.toLowerCase())) return { duplicate: true, formatVersion };
+      names.add(name.toLowerCase());
+      if (stack.length === 1 && name === "formatVersion") formatVersion = tokens[index + 2];
+    }
+  }
+  return { duplicate: false, formatVersion };
 }
 
 function isPublicP256(value) {

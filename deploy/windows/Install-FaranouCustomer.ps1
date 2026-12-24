@@ -98,6 +98,51 @@ function Set-Blank($Section, [string] $Name, [string] $Value) {
     return $true
 }
 
+# Strict JSON walk (ConvertFrom-Json keeps the last of two equal names, reads 1.0 as a number and, in
+# PowerShell 7, accepts comments and trailing commas; Server.exe does none of that). Returns the raw top-level
+# formatVersion token; $null when the text is not strict JSON or an object names a member twice (names are
+# compared after decoding and without case, as the server's key ids are).
+function Get-StrictFormatVersion([string] $Json) {
+    $token = [regex]'\G[ \t\r\n]*(?:(?<s>"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*")|(?<p>[{}\[\]:,])|(?<v>-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null))'
+    $stack = New-Object System.Collections.Stack
+    $state = 'value'
+    $name = $null
+    $version = ''
+    $position = 0
+    $length = $Json.TrimEnd([char[]]" `t`r`n").Length
+    while ($position -lt $length) {
+        $match = $token.Match($Json, $position)
+        if (-not $match.Success) { return $null }
+        $position += $match.Length
+        $punct = $match.Groups['p'].Value
+        $isString = $match.Groups['s'].Success
+        $scalar = $isString -or $match.Groups['v'].Success
+        if (($state -eq 'name' -or $state -eq 'nameOrClose') -and $isString) {
+            $name = [regex]::Unescape($match.Groups['s'].Value.Substring(1, $match.Groups['s'].Length - 2))
+            if (-not $stack.Peek().Names.Add($name)) { return $null }
+            $state = 'colon'
+        } elseif ($state -eq 'colon' -and $punct -ceq ':') {
+            $state = 'value'
+        } elseif (($state -eq 'value' -or $state -eq 'valueOrClose') -and ($punct -ceq '{' -or $punct -ceq '[')) {
+            $stack.Push(@{ Object = ($punct -ceq '{'); Names = (New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)) })
+            $state = if ($punct -ceq '{') { 'nameOrClose' } else { 'valueOrClose' }
+        } elseif (($state -eq 'value' -or $state -eq 'valueOrClose') -and $scalar) {
+            if ($stack.Count -eq 1 -and $name -ceq 'formatVersion') { $version = $match.Value.Trim() }
+            $state = 'commaOrClose'
+        } elseif ($state -eq 'commaOrClose' -and $punct -ceq ',' -and $stack.Count -gt 0) {
+            $state = if ($stack.Peek().Object) { 'name' } else { 'value' }
+        } elseif (($state -eq 'commaOrClose' -or $state -eq 'nameOrClose' -or $state -eq 'valueOrClose') -and $stack.Count -gt 0 -and
+            (($punct -ceq '}' -and $stack.Peek().Object) -or ($punct -ceq ']' -and -not $stack.Peek().Object))) {
+            $null = $stack.Pop()
+            $state = 'commaOrClose'
+        } else {
+            return $null
+        }
+    }
+    if ($state -ne 'commaOrClose' -or $stack.Count -ne 0) { return $null }
+    return $version
+}
+
 # The packaged vendor-trust.json has to pass the SAME strict rules Server.exe applies at start
 # (Server/Infrastructure/Licensing/VendorTrustFile.Parse; mirrored by scripts/lib/VendorTrustFile.ps1), so a file
 # that would stop the installed service is refused before anything is copied, stopped or replaced. A package
@@ -111,6 +156,8 @@ function Assert-VendorTrustFileValid([string] $Path) {
     if ($text -match '(?i)PRIVATE') { throw ($refused + 'it must contain public keys only. Nothing was changed.') }
     $json = $text.TrimStart([char]0xFEFF)
     if ($json.TrimStart() -notlike '{*') { throw ($refused + 'unknown format. Nothing was changed.') }
+    $versionToken = Get-StrictFormatVersion $json
+    if ($null -eq $versionToken) { throw ($refused + 'it is not strict JSON or uses a name twice. Nothing was changed.') }
     try { $trust = ConvertFrom-Json -InputObject $json -ErrorAction Stop }
     catch { throw ($refused + 'it is not valid JSON. Nothing was changed.') }
 
@@ -122,7 +169,7 @@ function Assert-VendorTrustFileValid([string] $Path) {
     }
     $version = $trust.PSObject.Properties['formatVersion']
     if (-not $version -or -not ($version.Value -is [int] -or $version.Value -is [long]) -or $version.Value -ne 1 -or
-        $json -notmatch '"formatVersion"\s*:\s*1\s*[,}]') {
+        $versionToken -cne '1') {
         throw ($refused + 'unknown format. Nothing was changed.')
     }
     foreach ($purpose in $purposes) {
@@ -152,21 +199,22 @@ function Test-P256PublicKey([string] $Base64) {
     # off-curve point is refused exactly as the server's import refuses it; byte arrays only (no Span binding).
     $curve = $null
     try { $curve = [System.Security.Cryptography.ECCurve+NamedCurves]::nistP256 } catch { $curve = $null }
-    if ($null -eq $curve) { return $true }
+    if ($null -eq $curve) { return $false }
     $point = New-Object System.Security.Cryptography.ECPoint
     $point.X = [byte[]]$bytes[27..58]
     $point.Y = [byte[]]$bytes[59..90]
     $parameters = New-Object System.Security.Cryptography.ECParameters
     $parameters.Curve = $curve
     $parameters.Q = $point
-    $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+    # Any failure to import (off-curve point, unsupported curve, provider error) refuses the key.
+    $ecdsa = $null
     try {
+        $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
         $ecdsa.ImportParameters($parameters)
         return ($ecdsa.KeySize -eq 256)
     }
-    catch [System.Security.Cryptography.CryptographicException] { return $false }
-    catch { return $true }
-    finally { $ecdsa.Dispose() }
+    catch { return $false }
+    finally { if ($ecdsa) { $ecdsa.Dispose() } }
 }
 
 # An upgrade must never lose a packaged trust anchor: every key the installed vendor-trust.json names has to be
@@ -219,12 +267,19 @@ function Get-BoundInstallationId([string] $Directory) {
     return ''
 }
 
+# The service resolves a relative Licensing:DataDirectory against its own working directory, not the installer's:
+# only a fully qualified one means the same directory to both, so anything else is refused before any change.
 function Get-DataDirectoryValue($Configuration) {
     $section = if ($Configuration) { $Configuration.PSObject.Properties['Licensing'] }
     if (-not $section -or $null -eq $section.Value) { return '' }
     $property = $section.Value.PSObject.Properties['DataDirectory']
     if (-not $property) { return '' }
-    return [string]$property.Value
+    $value = [string]$property.Value
+    $qualified = if ([IO.Path]::DirectorySeparatorChar -eq '/') { $value.StartsWith('/') } else { $value -match '^(?:[A-Za-z]:[\\/]|\\\\)' }
+    if (-not [string]::IsNullOrWhiteSpace($value) -and -not $qualified) {
+        throw "Licensing:DataDirectory '$value' is not a fully qualified path. Set it to a full path such as C:\ProgramData\Faranou\Customer; nothing was changed."
+    }
+    return $value
 }
 
 Assert-Elevated
