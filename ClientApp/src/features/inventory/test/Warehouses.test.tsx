@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { parseCodeRows } from '../warehouse/BulkAddDialog';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
@@ -95,6 +96,19 @@ describe('WarehouseForm', () => {
     press('Digit2', { altKey: true });
 
     expect(screen.getByRole('tab', { selected: true }).getAttribute('title')).toContain('Alt+2');
+  });
+});
+
+describe('a tab asked for from the list', () => {
+  it('reaches the open form of that warehouse only, and a form opened afterwards', () => {
+    const open = renderHook(() => useFormTab('w1'));
+
+    act(() => requestFormTab('w2', 'audit'));
+    expect(open.result.current[0]).toBe('main');
+    expect(renderHook(() => useFormTab('w2')).result.current[0]).toBe('audit');
+
+    act(() => requestFormTab('w1', 'items'));
+    expect(open.result.current[0]).toBe('items');
   });
 });
 

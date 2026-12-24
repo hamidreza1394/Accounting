@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { fa, latinDigits } from '../storage/formModel';
+import { fold } from '../storage/listModel';
 import { Icon } from '../storage/icons';
 import type { WarehouseItem } from './api';
 
@@ -41,9 +42,9 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
   const [columnsOpen, setColumnsOpen] = useState(false);
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
-  const query = latinDigits(search.trim());
+  const query = fold(search);
   const shown = items.filter(
-    (item) => (place === null || !useLocations || item.location === place) && (!query || `${item.code} ${item.name}`.includes(query)),
+    (item) => (place === null || !useLocations || item.location === place) && (!query || fold(`${item.code} ${item.name}`).includes(query)),
   );
   const chosen = items.filter((item) => picked.has(item.productId));
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
@@ -263,7 +264,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                               value={item[key]}
                               onChange={(event) => {
                                 const value = latinDigits(event.target.value).replace('٫', '.');
-                                if (/^\d{0,9}(\.\d{0,4})?$/.test(value)) patch(item.productId, { [key]: value });
+                                if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item.productId, { [key]: value });
                               }}
                             />
                           ))}

@@ -19,6 +19,7 @@ public static partial class StorageCenterEndpoints
 	private static async Task<IResult> ImportCentersAsync(
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
+		[FromServices] ILoggerFactory loggerFactory,
 		[FromServices] TimeProvider timeProvider,
 		CancellationToken cancellationToken)
 	{
@@ -38,7 +39,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var sheet = WarehouseWorkbook.Read(request.Content ?? [], CenterExcelHeaders.Length);
+		var sheet = WarehouseWorkbook.Read(request.Content ?? [], CenterExcelHeaders.Length, failure => LogUnreadableWorkbook(loggerFactory, failure));
 		if (sheet is null || sheet.Count == 0)
 		{
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
@@ -52,7 +53,7 @@ public static partial class StorageCenterEndpoints
 		var regions = await Regions(database, scope).AsNoTracking()
 			.Select(x => new { x.Id, x.Name, x.Code }).ToListAsync(cancellationToken);
 		// Explicit codes are reserved first, so an automatic code never takes one that a later row asks for.
-		var explicitCodes = sheet.Select(x => InventoryCodingRules.NormalizeCode(x.Cells[0])).Where(x => x.Length > 0).ToHashSet();
+		var explicitCodes = sheet.Select(x => PaddedCode(x.Cells[0], length)).Where(x => x.Length > 0).ToHashSet();
 
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -70,7 +71,7 @@ public static partial class StorageCenterEndpoints
 				problems.Add("عنوان تکراری است");
 			}
 
-			var code = InventoryCodingRules.NormalizeCode(cells[0]);
+			var code = PaddedCode(cells[0], length);
 			if (code.Length == 0)
 			{
 				code = StorageCenterRules.NextCode(codes.Union(explicitCodes).ToHashSet(), length) ?? string.Empty;

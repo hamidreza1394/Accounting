@@ -23,7 +23,7 @@ export function TabList<T extends string>({
   small,
 }: {
   label: string;
-  items: { id: T; label: string; count?: number }[];
+  items: { id: T; label: string; count?: number; icon?: IconName }[];
   value: T;
   onSelect: (id: T) => void;
   small?: boolean;
@@ -50,6 +50,7 @@ export function TabList<T extends string>({
           {...(small || index > 8 ? {} : { 'data-shortcut': `tab${index + 1}`, title: `${item.label} (Alt+${index + 1})` })}
           onClick={() => onSelect(item.id)}
         >
+          {item.icon ? <Icon name={item.icon} size={15} /> : null}
           {item.label}
           {item.count === undefined ? null : <span className="n">{new Intl.NumberFormat('fa-IR').format(item.count)}</span>}
         </button>

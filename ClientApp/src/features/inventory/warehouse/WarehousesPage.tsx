@@ -144,7 +144,7 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
       label: 'انبارها',
       loadingText: 'در حال دریافت انبارها…',
       emptyText: 'هنوز انباری تعریف نشده است. با دکمهٔ «جدید» شروع کنید.',
-      deleteNote: 'این کار برگشت ندارد و یادداشت‌ها، گفتگو و پیوست‌ها هم حذف می‌شوند. انبار دارای کالا، تفصیلی، موجودی یا سند حذف نمی‌شود.',
+      deleteNote: 'این کار برگشت ندارد. انبار دارای کالا، تفصیلی، موجودی، سند، یادداشت، گفتگو یا پیوست حذف نمی‌شود.',
       columns,
       defaultHidden: ['mod'],
       defaultSort: { id: 'code', dir: 1 },

@@ -418,10 +418,10 @@ public static partial class StorageCenterEndpoints
 		if (request.Notes is { } noteInputs)
 		{
 			if (noteInputs.Count > MaxNotes || noteInputs.Any(x => x is null
-				|| StorageCenterRules.Clean(x.Title).Length is 0 or > 200 || (x.Text ?? string.Empty).Length > 1000
+				|| StorageCenterRules.Clean(x.Title).Length is 0 or > 200 || (x.Text ?? string.Empty).Length > 2000
 				|| (x.Id is { } id && notes.All(note => note.Id != id))))
 			{
-				errors.Add("هر یادداشت باید عنوان داشته باشد (حداکثر ۲۰۰ نویسه) و متن آن حداکثر ۱۰۰۰ نویسه باشد.");
+				errors.Add("هر یادداشت باید عنوان داشته باشد (حداکثر ۲۰۰ نویسه) و متن آن حداکثر ۲۰۰۰ نویسه باشد.");
 			}
 		}
 
@@ -509,6 +509,13 @@ public static partial class StorageCenterEndpoints
 
 		if (centerId != currentCenter)
 		{
+			// The centre form sends its whole list back, so a centre over the limit could no longer be saved.
+			if (centerId is { } target
+				&& await Warehouses(database, scope).CountAsync(x => x.StorageCenterId == target, cancellationToken) >= StorageCenterRules.MaxWarehouses)
+			{
+				return Invalid(["تعداد انبارهای این مرکز به سقف مجاز رسیده است."]);
+			}
+
 			warehouse.StorageCenterId = centerId;
 			// The dock links belong to the old center. Both centers are stamped, so a center form opened before this
 			// change is refused instead of undoing it.
@@ -761,6 +768,11 @@ public static partial class StorageCenterEndpoints
 		if (await database.StorageCenterDockWarehouses.AnyAsync(x => x.CompanyId == scope.CompanyId && x.WarehouseId == warehouseId, cancellationToken))
 		{
 			blockers.Add("اتصال به جایگاه");
+		}
+
+		if (warehouse.TafsiliCode.Length > 0 || warehouse.TafsiliTitle.Length > 0)
+		{
+			blockers.Add("تفصیلی");
 		}
 
 		if (await database.WarehouseNotes.AnyAsync(x => x.CompanyId == scope.CompanyId && x.WarehouseId == warehouseId, cancellationToken)
@@ -1062,6 +1074,20 @@ public static partial class StorageCenterEndpoints
 		return TypedResults.File(content, WarehouseWorkbook.ContentType, "warehouses.xlsx");
 	}
 
+	/// <summary>Excel turns a typed «01» into 1, so a short all-digit code gets its leading zeros back.</summary>
+	private static string PaddedCode(string cell, int length)
+	{
+		var code = InventoryCodingRules.NormalizeCode(cell);
+		return code.Length > 0 && code.All(char.IsAsciiDigit) ? code.PadLeft(length, '0') : code;
+	}
+
+	/// <summary>Only the kind of failure is written: the message of a parser can quote the file.</summary>
+	private static void LogUnreadableWorkbook(ILoggerFactory factory, Exception failure) =>
+		UnreadableWorkbook(factory.CreateLogger("Server.Api.Inventory.ExcelImport"), failure.GetType().Name, null);
+
+	private static readonly Action<ILogger, string, Exception?> UnreadableWorkbook =
+		LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1, "UnreadableWorkbook"), "An imported workbook could not be read ({FailureType}).");
+
 	private static IResult ImportTemplate() =>
 		TypedResults.File(WarehouseWorkbook.Write("انبارها", ExcelHeaders, []), WarehouseWorkbook.ContentType, "warehouses-template.xlsx");
 
@@ -1069,6 +1095,7 @@ public static partial class StorageCenterEndpoints
 	private static async Task<IResult> ImportAsync(
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
+		[FromServices] ILoggerFactory loggerFactory,
 		[FromServices] TimeProvider timeProvider,
 		CancellationToken cancellationToken)
 	{
@@ -1088,7 +1115,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var sheet = WarehouseWorkbook.Read(request.Content ?? [], ExcelHeaders.Length);
+		var sheet = WarehouseWorkbook.Read(request.Content ?? [], ExcelHeaders.Length, failure => LogUnreadableWorkbook(loggerFactory, failure));
 		if (sheet is null || sheet.Count == 0)
 		{
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
@@ -1105,7 +1132,12 @@ public static partial class StorageCenterEndpoints
 			.Concat(types.Select(x => (Key: StorageCenterRules.NameKey(x.Value), Type: WarehouseType.Product, Custom: (Guid?)x.Key)))
 			.ToList();
 		// Explicit codes are reserved first, so an automatic code never takes one that a later row asks for.
-		var explicitCodes = sheet.Select(x => InventoryCodingRules.NormalizeCode(x.Cells[0])).Where(x => x.Length > 0).ToHashSet();
+		var explicitCodes = sheet.Select(x => PaddedCode(x.Cells[0], length)).Where(x => x.Length > 0).ToHashSet();
+
+		var linked = await Warehouses(database, scope).Where(x => x.StorageCenterId != null)
+			.GroupBy(x => x.StorageCenterId!.Value)
+			.Select(x => new { x.Key, Count = x.Count() })
+			.ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
 
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -1123,7 +1155,7 @@ public static partial class StorageCenterEndpoints
 				problems.Add("عنوان تکراری است");
 			}
 
-			var code = InventoryCodingRules.NormalizeCode(cells[0]);
+			var code = PaddedCode(cells[0], length);
 			if (code.Length == 0)
 			{
 				code = StorageCenterRules.NextCode(codes.Union(explicitCodes).ToHashSet(), length) ?? string.Empty;
@@ -1151,6 +1183,15 @@ public static partial class StorageCenterEndpoints
 			if (centerCode.Length > 0 && center is null)
 			{
 				problems.Add("مرکز نگهداری فعالی با این کد نیست");
+			}
+
+			if (center is not null)
+			{
+				linked[center.Id] = linked.GetValueOrDefault(center.Id) + 1;
+				if (linked[center.Id] > StorageCenterRules.MaxWarehouses)
+				{
+					problems.Add("تعداد انبارهای این مرکز از سقف مجاز بیشتر می‌شود");
+				}
 			}
 
 			var external = StorageCenterRules.Clean(cells[4]);

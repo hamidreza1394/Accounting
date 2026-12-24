@@ -38,6 +38,8 @@ public static class WarehouseWorkbook
 		for (var column = 1; column <= headers.Count; column++)
 		{
 			sheet.Column(column).Width = 22;
+			// Typed cells stay text too, so a code or phone number in the template keeps its leading zero.
+			sheet.Column(column).Style.NumberFormat.Format = "@";
 		}
 
 		using var stream = new MemoryStream();
@@ -47,9 +49,9 @@ public static class WarehouseWorkbook
 
 	/// <summary>
 	/// The non-empty data rows under the header row of the first sheet, each with its sheet row number and exactly
-	/// <paramref name="columns"/> texts; null when the file is not a readable workbook within the limits.
+	/// <paramref name="columns"/> texts; null when the file is not a readable workbook within the limits or holds a formula.
 	/// </summary>
-	public static List<(int Row, string[] Cells)>? Read(byte[] content, int columns)
+	public static List<(int Row, string[] Cells)>? Read(byte[] content, int columns, Action<Exception>? unreadable = null)
 	{
 		if (content.Length is 0 or > MaxFileBytes)
 		{
@@ -73,6 +75,12 @@ public static class WarehouseWorkbook
 			var rows = new List<(int, string[])>();
 			foreach (var row in workbook.Worksheet(1).RowsUsed().Where(x => x.RowNumber() > 1))
 			{
+				// Reading a formula cell's text can run the formula (EXC-6), and the template never needs one.
+				if (Enumerable.Range(1, columns).Any(x => row.Cell(x).HasFormula))
+				{
+					return null;
+				}
+
 				var cells = Enumerable.Range(1, columns).Select(x => row.Cell(x).GetString().Trim()).ToArray();
 				if (cells.All(x => x.Length == 0))
 				{
@@ -90,6 +98,7 @@ public static class WarehouseWorkbook
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)
 		{
+			unreadable?.Invoke(exception);
 			return null;
 		}
 	}

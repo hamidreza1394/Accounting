@@ -13,7 +13,7 @@ import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, statusChoices } from '../storage/formModel';
 import { GridTable, TabList, ToolButton } from '../storage/formParts';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { Icon } from '../storage/icons';
+import { Icon, type IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
 import {
   addWarehouseType,
@@ -35,7 +35,7 @@ import {
   type WarehouseOptions,
 } from './api';
 import { BulkAddDialog } from './BulkAddDialog';
-import { takeFormTab, type WarehouseTabId } from './formTab';
+import { useFormTab, type WarehouseTabId } from './formTab';
 import { ItemsTab } from './ItemsTab';
 import { MainTab } from './MainTab';
 import { useShortcuts } from '../storage/shortcuts';
@@ -109,7 +109,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   const [stale, setStale] = useState<'changed' | 'gone' | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<WarehouseTabId>(() => takeFormTab(warehouseId));
+  const [tab, setTab] = useFormTab(warehouseId);
   const [attempt, setAttempt] = useState(0);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [confirming, setConfirming] = useState(false);
@@ -405,15 +405,15 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   const entries = warehouseId ? history.entries : [];
   const hidden = tabs !== null && tabs !== undefined && tabs.state.activeKey !== tabKey;
 
-  const tabItems: { id: WarehouseTabId; label: string; count?: number }[] = [
-    { id: 'main', label: 'اطلاعات اصلی' },
-    { id: 'items', label: 'کالاها و جانمایی', count: draft.items.length },
-    { id: 'log', label: 'تاریخچهٔ وضعیت' },
-    { id: 'audit', label: 'سوابق تغییرات' },
-    { id: 'chat', label: 'گفتگو', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
-    { id: 'notes', label: 'یادداشت و پیوست', ...(draft.notes.length + savedAttachments.length + pending.length ? { count: draft.notes.length + savedAttachments.length + pending.length } : {}) },
-    { id: 'links', label: 'تفصیلی‌های مرتبط' },
-    { id: 'proc', label: 'فرآیندها' },
+  const tabItems: { id: WarehouseTabId; label: string; count?: number; icon: IconName }[] = [
+    { id: 'main', icon: 'info', label: 'اطلاعات اصلی' },
+    { id: 'items', icon: 'boxes', label: 'کالاها و جانمایی', count: draft.items.length },
+    { id: 'log', icon: 'clock', label: 'تاریخچهٔ وضعیت' },
+    { id: 'audit', icon: 'reload', label: 'سوابق تغییرات' },
+    { id: 'chat', icon: 'chat', label: 'گفتگو', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
+    { id: 'notes', icon: 'note', label: 'یادداشت و پیوست', ...(draft.notes.length + savedAttachments.length + pending.length ? { count: draft.notes.length + savedAttachments.length + pending.length } : {}) },
+    { id: 'links', icon: 'ledger', label: 'تفصیلی‌های مرتبط' },
+    { id: 'proc', icon: 'flow', label: 'فرآیندها' },
   ];
 
   const historyState = history.error ? (
@@ -451,10 +451,10 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
         </Alert>
       ) : null}
 
-      <div className="panel">
+      <div className="panel border-t-[3px]! border-t-[var(--sc-teal)]!">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[var(--sc-soft)] text-[var(--sc-teal)]">
-            <Icon name="boxes" size={22} />
+          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e3f0f1] text-[var(--sc-teal)]">
+            <Icon name="warehouse" size={26} />
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || 'انبار جدید'}</h1>
@@ -475,7 +475,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
             ['محل‌ها', fa(places)],
             ['سرپرست', '—'],
           ].map(([label, value]) => (
-            <div key={label} className="px-3 text-center">
+            <div key={label} className="border-s border-[var(--sc-line)] px-4">
               <div className="text-[11px] text-[var(--sc-muted)]">{label}</div>
               <b>{value}</b>
             </div>
@@ -502,9 +502,15 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
         </div>
       </div>
 
-      <section className="panel min-h-[520px] min-w-0">
+      <div className="panel">
         <TabList<WarehouseTabId> label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
-        <div role="tabpanel" aria-label={tabItems.find((item) => item.id === tab)?.label} className="px-[22px] py-[18px]">
+      </div>
+      {/* As in the design, the first two tabs are made of their own cards; the others sit on one panel. */}
+      <div
+        role="tabpanel"
+        aria-label={tabItems.find((item) => item.id === tab)?.label}
+        className={tab === 'main' || tab === 'items' ? 'min-h-[520px] min-w-0' : 'panel min-h-[520px] min-w-0 px-[22px] py-[18px]'}
+      >
           {tab === 'items' ? (
             <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} />
           ) : null}
@@ -590,7 +596,6 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
           ) : null}
           {tab === 'proc' ? <div className="rounded-lg bg-[#fff6df] px-3 py-1.5 text-xs text-[var(--sc-warn)]">فرآیندها هنوز در فرانو وجود ندارند.</div> : null}
         </div>
-      </section>
 
       {bulk && detail && !hidden ? (
         <BulkAddDialog

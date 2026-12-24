@@ -1,9 +1,8 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { statusLabel } from '../storage/api';
 import { latinDigits, fa, statusChoices } from '../storage/formModel';
-import { Section } from '../storage/formParts';
-import { Icon } from '../storage/icons';
+import { Icon, type IconName } from '../storage/icons';
 import type { NegativeStock, StockControl, WarehouseDraft, WarehouseOptions } from './api';
 import { negativeStockLabel } from './print';
 
@@ -26,6 +25,20 @@ const stockControls: [StockControl, string][] = [
 /** Goods of these types are normally not sold from where they lie. */
 const notSellable = ['waste', 'returns', 'consignment', 'quarantine'];
 
+function Card({ title, icon, wide, children }: { title: string; icon: IconName; wide?: boolean; children: ReactNode }) {
+  return (
+    <section className={wide ? 'panel md:col-span-2' : 'panel'}>
+      <h2 className="flex items-center gap-2 border-b border-[var(--sc-soft)] px-4 py-2.5 text-[13.5px] font-bold">
+        <span className="text-[var(--sc-teal)]">
+          <Icon name={icon} size={17} />
+        </span>
+        {title}
+      </h2>
+      <div className="px-4 py-3.5">{children}</div>
+    </section>
+  );
+}
+
 export function MainTab({ draft, options, change, isNew, savedStatus, canDeactivate, canAddType, addType }: MainTabProps) {
   const [typeOpen, setTypeOpen] = useState(false);
   const [typeName, setTypeName] = useState('');
@@ -40,14 +53,14 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
   const centers = options.centers.filter((center) => center.status === 'active' || center.id === draft.storageCenterId);
 
   return (
-    <div className="flex flex-col">
-      <Section title="مشخصات انبار" note="عنوان، کد، نوع، وضعیت و مرکز نگهداری">
+    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+      <Card title="مشخصات انبار" icon="warehouse">
         <div className="g12">
-          <label className="l md:col-span-6">
+          <label className="l md:col-span-8">
             عنوان انبار *
             <input className="in" maxLength={200} aria-required value={draft.name} onChange={(event) => change({ name: event.target.value })} />
           </label>
-          <div className="l md:col-span-6">
+          <div className="l md:col-span-4">
             <label htmlFor="warehouse-code">کد *</label>
             <div className="flex gap-1">
               <input
@@ -134,7 +147,7 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
               <input className="in" maxLength={500} aria-required disabled={!canDeactivate} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
             </label>
           ) : null}
-          <label className="l md:col-span-6">
+          <label className="l md:col-span-12">
             مرکز نگهداری کالا *
             <select className="in" aria-required value={draft.storageCenterId ?? ''} onChange={(event) => change({ storageCenterId: event.target.value || null })}>
               <option value="">انتخاب کنید…</option>
@@ -147,11 +160,11 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
             <span className="text-[11px] font-normal text-[var(--sc-muted)]">فقط مراکز فعال</span>
           </label>
         </div>
-      </Section>
+      </Card>
 
-      <Section title="مسئول و شناسه‌ها" note="سرپرست و کدهای بیرونی">
+      <Card title="مسئول و شناسه‌ها" icon="info">
         <div className="g12">
-          <label className="l md:col-span-6">
+          <label className="l md:col-span-12">
             سرپرست انبار
             <select className="in" disabled>
               <option>پس از تعریف اشخاص فعال می‌شود</option>
@@ -173,11 +186,11 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
             <span className="text-[11px] font-normal text-[var(--sc-muted)]">پیش از آن سند ثبت نمی‌شود</span>
           </div>
         </div>
-      </Section>
+      </Card>
 
-      <Section title="سیاست موجودی و فروش" note="رفتار انبار هنگام ثبت سند">
+      <Card title="سیاست موجودی و فروش" icon="gear" wide>
         <div className="g12">
-          <div className="l md:col-span-6">
+          <div className="l md:col-span-5">
             کنترل موجودی
             <div className="seg" role="group" aria-label="کنترل موجودی">
               {stockControls.map(([value, label]) => (
@@ -187,7 +200,7 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
               ))}
             </div>
           </div>
-          <label className="l md:col-span-6">
+          <label className="l md:col-span-4">
             اگر موجودی منفی شود
             <select className="in" disabled={draft.stockControl === 'none'} value={draft.negativeStock} onChange={(event) => change({ negativeStock: event.target.value as NegativeStock })}>
               {Object.entries(negativeStockLabel).map(([value, label]) => (
@@ -197,17 +210,17 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-2 md:col-span-12">
+          <label className="flex items-center gap-2 self-end pb-2 md:col-span-3">
             <input type="checkbox" checked={draft.sellable} onChange={(event) => change({ sellable: event.target.checked })} />
             موجودی قابل فروش
           </label>
-          <div className="rounded-lg bg-[var(--sc-soft)] px-3 py-1.5 text-xs md:col-span-12">
+          <div className="rounded-lg bg-[#fff6df] px-3 py-1.5 text-xs text-[var(--sc-warn)] md:col-span-12">
             {draft.stockControl === 'none'
               ? 'در این انبار موجودی کنترل نمی‌شود و ثبت خروج هیچ‌وقت متوقف نمی‌شود.'
               : 'تنظیم اختصاصی هر کالا بر انبار، و انبار بر تنظیمات مقدم است. اعمال این سیاست با فرم‌های رسید و حواله فعال می‌شود.'}
           </div>
         </div>
-      </Section>
+      </Card>
     </div>
   );
 }

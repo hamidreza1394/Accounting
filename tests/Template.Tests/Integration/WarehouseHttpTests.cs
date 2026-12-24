@@ -288,7 +288,7 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         using var client = await SignInAsync(setup);
         const string centers = "/api/v1/inventory/storage-centers";
         byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5", "6", "7"], rows);
-        string[] good = ["", "مرکز اول", "بخش آزمون", "021-12345678", "تهران", "", ""];
+        string[] good = ["1", "مرکز اول", "بخش آزمون", "021-12345678", "تهران", "", ""];
 
         await RefusedAsync(await PostAsync(client, $"{centers}/import",
                 new { periodId = setup.PeriodId, content = Sheet(good, ["", "مرکز دوم", "ناشناخته", "", "", "12", ""]) }),
@@ -300,7 +300,62 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
 
         Assert.Equal(1, imported.GetProperty("created").GetInt32());
         Assert.Equal("مرکز اول", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("name").GetString());
+        // Excel drops the leading zero of a typed code; the import puts it back.
+        Assert.Equal("01", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.OK, template.StatusCode);
+    }
+
+    [Fact]
+    public void AWorkbookWithAFormulaIsNotRead()
+    {
+        using var workbook = new ClosedXML.Excel.XLWorkbook();
+        var sheet = workbook.Worksheets.Add("x");
+        sheet.Cell(1, 1).Value = "عنوان";
+        sheet.Cell(2, 1).FormulaA1 = "1+1";
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+
+        Assert.Null(WarehouseWorkbook.Read(stream.ToArray(), 1));
+    }
+
+    [Fact]
+    public async Task LongNoteIsKept_AndATafsiliBlocksDeletion()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        var created = await ReadAsync(await PostAsync(client, Url, new
+        {
+            periodId = setup.PeriodId,
+            name = "الف",
+            tafsiliCode = "100",
+            notes = new[] { new { title = "یادداشت", text = new string('م', 2000) } },
+        }));
+        var bare = await ReadAsync(await PostAsync(client, Url, new { periodId = setup.PeriodId, name = "ب", tafsiliCode = "101" }));
+
+        Assert.Equal(2000, created.GetProperty("notes")[0].GetProperty("text").GetString()!.Length);
+        await RefusedAsync(await PostAsync(client, $"{Url}/{Id(bare)}/delete",
+            new { periodId = setup.PeriodId, rowVersion = Version(bare) }), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task ACentreNeverTakesMoreWarehousesThanItsFormCanSave()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        const string centers = "/api/v1/inventory/storage-centers";
+        await ReadAsync(await PostAsync(client, $"{centers}/import", new
+        {
+            periodId = setup.PeriodId,
+            content = WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5", "6", "7"],
+                [["1", "مرکز", "بخش آزمون", "021-12345678", "تهران", "", ""]]),
+        }));
+        var rows = Enumerable.Range(1, 101).Select(x => new[] { "", $"انبار {x}", "", "1", "" });
+
+        await RefusedAsync(await PostAsync(client, $"{Url}/import",
+                new { periodId = setup.PeriodId, content = WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5"], rows) }),
+            HttpStatusCode.BadRequest);
+        Assert.Equal(0, (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").GetArrayLength());
     }
 
     [Fact]

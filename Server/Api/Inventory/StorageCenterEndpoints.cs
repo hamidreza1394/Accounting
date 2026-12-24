@@ -609,11 +609,22 @@ public static partial class StorageCenterEndpoints
 		foreach (var warehouse in removed)
 		{
 			warehouse.StorageCenterId = null;
+			RecordLink(warehouse, $"{center.Code} - {center.Name}", string.Empty);
 		}
 
-		foreach (var warehouse in selected)
+		foreach (var warehouse in selected.Where(x => x.StorageCenterId != center.Id))
 		{
 			warehouse.StorageCenterId = center.Id;
+			RecordLink(warehouse, string.Empty, $"{center.Code} - {center.Name}");
+		}
+
+		// A link made from the centre side is part of the warehouse's own history too.
+		void RecordLink(Warehouse warehouse, string oldCenter, string newCenter)
+		{
+			warehouse.UpdatedAtUtc = now;
+			warehouse.UpdatedByUserId = scope.UserId;
+			AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseUpdated", now,
+				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
 		var after = await SnapshotAsync(database, scope, center, selected, cancellationToken);
