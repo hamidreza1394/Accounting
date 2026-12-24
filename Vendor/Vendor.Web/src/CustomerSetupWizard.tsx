@@ -123,6 +123,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const canReadCustomers = permissions.includes('vendor.customers.read');
   // Licenses already sent to automatic issuance; kept here because the step unmounts on navigation.
   const autoIssuedLicenses = useRef(new Set<string>());
+  // One automatic license-to-installation binding per pair, kept here for the same reason.
+  const bindingAttempts = useRef(new Map<string, Promise<unknown>>());
   const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canManageContracts = permissions.includes('vendor.contracts.manage');
@@ -672,13 +674,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
-                onBindingChanged={notifyLicenseBindingChanged} />}
+                onBindingChanged={notifyLicenseBindingChanged} attempts={bindingAttempts.current} />}
             </>}
 
             {viewStep === 5 && setup && setup.installationId && setup.licenseId &&
               <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
-                onBindingChanged={notifyLicenseBindingChanged} />}
+                onBindingChanged={notifyLicenseBindingChanged} attempts={bindingAttempts.current} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()}
               licenseBindingRevision={licenseBindingRevision} autoIssued={autoIssuedLicenses.current} />}
@@ -857,33 +859,101 @@ function RecordStep<Row extends { id: string; customerId: string }>({
   </div>;
 }
 
+function bindingErrorMessage(status: number, code: string): string {
+  if (code === 'installation_license_exists') return 'برای این نصب لایسنس دیگری ثبت شده است.';
+  if (code === 'stale_row_version') return 'لایسنس هم‌زمان تغییر کرده است.';
+  if (code === 'license_not_editable_after_draft') return 'این لایسنس دیگر پیش‌نویس نیست.';
+  return commonStatusMessage(status) ?? 'اتصال لایسنس به نصب ناموفق بود.';
+}
+
+/** The existing license update with only the installation filled in; every other field is sent back as read. */
+function bindLicense(license: LicenseRow, installationId: string): Promise<unknown> {
+  return sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}`, 'PUT', {
+    contractId: license.contractId,
+    installationId,
+    licenseNumber: license.licenseNumber,
+    productCode: license.productCode,
+    licenseKind: license.licenseKind,
+    maxCompanies: license.maxCompanies,
+    ...(license.companies ? { companies: license.companies } : { subsystems: license.subsystems }),
+    graceDays: license.graceDays,
+    validFromUtc: license.validFromUtc,
+    validUntilUtc: license.validUntilUtc,
+    rowVersion: license.rowVersion,
+  }, bindingErrorMessage);
+}
+
 /**
  * Issued license payloads are bound to an installation, so a Draft license must reference the setup's
- * installation before issuance. This only reads the license and offers the existing edit form.
+ * installation before issuance. An unissued draft without any installation is bound automatically, once;
+ * a license that already points elsewhere is only changed by the operator through the edit form.
  */
-function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged }: {
+function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged, attempts }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canManage: boolean; permissions: string[];
-  onBindingChanged: () => void;
+  onBindingChanged: () => void; attempts: Map<string, Promise<unknown>>;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
+  const [failure, setFailure] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     if (!canRead || !setup.licenseId) return;
     let active = true;
     getJson<LicenseRow>(`/api/vendor/licenses/${encodeURIComponent(setup.licenseId)}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.')
-      .then(next => { if (active) setLicense(next); }).catch(() => { if (active) setLicense(null); });
+      .then(next => { if (active) { setLicense(next); setLoadFailed(false); } })
+      .catch(() => { if (active) { setLicense(null); setLoadFailed(true); } });
     return () => { active = false; };
   }, [canRead, setup.licenseId, reload]);
 
+  // A v3 draft cannot exist without an installation, so it is left to the form.
+  const automatic = !readOnly && canManage && Boolean(setup.installationId) && license !== null &&
+    license.id === setup.licenseId && license.status === 'Draft' && !license.installationId &&
+    !license.lastIssuedSequence && license.formatVersion !== 3 && Boolean(license.rowVersion);
+  const attemptKey = automatic ? `${license.id}:${setup.installationId}` : '';
+  useEffect(() => {
+    if (!attemptKey) return;
+    let active = true;
+    let attempt = attempts.get(attemptKey);
+    if (!attempt) {
+      attempt = bindLicense(license!, setup.installationId!).then(() => { attempts.delete(attemptKey); });
+      attempts.set(attemptKey, attempt);
+    }
+    attempt.then(
+      () => { if (active) { setReload(value => value + 1); onBindingChanged(); } },
+      (reason: unknown) => { if (active) setFailure(errorMessageOf(reason, 'اتصال لایسنس به نصب ناموفق بود.')); });
+    return () => { active = false; };
+    // Keyed by the pair alone: a re-render must never send the update again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attemptKey]);
+
+  function retry() {
+    attempts.delete(attemptKey);
+    setFailure('');
+    setLoadFailed(false);
+    // The license is read again first, so the retry carries its current version.
+    setLicense(null);
+    setReload(value => value + 1);
+  }
+
+  if (loadFailed) {
+    return <InlineAlert variant="error" title="وضعیت لایسنس خوانده نشد"
+      action={<Button type="button" size="sm" variant="outline" onClick={retry}>تلاش دوباره</Button>}>اتصال لایسنس به نصب بررسی نشد.</InlineAlert>;
+  }
   if (!license || license.installationId === setup.installationId) return null;
   if (license.status !== 'Draft') {
     return <InlineAlert variant="warning">لایسنس متصل به نصب دیگری صادر شده است؛ برای این نصب لایسنس پیش‌نویس جداگانه‌ای ثبت و متصل کنید.</InlineAlert>;
   }
+  if (automatic && !failure && !editing) {
+    return <p role="status" className="text-sm text-muted-foreground">در حال اتصال لایسنس به این نصب…</p>;
+  }
   return <div className="space-y-3">
-    <InlineAlert variant="warning" title="لایسنس هنوز به این نصب متصل نیست">
-      لایسنس صادرشده به یک نصب مشخص گره می‌خورد؛ پیش از درخواست صدور، لایسنس پیش‌نویس را به همین نصب متصل کنید.
-    </InlineAlert>
+    {failure
+      ? <InlineAlert variant="error" title="اتصال خودکار لایسنس به این نصب ناموفق بود"
+          action={<Button type="button" size="sm" variant="outline" onClick={retry}>تلاش دوباره</Button>}>{failure}</InlineAlert>
+      : <InlineAlert variant="warning" title="لایسنس هنوز به این نصب متصل نیست">
+          لایسنس صادرشده به یک نصب مشخص گره می‌خورد؛ پیش از درخواست صدور، لایسنس پیش‌نویس را به همین نصب متصل کنید.
+        </InlineAlert>}
     {!readOnly && canManage && !editing && <Button type="button" variant="outline" onClick={() => setEditing(true)}>اتصال لایسنس پیش‌نویس به این نصب</Button>}
     {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }}
       canReadCustomers={permissions.includes('vendor.customers.read')} canReadContracts={permissions.includes('vendor.contracts.read')}

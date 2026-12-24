@@ -100,7 +100,7 @@ function navItem(name: string): HTMLElement {
   return within(nav).getByRole('button', { name });
 }
 
-async function openCustomerStatusDialog(name = 'نمونه', action = 'تعلیق مشتری') {
+async function openCustomerStatusDialog(name = 'نمونه', action = 'غیرفعال‌کردن مشتری') {
   fireEvent.click(await screen.findByRole('button', { name: `عملیات مشتری ${name}` }));
   const menu = await screen.findByRole('menu', { name: `عملیات مشتری ${name}` });
   fireEvent.click(within(menu).getByRole('menuitem', { name: action }));
@@ -140,14 +140,14 @@ describe('customer status approval across a real unmount', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
     expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
     const dialog = await openCustomerStatusDialog();
-    await clickDialogAction(dialog, 'تعلیق مشتری');
+    await clickDialogAction(dialog, 'غیرفعال‌کردن مشتری');
     expect(await within(dialog).findByText(/تصمیم‌گیری انجام نشد/)).toBeInTheDocument();
     expect(api.calls.statusChange).toBe(1);
     expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-1/decision']);
 
     // 4. The dialog closes.
     fireEvent.click(within(dialog).getByRole('button', { name: 'انصراف' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument());
 
     // 5–6. The operator leaves the business sections: `App` stops rendering `BusinessLists`, so the
     // page (and the approval it retained in memory) is really unmounted.
@@ -196,6 +196,6 @@ describe('customer status approval across a real unmount', () => {
 
     expect(api.calls.statusChange).toBe(0);
     expect(api.calls.decisions).toEqual([]);
-    expect(within(dialog).queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
   });
 });

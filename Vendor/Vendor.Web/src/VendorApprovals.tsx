@@ -46,6 +46,7 @@ const resourceLabels: Record<Approval['resourceType'], string> = {
 function targetLabel(item: Approval): string {
   if (item.resourceType === 'license' && item.targetStatus === 'Issued') return 'صدور لایسنس';
   if (item.resourceType === 'license' && item.targetStatus === 'Revoked') return 'ابطال لایسنس';
+  if (item.resourceType === 'customer' && item.targetStatus === 'Suspended') return 'غیرفعال‌کردن';
   return targetStatusLabels[item.targetStatus] ?? item.targetStatus;
 }
 

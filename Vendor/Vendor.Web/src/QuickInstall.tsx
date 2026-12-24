@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
+import { formatJalaliNumeric } from '@/lib/jalali';
 import { COMPANY_STEP, LICENSE_STEP, packageSubsystems, QuickInstallError, runQuickInstall, type QuickInstallInput, type QuickInstallProgress } from '@/lib/quickInstall';
 import { EMAIL_SHAPE } from '@/lib/provisioningValidation';
 import { SUBSYSTEM_CATALOG } from '@/lib/subsystemCatalog';
@@ -12,12 +13,16 @@ const SUBSYSTEMS = SUBSYSTEM_CATALOG.filter(entry => entry.code !== 'TRADE_IMPOR
 
 // UTC on purpose: the server validates in UTC, so a Tehran date after midnight would not be valid yet.
 const today = () => new Date().toISOString().slice(0, 10);
-const nextYear = () => new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+const nextYear = () => {
+  const date = new Date();
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  return date.toISOString().slice(0, 10);
+};
 
 export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [form, setForm] = useState<QuickInstallInput>(() => ({
     customerType: 'Legal', name: '', nationalNumber: '', mobile: '', subsystems: ['finance'],
-    deploymentType: 'Dedicated', validFrom: today(), validUntil: '', support: null,
+    deploymentType: 'Dedicated', validFrom: today(), validUntil: nextYear(), support: null,
     adminUserName: 'manager', adminEmail: '',
   }));
   const [progress, setProgress] = useState<QuickInstallProgress>({});
@@ -28,6 +33,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const { hasInvalidDate, bind } = useDateFieldValidity();
   const finished = Boolean(progress.envelopeJson && progress.packageJson);
   const [touched, setTouched] = useState(false);
+  // Validity and support have safe defaults, so they stay folded unless something in them needs attention.
+  const [moreOpen, setMoreOpen] = useState(false);
   // Leaving loses the ids of the finished steps, so the shell asks first until every file is ready.
   useUnsavedChanges((touched || busy || started) && !finished);
   const set = (patch: Partial<QuickInstallInput>) => {
@@ -46,12 +53,16 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     if (!EMAIL_SHAPE.test(form.adminEmail.trim())) return setError({ step: 'بررسی فرم', message: 'ایمیل مدیر برنامهٔ مشتری را درست وارد کنید.' });
     // Everything the server would reject later is checked before the first record is created.
     const dateError = dateProblem();
-    if (dateError) return setError({ step: 'بررسی فرم', message: dateError });
+    if (dateError) {
+      setMoreOpen(true);
+      return setError({ step: 'بررسی فرم', message: dateError });
+    }
     setBusy(true);
     setError(null);
     try {
       await runQuickInstall(form, { ...progress }, setProgress);
     } catch (reason) {
+      if (reason instanceof QuickInstallError && reason.step === 'ثبت قرارداد پشتیبانی') setMoreOpen(true);
       setError(reason instanceof QuickInstallError
         ? { step: reason.step, message: reason.message }
         : { step: 'نصب', message: reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.' });
@@ -122,15 +133,6 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </p>
       </fieldset>
 
-      <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
-        <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
-          <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
-        </div>
-        <div className="text-sm"><label htmlFor="quick-until">پایان اعتبار (خالی = دائمی)</label>
-          <JalaliDateField id="quick-until" onValidityChange={bind('until')} value={form.validUntil} onChange={value => set({ validUntil: value })} />
-        </div>
-      </fieldset>
-
       <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="space-y-2">
         <legend className="text-sm font-semibold">زیرسیستم‌ها</legend>
         <div className="flex flex-wrap gap-4">
@@ -146,25 +148,39 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         </div>
       </fieldset>
 
-      <fieldset disabled={!canSupport || busy || Boolean(progress.uncertain) || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={form.support !== null}
-            onChange={e => set({ support: e.target.checked ? { startsAt: today(), endsAt: nextYear() } : null })} />
-          قرارداد پشتیبانی دارد
-        </label>
-        {form.support && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="text-sm"><label htmlFor="quick-support-from">شروع پشتیبانی</label>
-              <JalaliDateField id="quick-support-from" onValidityChange={bind('supportFrom')} value={form.support.startsAt}
-                onChange={value => set({ support: { ...form.support!, startsAt: value } })} />
+      <details className="rounded-md border border-border p-3" open={moreOpen}
+        onToggle={e => setMoreOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">تنظیمات بیشتر (اعتبار قفل و قرارداد پشتیبانی)</summary>
+        <div className="mt-3 space-y-5">
+          <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
+            <div className="text-sm"><label htmlFor="quick-from">شروع اعتبار</label>
+              <JalaliDateField id="quick-from" onValidityChange={bind('from')} value={form.validFrom} onChange={value => set({ validFrom: value })} />
             </div>
-            <div className="text-sm"><label htmlFor="quick-support-to">پایان پشتیبانی</label>
-              <JalaliDateField id="quick-support-to" onValidityChange={bind('supportTo')} value={form.support.endsAt}
-                onChange={value => set({ support: { ...form.support!, endsAt: value } })} />
+            <div className="text-sm"><label htmlFor="quick-until">پایان اعتبار (خالی = دائمی)</label>
+              <JalaliDateField id="quick-until" onValidityChange={bind('until')} value={form.validUntil} onChange={value => set({ validUntil: value })} />
             </div>
-          </div>
-        )}
-      </fieldset>
+          </fieldset>
+          <fieldset disabled={!canSupport || busy || Boolean(progress.uncertain) || Boolean(progress.contractId) || Boolean(progress.licenseId)} className="space-y-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.support !== null}
+                onChange={e => set({ support: e.target.checked ? { startsAt: today(), endsAt: nextYear() } : null })} />
+              قرارداد پشتیبانی دارد
+            </label>
+            {form.support && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="text-sm"><label htmlFor="quick-support-from">شروع پشتیبانی</label>
+                  <JalaliDateField id="quick-support-from" onValidityChange={bind('supportFrom')} value={form.support.startsAt}
+                    onChange={value => set({ support: { ...form.support!, startsAt: value } })} />
+                </div>
+                <div className="text-sm"><label htmlFor="quick-support-to">پایان پشتیبانی</label>
+                  <JalaliDateField id="quick-support-to" onValidityChange={bind('supportTo')} value={form.support.endsAt}
+                    onChange={value => set({ support: { ...form.support!, endsAt: value } })} />
+                </div>
+              </div>
+            )}
+          </fieldset>
+        </div>
+      </details>
 
       {error && (
         <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
@@ -189,6 +205,12 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
             <Button type="button" variant="outline" onClick={() => window.location.reload()}>مشتری بعدی</Button>
           </div>
         </div>
+      )}
+
+      {!finished && !progress.licenseId && (
+        <p className="text-sm text-muted-foreground">
+          {form.validUntil ? <>اعتبار قفل تا <bdi>{formatJalaliNumeric(form.validUntil)}</bdi></> : 'اعتبار قفل: دائمی'}
+        </p>
       )}
 
       {!finished && (

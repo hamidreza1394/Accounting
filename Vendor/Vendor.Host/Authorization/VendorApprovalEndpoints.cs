@@ -250,6 +250,12 @@ public static class VendorApprovalEndpoints
                 await VendorRowLocks.CustomerAsync(db, request.ResourceId, ct);
                 if (!await db.Customers.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
             }
+            else
+            {
+                // Customer deletion holds this lock while it checks for pending approvals and removes the installation.
+                await VendorRowLocks.InstallationAsync(db, request.ResourceId, ct);
+                if (!await db.Installations.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
+            }
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),
@@ -319,6 +325,7 @@ public static class VendorApprovalEndpoints
             // Same order as customer deletion (customer, then approvals), so the two cannot deadlock.
             if (resourceType == "customer") await VendorRowLocks.CustomerAsync(db, target.ResourceId, ct);
             else if (resourceType == "license") await VendorRowLocks.LicenseAsync(db, target.ResourceId, ct);
+            else if (resourceType == "installation") await VendorRowLocks.InstallationAsync(db, target.ResourceId, ct);
             else if (resourceType == "licenseAmendment")
             {
                 // An amendment signs too: neither its license nor the owner may change until it commits.

@@ -421,6 +421,63 @@ describe('Customer setup wizard', () => {
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toHaveLength(0);
   });
 
+  const unboundDraft = {
+    id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Draft', lastIssuedSequence: 0,
+    licenseKind: 'term', maxCompanies: 2, subsystems: ['finance'], companies: null, formatVersion: 1, graceDays: 15, rowVersion: 'Cg==',
+    validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: '2027-12-01T00:00:00Z', contractId: 'contract-1', installationId: null as string | null,
+  };
+
+  function mockUnbound(put: () => ReturnType<typeof response>, license = { ...unboundDraft }) {
+    return mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1') {
+        return response(setup({ currentStep: 4, verifiedSteps: [1, 3], licenseId: 'license-1', installationId: 'installation-1' }));
+      }
+      if (url === '/api/vendor/licenses/license-1' && init?.method === 'PUT') {
+        const answer = put();
+        if (answer.ok) license.installationId = 'installation-1';
+        return answer;
+      }
+      if (url === '/api/vendor/licenses/license-1') return response({ ...license });
+      return undefined;
+    });
+  }
+
+  it('binds an unbound draft license to the installation by itself and keeps every other field', async () => {
+    const fetchMock = mockUnbound(() => response({}));
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('در حال اتصال لایسنس به این نصب…')).not.toBeInTheDocument());
+    expect(screen.queryByText('لایسنس هنوز به این نصب متصل نیست')).not.toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toEqual([{
+      contractId: 'contract-1', installationId: 'installation-1', licenseNumber: 'LIC-0001', productCode: 'P', licenseKind: 'term',
+      maxCompanies: 2, subsystems: ['finance'], graceDays: 15, validFromUtc: '2026-12-01T00:00:00Z',
+      validUntilUtc: '2027-12-01T00:00:00Z', rowVersion: 'Cg==',
+    }]);
+  });
+
+  it('tries the automatic binding once and offers an explicit retry after a failure', async () => {
+    let fail = true;
+    const fetchMock = mockUnbound(() => fail ? response({ error: 'installation_license_exists' }, 409) : response({}));
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByText('برای این نصب لایسنس دیگری ثبت شده است.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'اتصال لایسنس پیش‌نویس به این نصب' })).toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(1);
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'تلاش دوباره' }));
+    await waitFor(() => expect(screen.queryByText('برای این نصب لایسنس دیگری ثبت شده است.')).not.toBeInTheDocument());
+    await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(2));
+  });
+
+  it.each([
+    ['bound to another installation', { installationId: 'installation-2' }],
+    ['already issued', { status: 'Issued', lastIssuedSequence: 1 }],
+  ])('never re-binds a license that is %s', async (_, over) => {
+    const fetchMock = mockUnbound(() => response({}), { ...unboundDraft, ...over });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByText(/لایسنس هنوز به این نصب متصل نیست|لایسنس متصل به نصب دیگری صادر شده است/)).toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(0);
+  });
+
   it('cancels only after confirmation that explains linked records are kept', async () => {
     const onExit = vi.fn();
     const fetchMock = mockFetch((url, init) => {

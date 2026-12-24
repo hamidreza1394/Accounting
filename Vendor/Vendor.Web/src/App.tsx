@@ -46,10 +46,12 @@ import { useVendorRoute } from '@/lib/useVendorRoute';
 import {
   VENDOR_SECTION_LABELS,
   activeSidebarSection,
+  canOpenSection,
   canOpenRoute,
   isBusinessSection,
   isIncompleteTarget,
   missingPermissionsForRoute,
+  redirectsToQuickInstall,
   visibleNavGroups,
   type VendorSection,
 } from '@/lib/vendorRoutes';
@@ -472,7 +474,11 @@ export default function App() {
     acceptPending,
     rejectPending,
   } = useVendorRoute({ shouldDeferExternalChange: hasUnsavedChanges });
-  const activeSection = route.section;
+  const opensQuickInstall = redirectsToQuickInstall(route, admin?.permissions);
+  const activeSection = opensQuickInstall ? 'quickInstall' : route.section;
+  useEffect(() => {
+    if (opensQuickInstall) navigate('quickInstall', {}, { replace: true });
+  }, [opensQuickInstall, navigate]);
   // Opaque server ids of the customer the setup wizard / profile addresses. They travel in the URL
   // so a refresh or a shared link reopens the same customer instead of the overview.
   const customerTarget = useMemo(
@@ -1738,7 +1744,9 @@ export default function App() {
   // permission is not rendered (a bookmark gets the access-denied page instead).
   const permissions = admin.permissions ?? [];
   const navGroups = visibleNavGroups(permissions);
-  const activeNavSection = activeSidebarSection(activeSection);
+  // A resumed wizard has no menu item of its own when «نصب سریع» replaces it; it belongs to the customers.
+  const activeNavSection = activeSidebarSection(
+    activeSection === 'customerSetup' && canOpenSection('quickInstall', permissions) ? 'customers' : activeSection);
   const sectionLabel = VENDOR_SECTION_LABELS[activeSection];
   const missingPermissions = missingPermissionsForRoute(route, permissions);
 

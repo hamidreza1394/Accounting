@@ -853,13 +853,8 @@ export function ProvisioningForm({ customerId, customerName, defaultCompanyName:
             action={onNavigateSection && <Button type="button" size="sm" variant="outline" onClick={() => onNavigateSection('licenses')}>رفتن به مجوزها و لایسنس‌ها</Button>}>
             لایسنس باید صادر و امضا شده، فعال و در بازهٔ اعتبار باشد؛ لایسنس منقضی، باطل یا امضانشده نمایش داده نمی‌شود.
           </InlineAlert>}
-          {blockedLicenses.length > 0 && <InlineAlert variant="info" title="لایسنس شرکت‌محور هنوز قابل انتخاب نیست">
-            <p>این لایسنس‌ها امضاشده و معتبرند، اما entitlementهایشان در سطح شرکت تعریف شده است. تا تکمیل نگاشت مورداعتماد CompanyReference به شرکت محلی قابل انتخاب نیستند و هیچ ماژولی سراسری اعمال نمی‌شود.</p>
-            <ul className="mt-1 list-disc space-y-1 pr-5">
-              {blockedLicenses.map(item => <li key={item.licenseNumber + ':' + item.productCode}>
-                <span className="font-medium">{item.licenseNumber}</span> — {item.productCode}
-              </li>)}
-            </ul>
+          {!licenseLoading && eligibleLicenses.length === 0 && blockedLicenses.length > 0 && <InlineAlert variant="info">
+            لایسنس‌های این نصب شرکت‌محور هستند و از این فرم راه‌اندازی نمی‌شوند؛ این فرم لایسنس در سطح نصب لازم دارد.
           </InlineAlert>}
 
           <fieldset className="fn-subsystems">

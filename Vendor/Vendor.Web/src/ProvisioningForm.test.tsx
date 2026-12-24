@@ -598,7 +598,7 @@ describe('Vendor customer provisioning form', () => {
     expect(screen.getByText(expectedTime)).toBeInTheDocument();
   });
 
-  it('shows company-scoped signed licenses as blocked until trusted CompanyReference mapping exists', async () => {
+  it('does not offer company-scoped licenses and says why the list is empty', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') {
@@ -625,8 +625,9 @@ describe('Vendor customer provisioning form', () => {
     render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
-    await screen.findByText(/نگاشت مورداعتماد CompanyReference به شرکت محلی/);
-    expect(screen.getByText('LIC-COMPANY-001')).toBeInTheDocument();
+    await screen.findByText(/لایسنس‌های این نصب شرکت‌محور هستند/);
+    expect(screen.queryByText('LIC-COMPANY-001')).not.toBeInTheDocument();
+    expect(screen.queryByText(/هنوز قابل انتخاب نیست/)).not.toBeInTheDocument();
     expect(screen.queryByText('برای این نصب لایسنس امضاشده، فعال و معتبر پیدا نشد.')).not.toBeInTheDocument();
     expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', '');
     // The save button explains instead of silently staying disabled: submitting lists the missing

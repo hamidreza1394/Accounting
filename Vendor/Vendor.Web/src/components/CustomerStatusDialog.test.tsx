@@ -81,7 +81,7 @@ describe('customer status dialog', () => {
     renderDialog({ onCompleted, onApprovalRetained, onCustomerChanged });
 
     fireEvent.change(screen.getByLabelText(/دلیل/), { target: { value: 'عدم تسویه' } });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
     expect(onCompleted.mock.calls[0]![0]).toContain('تغییر کرد');
@@ -131,7 +131,7 @@ describe('customer status dialog', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderDialog({ onCompleted });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
     expect(onCompleted).not.toHaveBeenCalled();
@@ -161,7 +161,7 @@ describe('customer status dialog', () => {
     }));
 
     renderDialog({ onCompleted, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/درخواست قبلی بسته شد/)).toBeInTheDocument();
     // The approval cannot be decided any more, so no retry of the stale id is offered.
@@ -205,7 +205,7 @@ describe('customer status dialog', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderDialog({ onCompleted, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/درخواست هنوز در انتظار تصمیم است/)).toBeInTheDocument();
     expect(screen.queryByText(/درخواست قبلی بسته شد/)).not.toBeInTheDocument();
@@ -219,9 +219,9 @@ describe('customer status dialog', () => {
   it('explains reactivation for a suspended customer with its own wording', () => {
     renderDialog({ customer: { ...customer, status: 'Suspended' } });
 
-    expect(screen.getByRole('button', { name: 'فعال‌سازی مجدد' })).toBeInTheDocument();
-    const dialog = screen.getByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' });
-    expect(dialog.textContent).toContain('«تعلیق‌شده»');
+    expect(screen.getByRole('button', { name: 'فعال‌کردن مجدد' })).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'فعال‌کردن مجدد مشتری' });
+    expect(dialog.textContent).toContain('«غیرفعال»');
     expect(dialog.textContent).toContain('«فعال»');
   });
 });
@@ -297,7 +297,7 @@ describe('customer status approval recovery', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderDialog({ onCompleted, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(PENDING_URL, expect.objectContaining({ credentials: 'same-origin' }));
@@ -323,7 +323,7 @@ describe('customer status approval recovery', () => {
     }));
 
     renderDialog({ onCustomerChanged });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/درخواست در انتظار تصمیمی وجود ندارد/)).toBeInTheDocument();
     expect(screen.queryByText(/درخواستی در سرور ثبت نشده است/)).not.toBeInTheDocument();
@@ -333,7 +333,7 @@ describe('customer status approval recovery', () => {
     expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
     // An explicit `None` allows a new attempt (the unique pending index protects against a duplicate),
     // but the dialog still never claims that the lost request did nothing.
-    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled();
   });
 
   it('turns approval_already_pending into the existing approval instead of a dead end', async () => {
@@ -359,7 +359,7 @@ describe('customer status approval recovery', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderDialog({ onCompleted });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
     expect(screen.queryByText(/قابل بازیابی نیست/)).not.toBeInTheDocument();
@@ -433,7 +433,7 @@ describe('customer status approval recovery', () => {
       await new Promise(resolve => setTimeout(resolve, 20));
 
       expect(statusChangeCalls).toBe(0);
-      expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -460,7 +460,7 @@ describe('customer status approval recovery', () => {
     }));
 
     renderDialog();
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(
       'برای این مشتری درخواست تغییر وضعیت دیگری در انتظار تعیین تکلیف است و با حساب فعلی قابل بازیابی نیست. درخواست جدیدی ثبت نکنید.',
@@ -468,7 +468,7 @@ describe('customer status approval recovery', () => {
     expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
     // No create, no decision: the pending request of the other operator owns this customer.
     expect(statusChangeCalls).toBe(1);
-    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
   });
 
   it('offers the approvals page for a foreign pending approval only when it may be opened', async () => {
@@ -506,7 +506,7 @@ describe('customer status approval recovery', () => {
 
     renderDialog();
     expect(await screen.findByText(/درخواست جدیدی ثبت نکنید/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
     expect(statusChangeCalls).toBe(0);
   });
 
@@ -532,7 +532,7 @@ describe('customer status approval recovery', () => {
 
       const { unmount } = renderDialog();
       expect(await screen.findByText(/وضعیت درخواست نامشخص است/)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
       expect(statusChangeCalls).toBe(0);
       unmount();
     }
@@ -587,7 +587,7 @@ describe('customer status approval recovery', () => {
     }));
 
     renderDialog({ onCompleted, onCustomerChanged });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/درخواست هنوز در انتظار تصمیم است/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
@@ -613,7 +613,7 @@ describe('customer status approval recovery', () => {
     }));
 
     renderDialog({ onCompleted, onCustomerChanged, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
 
     expect(await screen.findByText(/نتیجه نامشخص است/)).toBeInTheDocument();
     // The truth is only visible in the list and the audit trail, so the list is refetched.
@@ -655,7 +655,7 @@ describe('customer status dialog generation guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const view = renderDialog({ generation: 1, onApprovalRetained, onCustomerChanged });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
     expect(await screen.findByText('در حال ثبت…')).toBeInTheDocument();
 
     // Navigation closes the dialog (new generation) while the lookup is still running.
@@ -713,7 +713,7 @@ describe('customer status dialog generation guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const view = renderDialog({ generation: 1, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
     requested = true;
 
     // The dialog is closed and reopened for the same customer: a new cycle recovers and decides it.
@@ -760,7 +760,7 @@ describe('customer status dialog generation guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const view = renderDialog({ onCompleted, onApprovalRetained });
-    await clickPrimary('تعلیق مشتری');
+    await clickPrimary('غیرفعال‌کردن مشتری');
     expect(await screen.findByText('در حال ثبت…')).toBeInTheDocument();
 
     // The host closed the dialog and opened the same customer again: a new generation.
@@ -787,6 +787,6 @@ describe('customer status dialog generation guard', () => {
     // cycle's approval (which may already be decided). The next cycle recovers it from the server.
     expect(onApprovalRetained).not.toHaveBeenCalled();
     // The new cycle is idle and can run its own request.
-    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled();
   });
 });

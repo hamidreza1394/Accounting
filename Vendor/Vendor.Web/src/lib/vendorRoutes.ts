@@ -262,7 +262,22 @@ export function canOpenSidebarDestination(
 ): boolean {
   if (!canOpenSection(section, permissions)) return false;
   if (section !== 'customerSetup') return true;
+  // A new customer starts at «نصب سریع» whenever the session may use it; one menu item is enough.
+  if (canOpenSection('quickInstall', permissions)) return false;
   return canOpenRoute({ section: 'customerSetup', notFound: false }, permissions);
+}
+
+/**
+ * «راه‌اندازی مشتری جدید» (the setup page without a target) is served by the one-form «نصب سریع».
+ * The step-by-step wizard remains for resuming an existing setup or customer, and for sessions that
+ * lack the permissions the one-form flow needs.
+ */
+export function redirectsToQuickInstall(
+  route: VendorRoute,
+  permissions: readonly string[] | null | undefined,
+): boolean {
+  return route.section === 'customerSetup' && !route.notFound && !route.customerId && !route.setupId &&
+    canOpenSection('quickInstall', permissions);
 }
 
 /** The sidebar item highlighted while a page is open (a detail page highlights its parent). */
