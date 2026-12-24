@@ -551,6 +551,8 @@ public static partial class StorageCenterEndpoints
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null ? [] : await SnapshotAsync(database, scope, center, linked, cancellationToken);
+		// Read before the form is applied: unlinking while renaming records the old name.
+		var previousLabel = center is null ? string.Empty : $"{center.Code} - {center.Name}";
 		if (center is null)
 		{
 			center = new StorageCenter
@@ -609,7 +611,7 @@ public static partial class StorageCenterEndpoints
 		foreach (var warehouse in removed)
 		{
 			warehouse.StorageCenterId = null;
-			RecordLink(warehouse, $"{center.Code} - {center.Name}", string.Empty);
+			RecordLink(warehouse, previousLabel, string.Empty);
 		}
 
 		foreach (var warehouse in selected.Where(x => x.StorageCenterId != center.Id))

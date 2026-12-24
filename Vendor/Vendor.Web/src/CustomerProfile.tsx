@@ -272,12 +272,12 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
         <span className="eyebrow">پروندهٔ مشتری</span>
         <h1 id="customer-profile-title" className="mt-1 text-2xl font-bold text-[#193b57]">{title}</h1>
         {customer && <p className="mt-1 text-sm text-muted-foreground">
-          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)} · وضعیت مشتری: {labelOf(STATUS_LABELS, customer.status)}
+          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)} · وضعیت مشتری: {customer.status === 'Suspended' ? 'غیرفعال' : labelOf(STATUS_LABELS, customer.status)}
         </p>}
       </div>
       <div className="flex flex-wrap gap-2">
         {canManage && permissions.includes('vendor.approvals.request') && customer && (customer.status === 'Active' || customer.status === 'Suspended') &&
-          <Button type="button" variant="outline" disabled={!customer.rowVersion || Boolean(statusTarget) || Boolean(editingCustomer) || customerLoading || Boolean(error)} onClick={openStatus}>{customer.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری'}</Button>}
+          <Button type="button" variant="outline" disabled={!customer.rowVersion || Boolean(statusTarget) || Boolean(editingCustomer) || customerLoading || Boolean(error)} onClick={openStatus}>{customer.status === 'Active' ? 'غیرفعال‌کردن مشتری' : 'فعال‌کردن مجدد مشتری'}</Button>}
         {canRead && customer && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading} onClick={refreshCustomer}>تازه‌سازی اطلاعات مشتری</Button>}
         {canManage && customer?.rowVersion && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading || Boolean(error)} onClick={() => void deleteCustomer()}>حذف مشتری</Button>}
         <Button type="button" variant="outline" onClick={onBack}><ArrowRight size={16} /> بازگشت به فهرست مشتریان</Button>

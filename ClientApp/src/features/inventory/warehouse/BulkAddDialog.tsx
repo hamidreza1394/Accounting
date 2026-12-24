@@ -150,6 +150,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
           </header>
           <TabList<Mode>
             label="روش افزودن"
+            noShortcuts
             items={[
               { id: 'pick', label: 'انتخاب از فهرست کالا' },
               { id: 'codes', label: 'ورود کدها از Excel' },

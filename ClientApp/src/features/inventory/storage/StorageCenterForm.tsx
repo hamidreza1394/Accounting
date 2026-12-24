@@ -10,6 +10,7 @@ import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useNavigate } from '@/lib/router';
 import {
   addWarehouse,
+  contextChangedMessage,
   deleteCenter,
   loadCenter,
   loadHistory,
@@ -39,6 +40,8 @@ import './storage.css';
 export type StorageCenterFormProps = {
   /** Null for a new center. */
   centerId: string | null;
+  /** Fiscal period the page header shows; a form that would write to another one refuses to open. */
+  periodId?: string;
   /** UI hints; the server authorizes every request again. */
   canCreate: boolean;
   canEdit: boolean;
@@ -54,7 +57,7 @@ type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 't
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
 
-export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, canAddWarehouse, onUnauthenticated }: StorageCenterFormProps) {
+export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, canAddWarehouse, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
@@ -90,6 +93,24 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   const [failure, setFailure] = useState<string | null>(null);
   const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
 
+  /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
+  const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
+  const hasOptions = useRef(false);
+  /** The record a «new» form has already stored, so reloading it does not blank the form. */
+  const stored = useRef<string | null>(null);
+  stored.current = detail?.id ?? null;
+
+  const adopt = useCallback((next: CenterOptions) => {
+    if (openedPeriod.current !== null && next.periodId !== openedPeriod.current) {
+      setErrors([contextChangedMessage]);
+      return false;
+    }
+    openedPeriod.current = next.periodId;
+    hasOptions.current = true;
+    setOptions(next);
+    return true;
+  }, []);
+
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
     [onUnauthenticated],
@@ -110,34 +131,53 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     setRemoved([]);
   }, [rebase]);
 
+  /** Loading the newer version replaces the fields, but not the file work the server has not done yet. */
+  const reload = useCallback((next: CenterDetail) => {
+    rebase(next);
+    const ids = new Set(next.attachments.map((item) => item.id));
+    setPending((current) => current.filter((entry) => !ids.has(entry.id)));
+    setRemoved((current) => current.filter((id) => ids.has(id)));
+  }, [rebase]);
+
   useEffect(() => {
     const controller = new AbortController();
     setLoadError(null);
     setStale(null);
     setErrors([]);
     setFailure(null);
-    Promise.all([loadOptions(controller.signal), centerId ? loadCenter(centerId, controller.signal) : Promise.resolve(null)]).then(
-      ([nextOptions, nextDetail]) => {
-        if (controller.signal.aborted) return;
-        setOptions(nextOptions);
-        if (nextDetail) show(nextDetail);
-        else {
-          const value = blankDraft(nextOptions.nextCode ?? '');
-          setDraft(value);
-          setBaseline(value);
+    const recordId = centerId ?? stored.current;
+    const optionsRequest = loadOptions(controller.signal);
+    const detailRequest = recordId ? loadCenter(recordId, controller.signal) : Promise.resolve(null);
+    // The options decide first: after a context change the record is not read in the other company at all.
+    detailRequest.catch(() => {});
+    optionsRequest
+      .then((nextOptions) => {
+        if (controller.signal.aborted) return undefined;
+        if (!adopt(nextOptions)) {
+          // Nothing to keep on screen yet, so the reason replaces the loading state.
+          if (!hasOptions.current) setLoadError(contextChangedMessage);
+          return undefined;
         }
-      },
-      (error: unknown) => {
+        return detailRequest.then((nextDetail) => {
+          if (controller.signal.aborted) return;
+          if (nextDetail) reload(nextDetail);
+          else {
+            const value = blankDraft(nextOptions.nextCode ?? '');
+            setDraft(value);
+            setBaseline(value);
+          }
+        });
+      })
+      .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(storageErrors(error, false)[0] ?? null);
-      },
-    );
+      });
     return () => controller.abort();
-  }, [centerId, attempt, failed, show]);
+  }, [centerId, attempt, failed, adopt, reload]);
 
   // Regions and warehouses may change in another tab; the edited draft is left alone.
   useStorageChanges(() => {
-    loadOptions().then(setOptions, (error: unknown) => void failed(error));
+    loadOptions().then(adopt, (error: unknown) => void failed(error));
   });
 
   // History feeds its two tabs, the count on the tab and the "last change" of the side panel.
@@ -278,8 +318,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       }
       if (after === 'new') {
         const next = await loadOptions();
-        const value = blankDraft(next.nextCode ?? '');
-        setOptions(next);
+        const value = blankDraft(adopt(next) ? next.nextCode ?? '' : '');
         setDetail(null);
         setDraft(value);
         setBaseline(value);
@@ -316,7 +355,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       setOptions((current) => (current ? { ...current, warehouses: [...current.warehouses, added] } : current));
       storageChanged();
       created = true;
-      setOptions(await loadOptions());
+      adopt(await loadOptions());
     });
     return created;
   };
@@ -495,7 +534,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
               <div key={`notes:${centerId}:${generation}`} hidden={tab !== 'notes'}>
                 <NotesTab draft={draft} change={change} notify={setMessage} />
               </div>
-              {tab === 'files' ? <FilesTab centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
+              {tab === 'files' ? <FilesTab canUpload={canEdit} centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
               {tab === 'proc' ? <ProcessTab /> : null}
               {tab === 'taf' ? (
                 <TafsiliTab

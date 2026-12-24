@@ -118,7 +118,7 @@ runtime: runtimes/win-x86/native/Microsoft.Data.SqlClient.SNI.dll
 runtime: runtimes/win-x86/native/msalruntime_x86.dll
 runtime: runtimes/win/lib/net9.0/Microsoft.Data.SqlClient.dll
 
-# ClosedXML 0.105.1 and its runtime dependencies, for the warehouse Excel files (D-163).
+# ClosedXML 0.105.1 and its runtime dependencies, for the warehouse Excel files (D-164).
 root: ClosedXML.dll
 root: ClosedXML.Parser.dll
 root: DocumentFormat.OpenXml.dll

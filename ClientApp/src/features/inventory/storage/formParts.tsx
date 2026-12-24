@@ -21,6 +21,7 @@ export function TabList<T extends string>({
   value,
   onSelect,
   small,
+  noShortcuts,
   idBase,
 }: {
   /** Ties each tab to the one panel `${idBase}-panel`. */
@@ -30,6 +31,8 @@ export function TabList<T extends string>({
   value: T;
   onSelect: (id: T) => void;
   small?: boolean;
+  /** For tabs inside a modal, where the screen shortcuts are off. */
+  noShortcuts?: boolean;
 }) {
   return (
     <div role="tablist" aria-label={label} className="flex flex-wrap items-center border-b border-[var(--sc-line)] px-2.5">
@@ -52,7 +55,7 @@ export function TabList<T extends string>({
             (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
           }}
           className={small ? 'tab small' : 'tab'}
-          {...(small || index > 8 ? {} : { 'data-shortcut': `tab${index + 1}`, title: `${item.label} (Alt+${index + 1})` })}
+          {...(small || noShortcuts || index > 8 ? {} : { 'data-shortcut': `tab${index + 1}`, title: `${item.label} (Alt+${index + 1})` })}
           onClick={() => onSelect(item.id)}
         >
           {item.icon ? <Icon name={item.icon} size={15} /> : null}

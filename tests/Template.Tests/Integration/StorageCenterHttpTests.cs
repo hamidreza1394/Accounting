@@ -236,6 +236,22 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     }
 
     [Fact]
+    public async Task UnlinkingWhileRenaming_RecordsTheOldCenterNameInTheWarehouseHistory()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var warehouse = await WarehouseAsync(client, setup, "انبار مواد");
+        var center = await CreateAsync(client, Center(setup, "مرکز یک", warehouses: [warehouse]));
+
+        await CreateOrUpdateAsync(client, Id(center), Center(setup, "مرکز دو", "01", Version(center)));
+
+        var history = await ReadAsync(await client.GetAsync($"{Warehouses}/{warehouse}/history", Token));
+        var changes = history.EnumerateArray().SelectMany(x => x.GetProperty("changes").EnumerateArray())
+            .Where(x => x.GetProperty("field").GetString() == "مرکز نگهداری" && x.GetProperty("new").GetString()!.Length == 0);
+        Assert.Equal("01 - مرکز یک", Assert.Single(changes).GetProperty("old").GetString());
+    }
+
+    [Fact]
     public async Task StockBlocksUnlinkingAndDeactivation_ButNotSuspension()
     {
         var setup = await SeedAsync();
@@ -298,6 +314,72 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(noted)}/delete",
                 new { periodId = setup.PeriodId, rowVersion = Version(noted) }),
             HttpStatusCode.Conflict, "storage_center_in_use");
+    }
+
+    [Fact]
+    public async Task AFileAcceptedAfterADeletionWasReviewedKeepsTheCenter()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var reviewed = await CreateAsync(client, Center(setup, "مرکز"));
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await UploadAsync(client, setup, $"{Url}/{Id(reviewed)}/attachments", "سند.txt", [1])).StatusCode);
+
+        // The row version the user reviewed is still current, so only the check of the files can refuse.
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(reviewed)}/delete",
+                new { periodId = setup.PeriodId, rowVersion = Version(reviewed) }),
+            HttpStatusCode.Conflict, "storage_center_in_use");
+        var current = await ReadAsync(await client.GetAsync($"{Url}/{Id(reviewed)}", Token));
+        Assert.Single(current.GetProperty("attachments").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstDefinitionsInTwoPeriodsNeverCommitTwoCodeLengths()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "Range locks need SQL Server (FARANOU_TEST_SQLSERVER).");
+        for (var round = 0; round < 5; round++)
+        {
+            var first = await SeedAsync();
+            var laterId = await factory.WithDatabaseAsync(async db =>
+            {
+                var company = await db.Companies.SingleAsync(x => x.Id == first.Company.Id, Token);
+                var period = await db.FiscalPeriods.SingleAsync(x => x.Id == first.PeriodId, Token);
+                var later = new FiscalPeriod
+                {
+                    TenantId = period.TenantId,
+                    CompanyId = company.Id,
+                    Title = "دورهٔ بعد",
+                    StartDate = period.EndDate.AddDays(1),
+                    EndDate = period.EndDate.AddDays(365),
+                };
+                db.FiscalPeriods.Add(later);
+                db.InventoryCodingSettings.Add(new InventoryCodingSettings
+                {
+                    TenantId = TradeHttp.DeploymentTenantId,
+                    CompanyId = company.Id,
+                    FiscalPeriodId = later.Id,
+                    WarehouseCodeLength = 2,
+                    StorageCenterCodeLength = 3,
+                });
+                await db.SaveChangesAsync(Token);
+                return later.Id;
+            });
+            var second = first with { PeriodId = laterId };
+            using var one = await SignInAsync(first);
+            using var two = await SignInAsync(second);
+
+            var responses = await Task.WhenAll(
+                TradeHttp.SendAsync(one, HttpMethod.Post, Url, Center(first, "مرکز الف")),
+                TradeHttp.SendAsync(two, HttpMethod.Post, Url, Center(second, "مرکز ب")));
+
+            Assert.Contains(responses, x => x.IsSuccessStatusCode);
+            Assert.All(responses, x => Assert.True(x.IsSuccessStatusCode || x.StatusCode == HttpStatusCode.Conflict, $"{(int)x.StatusCode}"));
+            await factory.WithDatabaseAsync(async db =>
+            {
+                var codes = await db.StorageCenters.Where(x => x.CompanyId == first.Company.Id).Select(x => x.Code).ToListAsync(Token);
+                Assert.Single(codes.Select(x => x.Length).Distinct());
+            });
+        }
     }
 
     [Fact]

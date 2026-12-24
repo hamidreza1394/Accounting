@@ -145,4 +145,19 @@ describe('Vendor sidebar groups', () => {
     expect(within(await sidebar()).getByRole('button', { name: 'نصب سریع' }))
       .toHaveAttribute('aria-current', 'page');
   });
+
+  it('serves a new customer setup with the one-form install and offers it once in the menu', async () => {
+    installApi([
+      'vendor.customers.read', 'vendor.customers.manage', 'vendor.installations.read',
+      'vendor.installations.manage', 'vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue',
+    ]);
+    window.history.replaceState(null, '', '/#/customer-setup');
+    render(<App />);
+
+    expect(await screen.findByRole('form', { name: 'نصب سریع' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/quick-install');
+    const nav = await sidebar();
+    expect(within(nav).queryByRole('button', { name: 'راه‌اندازی مشتری جدید' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'نصب سریع' })).toHaveAttribute('aria-current', 'page');
+  });
 });

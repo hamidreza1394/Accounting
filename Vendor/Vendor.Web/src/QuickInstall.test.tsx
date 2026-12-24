@@ -79,6 +79,53 @@ describe('QuickInstall', () => {
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
   });
 
+  it('defaults to one year of validity and keeps those settings folded until they are wrong', async () => {
+    api(() => false);
+    render(<QuickInstall />);
+    const more = screen.getByText(/تنظیمات بیشتر/).closest('details')!;
+    expect(more.open).toBe(false);
+    expect(more).toContainElement(screen.getByText('قرارداد پشتیبانی دارد'));
+    fillAndSubmit();
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    const sent = (fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls
+      .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
+    const license = JSON.parse(String(sent[1]!.body)) as { licenseKind: string; validFromUtc: string; validUntilUtc: string };
+    expect(license.licenseKind).toBe('term');
+    const expectedExpiry = new Date(`${license.validFromUtc.slice(0, 10)}T00:00:00.000Z`);
+    expectedExpiry.setUTCFullYear(expectedExpiry.getUTCFullYear() + 1);
+    expect(license.validUntilUtc.slice(0, 10)).toBe(expectedExpiry.toISOString().slice(0, 10));
+  });
+
+  it.each([
+    ['a year without 29 February', '2026-12-24T10:00:00Z', '2027-12-24'],
+    ['a year that contains 29 February', '2027-03-01T10:00:00Z', '2028-03-01'],
+    ['29 February itself', '2028-02-29T10:00:00Z', '2029-03-01'],
+  ])('suggests one calendar year of validity across %s', async (_, now, expected) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+    try {
+      api(() => false);
+      render(<QuickInstall />);
+      fillAndSubmit();
+      expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+      const sent = (fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls
+        .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
+      expect((JSON.parse(String(sent[1]!.body)) as { validUntilUtc: string }).validUntilUtc.slice(0, 10)).toBe(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens the folded settings when a date in them is wrong', async () => {
+    const posts = api(() => false);
+    render(<QuickInstall />);
+    const more = screen.getByText(/تنظیمات بیشتر/).closest('details')!;
+    fireEvent.change(screen.getByLabelText('شروع اعتبار'), { target: { value: '' } });
+    fillAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('اعتبار');
+    expect(more.open).toBe(true);
+    expect(posts).toHaveLength(0);
+  });
+
   it('defines the company of a natural person from their own name', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);

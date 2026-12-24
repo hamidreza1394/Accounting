@@ -533,7 +533,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
             </div>
             <div hidden={tab !== 'notes'} className="flex flex-col gap-4">
               <NotesTab draft={draft} change={change} notify={setMessage} />
-              <FilesTab centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
           </fieldset>
 

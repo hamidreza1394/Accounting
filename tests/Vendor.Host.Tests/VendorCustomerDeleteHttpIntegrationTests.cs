@@ -3,19 +3,20 @@ using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Deleting a customer entered by mistake, the refusal for a customer with records, and the customer
+/// Deleting a customer whose setup was never finished, the refusals that keep a customer, and the customer
 /// name on the approval queue. Shares the partial harness of <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
 /// </summary>
 public sealed partial class VendorCustomerMutationHttpIntegrationTests
 {
     [Fact]
-    public async Task CustomerDeleteKeepsRecordedCustomersAndApprovalsNameTheCustomer()
+    public async Task CustomerDeleteRemovesMistakesKeepsPendingOnesAndApprovalsNameTheCustomer()
     {
         var ct = TestContext.Current.CancellationToken;
         if (SetupSqlServerConnection() is not { } baseConnection) return;
@@ -47,10 +48,6 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
                 new { customerId = recorded.Id, name = "install", environment = "Production", deploymentType = "Dedicated" }, token, ct))
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-
-            using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{recorded.Id}/delete",
-                new { rowVersion = recorded.RowVersion }, token, ct))
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_records", ct);
 
             using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",
                 new { resourceType = "customer", resourceId = recorded.Id, targetStatus = "Suspended", rowVersion = recorded.RowVersion },
@@ -107,4 +104,231 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
         }
     }
+
+    [Fact]
+    public async Task CustomerDeleteRemovesUnfinishedSetupAndKeepsAnythingIssuedPaidOrPending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorCustomerDelete_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, configureServices: null);
+            await MigrateSetupDatabaseAsync(factory, ct);
+            string[] all = [.. SetupAdminPermissions, VendorPermissionCatalog.PaymentsManage];
+            var adminName = await SeedSetupUserAsync(factory, "custdel-full-", all);
+            var customersOnlyName = await SeedSetupUserAsync(factory, "custdel-narrow-",
+                [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.CustomersManage]);
+            var readerName = await SeedSetupUserAsync(factory, "custdel-reader-", [VendorPermissionCatalog.CustomersRead]);
+            using var admin = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, admin, adminName, ct);
+            using var narrow = CreateSetupClient(factory, "198.51.100.11");
+            var narrowToken = await SignInForSetupAsync(factory, narrow, customersOnlyName, ct);
+            using var reader = CreateSetupClient(factory, "198.51.100.12");
+            var readerToken = await SignInForSetupAsync(factory, reader, readerName, ct);
+
+            var sequence = 0;
+            async Task<Unfinished> Seed(Action<VendorDbContext, Unfinished>? extra = null)
+            {
+                var number = $"DEL-{++sequence}";
+                var now = DateTimeOffset.UtcNow;
+                var customer = SeedCustomer(number);
+                var installation = SeedInstallation(customer.Id, number + "-INS");
+                var contract = new VendorContract
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, ContractNumber = number + "-C", Status = "Draft",
+                    StartsAtUtc = now.AddDays(-1), CurrencyCode = "EUR", CreatedAtUtc = now
+                };
+                var license = SeedLicense(customer.Id, installation.Id, number + "-LIC", "perpetual", null);
+                license.Status = "Draft";
+                license.LastIssuedSequence = 0;
+                license.ContractId = contract.Id;
+                var order = new VendorSalesOrder
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, ContractId = contract.Id, OrderNumber = number + "-O",
+                    TotalAmount = 10, CurrencyCode = "EUR", CreatedAtUtc = now
+                };
+                order.Lines.Add(new VendorSalesOrderLine
+                {
+                    Id = Guid.NewGuid(), OrderId = order.Id, ProductCode = "FARANOU-BASE", Description = "line",
+                    UnitAmount = 10, LineAmount = 10, LicenseId = license.Id, CreatedAtUtc = now
+                });
+                var seeded = new Unfinished(customer, installation, license, order);
+                using var scope = factory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                db.AddRange(customer, installation, contract, license, order);
+                db.LicenseSubjects.Add(new VendorLicenseSubject
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, SubjectReference = Guid.NewGuid().ToString("D"),
+                    SubjectKind = "legal", Status = "Active", CreatedAtUtc = now
+                });
+                await db.SaveChangesAsync(ct);
+                db.CustomerSetups.Add(new VendorCustomerSetup
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, ContractId = contract.Id, LicenseId = license.Id,
+                    InstallationId = installation.Id, CreatedByUserId = Guid.NewGuid(), CreatedAtUtc = now, UpdatedAtUtc = now
+                });
+                extra?.Invoke(db, seeded);
+                await db.SaveChangesAsync(ct);
+                return seeded;
+            }
+
+            async Task<int[]> CountsAsync(Guid id)
+            {
+                using var scope = factory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                return
+                [
+                    await db.Customers.CountAsync(value => value.Id == id, ct),
+                    await db.Installations.CountAsync(value => value.CustomerId == id, ct),
+                    await db.Contracts.CountAsync(value => value.CustomerId == id, ct),
+                    await db.Licenses.CountAsync(value => value.CustomerId == id, ct),
+                    await db.LicenseSubjects.CountAsync(value => value.CustomerId == id, ct),
+                    await db.CustomerSetups.CountAsync(value => value.CustomerId == id, ct),
+                    await db.SalesOrders.CountAsync(value => value.CustomerId == id, ct),
+                    await db.Set<VendorSalesOrderLine>().CountAsync(value => value.Order.CustomerId == id, ct)
+                ];
+            }
+            int[] untouched = [1, 1, 1, 1, 1, 1, 1, 1];
+
+            async Task<HttpResponseMessage> Delete(HttpClient client, string csrf, Guid id, string? rowVersion = null)
+            {
+                if (rowVersion is null)
+                {
+                    using var scope = factory.Services.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                    rowVersion = Convert.ToBase64String((await db.Customers.AsNoTracking().SingleAsync(value => value.Id == id, ct)).RowVersion);
+                }
+                return await PostWithTokenAsync(client, $"/api/vendor/customers/{id}/delete", new { rowVersion }, csrf, ct);
+            }
+
+            async Task Refused(string error, Action<VendorDbContext, Unfinished> evidence)
+            {
+                var seeded = await Seed(evidence);
+                using var response = await Delete(admin, token, seeded.Customer.Id);
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, error, ct);
+                Assert.Equal(untouched, await CountsAsync(seeded.Customer.Id));
+                // A refusal must not lose a pending approval either.
+                using var check = factory.Services.CreateScope();
+                var owned = new[] { seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id };
+                Assert.Equal(error == "customer_has_pending_approval" ? 1 : 0, await check.ServiceProvider
+                    .GetRequiredService<VendorDbContext>().ApprovalRequests
+                    .CountAsync(value => owned.Contains(value.ResourceId), ct));
+            }
+
+            await Refused("customer_has_issued_lock", (db, seeded) =>
+            {
+                seeded.License.Status = "Issued";
+                seeded.License.LastIssuedSequence = 1;
+                db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10)));
+            });
+            // Each signal is enough on its own, and a state this code does not know keeps the customer.
+            await Refused("customer_has_issued_lock", (db, seeded) =>
+                db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10))));
+            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.Status = "SomethingNew");
+            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.LastIssuedSequence = 1);
+            await Refused("customer_has_issued_lock", (_, seeded) => seeded.Installation.LastSeenAtUtc = DateTimeOffset.UtcNow);
+            await Refused("customer_has_issued_lock", (db, seeded) =>
+            {
+                var provisioning = SeedAppliedProvisioning(seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id);
+                db.ProvisioningRequests.Add(provisioning);
+            });
+            await Refused("customer_has_issued_lock", (db, seeded) =>
+                db.InstallationRegistrationConsumedRequests.Add(new VendorInstallationRegistrationConsumedRequest
+                {
+                    RequestId = Guid.NewGuid().ToString("N"), Nonce = Guid.NewGuid().ToString("N"),
+                    RequestJsonSha256 = new string('a', 64), InstallationId = "unknown",
+                    CustomerReference = seeded.Customer.CustomerNumber, Decision = "Accepted", ResponseJson = "{}",
+                    SignatureBase64 = "AA==", ResponseKeyId = "k", ConsumedAtUtc = DateTimeOffset.UtcNow
+                }));
+
+            await Refused("customer_has_payments", (db, seeded) => db.PaymentRecords.Add(new VendorPaymentRecord
+            {
+                Id = Guid.NewGuid(), OrderId = seeded.Order.Id, Amount = 1, CurrencyCode = "EUR", Method = "cash",
+                Status = VendorPaymentRecord.StatusRejected, CreatedAtUtc = DateTimeOffset.UtcNow
+            }));
+
+            await Refused("customer_has_signed_contract", (db, seeded) =>
+                db.ChangeTracker.Entries<VendorContract>().Single().Entity.SignedAtUtc = DateTimeOffset.UtcNow);
+
+            static VendorApprovalRequest Pending(string type, Guid id) => new()
+            {
+                Id = Guid.NewGuid(), ResourceType = type, ResourceId = id, TargetStatus = "Issued",
+                ExpectedResourceRowVersion = new byte[8], RequestedByUserId = Guid.NewGuid(),
+                RequestedAtUtc = DateTimeOffset.UtcNow, Status = "Pending"
+            };
+            await Refused("customer_has_pending_approval",
+                (db, seeded) => db.ApprovalRequests.Add(Pending("license", seeded.License.Id)));
+            await Refused("customer_has_pending_approval",
+                (db, seeded) => db.ApprovalRequests.Add(Pending("installation", seeded.Installation.Id)));
+
+            var target = await Seed();
+            using (var response = await Delete(admin, token, target.Customer.Id, Convert.ToBase64String(new byte[8])))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "stale_row_version", ct);
+            using (var response = await Delete(reader, readerToken, target.Customer.Id))
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            // customers.manage alone may not remove installations, licenses, contracts or orders.
+            using (var response = await Delete(narrow, narrowToken, target.Customer.Id))
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(untouched, await CountsAsync(target.Customer.Id));
+
+            int auditBefore;
+            using (var scope = factory.Services.CreateScope())
+                auditBefore = await scope.ServiceProvider.GetRequiredService<VendorDbContext>().AuditEvents.CountAsync(ct);
+            using (var response = await Delete(admin, token, target.Customer.Id))
+                Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
+            Assert.Equal(new int[8], await CountsAsync(target.Customer.Id));
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                // The customer, plus one event for each removed installation, license, subject, contract, order and setup.
+                Assert.Equal(auditBefore + 7, await db.AuditEvents.CountAsync(ct));
+                Assert.Equal(6, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
+                Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
+                    value.ActionCode == "vendor.customer.deleted" && value.SubjectId == target.Customer.Id.ToString("D"), ct));
+            }
+
+            // Issuance in progress: the delete waits for the license lock and then sees the issued license.
+            var racing = await Seed();
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await VendorRowLocks.LicenseAsync(db, racing.License.Id, ct);
+                string rowVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == racing.Customer.Id, ct)).RowVersion);
+                var license = await db.Licenses.SingleAsync(value => value.Id == racing.License.Id, ct);
+                license.Status = "Issued";
+                license.LastIssuedSequence = 1;
+                db.SignedLicenseEnvelopes.Add(SignedEnvelope(license, racing.Installation.Id, DateTimeOffset.UtcNow.AddDays(10)));
+                await db.SaveChangesAsync(ct);
+                var deleting = Delete(admin, token, racing.Customer.Id, rowVersion);
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                Assert.False(deleting.IsCompleted);
+                await tx.CommitAsync(ct);
+                using var response = await deleting;
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_issued_lock", ct);
+            }
+            Assert.Equal(untouched, await CountsAsync(racing.Customer.Id));
+
+            // Last safety net: the database itself refuses to drop a license that has a signed envelope.
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var issued = await db.Licenses.AsNoTracking().SingleAsync(value => value.Id == racing.License.Id, ct);
+                var failure = await Assert.ThrowsAsync<SqlException>(() =>
+                    db.Licenses.Where(value => value.Id == issued.Id).ExecuteDeleteAsync(ct));
+                Assert.Equal(547, failure.Number);
+            }
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
+    private sealed record Unfinished(
+        VendorCustomer Customer, VendorInstallation Installation, VendorLicense License, VendorSalesOrder Order);
 }

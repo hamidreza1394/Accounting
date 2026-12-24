@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { TabList } from '../storage/formParts';
 import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { parseCodeRows } from '../warehouse/BulkAddDialog';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
@@ -109,6 +110,14 @@ describe('a tab asked for from the list', () => {
 
     act(() => requestFormTab('w1', 'items'));
     expect(open.result.current[0]).toBe('items');
+  });
+});
+
+describe('tabs inside a modal', () => {
+  it('advertise no shortcut, because none runs while a dialog is open', () => {
+    render(<TabList label="روش" items={[{ id: 'a', label: 'الف' }]} value="a" onSelect={() => undefined} noShortcuts />);
+    expect(screen.getByRole('tab').getAttribute('title')).toBeNull();
+    expect(screen.getByRole('tab').getAttribute('data-shortcut')).toBeNull();
   });
 });
 

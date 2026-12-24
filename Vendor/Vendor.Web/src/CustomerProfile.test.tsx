@@ -152,13 +152,13 @@ describe('Customer status in profile', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     const dialog = await screen.findByRole('dialog');
-    const submit = within(dialog).getByRole('button', { name: 'تعلیق مشتری' });
+    const submit = within(dialog).getByRole('button', { name: 'غیرفعال‌کردن مشتری' });
     await vi.waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
-    expect(await screen.findByRole('button', { name: 'فعال‌سازی مجدد مشتری' })).toBeInTheDocument();
-    expect(screen.getByText(/وضعیت مشتری: تعلیق‌شده/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'فعال‌کردن مجدد مشتری' })).toBeInTheDocument();
+    expect(screen.getByText(/وضعیت مشتری: غیرفعال/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({ body: expect.stringContaining('AQIDBAUG') }));
   });
 
@@ -167,9 +167,9 @@ describe('Customer status in profile', () => {
     const props = { customerId: 'customer-1', onBack: vi.fn(), onOpenSetup: vi.fn() };
     const view = render(<CustomerProfile {...props} permissions={['vendor.customers.read', 'vendor.customers.manage']} />);
     await screen.findByRole('heading', { name: 'نمونه' });
-    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
     view.rerender(<CustomerProfile {...props} permissions={fullPermissions} />);
-    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled();
   });
 
   it.each([true, false])('shows the approvals navigation only with permission: %s', async allowed => {
@@ -182,7 +182,7 @@ describe('Customer status in profile', () => {
     const onOpenApprovals = vi.fn();
     render(<CustomerProfile customerId="customer-1" permissions={allowed ? [...fullPermissions, 'vendor.approvals.read'] : fullPermissions}
       onBack={vi.fn()} onOpenSetup={vi.fn()} onOpenApprovals={onOpenApprovals} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     expect(await screen.findByText(/درخواست تغییر وضعیت دیگری/)).toBeInTheDocument();
     const button = screen.queryByRole('button', { name: 'درخواست‌های تأیید' });
     if (allowed) { expect(button).toBeInTheDocument(); fireEvent.click(button!); expect(onOpenApprovals).toHaveBeenCalledOnce(); }
@@ -192,7 +192,7 @@ describe('Customer status in profile', () => {
   it('does not submit without a server row version', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(response(String(input).endsWith('/summary') ? summary : { ...baseCustomer, rowVersion: undefined }))));
     render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
-    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeDisabled();
   });
 
   it('preserves the edit draft across tabs and prevents status changes and refresh while editing', async () => {
@@ -202,13 +202,13 @@ describe('Customer status in profile', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ویرایش اطلاعات مشتری' }));
     const field = await screen.findByLabelText(/نام نمایشی/);
     fireEvent.change(field, { target: { value: 'تغییر ذخیره‌نشده' } });
-    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'تازه‌سازی اطلاعات مشتری' })).toBeDisabled();
     fireEvent.click(screen.getByRole('tab', { name: 'خلاصه' }));
     fireEvent.click(screen.getByRole('tab', { name: 'اطلاعات مشتری' }));
     expect(screen.getByLabelText(/نام نمایشی/)).toHaveValue('تغییر ذخیره‌نشده');
     fireEvent.click(screen.getByRole('button', { name: 'انصراف' }));
-    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled();
   });
 
   it('does not start a new edit while a refresh is pending or has failed', async () => {
@@ -250,10 +250,10 @@ describe('Customer status in profile', () => {
     render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'تازه‌سازی اطلاعات مشتری' }));
     await vi.waitFor(() => expect(reads).toBe(2));
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     const dialog = await screen.findByRole('dialog');
-    const submit = within(dialog).getByRole('button', { name: 'تعلیق مشتری' });
+    const submit = within(dialog).getByRole('button', { name: 'غیرفعال‌کردن مشتری' });
     await vi.waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({ body: expect.stringContaining('new') })));
@@ -267,6 +267,6 @@ describe('Customer status in profile', () => {
     }));
     render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره' }));
-    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'غیرفعال‌کردن مشتری' })).toBeEnabled();
   });
 });

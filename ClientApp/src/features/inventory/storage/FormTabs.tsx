@@ -192,6 +192,8 @@ export function NotesTab({ draft, change, notify }: TalkProps & { notify: (messa
 export type PendingFile = { id: string; file: File };
 
 export function FilesTab({
+  canUpload,
+  recordName = 'مرکز نگهداری',
   centerId,
   url = attachmentUrl,
   saved,
@@ -199,6 +201,9 @@ export function FilesTab({
   onAdd,
   onRemove,
 }: {
+  /** Uploading needs the edit permission, also for a record that is being created. */
+  canUpload: boolean;
+  recordName?: string;
   centerId: string | null;
   url?: (recordId: string, attachmentId: string) => string;
   saved: Attachment[];
@@ -212,7 +217,7 @@ export function FilesTab({
   ];
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    onAdd(Array.from(event.dataTransfer.files));
+    if (canUpload) onAdd(Array.from(event.dataTransfer.files));
   };
   return (
     <div className="flex flex-col gap-3">
@@ -221,6 +226,7 @@ export function FilesTab({
         <input
           type="file"
           multiple
+          disabled={!canUpload}
           className="mx-auto mt-2 block"
           onChange={(event) => {
             onAdd(Array.from(event.target.files ?? []));
@@ -228,6 +234,7 @@ export function FilesTab({
           }}
         />
       </label>
+      {canUpload ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش {recordName} لازم است.</p>}
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-2.5 rounded-lg border border-[var(--sc-line)] px-3 py-1.5">
           <span className="tag" dir="ltr">

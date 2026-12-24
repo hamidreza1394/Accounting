@@ -144,6 +144,10 @@ public static class VendorSalesEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
+            if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId && item.Status == "Active", ct))
+                return Results.NotFound();
             var order = new VendorSalesOrder
             {
                 Id = Guid.NewGuid(),
@@ -215,6 +219,9 @@ public static class VendorSalesEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion removes unpaid orders; its lock decides which of the two happens first.
+            await VendorRowLocks.CustomerAsync(db, order.CustomerId, ct);
+            if (!await db.SalesOrders.AnyAsync(item => item.Id == id, ct)) return Results.NotFound();
             var payment = new VendorPaymentRecord
             {
                 Id = Guid.NewGuid(),

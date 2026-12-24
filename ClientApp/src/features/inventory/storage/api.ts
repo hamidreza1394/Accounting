@@ -369,10 +369,12 @@ export async function addWarehouse(periodId: string, code: string, name: string)
   return warehouse(await response.json());
 }
 
+export const contextChangedMessage = 'شرکت یا دوره مالی فعال تغییر کرده است؛ صفحه را تازه کنید.';
+
 /** Codes of the server whose Persian text the client owns; other refusals use the fallback of the status. */
 const byCode: Record<string, string> = {
   inventory_concurrency_conflict: 'کاربر دیگری این اطلاعات را تغییر داده است؛ نسخهٔ تازه را بارگذاری کنید.',
-  inventory_context_changed: 'شرکت یا دوره مالی فعال تغییر کرده است؛ صفحه را تازه کنید.',
+  inventory_context_changed: contextChangedMessage,
   storage_warehouse_taken: 'یکی از انبارهای انتخاب‌شده به مرکز دیگری متصل است.',
   storage_warehouse_in_use: 'انباری که موجودی یا سند دارد از مرکز جدا نمی‌شود.',
   storage_code_locked: 'مرکز به انبار متصل است و کد آن قابل تغییر نیست.',
