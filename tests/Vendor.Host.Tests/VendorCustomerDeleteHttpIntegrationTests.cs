@@ -210,6 +210,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var response = await Delete(admin, token, seeded.Customer.Id);
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, error, ct);
                 Assert.Equal(untouched, await CountsAsync(seeded.Customer.Id));
+                // A refusal must not lose a pending approval either.
+                using var check = factory.Services.CreateScope();
+                var owned = new[] { seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id };
+                Assert.Equal(error == "customer_has_pending_approval" ? 1 : 0, await check.ServiceProvider
+                    .GetRequiredService<VendorDbContext>().ApprovalRequests
+                    .CountAsync(value => owned.Contains(value.ResourceId), ct));
             }
 
             await Refused("customer_has_issued_lock", (db, seeded) =>
