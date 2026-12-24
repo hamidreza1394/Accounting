@@ -27,6 +27,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     [
         StorageCenterEndpoints.ViewPermission, StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
         StorageCenterEndpoints.DeactivatePermission, StorageCenterEndpoints.DeletePermission,
+        StorageCenterEndpoints.WarehouseCreatePermission,
     ];
 
     private readonly ModuleProbeApplicationFactory factory;

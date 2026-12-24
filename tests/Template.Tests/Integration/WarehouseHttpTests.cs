@@ -1,0 +1,336 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Domain;
+using Faranou.Licensing.Contracts;
+using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Domain.Products;
+using Faranou.Modules.Trade.Infrastructure.Persistence;
+using Infrastructure.Inventory;
+using Infrastructure.Licensing;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Server.Api.Inventory;
+using Xunit;
+
+namespace Template.Tests.Integration;
+
+/// <summary>The warehouse list, form, item assignment and Excel files over the real host, module gate and database provider.</summary>
+[Collection(TradeHttp.CollectionName)]
+public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+{
+    private const string Url = "/api/v1/inventory/warehouses";
+    private static readonly string ProductView = TradePermissionCodes.FormView("product");
+
+    private static readonly string[] Writer =
+    [
+        StorageCenterEndpoints.ViewPermission, StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
+        StorageCenterEndpoints.WarehouseViewPermission, StorageCenterEndpoints.WarehouseCreatePermission,
+        StorageCenterEndpoints.WarehouseEditPermission, StorageCenterEndpoints.WarehouseDeactivatePermission,
+        StorageCenterEndpoints.WarehouseDeletePermission,
+    ];
+
+    private static readonly string[] All = [.. Writer, ProductView];
+
+    private readonly ModuleProbeApplicationFactory factory;
+
+    public WarehouseHttpTests(ModuleProbeApplicationFactory factory) => this.factory = factory;
+
+    private sealed record Setup(SeededUser User, SeededCompany Company, Guid PeriodId, Guid RegionId);
+
+    private sealed class WarehousesInUse : IStorageUsageRegistry
+    {
+        public Task<IReadOnlySet<Guid>> GetUsedWarehousesAsync(
+            Guid tenantId, Guid companyId, IReadOnlyCollection<Guid> warehouseIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlySet<Guid>>(warehouseIds.ToHashSet());
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private async Task<Setup> SeedAsync(FiscalPeriodStatus status = FiscalPeriodStatus.Open, params string[] permissions)
+    {
+        var (user, company, period) = await TradeHttp.SeedAsync(factory, status, permissions.Length == 0 ? All : permissions);
+        var reference = $"wh-ref-{company.Id:N}";
+        var region = new InventoryRegion { TenantId = TradeHttp.DeploymentTenantId, CompanyId = company.Id, Name = "بخش آزمون" };
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            db.CompanySetupRecords.Add(new CompanySetupRecord
+            {
+                CompanyId = company.Id,
+                CompanyReference = reference,
+                InstallationId = ModuleProbeApplicationFactory.InstallationId,
+                CreatedAtUtc = now,
+            });
+            db.CompanyModuleActivations.Add(new CompanyModuleActivation
+            {
+                CompanyId = company.Id,
+                TenantId = TradeHttp.DeploymentTenantId,
+                SubsystemCode = CompanyModuleSubsystems.Inventory,
+                IsEnabled = true,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+            });
+            db.InventoryRegions.Add(region);
+            await db.SaveChangesAsync();
+        });
+        factory.License.Result = CustomerLicenseRuntimeResult.Usable(
+            LicenseStatus.Valid,
+            new LicensePayload(
+                LicensePayload.CurrentFormatVersion, "lic-warehouses-01", ModuleProbeApplicationFactory.InstallationId,
+                "FARANOU", LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, null, null, 0, 1, LicenseLimits.Empty)
+            {
+                CompanyEntitlements = [new CompanyLicenseEntitlement(reference, [CompanyModuleSubsystems.Inventory], 10, [])],
+            });
+        return new Setup(user, company, period, region.Id);
+    }
+
+    private async Task<HttpClient> SignInAsync(Setup setup, WebApplicationFactory<Program>? host = null)
+    {
+        var client = TradeHttp.Create(host ?? factory, out _);
+        await Browser.SignInAsync(client, setup.User);
+        await TradeHttp.SelectContextAsync(client, setup.Company.Id, setup.PeriodId);
+        return client;
+    }
+
+    private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync(Token);
+        Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode}: {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    private static async Task RefusedAsync(HttpResponseMessage response, HttpStatusCode status, string? code = null)
+    {
+        var text = await response.Content.ReadAsStringAsync(Token);
+        Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {text}");
+        if (code is not null)
+        {
+            Assert.Contains(code, text, StringComparison.Ordinal);
+        }
+    }
+
+    private static Task<HttpResponseMessage> PostAsync(HttpClient client, string path, object body) =>
+        TradeHttp.SendAsync(client, HttpMethod.Post, path, body);
+
+    private static async Task<JsonElement> CreateAsync(HttpClient client, Setup setup, string name, string? code = null) =>
+        await ReadAsync(await PostAsync(client, Url, new { periodId = setup.PeriodId, name, code }));
+
+    private static string Id(JsonElement detail) => detail.GetProperty("id").GetString()!;
+
+    private static string Version(JsonElement detail) => detail.GetProperty("rowVersion").GetString()!;
+
+    private async Task<Guid> ProductAsync(Setup setup, string code)
+    {
+        var product = new Product(TradeHttp.DeploymentTenantId, setup.Company.Id, code, $"کالای {code}", Guid.NewGuid(), DateTime.UtcNow);
+        using var scope = factory.Services.CreateScope();
+        var trade = scope.ServiceProvider.GetRequiredService<TradeDbContext>();
+        trade.Products.Add(product);
+        await trade.SaveChangesAsync(Token);
+        return product.Id;
+    }
+
+    [Fact]
+    public async Task CreateAssignsNextCode_StoresTheForm_AndKeepsAbsentFields()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        var first = await ReadAsync(await PostAsync(client, Url, new
+        {
+            periodId = setup.PeriodId,
+            name = "  انبار   مركزي ",
+            type = "rawMaterial",
+            gln = "4006381333931",
+            externalCode = "EXT-1",
+            stockControl = "controlled",
+            negativeStock = "warn",
+            sellable = false,
+        }));
+        var second = await CreateAsync(client, setup, "انبار دوم");
+
+        Assert.Equal("انبار مرکزی", first.GetProperty("name").GetString());
+        Assert.NotEqual(first.GetProperty("code").GetString(), second.GetProperty("code").GetString());
+        var renamed = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(first)}",
+            new { periodId = setup.PeriodId, rowVersion = Version(first), name = "انبار مواد", code = first.GetProperty("code").GetString() }));
+        Assert.Equal("rawMaterial", renamed.GetProperty("type").GetString());
+        Assert.Equal("warn", renamed.GetProperty("negativeStock").GetString());
+        Assert.Equal("4006381333931", renamed.GetProperty("gln").GetString());
+        Assert.False(renamed.GetProperty("sellable").GetBoolean());
+        var history = await ReadAsync(await client.GetAsync($"{Url}/{Id(first)}/history", Token));
+        Assert.Equal(2, history.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task DuplicatesAndInvalidValuesAreRefused()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var first = await CreateAsync(client, setup, "انبار مواد");
+
+        foreach (var duplicate in new object[]
+        {
+            new { periodId = setup.PeriodId, name = "انبار  مواد" },
+            new { periodId = setup.PeriodId, name = "دیگر", code = first.GetProperty("code").GetString() },
+        })
+        {
+            await RefusedAsync(await PostAsync(client, Url, duplicate), HttpStatusCode.Conflict, "storage_duplicate_warehouse");
+        }
+
+        foreach (var bad in new object[]
+        {
+            new { periodId = setup.PeriodId, name = "  " },
+            new { periodId = setup.PeriodId, name = "الف", code = "abc" },
+            new { periodId = setup.PeriodId, name = "ب", gln = "4006381333930" },
+            new { periodId = setup.PeriodId, name = "پ", type = "custom:" + Guid.NewGuid() },
+            new { periodId = setup.PeriodId, name = "ت", negativeStock = "never" },
+            new { periodId = setup.PeriodId, name = "ث", status = "suspended" },
+            new { periodId = setup.PeriodId, name = "ج", centerSet = true, storageCenterId = Guid.NewGuid() },
+        })
+        {
+            await RefusedAsync(await PostAsync(client, Url, bad), HttpStatusCode.BadRequest);
+        }
+
+        var list = await ReadAsync(await client.GetAsync(Url, Token));
+        Assert.Equal(1, list.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task CustomTypeIsOfferedAndSaved()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        await ReadAsync(await PostAsync(client, $"{Url}/types", new { periodId = setup.PeriodId, name = "امانی خارج از شرکت" }));
+        var options = await ReadAsync(await client.GetAsync($"{Url}/options", Token));
+        var key = options.GetProperty("types").EnumerateArray()
+            .Single(x => x.GetProperty("title").GetString() == "امانی خارج از شرکت").GetProperty("key").GetString();
+        var warehouse = await ReadAsync(await PostAsync(client, Url, new { periodId = setup.PeriodId, name = "الف", type = key }));
+
+        Assert.Equal(key, warehouse.GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task ProductsAreAddedToSeveralWarehousesOnce_AndBlockDeletion()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var first = await CreateAsync(client, setup, "الف");
+        var second = await CreateAsync(client, setup, "ب");
+        var product = await ProductAsync(setup, "P-1");
+        await ProductAsync(setup, "P-2");
+        object Request(bool preview) => new
+        {
+            periodId = setup.PeriodId,
+            warehouseIds = new[] { Id(first), Id(second) },
+            items = new object[] { new { productId = product }, new { code = "p-2" }, new { code = "NONE" } },
+            preview,
+        };
+
+        var preview = await ReadAsync(await PostAsync(client, $"{Url}/items", Request(true)));
+        var added = await ReadAsync(await PostAsync(client, $"{Url}/items", Request(false)));
+        var again = await ReadAsync(await PostAsync(client, $"{Url}/items", Request(false)));
+
+        Assert.Equal(4, preview.GetProperty("added").GetInt32());
+        Assert.Equal(4, added.GetProperty("added").GetInt32());
+        Assert.Equal("NONE", Assert.Single(added.GetProperty("unknownCodes").EnumerateArray()).GetString());
+        Assert.Equal(0, again.GetProperty("added").GetInt32());
+        Assert.Equal(4, again.GetProperty("skipped").GetInt32());
+        var detail = await ReadAsync(await client.GetAsync($"{Url}/{Id(first)}", Token));
+        Assert.Equal(2, detail.GetProperty("items").GetArrayLength());
+        Assert.Equal("ب", Assert.Single(detail.GetProperty("items")[0].GetProperty("otherWarehouses").EnumerateArray()).GetString());
+        await RefusedAsync(await PostAsync(client, $"{Url}/{Id(first)}/delete",
+            new { periodId = setup.PeriodId, rowVersion = Version(detail) }), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task ChoosingProductsNeedsTheProductViewPermission()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open, Writer);
+        using var client = await SignInAsync(setup);
+        var warehouse = await CreateAsync(client, setup, "الف");
+        var product = await ProductAsync(setup, "P-1");
+
+        await RefusedAsync(await PostAsync(client, $"{Url}/items-catalog", new { search = "" }),
+            HttpStatusCode.Forbidden, "warehouse_products_forbidden");
+        await RefusedAsync(await PostAsync(client, $"{Url}/items",
+                new { periodId = setup.PeriodId, warehouseIds = new[] { Id(warehouse) }, items = new[] { new { productId = product } } }),
+            HttpStatusCode.Forbidden, "warehouse_products_forbidden");
+    }
+
+    [Fact]
+    public async Task ExcelImportIsAllOrNothing_AndExportReadsBack()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5"], rows);
+
+        await RefusedAsync(await PostAsync(client, $"{Url}/import",
+                new { periodId = setup.PeriodId, content = Sheet(["", "الف", "", "", ""], ["", "", "", "", "x"]) }),
+            HttpStatusCode.BadRequest);
+        var imported = await ReadAsync(await PostAsync(client, $"{Url}/import",
+            new { periodId = setup.PeriodId, content = Sheet(["", "=1+1", "", "", ""], ["", "ب", "", "", ""]) }));
+        var export = WarehouseWorkbook.Read(await client.GetByteArrayAsync($"{Url}/export", Token), 9);
+
+        Assert.Equal(2, imported.GetProperty("created").GetInt32());
+        Assert.NotNull(export);
+        Assert.Equal(2, export.Count);
+        Assert.Contains(export, x => x.Cells[1] == "=1+1");
+    }
+
+    [Fact]
+    public async Task AnotherCompanySeesNothing_AndCannotAssignIntoIt()
+    {
+        var owner = await SeedAsync();
+        using var first = await SignInAsync(owner);
+        var warehouse = await CreateAsync(first, owner, "الف");
+        var other = await SeedAsync();
+        using var second = await SignInAsync(other);
+        var foreignProduct = await ProductAsync(owner, "P-1");
+        var ownProduct = await ProductAsync(other, "P-2");
+
+        await RefusedAsync(await second.GetAsync($"{Url}/{Id(warehouse)}", Token), HttpStatusCode.NotFound);
+        await RefusedAsync(await second.GetAsync($"{Url}/{Id(warehouse)}/history", Token), HttpStatusCode.NotFound);
+        await RefusedAsync(await PostAsync(second, $"{Url}/items",
+                new { periodId = other.PeriodId, warehouseIds = new[] { Id(warehouse) }, items = new[] { new { productId = ownProduct } } }),
+            HttpStatusCode.BadRequest);
+        var mine = await CreateAsync(second, other, "ب");
+        var result = await ReadAsync(await PostAsync(second, $"{Url}/items",
+            new { periodId = other.PeriodId, warehouseIds = new[] { Id(mine) }, items = new[] { new { productId = foreignProduct } } }));
+        Assert.Equal(0, result.GetProperty("added").GetInt32());
+        Assert.Equal(1, (await ReadAsync(await second.GetAsync(Url, Token))).GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ViewerCannotWrite_AndClosedPeriodIsReadOnly()
+    {
+        var viewer = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.WarehouseViewPermission);
+        using var reader = await SignInAsync(viewer);
+        await ReadAsync(await reader.GetAsync(Url, Token));
+        await RefusedAsync(await PostAsync(reader, Url, new { periodId = viewer.PeriodId, name = "الف" }), HttpStatusCode.Forbidden);
+
+        var closed = await SeedAsync(FiscalPeriodStatus.Closed);
+        using var client = await SignInAsync(closed);
+        Assert.False((await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("allowsWrites").GetBoolean());
+        Assert.False((await PostAsync(client, Url, new { periodId = closed.PeriodId, name = "الف" })).IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task StaleRowVersionNeverOverwrites()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var created = await CreateAsync(client, setup, "الف");
+        var code = created.GetProperty("code").GetString();
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(created)}",
+            new { periodId = setup.PeriodId, rowVersion = Version(created), name = "تازه", code }));
+
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(created)}",
+                new { periodId = setup.PeriodId, rowVersion = Version(created), name = "کهنه", code }),
+            HttpStatusCode.Conflict, "inventory_concurrency_conflict");
+    }
+}

@@ -1,0 +1,96 @@
+using System.IO.Compression;
+using ClosedXML.Excel;
+
+namespace Infrastructure.Inventory;
+
+/// <summary>The Excel files of the warehouse list. Cells are always written as text, so no value becomes a formula.</summary>
+public static class WarehouseWorkbook
+{
+	public const string ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+	public const int MaxFileBytes = 512 * 1024;
+	public const int MaxRows = 500;
+	private const long MaxUnpackedBytes = 20 * 1024 * 1024;
+
+	public static byte[] Write(string sheetName, IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows)
+	{
+		using var workbook = new XLWorkbook();
+		var sheet = workbook.Worksheets.Add(sheetName);
+		sheet.RightToLeft = true;
+		for (var column = 0; column < headers.Count; column++)
+		{
+			sheet.Cell(1, column + 1).SetValue(headers[column]).Style.Font.Bold = true;
+		}
+
+		var line = 2;
+		foreach (var row in rows)
+		{
+			for (var column = 0; column < row.Count; column++)
+			{
+				var cell = sheet.Cell(line, column + 1);
+				cell.Style.NumberFormat.Format = "@";
+				cell.SetValue(row[column]);
+			}
+
+			line++;
+		}
+
+		sheet.SheetView.FreezeRows(1);
+		for (var column = 1; column <= headers.Count; column++)
+		{
+			sheet.Column(column).Width = 22;
+		}
+
+		using var stream = new MemoryStream();
+		workbook.SaveAs(stream);
+		return stream.ToArray();
+	}
+
+	/// <summary>
+	/// The non-empty data rows under the header row of the first sheet, each with its sheet row number and exactly
+	/// <paramref name="columns"/> texts; null when the file is not a readable workbook within the limits.
+	/// </summary>
+	public static List<(int Row, string[] Cells)>? Read(byte[] content, int columns)
+	{
+		if (content.Length is 0 or > MaxFileBytes)
+		{
+			return null;
+		}
+
+		try
+		{
+			using var stream = new MemoryStream(content, writable: false);
+			// An xlsx file is a zip; refuse one that unpacks to far more than its rows could need.
+			using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+			{
+				if (zip.Entries.Sum(x => x.Length) > MaxUnpackedBytes)
+				{
+					return null;
+				}
+			}
+
+			stream.Position = 0;
+			using var workbook = new XLWorkbook(stream);
+			var rows = new List<(int, string[])>();
+			foreach (var row in workbook.Worksheet(1).RowsUsed().Where(x => x.RowNumber() > 1))
+			{
+				var cells = Enumerable.Range(1, columns).Select(x => row.Cell(x).GetString().Trim()).ToArray();
+				if (cells.All(x => x.Length == 0))
+				{
+					continue;
+				}
+
+				rows.Add((row.RowNumber(), cells));
+				if (rows.Count > MaxRows)
+				{
+					return null;
+				}
+			}
+
+			return rows;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			return null;
+		}
+	}
+}
