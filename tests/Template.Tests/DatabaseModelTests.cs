@@ -71,6 +71,7 @@ public sealed class DatabaseModelTests
 				"InventoryCodingSettings",
 				"InventoryItemAttributes",
 				"InventoryRegions",
+				"InventoryWarehouseTypes",
 				"LoginLogs",
 				"MenuItems",
 				"OwnershipRelationships",
@@ -93,6 +94,10 @@ public sealed class DatabaseModelTests
 				"UserSessions",
 				"Users",
 				"VendorOperationalCommandInbox",
+				"WarehouseAttachments",
+				"WarehouseItems",
+				"WarehouseMessages",
+				"WarehouseNotes",
 				"Warehouses",
 			},
 			tables);

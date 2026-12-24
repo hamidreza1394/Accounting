@@ -131,18 +131,3 @@ public sealed class StorageCenterAttachment : Seedwork.Entity
 	public DateTime CreatedAtUtc { get; set; }
 	public Guid CreatedByUserId { get; set; }
 }
-
-/// <summary>
-/// The minimum a warehouse needs so that it can belong to a storage center; the full warehouse form is a later step.
-/// A warehouse holds at most one center, so it can never belong to two.
-/// </summary>
-public sealed class Warehouse : Seedwork.Entity
-{
-	public Guid TenantId { get; set; }
-	public Guid CompanyId { get; set; }
-	public string Code { get; set; } = string.Empty;
-	public string Name { get; set; } = string.Empty;
-	public string NormalizedName { get; set; } = string.Empty;
-	public Guid? StorageCenterId { get; set; }
-	public byte[] RowVersion { get; set; } = [];
-}

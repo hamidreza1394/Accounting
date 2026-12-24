@@ -21,6 +21,7 @@
 | ۳.۳ | انبار | آیتم | به‌زودی | همیشه (غیرفعال) | inventory |
 | ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار و حسابداری انبار») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
 | ۳.۳.۲ | مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/storage-centers` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۲٫۱ | انبار (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/warehouses` | `inventory.warehouses.view` | inventory |
 | ۳.۳.۳ | تعریف بخش‌ها (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/regions` | `inventory.storage-centers.view` | inventory |
 | ۳.۳.۴ | معرفی مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/storage-centers/new` | `inventory.storage-centers.create` | inventory |
 | ۴ | **گزارش‌ها و اطلاعات پایه** | گروه | — | — | — |
@@ -59,6 +60,10 @@
 | `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | منو و فرم فهرست | D-163 |
 | `/inventory/storage-centers/print` | طراحی چاپ مراکز | inventory | `inventory.storage-centers.view` | فرم فهرست | D-163؛ قالب‌ها در همان مرورگر |
 | `/inventory/storage-centers/:centerId` | مرکز نگهداری کالا | inventory | `inventory.storage-centers.view` | فرم فهرست | ۹ تب |
+| `/inventory/warehouses` | انبارها | inventory | `inventory.warehouses.view` | منو | فهرست |
+| `/inventory/warehouses/new` | تعریف انبار | inventory | `inventory.warehouses.create` | فرم فهرست | |
+| `/inventory/warehouses/print` | طراحی چاپ انبارها | inventory | `inventory.warehouses.view` | فرم فهرست | قالب‌ها در همان مرورگر |
+| `/inventory/warehouses/:warehouseId` | انبار | inventory | `inventory.warehouses.view` | فرم فهرست | ۸ تب |
 | `/inventory/regions` | بخش‌های انبار | inventory | `inventory.storage-centers.view` | منو | درخت |
 | `/admin/users` | مدیریت کاربران | identity-admin | `admin.users.view` | منو | فهرست |
 | `/admin/users/new` | ایجاد کاربر | identity-admin | `admin.users.create` | فرم فهرست کاربران | پیش از `:id` ثبت شده |

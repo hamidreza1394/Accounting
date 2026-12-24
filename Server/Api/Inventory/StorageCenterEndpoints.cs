@@ -11,11 +11,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Server.Api.Inventory;
 
 /// <summary>
-/// Storage centers, their regions and the minimum warehouse record of the current company. Company and tenant come
+/// Storage centers, regions and warehouses of the current company. Company and tenant come
 /// only from the server-verified work context; the module gate enforces licence, activation, permission, anti-forgery
-/// and the read-only state of a closed fiscal period. Regions and warehouses are maintained with the center permissions.
+/// and the read-only state of a closed fiscal period. Regions are maintained with the center permissions; warehouses have their own.
 /// </summary>
-public static class StorageCenterEndpoints
+public static partial class StorageCenterEndpoints
 {
 	public const string ViewPermission = "inventory.storage-centers.view";
 	public const string CreatePermission = "inventory.storage-centers.create";
@@ -49,6 +49,8 @@ public static class StorageCenterEndpoints
 		Read(centers.MapGet("/{centerId:guid}", GetAsync));
 		Read(centers.MapGet("/{centerId:guid}/history", HistoryAsync));
 		Write(centers.MapPost("", CreateAsync), CreatePermission);
+		Read(centers.MapGet("/import-template", CenterImportTemplate));
+		Write(centers.MapPost("/import", ImportCentersAsync), CreatePermission, Sensitive);
 		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
@@ -63,9 +65,7 @@ public static class StorageCenterEndpoints
 		Write(regions.MapPut("/{regionId:guid}", UpdateRegionAsync), EditPermission);
 		Write(regions.MapPost("/{regionId:guid}/delete", DeleteRegionAsync), DeletePermission);
 
-		var warehouses = api.MapGroup("/inventory/warehouses");
-		Write(warehouses.MapPost("", CreateWarehouseAsync), CreatePermission);
-		Write(warehouses.MapPut("/{warehouseId:guid}", UpdateWarehouseAsync), EditPermission);
+		MapWarehouseEndpoints(api);
 		return api;
 
 		static void Read(RouteHandlerBuilder route) => route
@@ -273,22 +273,28 @@ public static class StorageCenterEndpoints
 			return NotFound();
 		}
 
-		var entityId = centerId.ToString();
+		return TypedResults.Ok(await HistoryEntriesAsync(database, scope, CenterEntity, centerId, cancellationToken));
+	}
+
+	private static async Task<List<HistoryEntry>> HistoryEntriesAsync(
+		Data.DatabaseContext database, Scope scope, string entity, Guid id, CancellationToken cancellationToken)
+	{
+		var entityId = id.ToString();
 		var events = await database.SecurityAuditEvents.AsNoTracking()
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
-				&& x.EntityType == CenterEntity && x.EntityId == entityId)
+				&& x.EntityType == entity && x.EntityId == entityId)
 			.OrderByDescending(x => x.OccurredAtUtc)
 			.Take(HistoryLimit)
 			.ToListAsync(cancellationToken);
 		var names = await UserNamesAsync(database, events.Where(x => x.UserId != null).Select(x => x.UserId!.Value), cancellationToken);
 
-		return TypedResults.Ok(events.Select(x => new HistoryEntry(
+		return events.Select(x => new HistoryEntry(
 			x.OccurredAtUtc,
 			x.UserId is { } userId ? names.GetValueOrDefault(userId, string.Empty) : string.Empty,
 			x.EventType,
 			x.DetailsJson is null
 				? []
-				: JsonSerializer.Deserialize<HistoryDetails>(x.DetailsJson, HistoryJson)?.Changes ?? [])).ToList());
+				: JsonSerializer.Deserialize<HistoryDetails>(x.DetailsJson, HistoryJson)?.Changes ?? [])).ToList();
 	}
 
 	private static Task<IResult> CreateAsync(
@@ -545,6 +551,8 @@ public static class StorageCenterEndpoints
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null ? [] : await SnapshotAsync(database, scope, center, linked, cancellationToken);
+		// Read before the form is applied: unlinking while renaming records the old name.
+		var previousLabel = center is null ? string.Empty : $"{center.Code} - {center.Name}";
 		if (center is null)
 		{
 			center = new StorageCenter
@@ -603,11 +611,22 @@ public static class StorageCenterEndpoints
 		foreach (var warehouse in removed)
 		{
 			warehouse.StorageCenterId = null;
+			RecordLink(warehouse, previousLabel, string.Empty);
 		}
 
-		foreach (var warehouse in selected)
+		foreach (var warehouse in selected.Where(x => x.StorageCenterId != center.Id))
 		{
 			warehouse.StorageCenterId = center.Id;
+			RecordLink(warehouse, string.Empty, $"{center.Code} - {center.Name}");
+		}
+
+		// A link made from the centre side is part of the warehouse's own history too.
+		void RecordLink(Warehouse warehouse, string oldCenter, string newCenter)
+		{
+			warehouse.UpdatedAtUtc = now;
+			warehouse.UpdatedByUserId = scope.UserId;
+			AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseUpdated", now,
+				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
 		var after = await SnapshotAsync(database, scope, center, selected, cancellationToken);
@@ -1035,110 +1054,6 @@ public static class StorageCenterEndpoints
 		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
 	}
 
-	private static Task<IResult> CreateWarehouseAsync(
-		HttpContext httpContext,
-		[FromServices] Data.DatabaseContext database,
-		[FromServices] TimeProvider timeProvider,
-		CancellationToken cancellationToken) =>
-		SaveWarehouseAsync(httpContext, database, timeProvider, warehouseId: null, cancellationToken);
-
-	private static Task<IResult> UpdateWarehouseAsync(
-		Guid warehouseId,
-		HttpContext httpContext,
-		[FromServices] Data.DatabaseContext database,
-		[FromServices] TimeProvider timeProvider,
-		CancellationToken cancellationToken) =>
-		SaveWarehouseAsync(httpContext, database, timeProvider, warehouseId, cancellationToken);
-
-	private static async Task<IResult> SaveWarehouseAsync(
-		HttpContext httpContext,
-		Data.DatabaseContext database,
-		TimeProvider timeProvider,
-		Guid? warehouseId,
-		CancellationToken cancellationToken)
-	{
-		if (Verified(httpContext) is not { } scope)
-		{
-			return ContextRequired();
-		}
-
-		var (request, bodyError) = await InventoryJsonBody.ReadAsync<SaveWarehouseRequest>(httpContext);
-		if (request is null)
-		{
-			return bodyError!;
-		}
-
-		if (request.PeriodId != scope.PeriodId)
-		{
-			return ContextChanged();
-		}
-
-		Warehouse? warehouse = null;
-		if (warehouseId is not null)
-		{
-			warehouse = await Warehouses(database, scope).SingleOrDefaultAsync(x => x.Id == warehouseId, cancellationToken);
-			if (warehouse is null)
-			{
-				return NotFound();
-			}
-
-			if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(warehouse.RowVersion))
-			{
-				return Conflict();
-			}
-		}
-
-		await using var transaction = warehouse is null ? await SerializableAsync(database, cancellationToken) : null;
-		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
-		var name = StorageCenterRules.Clean(request.Name);
-		var nameKey = StorageCenterRules.NameKey(request.Name);
-		var code = InventoryCodingRules.NormalizeCode(request.Code);
-		if (code.Length == 0 && warehouse is null)
-		{
-			var codes = await Warehouses(database, scope).Select(x => x.Code).ToListAsync(cancellationToken);
-			code = StorageCenterRules.NextCode(codes.ToHashSet(), length) ?? string.Empty;
-		}
-
-		if (name.Length is 0 or > StorageCenterRules.MaxName)
-		{
-			return Invalid(["عنوان انبار را وارد کنید (حداکثر ۲۰۰ نویسه)."]);
-		}
-
-		if (!StorageCenterRules.IsCode(code, length))
-		{
-			return Invalid([$"کد انبار باید دقیقاً {Fa(length)} رقم و غیر صفر باشد."]);
-		}
-
-		if (await Warehouses(database, scope).AnyAsync(x => x.Id != warehouseId && (x.Code == code || x.NormalizedName == nameKey), cancellationToken))
-		{
-			return Problem(StatusCodes.Status409Conflict, "storage_duplicate_warehouse", "انبار دیگری همین کد یا عنوان را دارد.");
-		}
-
-		if (warehouse is null)
-		{
-			warehouse = new Warehouse { TenantId = scope.TenantId, CompanyId = scope.CompanyId };
-			database.Warehouses.Add(warehouse);
-		}
-
-		warehouse.Code = code;
-		warehouse.Name = name;
-		warehouse.NormalizedName = nameKey;
-		Audit(database, httpContext, scope, "Warehouse", warehouse.Id,
-			warehouseId is null ? "WarehouseCreated" : "WarehouseUpdated", timeProvider, $"{code} - {name}");
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
-		{
-			return failure;
-		}
-
-		if (transaction is not null)
-		{
-			await transaction.CommitAsync(cancellationToken);
-		}
-
-		return TypedResults.Ok(new WarehouseRow(
-			warehouse.Id, warehouse.Code, warehouse.Name, warehouse.StorageCenterId, Convert.ToBase64String(warehouse.RowVersion)));
-	}
-
 	private static readonly string[] RegionTypeNames = ["country", "province", "county", "city"];
 
 	private static RegionRow RegionRowOf(InventoryRegion x) => new(
@@ -1493,6 +1408,11 @@ public static class StorageCenterEndpoints
 
 	private static void AddHistory(
 		Data.DatabaseContext database, HttpContext httpContext, Scope scope, Guid centerId, string eventType, DateTime now,
+		List<FieldChange> changes) =>
+		AddHistory(database, httpContext, scope, CenterEntity, centerId, eventType, now, changes);
+
+	private static void AddHistory(
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, string entity, Guid id, string eventType, DateTime now,
 		List<FieldChange> changes)
 	{
 		const int maxValue = 300;
@@ -1500,7 +1420,7 @@ public static class StorageCenterEndpoints
 		static string Cut(string value) => value.Length <= maxValue ? value : value[..maxValue] + "…";
 
 		var batch = new List<FieldChange>();
-		void Flush() => database.SecurityAuditEvents.Add(Event(httpContext, scope, CenterEntity, centerId, eventType, now,
+		void Flush() => database.SecurityAuditEvents.Add(Event(httpContext, scope, entity, id, eventType, now,
 			JsonSerializer.Serialize(new HistoryDetails(batch.ToList()), HistoryJson)));
 		foreach (var change in changes)
 		{
@@ -1670,8 +1590,6 @@ public sealed record RowVersionRequest(Guid PeriodId, string? RowVersion);
 public sealed record SaveRegionRequest(
 	Guid PeriodId, string? RowVersion, string? Name, Guid? ParentId, string? Type, string? Code, string? SecondName,
 	string? Abbreviation, string? PhonePrefix, string? AssetCode);
-
-public sealed record SaveWarehouseRequest(Guid PeriodId, string? RowVersion, string? Code, string? Name);
 
 public sealed record RegionRow(
 	Guid Id, Guid? ParentId, string Name, string Type, string Code, string SecondName, string Abbreviation,

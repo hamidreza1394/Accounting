@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
@@ -34,6 +34,7 @@ import { MainTab } from './MainTab';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
 import { requestPrint } from './printModel';
+import { useShortcuts } from './shortcuts';
 import './storage.css';
 
 export type StorageCenterFormProps = {
@@ -46,6 +47,8 @@ export type StorageCenterFormProps = {
   canEdit: boolean;
   canDeactivate: boolean;
   canDelete: boolean;
+  /** Creating a warehouse from here needs the warehouse permission; defaults to `canCreate`. */
+  canAddWarehouse?: boolean;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -54,8 +57,10 @@ type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 't
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
 
-export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
+export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, canAddWarehouse, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
+  const root = useRef<HTMLDivElement>(null);
+  useShortcuts(root);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
 
@@ -419,13 +424,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     setDialog('delete');
   };
 
-  const keys = (event: KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      if (canSave) void save('stay');
-    }
-  };
-
   const tabItems: { id: TabId; label: string; count?: number }[] = [
     { id: 'main', label: 'اطلاعات اصلی' },
     { id: 'log', label: 'تاریخچهٔ وضعیت' },
@@ -440,7 +438,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const newRecordHistory: HistoryState = centerId ? history : { entries: [], error: null };
 
   return (
-    <div className="sc" onKeyDown={keys}>
+    <div className="sc" ref={root}>
       <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی</span>
 
       {!allowsWrites ? (
@@ -491,19 +489,19 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           </button>
         </div>
         <div className="bar" role="toolbar" aria-label="عملیات فرم">
-          <ToolButton icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${centersRoute}/new`)} />
-          <ToolButton icon="open" label="باز کردن" onClick={() => navigate(centersRoute)} />
+          <ToolButton shortcut="new" icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${centersRoute}/new`)} />
+          <ToolButton shortcut="open" icon="open" label="باز کردن" onClick={() => navigate(centersRoute)} />
           <span className="sep" />
-          <ToolButton icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
-          <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
-          <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
+          <ToolButton shortcut="save" icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
+          <ToolButton shortcut="saveNew" icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
+          <ToolButton shortcut="saveClose" icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
           <span className="sep" />
-          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ ids: null, layoutId: 'card', centerId }); navigate(`${centersRoute}/print`); }} />
+          <ToolButton shortcut="print" icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }} />
           <span className="flex-1" />
-          <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
+          <ToolButton shortcut="delete" icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
           <span className="sep" />
-          <ToolButton icon="bell" label="اعلان‌ها" iconOnly onClick={() => setMessage('اعلان جدیدی نیست.')} />
-          <ToolButton icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره می‌کند.')} />
+          <ToolButton shortcut="changes" icon="bell" label="اعلان‌ها" iconOnly onClick={() => setMessage('اعلان جدیدی نیست.')} />
+          <ToolButton shortcut="help" icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.')} />
         </div>
       </div>
 
@@ -521,7 +519,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                   codeLocked={codeLocked}
                   usedWarehouseIds={usedWarehouseIds}
                   canDeactivate={canDeactivate}
-                  canCreate={canCreate && !readOnly}
+                  canCreate={(canAddWarehouse ?? canCreate) && !readOnly}
                   change={change}
                   notify={setMessage}
                   createWarehouse={createWarehouse}

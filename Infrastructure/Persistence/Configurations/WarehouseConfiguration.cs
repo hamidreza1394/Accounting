@@ -12,6 +12,11 @@ internal sealed class WarehouseConfiguration : IEntityTypeConfiguration<Domain.W
 		builder.Property(x => x.Code).HasMaxLength(6).IsUnicode(false).IsRequired();
 		builder.Property(x => x.Name).HasMaxLength(200).IsRequired();
 		builder.Property(x => x.NormalizedName).HasMaxLength(200).IsRequired();
+		builder.Property(x => x.StatusReason).HasMaxLength(500).IsRequired();
+		builder.Property(x => x.Gln).HasMaxLength(13).IsUnicode(false).IsRequired();
+		builder.Property(x => x.ExternalCode).HasMaxLength(50).IsRequired();
+		builder.Property(x => x.TafsiliCode).HasMaxLength(20).IsUnicode(false).IsRequired();
+		builder.Property(x => x.TafsiliTitle).HasMaxLength(200).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
 		builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
 		builder.HasIndex(x => new { x.CompanyId, x.NormalizedName }).IsUnique();

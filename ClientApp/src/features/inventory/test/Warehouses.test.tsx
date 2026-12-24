@@ -1,0 +1,613 @@
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetFormsForTests } from '@/lib/formGuard';
+import { WorkspaceTabsProvider } from '@/components/shell/WorkspaceTabs';
+import { RouterProvider } from '@/lib/router';
+import { antiforgeryRoute, stubApi } from '@/test/api';
+import { TabList } from '../storage/formParts';
+import { requestFormTab, useFormTab } from '../warehouse/formTab';
+import { storageChanged, useStorageChanges } from '../storage/changes';
+import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
+import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { WarehouseForm } from '../warehouse/WarehouseForm';
+import { WarehousesPage } from '../warehouse/WarehousesPage';
+
+const row = (id: string, code: string, name: string) => ({
+  id, code, name, status: 'active', statusReason: '', type: 'raw', typeTitle: 'مواد اولیه', storageCenterId: null,
+  centerName: '', itemCount: 0, externalCode: '', gln: '', startDate: null, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+});
+const list = { periodId: 'p1', allowsWrites: true, items: [row('w1', '01', 'انبار مواد'), row('w2', '02', 'انبار قطعات')] };
+const options = {
+  periodId: 'p1', allowsWrites: true, codeLength: 2, nextCode: '03', centers: [],
+  types: [{ key: 'raw', title: 'مواد اولیه' }], canChooseProducts: true,
+};
+const rights = { canCreate: true, canEdit: true, canDeactivate: true, canDelete: true, onUnauthenticated: () => true };
+const inRouter = (node: React.ReactNode) => render(<RouterProvider routes={[]}>{node}</RouterProvider>);
+const press = (code: string, keys: { ctrlKey?: boolean; altKey?: boolean }) => fireEvent.keyDown(window, { code, ...keys });
+
+afterEach(() => {
+  cleanup();
+  resetFormsForTests();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe('WarehousesPage', () => {
+  const page = async () => {
+    stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/warehouses': { status: 200, body: list },
+      'GET /api/v1/inventory/warehouses/options': { status: 200, body: options },
+    });
+    inRouter(<WarehousesPage {...rights} />);
+    await screen.findByRole('table');
+  };
+
+  it('shows each command with its key in the tooltip', async () => {
+    await page();
+
+    expect(screen.getByRole('button', { name: 'خروجی Excel' }).getAttribute('title')).toBe('خروجی Excel (Alt+X)');
+    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBe('جدید (Alt+N)');
+  });
+
+  it('runs the toolbar by keyboard and deletes only a selected row', async () => {
+    await page();
+
+    press('KeyD', { ctrlKey: true });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    press('KeyA', { altKey: true });
+    press('KeyD', { ctrlKey: true });
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('moves to the search box by keyboard', async () => {
+    await page();
+
+    press('Slash', { altKey: true });
+
+    expect(screen.getByLabelText('جستجوی سریع')).toHaveFocus();
+  });
+});
+
+describe('WarehouseForm', () => {
+  const api = () =>
+    stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/warehouses/options': { status: 200, body: options },
+      'POST /api/v1/inventory/warehouses': { status: 409, body: { detail: 'storage_duplicate_code' } },
+    });
+
+  it('runs «ذخیره» with Ctrl+S, also from a field and with a Persian layout', async () => {
+    api();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    const name = await screen.findByLabelText(/^عنوان انبار/);
+    await userEvent.type(name, 'انبار تازه');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.keyDown(name, { key: 'س', code: 'KeyS', ctrlKey: true });
+
+    // The centre is still missing, so saving answers with the form's own message.
+    expect((await screen.findByRole('alert')).textContent).toContain('مرکز');
+  });
+
+  it('keeps the shortcuts in the single-page layout, where no pane has a key', async () => {
+    api();
+    inRouter(
+      <WorkspaceTabsProvider workspaceTabs={false}>
+        <WarehouseForm warehouseId={null} {...rights} />
+      </WorkspaceTabsProvider>,
+    );
+    const name = await screen.findByLabelText(/^عنوان انبار/);
+
+    fireEvent.keyDown(name, { code: 'KeyS', ctrlKey: true });
+
+    expect((await screen.findByRole('alert')).textContent).toContain('عنوان انبار');
+  });
+
+  it('gives each open form its own field ids', async () => {
+    api();
+    inRouter(
+      <>
+        <WarehouseForm warehouseId={null} {...rights} />
+        <WarehouseForm warehouseId={null} {...rights} />
+      </>,
+    );
+
+    await waitFor(() => expect(screen.getAllByLabelText('کد *')).toHaveLength(2));
+    const [first, second] = screen.getAllByLabelText('کد *');
+    expect(first!.id).not.toBe(second!.id);
+  });
+
+  it('moves the focus to the tab its number selects', async () => {
+    api();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await screen.findByLabelText(/^عنوان انبار/);
+    screen.getByRole('tab', { selected: true }).focus();
+
+    press('Digit3', { altKey: true });
+
+    expect(screen.getByRole('tab', { selected: true })).toHaveFocus();
+  });
+
+  it('switches tabs with Alt and a number', async () => {
+    api();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await screen.findByLabelText(/^عنوان انبار/);
+
+    press('Digit2', { altKey: true });
+
+    expect(screen.getByRole('tab', { selected: true }).getAttribute('title')).toContain('Alt+2');
+  });
+});
+
+describe('a tab asked for from the list', () => {
+  it('reaches the open form of that warehouse only, and a form opened afterwards', () => {
+    const open = renderHook(() => useFormTab('w1'));
+
+    act(() => requestFormTab('w2', 'audit'));
+    expect(open.result.current[0]).toBe('main');
+    expect(renderHook(() => useFormTab('w2')).result.current[0]).toBe('audit');
+
+    act(() => requestFormTab('w1', 'items'));
+    expect(open.result.current[0]).toBe('items');
+  });
+});
+
+describe('tabs inside a modal', () => {
+  it('advertise no shortcut, because none runs while a dialog is open', () => {
+    render(<TabList label="روش" items={[{ id: 'a', label: 'الف' }]} value="a" onSelect={() => undefined} noShortcuts />);
+    expect(screen.getByRole('tab').getAttribute('title')).toBeNull();
+    expect(screen.getByRole('tab').getAttribute('data-shortcut')).toBeNull();
+  });
+});
+
+describe('parseCodeRows', () => {
+  it('reads one code and place per line', () => {
+    expect(parseCodeRows('1001\n1002\tقفسه الف')).toHaveLength(2);
+  });
+
+  it('keeps the punctuation of a location', () => {
+    expect(parseCodeRows('1001\tسالن الف، قفسه ۲\n1002,سالن ب، قفسه ۱\n1003;"راهرو ""۳""، بالا"\n1004,الف,,')).toEqual([
+      { code: '1001', location: 'سالن الف، قفسه ۲' },
+      { code: '1002', location: 'سالن ب، قفسه ۱' },
+      { code: '1003', location: 'راهرو "۳"، بالا' },
+      { code: '1004', location: 'الف' },
+    ]);
+  });
+});
+
+const detail = (overrides: Record<string, unknown> = {}) => ({
+  periodId: 'p1', allowsWrites: true, id: 'w1', rowVersion: 'v1', code: '01', name: 'انبار مواد', status: 'active', statusReason: '',
+  type: 'raw', storageCenterId: 'c1', gln: '', externalCode: '', startDate: null, stockControl: 'follow', negativeStock: 'follow',
+  sellable: true, tafsiliCode: '', tafsiliTitle: '', inUse: false, items: [], notes: [], messages: [], attachments: [],
+  createdAtUtc: '2026-12-01T08:00:00Z', updatedAtUtc: '2026-12-01T08:00:00Z', ...overrides,
+});
+const withCenter = { ...options, centers: [{ id: 'c1', code: '01', name: 'مرکز تهران', status: 'active' }] };
+const base = '/api/v1/inventory/warehouses';
+const formRoutes = { ...antiforgeryRoute, [`GET ${base}/options`]: { status: 200, body: withCenter } };
+const sent = (mock: ReturnType<typeof stubApi>, method: string, part = '') =>
+  mock.mock.calls
+    .filter(([url, init]) => init?.method === method && url.includes(part))
+    .map(([, init]) => JSON.parse(String(init?.body)));
+const save = () => screen.getByRole('button', { name: 'ذخیره' });
+const newer = () => screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' });
+const otherContext = /شرکت یا دوره مالی فعال تغییر کرده است/;
+const attach = async (user: ReturnType<typeof userEvent.setup>, name = 'نامه.txt') => {
+  await user.click(await screen.findByRole('tab', { name: /پیوست/ }));
+  await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], name));
+};
+
+describe('WarehouseForm and the fiscal period of the page header', () => {
+  it('refuses to open for another period instead of loading forever', async () => {
+    stubApi({ ...formRoutes, [`GET ${base}/w1`]: { status: 200, body: detail() } });
+    inRouter(<WarehouseForm warehouseId="w1" periodId="another-period" {...rights} />);
+
+    expect(await screen.findByText(otherContext)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ذخیره' })).toBeNull();
+    expect(screen.queryByText('در حال دریافت انبار…')).toBeNull();
+  });
+
+  it('refuses a record that was read in another period than the options', async () => {
+    stubApi({ ...formRoutes, [`GET ${base}/w1`]: { status: 200, body: detail({ periodId: 'p2' }) } });
+    inRouter(<WarehouseForm warehouseId="w1" periodId="p1" {...rights} />);
+
+    expect(await screen.findByText(otherContext)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ذخیره' })).toBeNull();
+  });
+
+  it('never moves queued work to the period another browser tab switched to, also after loading the newer version', async () => {
+    let switched = false;
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/options`]: () => ({ status: 200, body: { ...withCenter, periodId: switched ? 'p2' : 'p1' } }),
+      [`GET ${base}/w1`]: { status: 200, body: detail() },
+      [`PUT ${base}/w1`]: { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" periodId="p1" {...rights} />);
+
+    await attach(user);
+    switched = true;
+    storageChanged();
+    expect(await screen.findByText(otherContext)).toBeTruthy();
+    await user.click(save());
+    await user.click(await newer());
+    expect(await screen.findByText(otherContext)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT').map((body: { periodId: string }) => body.periodId)).toEqual(['p1', 'p1']);
+  });
+});
+
+describe('WarehouseForm attachments and reloading', () => {
+  const file = { id: 'a1', name: 'قدیمی.txt', size: 3 };
+
+  it('keeps the files still waiting to be uploaded or removed when the newer version is loaded', async () => {
+    let puts = 0;
+    let reads = 0;
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: () => ({ status: 200, body: detail({ attachments: [file], ...((reads += 1) > 1 ? { name: 'انبار تازه' } : {}) }) }),
+      [`PUT ${base}/w1`]: () =>
+        (puts += 1) === 1 ? { status: 409, body: { detail: 'inventory_concurrency_conflict' } } : { status: 200, body: detail({ attachments: [file] }) },
+      [`POST ${base}/w1/attachments/a1/delete`]: { status: 204 },
+      [`POST ${base}/w1/attachments`]: { status: 204 },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await attach(user);
+    await user.click(screen.getByRole('button', { name: 'حذف پیوست قدیمی.txt' }));
+    await user.click(save());
+    await user.click(await newer());
+    expect(await screen.findByRole('heading', { name: 'انبار تازه' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'حذف پیوست نامه.txt' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'حذف پیوست قدیمی.txt' })).toBeNull();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'POST', '/attachments')).toHaveLength(2));
+    expect(sent(api, 'POST', '/a1/delete')).toEqual([{ periodId: 'p1' }]);
+  });
+
+  it('reads the already stored record of a new form instead of blanking it', async () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`POST ${base}`]: { status: 200, body: detail() },
+      [`GET ${base}/w1`]: { status: 200, body: detail({ rowVersion: 'v3', name: 'انبار تغییرکرده' }) },
+      [`PUT ${base}/w1`]: { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+      [`POST ${base}/w1/attachments`]: { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
+    await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+    await user.click(await newer());
+
+    expect(await screen.findByRole('heading', { name: 'انبار تغییرکرده' })).toBeTruthy();
+    await user.click(save());
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v3', name: 'انبار تغییرکرده' });
+  });
+
+  it('sends a file again with the same upload id', async () => {
+    let uploads = 0;
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: { status: 200, body: detail() },
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ rowVersion: 'v2' }) },
+      [`POST ${base}/w1/attachments`]: () => ((uploads += 1) === 1 ? { status: 429, body: {} } : { status: 204 }),
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'POST', '/attachments')).toHaveLength(2));
+    const posts = sent(api, 'POST', '/attachments') as { uploadId: string }[];
+    expect(posts[0]!.uploadId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(posts[1]!.uploadId).toBe(posts[0]!.uploadId);
+  });
+
+  it('takes a file that is already gone as removed, so later saves are not blocked', async () => {
+    let reads = 0;
+    stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: () => ({ status: 200, body: detail((reads += 1) === 1 ? { attachments: [file] } : {}) }),
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ attachments: [file], rowVersion: 'v2' }) },
+      [`POST ${base}/w1/attachments/a1/delete`]: { status: 404, body: { detail: 'storage_not_found' } },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست/ }));
+    await user.click(screen.getByRole('button', { name: 'حذف پیوست قدیمی.txt' }));
+    await user.click(save());
+
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+    expect(screen.queryByText('تغییرات ذخیره نشده')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('BulkAddDialog', () => {
+  const product = { id: 'i1', code: '1001', name: 'پیچ', group: '' };
+  const dialogRoutes = {
+    ...antiforgeryRoute,
+    [`GET ${base}`]: { status: 200, body: list },
+    [`POST ${base}/items-catalog`]: { status: 200, body: { items: [product], total: 1 } },
+  };
+  const open = () => {
+    const onClose = vi.fn();
+    const onDone = vi.fn();
+    inRouter(<BulkAddDialog periodId="p1" initial={['w1', 'w2']} products={[product]} onClose={onClose} onDone={onDone} />);
+    return { onClose, onDone };
+  };
+
+  it('says that a part was written when a later warehouse group is refused, and reloads on close', async () => {
+    let calls = 0;
+    stubApi({
+      ...dialogRoutes,
+      [`POST ${base}/items`]: () =>
+        (calls += 1) === 1 ? { status: 200, body: { added: 1, skipped: 0, unknownCodes: [] } } : { status: 409, body: {} },
+    });
+    const changed = vi.fn();
+    renderHook(() => useStorageChanges(changed));
+    const user = userEvent.setup();
+    const { onClose, onDone } = open();
+
+    // A second place makes a second request.
+    await user.type(await screen.findByLabelText('محل در انبار قطعات'), 'قفسه');
+    await user.click(screen.getByRole('button', { name: 'ثبت' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('فقط بخشی ثبت شد');
+    expect(changed).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'انصراف' }));
+    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('فقط بخشی ثبت شد'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps Shift+Tab inside while the dialog itself holds the focus', async () => {
+    stubApi(dialogRoutes);
+    open();
+    await screen.findByLabelText('محل در انبار قطعات');
+    const dialog = screen.getByRole('dialog');
+    dialog.focus();
+
+    expect(fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })).toBe(false);
+
+    expect(screen.getByRole('button', { name: 'انصراف' })).toHaveFocus();
+  });
+
+  it('drops a preview answered for codes that have changed meanwhile', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    stubApi(dialogRoutes);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      input === `${base}/items` ? new Promise<Response>((resolve) => (answer = resolve)) : answered(input, init));
+    const user = userEvent.setup();
+    open();
+    await screen.findByLabelText('محل در انبار قطعات');
+    await user.click(screen.getByRole('tab', { name: /ورود کدها/ }));
+    await user.type(screen.getByLabelText('کدهای کالا'), '1001');
+    await user.click(screen.getByRole('button', { name: 'پیش‌نمایش' }));
+    await user.type(screen.getByLabelText('کدهای کالا'), '2');
+
+    await act(async () => answer(new Response(JSON.stringify({ added: 2, skipped: 0, unknownCodes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    await waitFor(() => expect((screen.getByRole('button', { name: 'ثبت' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/آمادهٔ ثبت است/)).toBeNull();
+  });
+
+  it('hands an unknown result to the opener when the only write is not answered', async () => {
+    stubApi(dialogRoutes);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      input === `${base}/items` ? Promise.reject(new TypeError('offline')) : answered(input, init));
+    const user = userEvent.setup();
+    const { onClose, onDone } = open();
+    await screen.findByLabelText('محل در انبار قطعات');
+
+    await user.click(screen.getByRole('button', { name: 'ثبت' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'انصراف' }));
+
+    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('نتیجهٔ ذخیره مشخص نیست'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('stays open while a request is on its way', async () => {
+    stubApi(dialogRoutes);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      input === `${base}/items` ? new Promise<Response>(() => undefined) : answered(input, init));
+    const user = userEvent.setup();
+    const { onClose } = open();
+    await screen.findByLabelText('محل در انبار قطعات');
+
+    await user.click(screen.getByRole('button', { name: 'ثبت' }));
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect((screen.getByRole('button', { name: 'بستن' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'انصراف' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+const item = (overrides: Record<string, unknown> = {}) => ({
+  productId: 'i1', code: '1001', name: 'پیچ', group: '', location: '-', minQuantity: null, maxQuantity: null, otherWarehouses: [], ...overrides,
+});
+const openItems = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole('tab', { name: /جانمایی/ }));
+
+describe('WarehouseForm items', () => {
+  const show = (items: unknown[], put: unknown = { status: 200, body: detail() }) => {
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: { status: 200, body: detail({ items }) },
+      [`PUT ${base}/w1`]: put as { status: number },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+    return { api, user };
+  };
+
+  it('moves to a place called «-» and, apart from it, to no place', async () => {
+    const { user } = show([item(), item({ productId: 'i2', name: 'مهره', location: '' })]);
+    await openItems(user);
+    const move = () => screen.getByRole('combobox', { name: 'انتقال به محل دیگر' });
+
+    await user.click(screen.getByRole('checkbox', { name: 'مهره' }));
+    await user.selectOptions(move(), 'at:-');
+    expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۲');
+    await user.selectOptions(move(), 'none');
+    expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
+  });
+
+  it('locks an open place editor while the warehouse is being saved', async () => {
+    const { user } = show([item()]);
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => undefined));
+    await user.type(screen.getByLabelText('نام محل'), 'قفسه');
+    await user.click(screen.getByRole('checkbox', { name: 'پیچ' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انتقال به محل دیگر' }), 'none');
+
+    await user.click(save());
+
+    expect((screen.getByLabelText('نام محل') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'ثبت محل' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says that a product is hidden and still sends the item back', async () => {
+    const { api, user } = show([item({ code: '', name: '' })]);
+    await openItems(user);
+    expect(screen.getByText('کالا (بدون مجوز مشاهده)')).toBeTruthy();
+
+    await user.click(screen.getByRole('checkbox', { name: 'کالا (بدون مجوز مشاهده)' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انتقال به محل دیگر' }), 'none');
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i1', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+});
+
+describe('WarehouseForm saving', () => {
+  it('saves a stored warehouse that has no center', async () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: { status: 200, body: detail({ storageCenterId: null }) },
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ storageCenterId: null, name: 'تازه' }) },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), ' دو');
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+  });
+
+  it('takes the whole fresh record when files fail after the save', async () => {
+    let reads = 0;
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: () => ({ status: 200, body: detail((reads += 1) === 1 ? {} : { rowVersion: 'v9', name: 'تغییر دیگران' }) }),
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ rowVersion: 'v2' }) },
+      [`POST ${base}/w1/attachments`]: { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByRole('heading', { name: 'تغییر دیگران' })).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v9', name: 'تغییر دیگران' });
+  });
+
+  it('drops typed chat text when «ذخیره و جدید» starts another warehouse', async () => {
+    stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail() } });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
+    await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
+    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    const chat = () => document.querySelector<HTMLInputElement>('[role="tabpanel"] fieldset textarea, [role="tabpanel"] fieldset input')!;
+    await user.type(chat(), 'پیام نیمه‌کاره');
+
+    await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
+
+    expect(chat().value).toBe('');
+  });
+});
+
+describe('print requests', () => {
+  it('are forgotten when the company or period changes, and kept otherwise', () => {
+    scopePrintRequests('a:1');
+    requestPrint({ kind: 'warehouses', ids: ['w1'], layoutId: null, recordId: null });
+    scopePrintRequests('a:1');
+    expect(printScope('warehouses').ids).toEqual(['w1']);
+
+    scopePrintRequests('b:1');
+    expect(printScope('warehouses').ids).toBeNull();
+  });
+});
+
+describe('exporting a long filtered list', () => {
+  it('names the few left out instead of exporting everything', async () => {
+    const many = Array.from({ length: 103 }, (_, index) => row(`w${index}`, String(index), index < 2 ? `کنار ${index}` : `انبار ${index}`));
+    stubApi({
+      ...antiforgeryRoute,
+      [`GET ${base}`]: { status: 200, body: { ...list, items: many } },
+      [`GET ${base}/options`]: { status: 200, body: options },
+    });
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      addresses.push(this.getAttribute('href') ?? '');
+    });
+    const addresses: string[] = [];
+    const user = userEvent.setup();
+    inRouter(<WarehousesPage {...rights} />);
+    await screen.findByRole('table');
+
+    await user.type(screen.getByLabelText('جستجوی سریع'), 'انبار ');
+    press('KeyX', { altKey: true });
+
+    await waitFor(() => expect(addresses).toEqual([`${base}/export?except=w0&except=w1`]));
+    clicked.mockRestore();
+  });
+
+  it('names the rows of a short list even when none is left out', async () => {
+    stubApi({
+      ...antiforgeryRoute,
+      [`GET ${base}`]: { status: 200, body: list },
+      [`GET ${base}/options`]: { status: 200, body: options },
+    });
+    const addresses: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      addresses.push(this.getAttribute('href') ?? '');
+    });
+    inRouter(<WarehousesPage {...rights} />);
+    await screen.findByRole('table');
+
+    press('KeyX', { altKey: true });
+
+    await waitFor(() => expect(addresses).toEqual([`${base}/export?id=w1&id=w2`]));
+    clicked.mockRestore();
+  });
+});

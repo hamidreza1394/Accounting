@@ -2,18 +2,17 @@ import { type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react
 import { code128, qrCode } from './codes';
 import { fa } from './formModel';
 import {
-  cardSections,
   elementTypes,
   pageSize,
-  printColumnLabel,
-  type CardSection,
+  type CardData,
+  type PrintProfile,
   type PrintCells,
   type PrintDoc,
   type PrintElement,
   type PrintLine,
 } from './printModel';
 
-export type CardData = { code: string; sections: Partial<Record<CardSection, [string, string][]>> };
+export type { CardData };
 export type PaperContext = { company: string; period: string; user: string; date: string; logo: string };
 
 export type ElementEvents = {
@@ -71,6 +70,7 @@ export function fieldText(element: PrintElement, context: PaperContext, count: n
 export const elementName = (element: PrintElement) => `${elementTypes[element.type].glyph}  ${element.text || elementTypes[element.type].label}`;
 
 export function PrintPaper({
+  profile,
   doc,
   context,
   lines,
@@ -80,6 +80,7 @@ export function PrintPaper({
   card,
   events,
 }: {
+  profile: PrintProfile;
   doc: PrintDoc;
   context: PaperContext;
   lines: PrintLine[];
@@ -93,7 +94,7 @@ export function PrintPaper({
   const list = doc.kind === 'list';
   const columns = [
     ...(doc.rowNo ? [{ id: 'row' as const, label: 'ردیف', w: 0.8 }] : []),
-    ...doc.cols.filter((c) => c.on).map((c) => ({ id: c.id, label: printColumnLabel[c.id], w: c.w })),
+    ...doc.cols.filter((c) => c.on).map((c) => ({ id: c.id, label: profile.columns[c.id] ?? '', w: c.w })),
   ];
   const statusShown = doc.cols.some((c) => c.id === 'status' && c.on);
   const accent = { '--accent': doc.accent } as CSSProperties;
@@ -177,13 +178,13 @@ export function PrintPaper({
         </>
       ) : (
         <div className="paper-card">
-          {(Object.keys(cardSections) as CardSection[])
+          {Object.keys(profile.sections)
             .filter((id) => doc.sec[id])
             .map((id) => {
               const items = card?.sections[id] ?? [];
               return (
                 <section key={id}>
-                  <h4>{cardSections[id]}</h4>
+                  <h4>{profile.sections[id]}</h4>
                   <dl className={id === 'notes' ? 'one' : undefined}>
                     {items.length === 0 ? <div>ثبت نشده</div> : null}
                     {items.map(([key, value], i) => (

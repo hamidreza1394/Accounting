@@ -103,7 +103,9 @@ export const navigation: NavEntry[] = [
       tone: 'violet',
       children: [
         { label: 'مرکز نگهداری کالا', icon: List, to: '/inventory/storage-centers', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
+        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
+        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
         { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', section: 'اطلاعات پایه', sectionIcon: Boxes },
         { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings' },
         { label: 'کالا و انبارها', icon: Boxes },
@@ -305,6 +307,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/warehouses/new':
+          return canAccess('inventory.warehouses.create');
+        case '/inventory/warehouses':
+          return canAccess('inventory.warehouses.view');
         case '/trade/parties':
           return tradeAccess.status === 'ready' && tradeAccess.can('party.view');
         case '/trade/products':

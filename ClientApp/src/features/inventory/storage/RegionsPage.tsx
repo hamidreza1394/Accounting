@@ -204,7 +204,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
   }
 
   const keys = (event: KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    if ((event.ctrlKey || event.metaKey) && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
       event.preventDefault();
       if (canSave) void save();
     }

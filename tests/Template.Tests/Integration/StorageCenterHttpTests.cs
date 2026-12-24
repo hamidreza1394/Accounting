@@ -27,6 +27,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     [
         StorageCenterEndpoints.ViewPermission, StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
         StorageCenterEndpoints.DeactivatePermission, StorageCenterEndpoints.DeletePermission,
+        StorageCenterEndpoints.WarehouseCreatePermission,
     ];
 
     private readonly ModuleProbeApplicationFactory factory;
@@ -232,6 +233,22 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(first)}/delete",
                 new { periodId = setup.PeriodId, rowVersion = Version(first) }),
             HttpStatusCode.Conflict, "storage_center_in_use");
+    }
+
+    [Fact]
+    public async Task UnlinkingWhileRenaming_RecordsTheOldCenterNameInTheWarehouseHistory()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var warehouse = await WarehouseAsync(client, setup, "انبار مواد");
+        var center = await CreateAsync(client, Center(setup, "مرکز یک", warehouses: [warehouse]));
+
+        await CreateOrUpdateAsync(client, Id(center), Center(setup, "مرکز دو", "01", Version(center)));
+
+        var history = await ReadAsync(await client.GetAsync($"{Warehouses}/{warehouse}/history", Token));
+        var changes = history.EnumerateArray().SelectMany(x => x.GetProperty("changes").EnumerateArray())
+            .Where(x => x.GetProperty("field").GetString() == "مرکز نگهداری" && x.GetProperty("new").GetString()!.Length == 0);
+        Assert.Equal("01 - مرکز یک", Assert.Single(changes).GetProperty("old").GetString());
     }
 
     [Fact]

@@ -11,7 +11,7 @@ const when = (value: string | null) => (value ? formatDateTime(value) : 'امر�
 
 export type HistoryState = { entries: HistoryEntry[] | null; error: string | null };
 
-export function StatusLogTab({ history }: { history: HistoryState }) {
+export function StatusLogTab({ history, noun = 'مرکز' }: { history: HistoryState; noun?: string }) {
   if (history.error) return <Alert tone="error">{history.error}</Alert>;
   if (!history.entries) return <LoadingState label="در حال دریافت سوابق…" />;
   const rows = history.entries.flatMap((entry, index) => {
@@ -23,7 +23,7 @@ export function StatusLogTab({ history }: { history: HistoryState }) {
   return (
     <GridTable
       label="تاریخچهٔ وضعیت"
-      empty="وضعیت این مرکز هنوز تغییر نکرده است."
+      empty={`وضعیت این ${noun} هنوز تغییر نکرده است.`}
       rows={rows}
       rowKey={(row) => row.key}
       columns={[
@@ -63,10 +63,12 @@ export function AuditTab({ history }: { history: HistoryState }) {
 }
 
 type DraftProps = { draft: CenterDraft; change: (patch: Partial<CenterDraft>) => void };
+/** Chat and notes are the same for every record that keeps them. */
+type TalkProps = { draft: Pick<CenterDraft, 'messages' | 'notes'>; change: (patch: Partial<Pick<CenterDraft, 'messages' | 'notes'>>) => void };
 let localSequence = 0;
 const localKey = () => `new-${(localSequence += 1)}`;
 
-export function ChatTab({ draft, change }: DraftProps) {
+export function ChatTab({ draft, change }: TalkProps) {
   const [text, setText] = useState('');
   const send = () => {
     if (!text.trim()) return;
@@ -104,7 +106,7 @@ export function ChatTab({ draft, change }: DraftProps) {
   );
 }
 
-export function NotesTab({ draft, change, notify }: DraftProps & { notify: (message: string) => void }) {
+export function NotesTab({ draft, change, notify }: TalkProps & { notify: (message: string) => void }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -191,15 +193,19 @@ export type PendingFile = { id: string; file: File };
 
 export function FilesTab({
   canUpload,
+  recordName = 'مرکز نگهداری',
   centerId,
+  url = attachmentUrl,
   saved,
   pending,
   onAdd,
   onRemove,
 }: {
-  /** Uploading needs the edit permission, also for a center that is being created. */
+  /** Uploading needs the edit permission, also for a record that is being created. */
   canUpload: boolean;
+  recordName?: string;
   centerId: string | null;
+  url?: (recordId: string, attachmentId: string) => string;
   saved: Attachment[];
   pending: PendingFile[];
   onAdd: (files: File[]) => void;
@@ -211,7 +217,7 @@ export function FilesTab({
   ];
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    onAdd(Array.from(event.dataTransfer.files));
+    if (canUpload) onAdd(Array.from(event.dataTransfer.files));
   };
   return (
     <div className="flex flex-col gap-3">
@@ -228,7 +234,7 @@ export function FilesTab({
           }}
         />
       </label>
-      {canUpload ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.</p>}
+      {canUpload ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش {recordName} لازم است.</p>}
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-2.5 rounded-lg border border-[var(--sc-line)] px-3 py-1.5">
           <span className="tag" dir="ltr">
@@ -236,7 +242,7 @@ export function FilesTab({
           </span>
           <b className="min-w-0 flex-1 truncate">
             {row.stored && centerId ? (
-              <a href={attachmentUrl(centerId, row.id)} download>
+              <a href={url(centerId, row.id)} download>
                 {row.name}
               </a>
             ) : (
@@ -254,7 +260,7 @@ export function FilesTab({
   );
 }
 
-export function ProcessTab() {
+export function ProcessTab({ noun = 'مرکز' }: { noun?: string }) {
   const heads = ['شناسهٔ فرآیند', 'مشخصه', 'عنوان', 'نام فرآیند', 'زمان شروع', 'زمان پایان', 'نسخه'];
   return (
     <div className="table scroll-x text-xs">
@@ -270,7 +276,7 @@ export function ProcessTab() {
           </div>
         ))}
       </div>
-      <div className="empty">فرآیندی به این مرکز وصل نشده است.</div>
+      <div className="empty">فرآیندی به این {noun} وصل نشده است.</div>
     </div>
   );
 }

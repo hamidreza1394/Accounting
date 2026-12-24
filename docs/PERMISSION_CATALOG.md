@@ -84,6 +84,8 @@
 | `inventory.storage-centers.deactivate` | deactivate | تغییر وضعیت (فعال/معلق/غیرفعال) |
 | `inventory.storage-centers.delete` | delete | حذف مرکز و بخش |
 
+افزوده (D-164): در فرم و API انبار، تغییر یا برداشتن مرکزِ انبارِ متصل علاوه بر `inventory.warehouses.edit` مجوز `inventory.storage-centers.edit` می‌خواهد؛ تعیین اولین مرکز نه. دیدن کد، عنوان و گروه کالاهای انبار مجوز مشاهدهٔ کالای بازرگانی می‌خواهد.
+
 ## 2. تاکسونومی افعال عملیات
 
 افعال موجود در کاتالوگ (۱۱): `list`، `view`، `create`، `update`، `delete`، `approve`، `close`، `export`، `manage`، `run`، `assign`.
