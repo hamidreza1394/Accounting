@@ -64,4 +64,39 @@ public sealed class InstallationBindingStoreTests : IDisposable
         File.WriteAllBytes(Primary, good);
         Assert.Equal(Binding, store.Current);
     }
+
+    private static readonly InstallationBinding Newer = Binding with { InstallationId = "installation-bound-0002" };
+
+    // A directory on the temporary path of a file makes writing exactly that file fail.
+    private void BlockWriting(string path) => Directory.CreateDirectory(path + ".tmp");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailedBackupRewrite_LeavesNoOlderIdentityBehind(bool damagedPrimary)
+    {
+        Store().Save(Binding);
+        if (damagedPrimary)
+            File.WriteAllText(Primary, "{ half");
+        BlockWriting(Backup);
+
+        Store().Save(Newer);
+
+        Assert.Equal(Newer, Store().Current);
+        Assert.False(File.Exists(Backup));
+        File.Delete(Primary);
+        Assert.Null(Store().Current);
+    }
+
+    [Fact]
+    public void WhenThePrimaryCannotBeReplaced_TheOnlyValidCopyIsKept()
+    {
+        Store().Save(Binding);
+        File.WriteAllText(Primary, "{ half");
+        BlockWriting(Primary);
+
+        Assert.ThrowsAny<Exception>(() => Store().Save(Newer));
+
+        Assert.Equal(Binding, Store().Current);
+    }
 }

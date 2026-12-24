@@ -79,7 +79,13 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         WindowsCngLicenseInstallationKeyProvisioningResult metadata;
         try
         {
-            metadata = _keyMetadataProvider.ReadExisting(_installationId, confirmSoftwareProviderRisk);
+            metadata = await _keyMetadataProvider.ReadExistingAsync(
+                _installationId, confirmSoftwareProviderRisk, cancellationToken);
+        }
+        catch (SoftwareKeyConsentRequiredException)
+        {
+            return await RecordFailureAsync(
+                "software_provider_explicit_consent_required", actorUserId, null, cancellationToken);
         }
         catch (Exception exception) when (exception is CryptographicException or
             UnauthorizedAccessException or InvalidOperationException or ArgumentException or

@@ -153,12 +153,40 @@ public sealed class FirstActivationLocalAdministratorHttpTests : IClassFixture<A
     }
 
     [Fact]
+    public async Task ATakenAdministratorName_IsScopedToThePackagesTenant_AndTheEmailStaysServerWide()
+    {
+        await PristineAsync();
+        var existing = await _factory.WithDatabaseAsync(async db =>
+        {
+            var own = new Domain.Tenant { Name = "own", CustomerReference = "customer-own" };
+            var other = new Domain.Tenant { Name = "other", CustomerReference = "customer-other" };
+            db.Tenants.AddRange(own, other);
+            var user = await TestData.AddUserAsync(db);
+            var row = await db.Users.SingleAsync(item => item.Id == user.Id);
+            row.TenantId = own.Id;
+            await db.SaveChangesAsync();
+            return user;
+        });
+        using var scope = _factory.Services.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<CustomerProvisioningApplyService>();
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
+            existing.Username, "fresh.admin@example.test", "customer-own", token));
+        Assert.Null(await apply.CheckAdministratorAvailableAsync(
+            existing.Username, "fresh.admin@example.test", "customer-other", token));
+        Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
+            "fresh.admin", $"{existing.Username}@example.test", "customer-other", token));
+    }
+
+    [Fact]
     public async Task ATakenAdministratorNameOrEmail_IsDetectedByTheWriteFreeCheck_CaseInsensitively()
     {
         // A door that is still open never has a foreign user behind it (an Unlicensed database is empty; in
         // BootstrapPending only the provisioned administrator of the earlier file exists), so the check that
         // CustomerActivationService runs before the first key, binding, revocation state or row is written is
-        // exercised against the real database directly: any tenant, any letter case, name or e-mail.
+        // exercised against the real database directly: the package's tenant for the name, the whole server for the
+        // e-mail, any letter case.
         await PristineAsync();
         var existing = await _factory.WithDatabaseAsync(db => TestData.AddUserAsync(db));
         using var scope = _factory.Services.CreateScope();
@@ -166,10 +194,10 @@ public sealed class FirstActivationLocalAdministratorHttpTests : IClassFixture<A
         var cancellationToken = TestContext.Current.CancellationToken;
 
         Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
-            existing.Username.ToUpperInvariant(), "fresh.admin@example.test", cancellationToken));
+            existing.Username.ToUpperInvariant(), "fresh.admin@example.test", "no-such-customer", cancellationToken));
         Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
-            "fresh.admin", $"{existing.Username.ToUpperInvariant()}@EXAMPLE.TEST", cancellationToken));
-        Assert.Null(await apply.CheckAdministratorAvailableAsync("fresh.admin", "fresh.admin@example.test", cancellationToken));
+            "fresh.admin", $"{existing.Username.ToUpperInvariant()}@EXAMPLE.TEST", "no-such-customer", cancellationToken));
+        Assert.Null(await apply.CheckAdministratorAvailableAsync("fresh.admin", "fresh.admin@example.test", "no-such-customer", cancellationToken));
         // The check itself writes nothing.
         Assert.Equal((0, 0, 1, 0, 0), await _factory.CountsAsync());
         Assert.Equal(0, await _factory.WithDatabaseAsync(db => db.SecurityAuditEvents.CountAsync()));

@@ -18,6 +18,19 @@ public static class WindowsCngLicenseInstallationKeyCommand
     public static bool IsCommand(string[] args) =>
         args.Length > 0 && string.Equals(args[0], CommandName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The documented refusal of a software provider without consent; exit status 3.</summary>
+    public static bool RefusesSoftwareProvider(string providerName, bool consented, TextWriter error)
+    {
+        if (providerName != WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName || consented)
+            return false;
+
+        error.WriteLine(
+            "Key provisioning failed closed (software_provider_explicit_consent_required): no key was created. " +
+            "Read the software-key risk in docs/KEY_PROTECTION_AUTO_SELECTION.md and run again with " +
+            SoftwareConsentFlag + ".");
+        return true;
+    }
+
     public static int RunOnConsole(string[] args, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -141,8 +154,9 @@ public static class WindowsCngLicenseInstallationKeyCommand
                     : "key_protection_configured_provider";
             }
 
-            // Only the explicit flag carries the software consent; a software provider without it is
-            // refused by the provisioner (software_provider_explicit_consent_required).
+            // Only the explicit flag carries the software consent.
+            if (RefusesSoftwareProvider(creationOptions.ProviderName, explicitSoftwareConsent, Console.Error))
+                return 3;
             var created = WindowsCngLicenseInstallationKeyProvisioner.Create(
                 creationOptions,
                 provisioning.InstallationId,

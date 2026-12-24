@@ -107,16 +107,31 @@ public sealed class InstallationIdentityRecoveryService(
                 return true;
             }
 
-            // The same gate an activation holds while it adopts an identity and saves the binding.
+            // The same gate (this process) and SQL application lock (every process of this database) an activation
+            // holds while it adopts an identity and saves the binding.
             await CustomerActivationService.ProcessGate.WaitAsync(cancellationToken);
+            var sqlLockHeld = false;
+            var connectionOpened = false;
             try
             {
+                if (database.Database.IsSqlServer())
+                {
+                    await database.Database.OpenConnectionAsync(cancellationToken);
+                    connectionOpened = true;
+                    sqlLockHeld = await ActivationSqlLock.TryAcquireAsync(database, cancellationToken);
+                    if (!sqlLockHeld)
+                        return false; // an activation is running; try again later
+                }
+
+                binding.Reload();
+
                 // Re-checked under the gate: an identity adopted meanwhile (configuration reload, a first activation
                 // that saved a binding, a parallel recovery) is never replaced by the poorer recovered binding.
                 if (!NeedsRecovery())
                     return true;
 
-                var acknowledgement = keys.Ensure(installationId, confirmSoftwareProviderRisk: false, createMissing: false);
+                var acknowledgement = await keys.EnsureAsync(
+                    installationId, confirmSoftwareProviderRisk: false, createMissing: false, cancellationToken);
                 var recovered = new InstallationBinding(
                     InstallationBinding.CurrentFormatVersion, installationId, string.Empty, Guid.Empty,
                     acknowledgement.AcknowledgementKeyId,
@@ -128,6 +143,10 @@ public sealed class InstallationIdentityRecoveryService(
             }
             finally
             {
+                if (sqlLockHeld)
+                    await ActivationSqlLock.ReleaseQuietlyAsync(database, logger);
+                if (connectionOpened)
+                    await database.Database.CloseConnectionAsync();
                 CustomerActivationService.ProcessGate.Release();
             }
 

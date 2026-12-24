@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,7 +6,6 @@ using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Provisioning;
 using Infrastructure.Settings;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,8 +70,6 @@ public sealed record CustomerActivationResult(
 /// </summary>
 public sealed class CustomerActivationService
 {
-    private const string LockResource = "faranou:licensing:first-activation";
-    private const int SqlLockTimeoutMilliseconds = 5_000;
     private static readonly TimeSpan SnapshotClockSkew = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
 
@@ -105,6 +101,7 @@ public sealed class CustomerActivationService
     private readonly IActivationKeyProvisioner _keys;
     private readonly IOptions<WindowsCngCustomerAcknowledgementSigningOptions> _signing;
     private readonly IConfiguration _configuration;
+    private readonly IOptions<KeyProtection.KeyProtectionOptions> _keyProtection;
 
     public CustomerActivationService(
         Data.DatabaseContext database,
@@ -124,8 +121,10 @@ public sealed class CustomerActivationService
         InstallationBindingStore binding,
         IActivationKeyProvisioner keys,
         IOptions<WindowsCngCustomerAcknowledgementSigningOptions> signing,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IOptions<KeyProtection.KeyProtectionOptions> keyProtection)
     {
+        _keyProtection = keyProtection;
         _binding = binding;
         _keys = keys;
         _signing = signing;
@@ -165,10 +164,11 @@ public sealed class CustomerActivationService
             phase,
             _gate.Value.NormalisedDeploymentMode.ToLowerInvariant(),
             configured,
-            string.Equals(
-                _keyOptions.Value.ProviderName,
-                WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
-                StringComparison.Ordinal),
+            // With automatic selection the configured acknowledgement provider is not used; without it either
+            // configured software provider needs the consent.
+            _keyOptions.Value.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName ||
+            !(_keyProtection.Value is { Enabled: true, AutoSelectProvider: true }) &&
+            _signing.Value.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
             IsCloud);
     }
 
@@ -283,10 +283,13 @@ public sealed class CustomerActivationService
                 // before the connection returns to the pool; pooling's sp_reset_connection is only a backstop.
                 await _database.Database.OpenConnectionAsync(cancellationToken);
                 connectionOpened = true;
-                sqlLockHeld = await TryAcquireSqlLockAsync(cancellationToken);
+                sqlLockHeld = await ActivationSqlLock.TryAcquireAsync(_database, cancellationToken);
                 if (!sqlLockHeld)
                     return CustomerActivationResult.Failure("activation_busy");
             }
+
+            // Another process may have saved a binding before this one got the lock.
+            _binding.Reload();
 
             return await ActivateLockedAsync(
                 bundle!, administrator, confirmSoftwareProviderRisk, remoteIpAddress, cancellationToken);
@@ -294,7 +297,7 @@ public sealed class CustomerActivationService
         finally
         {
             if (sqlLockHeld)
-                await ReleaseSqlLockQuietlyAsync();
+                await ActivationSqlLock.ReleaseQuietlyAsync(_database, _logger);
             if (connectionOpened)
                 await _database.Database.CloseConnectionAsync();
             ProcessGate.Release();
@@ -345,8 +348,11 @@ public sealed class CustomerActivationService
     private async Task<string?> FindIdentityPinAsync(string installationId, CancellationToken cancellationToken)
     {
         // An identity row of any state names the installation its enrolled key belongs to.
-        if (await _database.InstallationIdentities.AsNoTracking()
-                .AnyAsync(item => item.InstallationId != installationId, cancellationToken))
+        // Compared here, ordinally: the column's collation would treat IDs differing only in letter case as equal.
+        var enrolled = await _database.InstallationIdentities.AsNoTracking()
+            .Select(item => item.InstallationId)
+            .ToListAsync(cancellationToken);
+        if (enrolled.Any(item => !string.Equals(item, installationId, StringComparison.Ordinal)))
             return "provisioning_installation_mismatch";
 
         var bound = _binding.Current;
@@ -417,7 +423,8 @@ public sealed class CustomerActivationService
     {
         // With an identity row nothing is created, but the existing acknowledgement public half is read back.
         var createMissing = !await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken);
-        var keys = _keys.Ensure(identity.InstallationId, confirmSoftwareProviderRisk, createMissing);
+        var keys = await _keys.EnsureAsync(
+            identity.InstallationId, confirmSoftwareProviderRisk, createMissing, cancellationToken);
         if (!keys.Success)
             return keys.ErrorCode ?? "installation_identity_key_unavailable";
 
@@ -657,7 +664,8 @@ public sealed class CustomerActivationService
         // binding, revocation state or license exists; the apply step repeats the check inside its transaction.
         if (checkedBundle.RequiresAdministrator &&
             await _provisioningApply.CheckAdministratorAvailableAsync(
-                administrator!.UserName, administrator.Email, cancellationToken) is not null)
+                administrator!.UserName, administrator.Email, verified[0].Payload.CustomerReference,
+                cancellationToken) is not null)
         {
             _logger.LogWarning("First activation refused: {ErrorCode}.", "activation_administrator_invalid");
             return CustomerActivationResult.Failure("activation_administrator_invalid");
@@ -741,7 +749,8 @@ public sealed class CustomerActivationService
                 payload.InitialAdminUserName ?? administrator!.UserName.Trim(), applied.EnrollmentToken));
         }
 
-        if (anyNew)
+        // A newly accepted revocation state is a change of its own, even when the license and packages were replays.
+        if (anyNew || revocation.Changed)
             await WriteAuditQuietlyAsync(
                 "InstallationActivationApplied", phase, null, remoteIpAddress,
                 new
@@ -851,37 +860,6 @@ public sealed class CustomerActivationService
         {
             _logger.LogError("Could not persist activation audit event. ExceptionType={ExceptionType}.", exception.GetType().FullName);
             _database.ChangeTracker.Clear();
-        }
-    }
-
-    private async Task<bool> TryAcquireSqlLockAsync(CancellationToken cancellationToken)
-    {
-        var result = new SqlParameter("@result", SqlDbType.Int) { Direction = ParameterDirection.Output };
-        await _database.Database.ExecuteSqlRawAsync(
-            "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
-            "@LockOwner = 'Session', @LockTimeout = @timeout;",
-            new object[]
-            {
-                result,
-                new SqlParameter("@resource", LockResource),
-                new SqlParameter("@timeout", SqlLockTimeoutMilliseconds)
-            },
-            cancellationToken);
-        return result.Value is int code && code >= 0;
-    }
-
-    private async Task ReleaseSqlLockQuietlyAsync()
-    {
-        try
-        {
-            await _database.Database.ExecuteSqlRawAsync(
-                "EXEC sp_releaseapplock @Resource = @resource, @LockOwner = 'Session';",
-                new SqlParameter("@resource", LockResource));
-        }
-        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException or SqlException)
-        {
-            // The lock dies with the connection when it is closed right after; never mask the result.
-            _logger.LogWarning("Could not release the activation lock explicitly. ExceptionType={ExceptionType}.", exception.GetType().FullName);
         }
     }
 }

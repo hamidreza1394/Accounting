@@ -5,9 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Infrastructure.Licensing;
 
 /// <summary>Outcome of the revocation-snapshot step of the first activation.</summary>
-public sealed record ActivationRevocationStepResult(bool Success, string? ErrorCode)
+public sealed record ActivationRevocationStepResult(bool Success, string? ErrorCode, bool Changed = false)
 {
-    public static ActivationRevocationStepResult Applied() => new(true, null);
+    /// <param name="changed">A new revocation state was accepted (false for a replay or a superseded snapshot).</param>
+    public static ActivationRevocationStepResult Applied(bool changed = false) => new(true, null, changed);
 
     public static ActivationRevocationStepResult Failed(string errorCode) => new(false, errorCode);
 }
@@ -96,7 +97,7 @@ public sealed class ApplierActivationRevocationStep(
             ? await applier.ApplyAllowingExpiredAsync(snapshot, null, cancellationToken)
             : await applier.ApplyAsync(snapshot, null, cancellationToken);
         if (result.Success)
-            return ActivationRevocationStepResult.Applied();
+            return ActivationRevocationStepResult.Applied(changed: !result.AlreadyApplied);
 
         // The applier reports a sequence refusal only after it verified the signature and validity, so an older
         // snapshot (the file was issued before a later one was applied) has nothing left to add.

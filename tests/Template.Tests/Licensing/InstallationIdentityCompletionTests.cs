@@ -231,8 +231,9 @@ public sealed class InstallationIdentityCompletionTests : IDisposable
 
     private sealed class NoKeys : IActivationKeyProvisioner
     {
-        public ActivationKeyResult Ensure(string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true) =>
-            new(true, null);
+        public Task<ActivationKeyResult> EnsureAsync(
+            string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
+            CancellationToken cancellationToken = default) => Task.FromResult(new ActivationKeyResult(true, null));
     }
 
     /// <summary>Throws "database not ready" for the first attempts, then hands out real scopes.</summary>

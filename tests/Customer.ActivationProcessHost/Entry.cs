@@ -172,9 +172,10 @@ internal static class Entry
 
     private sealed class KeyMetadata : ILocalInstallationKeyMetadataProvider
     {
-        public WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(string installationId, bool softwareProviderRiskConsentRecorded) =>
-            new("key-name", "identity-key-1", WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
-                LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false);
+        public Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(string installationId,
+            bool softwareProviderRiskConsentRecorded, CancellationToken cancellationToken = default) =>
+            Task.FromResult<WindowsCngLicenseInstallationKeyProvisioningResult>(new("key-name", "identity-key-1", WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false));
     }
 
     private sealed class ValidProof : IInstallationIdentityProofVerifier

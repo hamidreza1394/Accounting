@@ -122,8 +122,9 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
     internal sealed class FakeInstallationKeyMetadataProvider(TestSigningKey key)
         : CustomerLicensing.ILocalInstallationKeyMetadataProvider
     {
-        public CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(
-            string installationId, bool softwareProviderRiskConsentRecorded) => key.Metadata;
+        public Task<CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
+            string installationId, bool softwareProviderRiskConsentRecorded,
+            CancellationToken cancellationToken = default) => Task.FromResult(key.Metadata);
     }
 
     internal sealed class FakeInventoryCollector(CustomerRegistration.InstallationServerInventoryFacts facts)

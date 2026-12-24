@@ -96,11 +96,23 @@ public sealed class InstallationBindingStore
         }
     }
 
+    /// <summary>Forgets the cached value, so the next read sees what another process wrote.</summary>
+    public void Reload()
+    {
+        lock (_gate)
+        {
+            _loaded = false;
+            _current = null;
+        }
+    }
+
     /// <summary>
     /// Flushed to disk and atomically replaced, so a crash never leaves half a file; then copied. The primary file
     /// is the save: as soon as it is replaced the cached binding follows it, so a later failure of the backup copy
-    /// can never leave the process remembering a different identity than the disk. A failed backup is reported
-    /// as a warning (the next save rewrites it); only a failed primary write is an error.
+    /// can never leave the process remembering a different identity than the disk. A backup holding older content
+    /// is removed before the primary is replaced (only while the primary is itself usable), so neither a crash nor a
+    /// failed rewrite leaves it to restore an old identity. A failed backup rewrite is then only a warning; it is an
+    /// error only when an older usable backup could not be removed.
     /// </summary>
     public void Save(InstallationBinding binding)
     {
@@ -109,6 +121,8 @@ public sealed class InstallationBindingStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var content = JsonSerializer.SerializeToUtf8Bytes(binding, JsonOptions);
+            if (ReadFile(_path, out _) == FileState.Usable && IsStaleBackup(binding))
+                TryDeleteBackup();
             Write(_path, content);
             _current = binding;
             _loaded = true;
@@ -121,7 +135,27 @@ public sealed class InstallationBindingStore
                 _logger?.LogWarning(
                     "The installation binding was saved, but its backup copy could not be written. ExceptionType={ExceptionType}.",
                     exception.GetType().FullName);
+                if (IsStaleBackup(binding))
+                    TryDeleteBackup();
+                if (IsStaleBackup(binding))
+                    throw new IOException("An outdated installation binding backup could not be removed.", exception);
             }
+        }
+    }
+
+    private bool IsStaleBackup(InstallationBinding binding) =>
+        ReadFile(_path + BackupSuffix, out var copy) == FileState.Usable && copy != binding;
+
+    private void TryDeleteBackup()
+    {
+        try
+        {
+            File.Delete(_path + BackupSuffix);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogError("The outdated binding backup could not be removed. ExceptionType={ExceptionType}.",
+                exception.GetType().FullName);
         }
     }
 

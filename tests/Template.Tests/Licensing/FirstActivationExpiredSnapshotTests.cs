@@ -164,4 +164,48 @@ public sealed class FirstActivationExpiredSnapshotTests
         Assert.Contains("offline_revocation_payload_invalid", refused.Body);
         Assert.Equal((0, 0, 0, 0, 0), await factory.CountsAsync());
     }
+
+    [Fact]
+    public async Task ANewerExpiredSnapshot_WithNothingElseNew_IsAcceptedAndAudited()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
+        using var trust = new DurableTrust();
+        using var factory = new RealRevocationActivationFactory(trust);
+        await factory.InitializeAsync();
+        await factory.ResetAsync();
+        var now = DateTimeOffset.UtcNow;
+        var license = trust.Material.SignLicense().Payload with
+        {
+            IssuedAtUtc = now.AddDays(-20),
+            DeploymentModel = LicenseDeploymentModels.Dedicated
+        };
+        var envelope = trust.Material.SignPayload(CanonicalJson.SerializePayload(license));
+        var package = trust.Material.SignPackage();
+
+        string File(long sequence, DateTimeOffset issued)
+        {
+            var json = OfflineRevocationListValidator.Serialize(
+                new OfflineRevocationList(1, "list-expired-" + sequence, sequence, issued, now.AddDays(-1), []));
+            return trust.Material.Bundle(envelope: envelope, package: package, snapshot: new OfflineRevocationListEnvelope(
+                1, DurableTrust.RevocationKeyId, LicenseAlgorithms.EcdsaP256Sha256, json,
+                Convert.ToBase64String(trust.RevocationKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
+                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation))));
+        }
+
+        async Task<int> AuditsAsync() => await factory.WithDatabaseAsync(db =>
+            db.SecurityAuditEvents.CountAsync(item => item.EventType == "InstallationActivationApplied"));
+
+        var first = File(1, now.AddDays(-10));
+        var response = await factory.PostActivationAsync(factory.CreateLocalBrowser(), first);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, await AuditsAsync());
+
+        // The identical file changes nothing and adds no record.
+        Assert.True((await factory.PostActivationAsync(factory.CreateLocalBrowser(), first)).IsSuccessStatusCode);
+        Assert.Equal(1, await AuditsAsync());
+
+        var newer = await factory.PostActivationAsync(factory.CreateLocalBrowser(), File(2, now.AddDays(-5)));
+        Assert.True(newer.IsSuccessStatusCode, await newer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, await AuditsAsync());
+    }
 }

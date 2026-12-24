@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using Infrastructure.Licensing;
 using Infrastructure.Licensing.KeyProtection;
+using Infrastructure.Provisioning;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Template.Tests.Integration;
@@ -94,5 +97,69 @@ public sealed class ActivationKeyConsentTests
         Assert.Equal(Tpm, Resolve(false, Select(TpmAvailabilityState.Absent), consented: true).Provider);
         Assert.IsType<SoftwareKeyConsentRequiredException>(Resolve(false, null, consented: false, configured: Software).Error);
         Assert.Equal(Software, Resolve(false, null, consented: true, configured: Software).Provider);
+    }
+
+    [Theory]
+    [InlineData(true, Tpm, Software)]
+    [InlineData(false, Software, Tpm)]
+    public void ASoftwareAcknowledgementKey_NeedsConsent_EvenWhenTheLicenseKeyDoesNot(
+        bool autoSelect, string configured, string selected)
+    {
+        Assert.Throws<SoftwareKeyConsentRequiredException>(() =>
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, false));
+        Assert.Equal(Software,
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, true));
+    }
+
+    [Fact]
+    public void SelectingTheSoftwareProvider_IsNeverConsent()
+    {
+        Assert.Throws<SoftwareKeyConsentRequiredException>(
+            () => AutoSelectingInstallationKeyMetadataProvider.RequireSoftwareConsent(Software, consented: false));
+        AutoSelectingInstallationKeyMetadataProvider.RequireSoftwareConsent(Software, consented: true);
+        AutoSelectingInstallationKeyMetadataProvider.RequireSoftwareConsent(Tpm, consented: false);
+    }
+
+    [Fact]
+    public async Task AsynchronousSelection_AsksForConsent_AndHonoursCancellation()
+    {
+        var provisioner = new WindowsCngActivationKeyProvisioner(
+            Options.Create(new WindowsCngLicenseInstallationKeyOptions()),
+            Options.Create(new WindowsCngCustomerAcknowledgementSigningOptions()),
+            Options.Create(new KeyProtectionOptions { Enabled = true, AutoSelectProvider = true }),
+            new KeyProtectionProviderSelector(), new NoTpmProber(),
+            NullLogger<WindowsCngActivationKeyProvisioner>.Instance);
+        var token = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<SoftwareKeyConsentRequiredException>(
+            () => provisioner.SelectProviderAsync("install-0001", false, token));
+        Assert.Equal(Software, await provisioner.SelectProviderAsync("install-0001", true, token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => provisioner.SelectProviderAsync("install-0001", true, new CancellationToken(canceled: true)));
+    }
+
+    [Theory]
+    [InlineData(Software, false, true)]
+    [InlineData(Software, true, false)]
+    [InlineData(Tpm, false, false)]
+    public void TheKeyCommand_RefusesASoftwareKeyWithoutTheConsentFlag(string provider, bool consented, bool refused)
+    {
+        var error = new StringWriter();
+
+        Assert.Equal(refused, WindowsCngLicenseInstallationKeyCommand.RefusesSoftwareProvider(provider, consented, error));
+
+        if (refused)
+            Assert.Contains("software_provider_explicit_consent_required", error.ToString());
+        else
+            Assert.Empty(error.ToString());
+    }
+
+    private sealed class NoTpmProber : IKeyProtectionRuntimeProber
+    {
+        public Tpm2ProbeReport ProbeTpm(string installationId) =>
+            new(TpmAvailabilityState.Absent, null, null, false, KeyProtectionReasonCodes.TpmAbsent, null);
+        public DpapiProbeReport ProbeDpapi(string installationId, string storageDirectory) => DpapiUsable;
+        public CngSoftwareKspProbeReport ProbeCngSoftwareKsp(string installationId) => CngUsable;
+        public ServiceAccountProtectionReport ProbeServiceAccount(string keyStorageDirectory) => ServiceAccountUsable;
     }
 }

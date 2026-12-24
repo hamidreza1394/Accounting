@@ -57,14 +57,16 @@ internal sealed class UnboundActivationFactory : ActivationFactory
         public List<bool> CreateMissing { get; } = [];
         public bool TpmUnusable { get; set; }
 
-        public ActivationKeyResult Ensure(string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true)
+        public Task<ActivationKeyResult> EnsureAsync(
+            string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
+            CancellationToken cancellationToken = default)
         {
             Calls.Add(installationId);
             CreateMissing.Add(createMissing);
             if (TpmUnusable && !confirmSoftwareProviderRisk)
-                return new ActivationKeyResult(false, WindowsCngActivationKeyProvisioner.ConsentRequired);
-            return new ActivationKeyResult(true, null, "customer-ack-test-key",
-                Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+                return Task.FromResult(new ActivationKeyResult(false, WindowsCngActivationKeyProvisioner.ConsentRequired));
+            return Task.FromResult(new ActivationKeyResult(true, null, "customer-ack-test-key",
+                Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())));
         }
     }
 }
@@ -330,5 +332,42 @@ public sealed class FirstActivationIdentityAdoptionTests
         Assert.Equal("installation-bound-0001", partly.InstallationId);
         Assert.Equal("configured-customer", partly.CustomerReference);
         Assert.False(partly.CustomerReferenceFromBinding);
+    }
+}
+
+[Collection(ActivationHttp.CollectionName)]
+public sealed class FirstActivationIdentityCasePinTests
+{
+    [Fact]
+    public async Task AnEnrolledIdDifferingOnlyInLetterCase_IsAnotherInstallation_OnSqlServer()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
+        using var factory = new UnboundActivationFactory();
+        await factory.InitializeAsync();
+        await factory.ResetAsync();
+        await factory.WithDatabaseAsync(async db =>
+        {
+            db.InstallationIdentities.Add(new Domain.InstallationIdentity
+            {
+                InstallationId = ActivationHttp.InstallationId.ToUpperInvariant(),
+                KeyId = "license-install-1",
+                KeyVersion = 1,
+                ProviderName = WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+                OsInstallationMarkerDigest = new string('a', 64),
+                PublicKeyFingerprint = new string('b', 64),
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String([1, 2, 3]),
+                State = Domain.InstallationIdentity.StateCurrent
+            });
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        var response = await factory.PostActivationAsync(factory.CreateLocalBrowser(), factory.Material.Bundle());
+
+        Assert.Equal("provisioning_installation_mismatch", await ActivationFactory.ErrorCodeAsync(response));
+        Assert.Equal((0, 1, 0, 0, 0), await factory.CountsAsync());
+        Assert.False(File.Exists(factory.BindingFile));
+        Assert.Empty(factory.Keys.Calls);
     }
 }

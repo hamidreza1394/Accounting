@@ -21,7 +21,9 @@ public sealed record ActivationKeyResult(
 /// </summary>
 public interface IActivationKeyProvisioner
 {
-    ActivationKeyResult Ensure(string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true);
+    Task<ActivationKeyResult> EnsureAsync(
+        string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class SoftwareKeyConsentRequiredException()
@@ -71,7 +73,23 @@ public sealed class WindowsCngActivationKeyProvisioner(
         return provider;
     }
 
-    public ActivationKeyResult Ensure(string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true)
+    /// <summary>
+    /// The acknowledgement key is a second, independent key: with automatic selection it follows the selected
+    /// provider, otherwise its own configured one, and a software one needs the same consent of the activation
+    /// request (the single consent of that request covers both software keys of this installation, D-164).
+    /// </summary>
+    public static string ResolveAcknowledgementProvider(
+        bool autoSelect, string configuredProvider, string selectedProvider, bool consented)
+    {
+        var provider = autoSelect ? selectedProvider : configuredProvider;
+        if (provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented)
+            throw new SoftwareKeyConsentRequiredException();
+        return provider;
+    }
+
+    public async Task<ActivationKeyResult> EnsureAsync(
+        string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
+        CancellationToken cancellationToken = default)
     {
         // Nothing to create off Windows; identity enrollment stays fail-closed there.
         if (!OperatingSystem.IsWindows())
@@ -82,9 +100,12 @@ public sealed class WindowsCngActivationKeyProvisioner(
             if (!createMissing)
                 return ReadAcknowledgementKey(installationId);
 
-            var provider = SelectProvider(installationId, confirmSoftwareProviderRisk);
+            // Both providers and their consent are decided before the first key is created: a refusal leaves nothing.
+            var provider = await SelectProviderAsync(installationId, confirmSoftwareProviderRisk, cancellationToken);
+            var acknowledgementProvider = ResolveAcknowledgementProvider(
+                AutoSelect, signingOptions.Value.ProviderName, provider, confirmSoftwareProviderRisk);
             EnsureLicenseKey(installationId, provider, confirmSoftwareProviderRisk);
-            return EnsureAcknowledgementKey(installationId, provider);
+            return EnsureAcknowledgementKey(installationId, acknowledgementProvider);
         }
         catch (SoftwareKeyConsentRequiredException)
         {
@@ -104,8 +125,9 @@ public sealed class WindowsCngActivationKeyProvisioner(
 
     private bool AutoSelect => keyProtectionOptions.Value is { Enabled: true, AutoSelectProvider: true };
 
-    [SupportedOSPlatform("windows")]
-    private string SelectProvider(string installationId, bool confirmSoftwareProviderRisk)
+    /// <summary>Probes and decides the installation-key provider; creates nothing.</summary>
+    public async Task<string> SelectProviderAsync(
+        string installationId, bool confirmSoftwareProviderRisk, CancellationToken cancellationToken)
     {
         KeyProtectionSelection? selection = null;
         if (AutoSelect)
@@ -115,7 +137,7 @@ public sealed class WindowsCngActivationKeyProvisioner(
             var providers = KeyProtectionProviderCatalog.CreateProviders(
                 prober, installationId, KeyProtectionProviderCatalog.ResolveStorageDirectory(keyProtectionOptions));
             var (tpm, dpapi, cng, serviceAccount) =
-                KeyProtectionProviderCatalog.ProbeAllAsync(providers).GetAwaiter().GetResult();
+                await KeyProtectionProviderCatalog.ProbeAllAsync(providers, cancellationToken);
             selection = selector.Select(tpm, dpapi, cng, serviceAccount,
                 allowVirtualTpm: keyProtectionOptions.Value.AllowVirtualTpm,
                 selectedAtUtc: DateTimeOffset.UtcNow);
@@ -147,14 +169,12 @@ public sealed class WindowsCngActivationKeyProvisioner(
     }
 
     /// <summary>
-    /// The acknowledgement key lives in the provider selected for this activation; with an explicit configuration
-    /// the configured acknowledgement provider is itself the deployment's choice (D-055 appendix).
+    /// The acknowledgement key in the provider <see cref="ResolveAcknowledgementProvider"/> allowed.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private ActivationKeyResult EnsureAcknowledgementKey(string installationId, string selectedProvider)
+    private ActivationKeyResult EnsureAcknowledgementKey(string installationId, string provider)
     {
         var configured = signingOptions.Value;
-        var provider = AutoSelect ? selectedProvider : configured.ProviderName;
         var keyName = WindowsCngCustomerAcknowledgementKeyProvisioner.GetKeyName(installationId, configured.KeyVersion);
         if (!Exists(keyName, provider, configured.MachineKey))
         {
