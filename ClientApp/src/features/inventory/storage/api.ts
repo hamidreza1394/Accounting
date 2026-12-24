@@ -304,7 +304,7 @@ export async function saveCenter(
 const attachmentPath = (centerId: string, id: string) =>
   `${centersPath}/${encodeURIComponent(centerId)}/attachments/${encodeURIComponent(id)}`;
 export const attachmentUrl = (centerId: string, id: string) => apiUrl(attachmentPath(centerId, id));
-export async function uploadAttachment(centerId: string, periodId: string, file: File): Promise<void> {
+export async function uploadAttachment(centerId: string, periodId: string, uploadId: string, file: File): Promise<void> {
   // The module gate accepts JSON bodies only, so the bytes travel as base64.
   const content = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -312,8 +312,17 @@ export async function uploadAttachment(centerId: string, periodId: string, file:
     reader.onerror = () => reject(new Error('file_read_failed'));
     reader.readAsDataURL(file);
   });
-  await sendJson('POST', `${centersPath}/${encodeURIComponent(centerId)}/attachments`, { periodId, name: file.name, content });
+  await sendJson('POST', `${centersPath}/${encodeURIComponent(centerId)}/attachments`, { periodId, uploadId, name: file.name, content });
 }
+/** A random UUID. `crypto.randomUUID` is missing when the application is served over plain HTTP. */
+export function newUploadId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export async function removeAttachment(centerId: string, periodId: string, id: string): Promise<void> {
   try {
     await sendJson('POST', `${attachmentPath(centerId, id)}/delete`, { periodId });

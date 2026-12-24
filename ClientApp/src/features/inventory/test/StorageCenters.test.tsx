@@ -382,7 +382,7 @@ describe('StorageCenterForm', () => {
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', name: 'نامه.txt', content: 'YWJj' }]));
+    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', uploadId: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'نامه.txt', content: 'YWJj' }]));
   });
 });
 
@@ -412,11 +412,11 @@ describe('StorageCenterForm after a failed upload', () => {
 describe('StorageCenterForm attachments and new records', () => {
   it('does not upload again a file whose upload succeeded although the answer was lost', async () => {
     let stored = false;
-    const api = stubApi({
+    const api: ReturnType<typeof stubApi> = stubApi({
       ...routes,
       'GET /api/v1/inventory/storage-centers/c1': () => ({
         status: 200,
-        body: detail(stored ? { rowVersion: 'v2', attachments: [{ id: 'a1', name: 'نامه.txt', size: 3 }] } : {}),
+        body: detail(stored ? { rowVersion: 'v2', attachments: [{ id: (sent(api, 'POST')[0] as { uploadId: string }).uploadId, name: 'نامه.txt', size: 3 }] } : {}),
       }),
       'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
       'POST /api/v1/inventory/storage-centers/c1/attachments': () => {
@@ -439,11 +439,11 @@ describe('StorageCenterForm attachments and new records', () => {
 
   it('keeps a refused file that has the name and size of one just uploaded', async () => {
     let uploads = 0;
-    stubApi({
+    const api: ReturnType<typeof stubApi> = stubApi({
       ...routes,
       'GET /api/v1/inventory/storage-centers/c1': () => ({
         status: 200,
-        body: detail(uploads > 0 ? { rowVersion: 'v2', attachments: [{ id: 'a1', name: 'نامه.txt', size: 3 }] } : {}),
+        body: detail(uploads > 0 ? { rowVersion: 'v2', attachments: [{ id: (sent(api, 'POST')[0] as { uploadId: string }).uploadId, name: 'نامه.txt', size: 3 }] } : {}),
       }),
       'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
       'POST /api/v1/inventory/storage-centers/c1/attachments': () => ((uploads += 1) === 1 ? { status: 204 } : { status: 429, body: {} }),
@@ -458,7 +458,12 @@ describe('StorageCenterForm attachments and new records', () => {
 
     // One stored and one still waiting, so saving stays possible.
     await waitFor(() => expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۲'));
-    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The refused file is the one sent again, under the same id.
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(3));
+    const posts = sent(api, 'POST') as { uploadId: string; content: string }[];
+    expect(posts[2]).toMatchObject({ uploadId: posts[1]!.uploadId, content: 'eHl6' });
   });
 
   it('takes no files from a user who may create but not edit', async () => {
