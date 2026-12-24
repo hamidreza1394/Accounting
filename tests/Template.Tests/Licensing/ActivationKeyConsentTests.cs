@@ -162,4 +162,19 @@ public sealed class ActivationKeyConsentTests
         public CngSoftwareKspProbeReport ProbeCngSoftwareKsp(string installationId) => CngUsable;
         public ServiceAccountProtectionReport ProbeServiceAccount(string keyStorageDirectory) => ServiceAccountUsable;
     }
+
+    [Theory]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, false, false, false)]
+    public void StateAsksForConsent_OnlyForAConfiguredProviderThatWillBeUsed(
+        bool autoSelect, bool softwareLicenseKey, bool softwareAcknowledgementKey, bool expected)
+    {
+        static string Provider(bool software) =>
+            software ? WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName : "Microsoft Platform Crypto Provider";
+
+        Assert.Equal(expected, WindowsCngActivationKeyProvisioner.ConfiguredSoftwareKeyNeedsConsent(
+            autoSelect, Provider(softwareLicenseKey), Provider(softwareAcknowledgementKey)));
+    }
 }

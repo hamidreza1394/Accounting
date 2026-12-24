@@ -78,6 +78,15 @@ public sealed class WindowsCngActivationKeyProvisioner(
     /// provider, otherwise its own configured one, and a software one needs the same consent of the activation
     /// request (the single consent of that request covers both software keys of this installation, D-164).
     /// </summary>
+    public static bool ConfiguredSoftwareKeyNeedsConsent(
+        bool autoSelect, string licenseProvider, string acknowledgementProvider) =>
+        // Automatic selection ignores both configured providers; the selected one is only known after probing, and
+        // activation then answers with the consent-required code.
+        !autoSelect &&
+        (licenseProvider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName ||
+         acknowledgementProvider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName);
+
+    /// <summary>The acknowledgement key's provider, refused when it is a software provider without consent.</summary>
     public static string ResolveAcknowledgementProvider(
         bool autoSelect, string configuredProvider, string selectedProvider, bool consented)
     {

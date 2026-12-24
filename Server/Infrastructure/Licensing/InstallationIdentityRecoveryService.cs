@@ -137,9 +137,11 @@ public sealed class InstallationIdentityRecoveryService(
                     acknowledgement.AcknowledgementKeyId,
                     acknowledgement.AcknowledgementPublicKey,
                     acknowledgement.AcknowledgementProviderName);
-                binding.Save(recovered);
-                InstallationBindingOptionsSetup.Apply(settings.Value, recovered);
-                InstallationBindingOptionsSetup.Apply(signing.Value, recovered, configuration);
+                binding.Save(recovered, saved =>
+                {
+                    InstallationBindingOptionsSetup.Apply(settings.Value, saved);
+                    InstallationBindingOptionsSetup.Apply(signing.Value, saved, configuration);
+                });
             }
             finally
             {

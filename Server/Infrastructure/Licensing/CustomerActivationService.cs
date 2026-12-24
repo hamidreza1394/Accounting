@@ -164,11 +164,9 @@ public sealed class CustomerActivationService
             phase,
             _gate.Value.NormalisedDeploymentMode.ToLowerInvariant(),
             configured,
-            // With automatic selection the configured acknowledgement provider is not used; without it either
-            // configured software provider needs the consent.
-            _keyOptions.Value.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName ||
-            !(_keyProtection.Value is { Enabled: true, AutoSelectProvider: true }) &&
-            _signing.Value.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+            WindowsCngActivationKeyProvisioner.ConfiguredSoftwareKeyNeedsConsent(
+                _keyProtection.Value is { Enabled: true, AutoSelectProvider: true },
+                _keyOptions.Value.ProviderName, _signing.Value.ProviderName),
             IsCloud);
     }
 
@@ -445,7 +443,11 @@ public sealed class CustomerActivationService
             keys.AcknowledgementProviderName ?? previous?.AcknowledgementProviderName);
         try
         {
-            _binding.Save(binding);
+            _binding.Save(binding, saved =>
+            {
+                InstallationBindingOptionsSetup.Apply(_settings.Value, saved);
+                InstallationBindingOptionsSetup.Apply(_signing.Value, saved, _configuration);
+            });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -454,8 +456,6 @@ public sealed class CustomerActivationService
             return "installation_binding_unavailable";
         }
 
-        InstallationBindingOptionsSetup.Apply(_settings.Value, binding);
-        InstallationBindingOptionsSetup.Apply(_signing.Value, binding, _configuration);
         return null;
     }
 

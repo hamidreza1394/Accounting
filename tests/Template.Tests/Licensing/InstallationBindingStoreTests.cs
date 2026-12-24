@@ -80,8 +80,10 @@ public sealed class InstallationBindingStoreTests : IDisposable
             File.WriteAllText(Primary, "{ half");
         BlockWriting(Backup);
 
-        Store().Save(Newer);
+        InstallationBinding? committed = null;
+        Store().Save(Newer, saved => committed = saved);
 
+        Assert.Equal(Newer, committed);
         Assert.Equal(Newer, Store().Current);
         Assert.False(File.Exists(Backup));
         File.Delete(Primary);
@@ -95,7 +97,9 @@ public sealed class InstallationBindingStoreTests : IDisposable
         File.WriteAllText(Primary, "{ half");
         BlockWriting(Primary);
 
-        Assert.ThrowsAny<Exception>(() => Store().Save(Newer));
+        var committed = false;
+        Assert.ThrowsAny<Exception>(() => Store().Save(Newer, _ => committed = true));
+        Assert.False(committed);
 
         Assert.Equal(Binding, Store().Current);
     }

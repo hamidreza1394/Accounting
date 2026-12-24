@@ -112,9 +112,10 @@ public sealed class InstallationBindingStore
     /// can never leave the process remembering a different identity than the disk. A backup holding older content
     /// is removed before the primary is replaced (only while the primary is itself usable), so neither a crash nor a
     /// failed rewrite leaves it to restore an old identity. A failed backup rewrite is then only a warning; it is an
-    /// error only when an older usable backup could not be removed.
+    /// error only when an older usable backup could not be removed. <paramref name="committed"/> runs as soon as the
+    /// primary is replaced, so the live options follow the disk even when the save then reports that error.
     /// </summary>
-    public void Save(InstallationBinding binding)
+    public void Save(InstallationBinding binding, Action<InstallationBinding>? committed = null)
     {
         ArgumentNullException.ThrowIfNull(binding);
         lock (_gate)
@@ -126,6 +127,7 @@ public sealed class InstallationBindingStore
             Write(_path, content);
             _current = binding;
             _loaded = true;
+            committed?.Invoke(binding);
             try
             {
                 Write(_path + BackupSuffix, content);

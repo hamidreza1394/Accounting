@@ -71,6 +71,24 @@ public sealed class ActivationLockSqlTests
     }
 
     [Fact]
+    public async Task AnApplyInsideAnActivation_ReleasesOnlyItsOwnHold()
+    {
+        using var factory = await PristineAsync();
+        var token = TestContext.Current.CancellationToken;
+        var activation = await HoldAsActivationAsync(factory);
+
+        // The provisioning apply takes its shared hold on the activation's own context and connection.
+        var nested = await ActivationSqlLock.TryHoldOffActivationAsync(Database(activation), NullLogger.Instance, token);
+        Assert.NotNull(nested);
+        await nested.DisposeAsync();
+
+        Assert.Equal(System.Data.ConnectionState.Open, Database(activation).Database.GetDbConnection().State);
+        using var other = factory.Services.CreateScope();
+        Assert.Null(await ActivationSqlLock.TryHoldOffActivationAsync(Database(other), NullLogger.Instance, token));
+        await ReleaseAsync(activation);
+    }
+
+    [Fact]
     public async Task UserCreationDuringAnActivation_IsRefused_AndWritesNothing()
     {
         using var factory = await PristineAsync();
