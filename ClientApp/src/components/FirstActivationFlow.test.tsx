@@ -69,8 +69,8 @@ describe('First activation flow (anonymous)', () => {
 
 		// Built at run time so no credential-shaped literal is committed.
 		const password = ['Aa1', '!', Math.random().toString(36).slice(2, 12), 'zQ'].join('');
-		fireEvent.change(screen.getByLabelText(/گذرواژه جدید/), { target: { value: password } });
-		fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^گذرواژه جدید/), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: password } });
 		fireEvent.click(screen.getByRole('button', { name: 'تعیین گذرواژه مدیر' }));
 
 		const login = await screen.findByText('رفتن به صفحه ورود');
@@ -97,16 +97,16 @@ describe('First activation flow (anonymous)', () => {
 		expect(calls).not.toContain('/api/v1/licensing/activation');
 
 		const password = ['Aa1', '!', Math.random().toString(36).slice(2, 12), 'zQ'].join('');
-		fireEvent.change(screen.getByLabelText('نام کاربری'), { target: { value: 'local.admin' } });
-		fireEvent.change(screen.getByLabelText('ایمیل'), { target: { value: 'local.admin@example.test' } });
+		fireEvent.change(screen.getByLabelText(/^نام کاربری/), { target: { value: 'local.admin' } });
+		fireEvent.change(screen.getByLabelText(/^ایمیل/), { target: { value: 'local.admin@example.test' } });
 		fireEvent.change(screen.getByLabelText(/^گذرواژه/), { target: { value: password } });
-		fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: `${password}x` } });
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: `${password}x` } });
 		const button = screen.getByRole('button', { name: 'فعال‌سازی مجوز' });
 		fireEvent.click(button);
 		expect(await screen.findByText(/تکرار گذرواژه با گذرواژه یکسان نیست/)).toBeTruthy();
 		expect(calls).not.toContain('/api/v1/licensing/activation');
 
-		fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: password } });
 		await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
 		fireEvent.click(button);
 
