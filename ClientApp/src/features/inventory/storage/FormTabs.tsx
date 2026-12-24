@@ -310,7 +310,7 @@ export function TafsiliTab({ draft, change, parents, enabled, setEnabled }: Draf
             ارز پیش‌فرض
             <select className="in" value={draft.tafsiliCurrency} onChange={(event) => change({ tafsiliCurrency: event.target.value })}>
               <option value="">انتخاب نشده</option>
-              <option value="rial">ریال</option>
+              <option value="irr">ریال</option>
               <option value="usd">دلار</option>
               <option value="eur">یورو</option>
             </select>

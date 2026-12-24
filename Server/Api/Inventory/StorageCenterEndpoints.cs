@@ -39,6 +39,8 @@ public static class StorageCenterEndpoints
 		Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
 	};
 
+	private const string Sensitive = Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy;
+
 	public static RouteGroupBuilder MapStorageCenterEndpoints(this RouteGroupBuilder api)
 	{
 		var centers = api.MapGroup("/inventory/storage-centers");
@@ -49,11 +51,11 @@ public static class StorageCenterEndpoints
 		Write(centers.MapPost("", CreateAsync), CreatePermission);
 		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
-		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission);
+		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
 
 		Read(centers.MapGet("/{centerId:guid}/attachments/{attachmentId:guid}", DownloadAttachmentAsync));
 		Write(centers.MapPost("/{centerId:guid}/attachments", UploadAttachmentAsync)
-			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission);
+			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission, Sensitive);
 		Write(centers.MapPost("/{centerId:guid}/attachments/{attachmentId:guid}/delete", DeleteAttachmentAsync), EditPermission);
 
 		var regions = api.MapGroup("/inventory/regions");
@@ -69,11 +71,12 @@ public static class StorageCenterEndpoints
 		static void Read(RouteHandlerBuilder route) => route
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, ViewPermission, CompanyModuleAccessIntent.Read,
 				alternativeReadPermissions: [CreatePermission, EditPermission, DeactivatePermission, DeletePermission])
-			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
-		static void Write(RouteHandlerBuilder route, string permission) => route
+		// Bulk status changes and multi-file saves are ordinary work; only deleting and uploading stay on the narrow budget.
+		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, permission, CompanyModuleAccessIntent.Write)
-			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+			.RequireRateLimiting(policy);
 	}
 
 	private sealed record Scope(Guid TenantId, Guid CompanyId, Guid PeriodId, Guid UserId, bool AllowsWrites);
@@ -435,7 +438,7 @@ public static class StorageCenterEndpoints
 		var parentCode = StorageCenterRules.Digits(request.TafsiliParentCode);
 		var currency = request.TafsiliCurrency ?? string.Empty;
 		if (secondTitle.Length > StorageCenterRules.MaxName || classification.Length > 20
-			|| parentCode.Length > 20 || !parentCode.All(char.IsAsciiDigit) || currency is not ("" or "rial" or "usd" or "eur"))
+			|| parentCode.Length > 20 || !parentCode.All(char.IsAsciiDigit) || currency is not ("" or "irr" or "usd" or "eur"))
 		{
 			errors.Add("اطلاعات تفصیلی معتبر نیست.");
 		}
@@ -488,8 +491,8 @@ public static class StorageCenterEndpoints
 			return Invalid(errors);
 		}
 
-		// Changing the status needs its own permission, separate from editing.
-		if (status != currentStatus
+		// Changing the status or its reason needs its own permission, separate from editing.
+		if ((status != currentStatus || reason != (center?.StatusReason ?? string.Empty))
 			&& !await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, DeactivatePermission, cancellationToken))
 		{
 			return Problem(StatusCodes.Status403Forbidden, "storage_deactivate_forbidden", "شما مجوز تغییر وضعیت مرکز را ندارید.");
@@ -620,7 +623,7 @@ public static class StorageCenterEndpoints
 
 	private static List<DockInput> ValidateDocks(List<DockInput>? input, StorageCenter? center, List<string> errors)
 	{
-		var docks = (input ?? []).Select(x => x with { Name = StorageCenterRules.Clean(x?.Name) }).ToList();
+		var docks = (input ?? []).Where(x => x is not null).Select(x => x with { Name = StorageCenterRules.Clean(x?.Name) }).ToList();
 		if (docks.Count > StorageCenterRules.MaxDocks)
 		{
 			errors.Add("تعداد جایگاه‌ها بیش از حد مجاز است.");
@@ -1321,7 +1324,6 @@ public static class StorageCenterEndpoints
 
 	private static async Task<IResult> UploadAttachmentAsync(
 		Guid centerId,
-		[FromBody] UploadAttachmentRequest request,
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
 		[FromServices] TimeProvider timeProvider,
@@ -1330,6 +1332,13 @@ public static class StorageCenterEndpoints
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
+		}
+
+		// Read here, not bound as a parameter: binding would buffer the file before the permission is checked.
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<UploadAttachmentRequest>(httpContext, MaxAttachmentRequestBytes);
+		if (request is null)
+		{
+			return bodyError!;
 		}
 
 		if (request.PeriodId != scope.PeriodId)

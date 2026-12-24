@@ -168,6 +168,14 @@ describe('StorageCentersPage', () => {
     expect(rowNames()).toContain('مرکز شیراز');
   });
 
+  it('acts only on the checked rows that a filter leaves visible', async () => {
+    await page();
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز تهران'));
+    await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
+    expect(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByText('۱ انتخاب‌شده')).toBeTruthy();
+  });
+
   it('offers no write in a closed period and hides status and delete without permission', async () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
     inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
@@ -371,6 +379,29 @@ describe('StorageCenterForm', () => {
   });
 });
 
+describe('StorageCenterForm after a failed upload', () => {
+  it('updates the stored record on the next save and does not send its messages twice', async () => {
+    const stored = detail({ rowVersion: 'v2', messages: [{ id: 'm1', text: 'سلام', author: 'کاربر', createdAtUtc: '2026-12-01T08:00:00Z' }] });
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: stored },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT').length).toBe(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v2', messages: [] });
+  });
+});
+
 describe('RegionsPage', () => {
   const page = () => inRouter(<RegionsPage canCreate canEdit canDelete onUnauthenticated={() => true} />);
 
@@ -393,6 +424,28 @@ describe('RegionsPage', () => {
       ]),
     );
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('never sends a newer row version with the fields of an older one', async () => {
+    let regionsNow = regions;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options({ regions: regionsNow }) }),
+      'PUT /api/v1/inventory/regions/r1': () => {
+        regionsNow = [{ ...regions[0]!, name: 'نام دیگری', rowVersion: 'v9' }, regions[1]!];
+        return { status: 409, body: { detail: 'inventory_concurrency_conflict' } };
+      },
+    });
+    const user = userEvent.setup();
+    page();
+
+    await user.type(await screen.findByRole('textbox', { name: 'عنوان منطقه *' }), ' نو');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT').length).toBe(2));
+    expect((sent(api, 'PUT')[1] as { rowVersion: string }).rowVersion).toBe(regions[0]!.rowVersion);
   });
 
   it('asks before leaving unsaved changes, keeps a parent from deletion and searches the tree', async () => {

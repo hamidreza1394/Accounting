@@ -31,7 +31,7 @@ import { Icon } from './icons';
 import { MainTab } from './MainTab';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
-import { printScope } from './printModel';
+import { requestPrint } from './printModel';
 import './storage.css';
 
 export type StorageCenterFormProps = {
@@ -49,6 +49,7 @@ type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 'taf' | 'links';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 let pendingSequence = 0;
+const maxAttachments = 20;
 
 export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
@@ -85,15 +86,20 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     [onUnauthenticated],
   );
 
-  const show = useCallback((next: CenterDetail) => {
+  /** Takes over what the server stored; files still waiting to be uploaded or removed are kept. */
+  const rebase = useCallback((next: CenterDetail) => {
     const value = draftOf(next);
     setDetail(next);
     setDraft(value);
     setBaseline(value);
     setTafsiliOn(value.tafsiliCode !== '' || value.tafsiliTitle !== '');
+  }, []);
+
+  const show = useCallback((next: CenterDetail) => {
+    rebase(next);
     setPending([]);
     setRemoved([]);
-  }, []);
+  }, [rebase]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -219,7 +225,8 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         setErrors(['تفصیلی فعال شده است؛ کد و عنوان آن را بنویسید یا آن را خاموش کنید.']);
         return;
       }
-      const result = await saveCenter(centerId, periodId, detail?.rowVersion ?? null, draft);
+      // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
+      const result = await saveCenter(centerId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
       storageChanged();
       const hasFiles = pending.length > 0 || removed.length > 0;
       if (hasFiles) {
@@ -227,7 +234,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
           await syncAttachments(result.id, periodId);
         } catch (error) {
           if (failed(error)) return;
-          if (centerId) setDetail(result);
+          rebase(result);
           setErrors(['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)]);
           return;
         }
@@ -244,6 +251,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         const next = await loadOptions();
         const value = blankDraft(next.nextCode ?? '');
         setOptions(next);
+        setDetail(null);
         setDraft(value);
         setBaseline(value);
         setTafsiliOn(false);
@@ -290,6 +298,10 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     const accepted = files
       .filter((file) => file.size > 0 && file.size <= maxAttachmentBytes)
       .map((file) => ({ id: `pending-${(pendingSequence += 1)}`, file }));
+    if (savedAttachments.length + pending.length + accepted.length > maxAttachments) {
+      setMessage(`هر مرکز حداکثر ${fa(maxAttachments)} پیوست دارد.`);
+      return;
+    }
     setPending((current) => [...current, ...accepted]);
   };
   const removeFile = (id: string) => {
@@ -408,7 +420,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
           <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
           <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
           <span className="sep" />
-          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { printScope.ids = null; printScope.layoutId = 'card'; printScope.centerId = centerId; navigate(`${centersRoute}/print`); }} />
+          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ ids: null, layoutId: 'card', centerId }); navigate(`${centersRoute}/print`); }} />
           <span className="flex-1" />
           <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
           <span className="sep" />

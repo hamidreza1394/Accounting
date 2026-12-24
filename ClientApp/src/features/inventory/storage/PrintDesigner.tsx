@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { formatDate } from '@/lib/format';
+import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
+import { useStorageChanges } from './changes';
 import { loadCenter, loadCenters, loadOptions, storageErrors, type CenterDetail, type CenterList, type Warehouse } from './api';
 import { fa } from './formModel';
 import { Icon, type IconName } from './icons';
@@ -21,6 +23,7 @@ import {
   printScope,
   savePrintStore,
   standardDoc,
+  subscribePrint,
   type CardSection,
   type ElementType,
   type FieldKind,
@@ -103,6 +106,19 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [copies, setCopies] = useState(1);
   const [job, setJob] = useState<{ layouts: PrintLayout[]; copies: number } | null>(null);
+  // Layouts live only in this browser after «ذخیرهٔ قالب», so unsaved work is guarded like any form.
+  const [kept, setKept] = useState(() => JSON.stringify(store));
+  useFormGuard({ dirty: JSON.stringify(store) !== kept, saving: false, title: 'طراحی چاپ' });
+  const request = useSyncExternalStore(subscribePrint, () => printScope);
+  const handled = useRef(request);
+  useEffect(() => {
+    if (handled.current === request) return;
+    handled.current = request;
+    if (request.layoutId && store.layouts.some((l) => l.id === request.layoutId)) open(request.layoutId);
+    if (request.centerId) setCenterId(request.centerId);
+    setAttempt((n) => n + 1);
+  });
+  useStorageChanges(() => setAttempt((n) => n + 1));
   const drag = useRef<{ id: number; cx: number; cy: number; x: number; y: number; scale: number; before: PrintDoc; moved: boolean } | null>(null);
 
   // A sheet wider than the stage starts scaled down so that it is seen whole.
@@ -155,12 +171,12 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   const cells = useMemo(() => {
     if (!data) return [];
     const paths = new Map(regionTree(data.regions).map((node) => [node.id, node.name]));
-    const scope = printScope.ids && new Set(printScope.ids);
+    const scope = request.ids && new Set(request.ids);
     return printCells(
       data.items.filter((item) => !scope || scope.has(item.id)),
       paths,
     );
-  }, [data]);
+  }, [data, request]);
 
   // The browser's own dialog chooses the printer or PDF; the sheets exist only while it is open.
   const ready = job !== null && data !== null && (!needsCard || card !== null);
@@ -380,7 +396,11 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
         <button
           type="button"
           className="btn ghost"
-          onClick={() => setMessage(savePrintStore(storageKey, store) ? 'قالب‌ها در همین مرورگر ذخیره شد.' : 'ذخیره نشد؛ حافظهٔ مرورگر پر یا بسته است.')}
+          onClick={() => {
+            const written = savePrintStore(storageKey, store);
+            if (written) setKept(JSON.stringify(store));
+            setMessage(written ? 'قالب‌ها در همین مرورگر ذخیره شد.' : 'ذخیره نشد؛ حافظهٔ مرورگر پر یا بسته است.');
+          }}
         >
           ذخیرهٔ قالب
         </button>

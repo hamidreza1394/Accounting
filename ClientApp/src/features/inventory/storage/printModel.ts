@@ -191,7 +191,18 @@ export function savePrintStore(key: string, store: PrintStore): boolean {
 export const printLayouts = (key: string) => loadPrintStore(key);
 
 /** What the list asked to print: its filtered rows, a layout and a picked center. In memory only. */
-export const printScope: { ids: string[] | null; layoutId: string | null; centerId: string | null } = { ids: null, layoutId: null, centerId: null };
+export type PrintRequest = { ids: string[] | null; layoutId: string | null; centerId: string | null };
+export let printScope: PrintRequest = { ids: null, layoutId: null, centerId: null };
+const printListeners = new Set<() => void>();
+/** A new object per request, so a designer tab that is already open sees it. */
+export function requestPrint(next: PrintRequest): void {
+  printScope = next;
+  for (const listener of [...printListeners]) listener();
+}
+export function subscribePrint(listener: () => void): () => void {
+  printListeners.add(listener);
+  return () => void printListeners.delete(listener);
+}
 
 /** Page size in points. */
 export function pageSize(doc: PrintDoc): { width: number; height: number } {

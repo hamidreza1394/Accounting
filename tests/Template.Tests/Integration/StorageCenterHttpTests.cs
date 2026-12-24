@@ -94,7 +94,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         Setup setup, string name, string? code = null, string? rowVersion = null, Guid[]? warehouses = null,
         object[]? docks = null, Guid? regionId = null, string phone = "021-88123456", string postalCode = "", string tafsili = "",
         string address = "نشانی آزمون", string? status = null, string? statusReason = null,
-        object[]? notes = null, object[]? messages = null, object[]? dockPairs = null) => new
+        object[]? notes = null, object[]? messages = null, object[]? dockPairs = null, string currency = "") => new
         {
             periodId = setup.PeriodId,
             rowVersion,
@@ -106,7 +106,8 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
             postalCode,
             address,
             tafsiliCode = tafsili,
-            tafsiliTitle = "",
+            tafsiliTitle = tafsili.Length == 0 ? "" : "تفصیلی آزمون",
+            tafsiliCurrency = currency,
             warehouseIds = warehouses ?? [],
             docks = docks ?? [],
             status,
@@ -199,6 +200,19 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
 
         await factory.WithDatabaseAsync(async db =>
             Assert.Equal(1, await db.StorageCenters.CountAsync(x => x.CompanyId == setup.Company.Id, Token)));
+    }
+
+    [Fact]
+    public async Task EveryOfferedTafsiliCurrencyFitsItsColumn()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        foreach (var currency in new[] { "irr", "usd", "eur" })
+        {
+            var center = await CreateAsync(client, Center(setup, $"مرکز {currency}", tafsili: "100", currency: currency));
+            Assert.Equal(currency, center.GetProperty("tafsiliCurrency").GetString());
+        }
     }
 
     [Fact]
@@ -355,6 +369,18 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         var center = await CreateAsync(writing, Center(editor, "مرکز"));
         await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Put, $"{Url}/{Id(center)}",
                 Center(editor, "مرکز", "01", Version(center), status: "suspended", statusReason: "x")),
+            HttpStatusCode.Forbidden, "storage_deactivate_forbidden");
+        // A center suspended by someone else: its reason is part of the status, so editing alone cannot change it.
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var stored = await db.StorageCenters.SingleAsync(x => x.Id == Guid.Parse(Id(center)), Token);
+            stored.Status = StorageCenterStatus.Suspended;
+            stored.StatusReason = "دلیل نخست";
+            await db.SaveChangesAsync(Token);
+        });
+        var suspended = await ReadAsync(await writing.GetAsync($"{Url}/{Id(center)}", Token));
+        await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Put, $"{Url}/{Id(center)}",
+                Center(editor, "مرکز", "01", Version(suspended), status: "suspended", statusReason: "دلیل بی‌اجازه")),
             HttpStatusCode.Forbidden, "storage_deactivate_forbidden");
         await RefusedAsync(await TradeHttp.SendAsync(writing, HttpMethod.Post, $"{Url}/{Id(center)}/delete",
             new { periodId = editor.PeriodId, rowVersion = Version(center) }), HttpStatusCode.Forbidden);

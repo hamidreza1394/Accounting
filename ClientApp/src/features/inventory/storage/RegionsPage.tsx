@@ -25,7 +25,8 @@ const childType: Record<RegionType, RegionType> = { country: 'province', provinc
 const NEW = 'new';
 
 /** The region being edited: an existing one, or a new one that lives only here until it is saved. */
-type Editing = { id: string; parentId: string | null; fields: RegionFields };
+/** `base` is the stored region the fields started from; its row version is the one sent back. */
+type Editing = { id: string; parentId: string | null; fields: RegionFields; base: Region | null };
 
 const fieldsOf = ({ name, type, code, secondName, abbreviation, phonePrefix, assetCode }: Region): RegionFields => ({
   name,
@@ -65,7 +66,13 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
         const roots = next.regions.filter((item) => item.parentId === null);
         setOpen((current) => current ?? new Set(roots.map((item) => item.id)));
         const first = roots[0];
-        setEditing((current) => current ?? (first ? { id: first.id, parentId: null, fields: fieldsOf(first) } : null));
+        setEditing((current) => {
+          if (!current) return first ? { id: first.id, parentId: null, fields: fieldsOf(first), base: first } : null;
+          // An untouched form follows the server; an edited one keeps its old version so saving cannot overwrite.
+          if (!current.base || JSON.stringify(current.fields) !== JSON.stringify(fieldsOf(current.base))) return current;
+          const fresh = next.regions.find((item) => item.id === current.id);
+          return fresh ? { id: fresh.id, parentId: fresh.parentId, fields: fieldsOf(fresh), base: fresh } : null;
+        });
       },
       (reason: unknown) => {
         if (controller.signal.aborted || (reason instanceof UnauthenticatedError && onUnauthenticated(reason))) return;
@@ -77,7 +84,8 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
 
   const regions = data?.regions ?? [];
   const saved = regions.find((item) => item.id === editing?.id) ?? null;
-  const dirty = editing !== null && (editing.id === NEW || (saved !== null && JSON.stringify(editing.fields) !== JSON.stringify(fieldsOf(saved))));
+  const dirty = editing !== null && (editing.id === NEW || (editing.base !== null && JSON.stringify(editing.fields) !== JSON.stringify(fieldsOf(editing.base))));
+  const outdated = dirty && saved !== null && editing?.base !== null && saved.rowVersion !== editing?.base?.rowVersion;
   useFormGuard({ dirty, saving: busy, title: 'تقسیمات جغرافیایی' });
 
   const writes = data?.allowsWrites ?? false;
@@ -93,13 +101,14 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
   const choose = (next: Editing) => (dirty ? setDiscard(next) : show(next));
 
   const pick = (item: Region) => {
-    if (item.id !== editing?.id) choose({ id: item.id, parentId: item.parentId, fields: fieldsOf(item) });
+    if (item.id !== editing?.id) choose({ id: item.id, parentId: item.parentId, fields: fieldsOf(item), base: item });
   };
   const add = (parent: Region | null) => {
     if (parent) setOpen((current) => new Set([...(current ?? []), parent.id]));
     setQuery('');
     choose({
       id: NEW,
+      base: null,
       parentId: parent?.id ?? null,
       fields: { name: '', type: parent ? childType[parent.type] : 'country', code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '' },
     });
@@ -134,9 +143,9 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
         setErrors(['عنوان منطقه الزامی است.']);
         return;
       }
-      const result = await saveRegion(data.periodId, editing.parentId, editing.fields, editing.id === NEW ? null : saved);
+      const result = await saveRegion(data.periodId, editing.parentId, editing.fields, editing.base);
       setData({ ...data, regions: [...data.regions.filter((item) => item.id !== result.id), result] });
-      setEditing({ id: result.id, parentId: result.parentId, fields: fieldsOf(result) });
+      setEditing({ id: result.id, parentId: result.parentId, fields: fieldsOf(result), base: result });
       setMessage('ذخیره شد.');
       storageChanged();
     });
@@ -215,6 +224,14 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
       {loadError ? <ErrorState message={loadError} onRetry={reload} /> : null}
       {!data && !loadError ? <LoadingState label="در حال دریافت بخش‌ها…" /> : null}
       {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
+      {outdated && saved ? (
+        <Alert tone="error">
+          این منطقه را کاربر دیگری تغییر داده است.{' '}
+          <button type="button" className="btn" onClick={() => show({ id: saved.id, parentId: saved.parentId, fields: fieldsOf(saved), base: saved })}>
+            بارگذاری نسخهٔ تازه
+          </button>
+        </Alert>
+      ) : null}
 
       {data ? (
         <div className="flex flex-wrap items-start gap-4">

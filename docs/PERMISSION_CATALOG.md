@@ -73,6 +73,17 @@
 | `hr.positions.update` | ویرایش و غیرفعال‌سازی سمت سازمانی | update | ویرایش + غیرفعال‌سازی |
 | `hr.assignments.manage` | مدیریت انتساب سازمانی | manage | آغاز/پایان/تغییر انتساب (تاریخچه بازنویسی نمی‌شود) |
 
+### inventory.storage-centers.* — مراکز نگهداری کالا (۵ کد؛ D-162)
+ثابت‌ها: `Server/Api/Inventory/StorageCenterEndpoints.cs`. مسیرها `/api/v1/inventory/{storage-centers,regions,warehouses}`؛ شرکت و دوره فقط از Context تأییدشدهٔ سرور.
+
+| کد | فعل | محل اعمال |
+|---|---|---|
+| `inventory.storage-centers.view` | view | فهرست، گزینه‌ها، جزئیات، سوابق، دریافت پیوست |
+| `inventory.storage-centers.create` | create | ایجاد مرکز، بخش و انبار |
+| `inventory.storage-centers.edit` | edit | ویرایش مرکز، بخش و انبار؛ پیوست‌ها |
+| `inventory.storage-centers.deactivate` | deactivate | تغییر وضعیت (فعال/معلق/غیرفعال) |
+| `inventory.storage-centers.delete` | delete | حذف مرکز و بخش |
+
 ## 2. تاکسونومی افعال عملیات
 
 افعال موجود در کاتالوگ (۱۱): `list`، `view`، `create`، `update`، `delete`، `approve`، `close`، `export`، `manage`، `run`، `assign`.

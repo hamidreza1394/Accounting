@@ -44,7 +44,7 @@ import {
   type Preferences,
   type ViewId,
 } from './listModel';
-import { printScope } from './printModel';
+import { requestPrint } from './printModel';
 import { regionTree } from './regionTree';
 import './storage.css';
 
@@ -177,7 +177,7 @@ export function StorageCentersPage({
   const pageRows = shown.slice((current - 1) * size, current * size);
   const visible = preferences.order.filter((id) => !preferences.hidden.includes(id));
   const grid = { gridTemplateColumns: `44px ${visible.map((id) => `minmax(0, ${columns[id].width}fr)`).join(' ')} 84px` };
-  const checkedRows = all.filter((row) => checked.has(row.id));
+  const checkedRows = shown.filter((row) => checked.has(row.id));
   const pickedRow = all.find((row) => row.id === picked) ?? null;
   const targets = checkedRows.length > 0 ? checkedRows : pickedRow ? [pickedRow] : [];
   const live = filterOn ? liveConditions(conditions) : [];
@@ -185,9 +185,7 @@ export function StorageCentersPage({
   const open = (id: string) => navigate(`${centersRoute}/${id}`);
   const create = () => navigate(`${centersRoute}/new`);
   const toPrint = (layoutId: string | null, centerId: string | null) => {
-    printScope.ids = shown.map((row) => row.id);
-    printScope.layoutId = layoutId;
-    printScope.centerId = centerId;
+    requestPrint({ ids: shown.map((row) => row.id), layoutId, centerId });
     navigate(`${centersRoute}/print`);
   };
 
@@ -991,7 +989,7 @@ export function StorageCentersPage({
       >
         {deleting ? (
           <p>
-            {deleting.length === 1 ? `«${deleting[0]?.name}»` : `${fa(deleting.length)} مرکز`} حذف شود؟ این کار برگشت ندارد. مرکز دارای انبار، جایگاه یا تفصیلی
+            {deleting.length === 1 ? `«${deleting[0]?.name}»` : `${fa(deleting.length)} مرکز (${deleting.map((row) => row.name).join('، ')})`} حذف شود؟ این کار برگشت ندارد و یادداشت‌ها، گفتگو و پیوست‌ها هم حذف می‌شوند. مرکز دارای انبار، جایگاه یا تفصیلی
             حذف نمی‌شود.
           </p>
         ) : null}

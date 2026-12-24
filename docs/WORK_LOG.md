@@ -5700,3 +5700,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - ۲۱ نظر ربات‌ها بررسی شد: ۱۳ اصلاح، ۸ با دلیل فنی رد یا به تصمیم ثبت‌شده ارجاع شد.
 - فعال‌سازی ماژول مستقل از ترتیب ورود فایل‌ها شد و کد نصب خودکار بخش تصادفی گرفت. Migration ندارد.
 - نتایج آزمون، بازبینی و ریسک‌ها: `docs/handoffs/ISSUE-UNNUMBERED-vendor-auto-company.md`.
+
+## 2026-12-24 — مراکز نگهداری کالا، بخش‌ها و طراح چاپ انبار (`UNNUMBERED`، D-162)
+
+- دامنه، جدول‌های تازه، API با پنج مجوز و رابط React مطابق طرح تأییدشدهٔ مالک؛ Migration فقط افزایشی و روی دیتابیس واقعی اعمال نشده.
+- ۱۰ ایراد بازبینی مستقل اصلاح شد.
+- نتایج آزمون، انحراف‌ها و ریسک‌ها: `docs/handoffs/ISSUE-UNNUMBERED-inventory-storage-centers.md`.
