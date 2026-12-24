@@ -346,4 +346,29 @@ describe('Vendor approval queue', () => {
     fireEvent.click(retry);
     await waitFor(() => expect(decisions).toBe(2));
   });
+
+  it('tells the operator what to do when the open setup selects another installation', async () => {
+    const approval = {
+      id: 'approval-4', resourceType: 'installation', resourceId: 'installation-4', targetStatus: 'Active',
+      requestedByUserId: 'requester-1', requestedAtUtc: '2026-12-11T08:00:00Z', status: 'Pending', rowVersion: 'AQIDBAUGBwg=',
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/approvals/?')) {
+        return Promise.resolve(response({
+          items: [approval], page: 1, pageSize: 100, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+        }));
+      }
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-approval' }));
+      if (url === '/api/vendor/approvals/approval-4/decision' && init?.method === 'POST') {
+        return Promise.resolve(response({ error: 'setup_selection_changed' }, 409));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-4' }));
+
+    expect(await screen.findByText(/نصبی غیر از نصب این لایسنس را انتخاب کرده است؛ چیزی صادر نشد/)).toBeInTheDocument();
+  });
 });

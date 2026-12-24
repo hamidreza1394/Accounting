@@ -96,6 +96,25 @@ describe('QuickInstall', () => {
     expect(license.validUntilUtc.slice(0, 10)).toBe(expectedExpiry.toISOString().slice(0, 10));
   });
 
+  it.each([
+    ['a year without 29 February', '2026-12-24T10:00:00Z', '2027-12-24'],
+    ['a year that contains 29 February', '2027-03-01T10:00:00Z', '2028-03-01'],
+    ['29 February itself', '2028-02-29T10:00:00Z', '2029-03-01'],
+  ])('suggests one calendar year of validity across %s', async (_, now, expected) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+    try {
+      api(() => false);
+      render(<QuickInstall />);
+      fillAndSubmit();
+      expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+      const sent = (fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls
+        .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
+      expect((JSON.parse(String(sent[1]!.body)) as { validUntilUtc: string }).validUntilUtc.slice(0, 10)).toBe(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens the folded settings when a date in them is wrong', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);

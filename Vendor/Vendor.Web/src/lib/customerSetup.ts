@@ -147,11 +147,16 @@ export function setupErrorMessage(status: number, code: string): string {
   return commonStatusMessage(status) ?? 'عملیات راه‌اندازی انجام نشد؛ دوباره تلاش کنید.';
 }
 
+export const SELECTION_CHANGED_MESSAGE =
+  'انتخاب این راه‌اندازی در جای دیگری تغییر کرده است و کاری انجام نشد؛ وضعیت را تازه‌سازی کنید و دوباره تلاش کنید.';
+
 /** Messages for the existing license issuance approval endpoint (`POST /api/vendor/licenses/{id}/approval-request`). */
 export function issuanceRequestErrorMessage(status: number, code: string): string {
   if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ وضعیت را تازه‌سازی کنید تا همان درخواست ادامه یابد.';
   if (code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ وضعیت را تازه‌سازی و دوباره تلاش کنید.';
   if (code === 'invalid_license_transition') return 'فقط لایسنس پیش‌نویس قابل درخواست صدور است.';
+  if (code === 'setup_selection_changed') return SELECTION_CHANGED_MESSAGE;
+  if (code === 'approval_resource_stale') return 'لایسنس پس از ثبت درخواست تغییر کرده است؛ درخواست قبلی را در «درخواست‌های تأیید» رد کنید و دوباره تلاش کنید.';
   if (code === 'invalid_license_approval_request') return 'درخواست صدور معتبر نیست؛ وضعیت را تازه‌سازی کنید.';
   if (status === 403) return 'حساب شما مجوز درخواست صدور لایسنس را ندارد.';
   if (status === 404) return 'لایسنس یافت نشد.';
