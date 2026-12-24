@@ -56,7 +56,7 @@ export type CustomerStatusDialogProps = {
 
 const STATUS_LABELS: Record<string, string> = {
   Active: 'فعال',
-  Suspended: 'تعلیق‌شده',
+  Suspended: 'غیرفعال',
 };
 
 /**
@@ -91,7 +91,7 @@ function statusChangeMessage(status: number, code: string): string {
     return 'اطلاعات مشتری هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی و دوباره تلاش کنید.';
   }
   if (status === 409 && code === 'invalid_status_transition') {
-    return 'این تغییر وضعیت مجاز نیست؛ فقط جابه‌جایی میان فعال و تعلیق‌شده پشتیبانی می‌شود.';
+    return 'این تغییر وضعیت مجاز نیست؛ فقط جابه‌جایی میان فعال و غیرفعال پشتیبانی می‌شود.';
   }
   if (status === 403) {
     return 'حساب شما مجوز ثبت یا تصمیم‌گیری این تغییر وضعیت را ندارد.';
@@ -130,7 +130,7 @@ const PENDING_ELSEWHERE_MESSAGE =
   'نیست. درخواست جدیدی ثبت نکنید.';
 
 /**
- * Suspend / reactivate a customer with **one** authorized operator.
+ * Deactivate (server status `Suspended`) / reactivate a customer with **one** authorized operator.
  *
  * Backend contract (verified against `VendorApprovalEndpoints`):
  *  - `POST /api/vendor/approvals/status-change` creates the audit-recorded request (D-109).
@@ -247,10 +247,10 @@ export function CustomerStatusDialog({
   const pendingApproval = localApproval ?? retainedApproval;
   const suspending = customer.status !== 'Suspended';
   const targetStatus = suspending ? 'Suspended' : 'Active';
-  const title = suspending ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری';
+  const title = suspending ? 'غیرفعال‌کردن مشتری' : 'فعال‌کردن مجدد مشتری';
   const currentLabel = STATUS_LABELS[customer.status] ?? customer.status;
   const nextLabel = STATUS_LABELS[targetStatus] ?? targetStatus;
-  const actionLabel = suspending ? 'تعلیق' : 'فعال‌سازی مجدد';
+  const actionLabel = suspending ? 'غیرفعال‌کردن' : 'فعال‌کردن مجدد';
   const customerId = customer.id;
   const customerRowVersion = customer.rowVersion;
 
@@ -602,8 +602,8 @@ export function CustomerStatusDialog({
       : pendingApproval
         ? 'تصمیم دوباره همین درخواست'
         : suspending
-          ? 'تعلیق مشتری'
-          : 'فعال‌سازی مجدد';
+          ? 'غیرفعال‌کردن مشتری'
+          : 'فعال‌کردن مجدد';
 
   return (
     <ModalDialog
@@ -619,7 +619,10 @@ export function CustomerStatusDialog({
           وضعیت «{currentLabel}» است. با تأیید این عملیات، وضعیت به «{nextLabel}» تغییر می‌کند.
         </p>
         <p className="text-muted-foreground">
-          دسترسی مشتری به سامانه با تعلیق متوقف می‌شود؛ داده‌ها حذف نمی‌شوند و این تغییر قابل بازگشت است.
+          {suspending
+            ? 'با غیرفعال‌کردن، صدور قفل و راه‌اندازی تازه برای این مشتری متوقف می‌شود؛ برنامه‌ای که قبلاً نزد او نصب شده متوقف نمی‌شود.'
+            : 'با فعال‌کردن مجدد، صدور قفل و راه‌اندازی تازه برای این مشتری دوباره ممکن می‌شود.'}{' '}
+          داده‌ها حذف نمی‌شوند و این تغییر قابل بازگشت است.
           عملیات با هویت شما در ممیزی ثبت می‌شود و نیازی به تأیید اپراتور دوم ندارد.
         </p>
         <label className="block">

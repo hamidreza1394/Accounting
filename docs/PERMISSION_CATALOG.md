@@ -73,7 +73,7 @@
 | `hr.positions.update` | ویرایش و غیرفعال‌سازی سمت سازمانی | update | ویرایش + غیرفعال‌سازی |
 | `hr.assignments.manage` | مدیریت انتساب سازمانی | manage | آغاز/پایان/تغییر انتساب (تاریخچه بازنویسی نمی‌شود) |
 
-### inventory.storage-centers.* — مراکز نگهداری کالا (۵ کد؛ D-162)
+### inventory.storage-centers.* — مراکز نگهداری کالا (۵ کد؛ D-163)
 ثابت‌ها: `Server/Api/Inventory/StorageCenterEndpoints.cs`. مسیرها `/api/v1/inventory/{storage-centers,regions,warehouses}`؛ شرکت و دوره فقط از Context تأییدشدهٔ سرور.
 
 | کد | فعل | محل اعمال |

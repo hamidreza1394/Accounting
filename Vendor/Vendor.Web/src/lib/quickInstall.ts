@@ -80,6 +80,8 @@ const CODE_MESSAGES: Record<string, string> = {
   license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
   approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
+  installation_inactive: 'این نصب غیرفعال است؛ آن را فعال کنید و دوباره تلاش کنید.',
+  setup_selection_changed: 'راه‌اندازی بازِ این مشتری نصب دیگری را انتخاب کرده است؛ آن را در «راه‌اندازی مشتری» بررسی کنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
   idempotency_key_mismatch: 'برای این نصب قبلاً لایسنسی با مشخصات دیگر ثبت شده است.',
   license_envelope_not_ready: 'فایل قفل هنوز آماده نیست؛ صدور کامل نشده است.',

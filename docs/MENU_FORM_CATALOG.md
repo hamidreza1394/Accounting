@@ -55,9 +55,9 @@
 |---|---|---|---|---|---|
 | `/` | داشبورد | core | — | منو (داشبورد) | — |
 | `/inventory/settings` | تنظیمات انبار، کالا و ویژگی | inventory | `inventory.settings.view` | منو | D-155 |
-| `/inventory/storage-centers` | مراکز نگهداری کالا | inventory | `inventory.storage-centers.view` | منو | D-162 |
-| `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | منو و فرم فهرست | D-162 |
-| `/inventory/storage-centers/print` | طراحی چاپ مراکز | inventory | `inventory.storage-centers.view` | فرم فهرست | D-162؛ قالب‌ها در همان مرورگر |
+| `/inventory/storage-centers` | مراکز نگهداری کالا | inventory | `inventory.storage-centers.view` | منو | D-163 |
+| `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | منو و فرم فهرست | D-163 |
+| `/inventory/storage-centers/print` | طراحی چاپ مراکز | inventory | `inventory.storage-centers.view` | فرم فهرست | D-163؛ قالب‌ها در همان مرورگر |
 | `/inventory/storage-centers/:centerId` | مرکز نگهداری کالا | inventory | `inventory.storage-centers.view` | فرم فهرست | ۹ تب |
 | `/inventory/regions` | بخش‌های انبار | inventory | `inventory.storage-centers.view` | منو | درخت |
 | `/admin/users` | مدیریت کاربران | identity-admin | `admin.users.view` | منو | فهرست |

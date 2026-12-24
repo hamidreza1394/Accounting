@@ -46,6 +46,8 @@ const resourceLabels: Record<Approval['resourceType'], string> = {
 function targetLabel(item: Approval): string {
   if (item.resourceType === 'license' && item.targetStatus === 'Issued') return 'صدور لایسنس';
   if (item.resourceType === 'license' && item.targetStatus === 'Revoked') return 'ابطال لایسنس';
+  if (item.resourceType === 'customer' && item.targetStatus === 'Suspended') return 'غیرفعال‌کردن';
+  if (item.resourceType === 'customer' && item.targetStatus === 'Active') return 'فعال‌کردن مجدد';
   return targetStatusLabels[item.targetStatus] ?? item.targetStatus;
 }
 
@@ -65,6 +67,7 @@ const targetStatusLabels: Record<string, string> = {
 function message(status: number, code = '') {
   if (status === 401) return 'نشست شما منقضی شده است؛ دوباره وارد شوید.';
   if (status === 403) return 'مجوز بررسی درخواست را ندارید یا درخواست خودتان قابل تصمیم‌گیری نیست.';
+  if (code === 'setup_selection_changed') return 'راه‌اندازی بازِ این مشتری نصبی غیر از نصب این لایسنس را انتخاب کرده است؛ چیزی صادر نشد. در «راه‌اندازی مشتری» نصب انتخابی را با نصب لایسنس یکی کنید یا آن راه‌اندازی را لغو کنید و دوباره تأیید بزنید؛ در غیر این صورت همین درخواست را رد کنید.';
   if (code === 'approval_resource_stale') return 'رکورد اصلی تغییر کرده است؛ درخواست منقضی شد.';
   if (code === 'stale_approval_version' || code === 'stale_approval_or_resource_version') return 'درخواست هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید.';
   if (code === 'approval_already_decided') return 'این درخواست قبلاً بررسی شده است.';

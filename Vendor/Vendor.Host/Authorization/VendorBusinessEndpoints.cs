@@ -173,6 +173,10 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, customer.Id, ct);
+            if (!await db.Customers.AnyAsync(value => value.Id == customer.Id, ct))
+                return Results.BadRequest(new { error = "customer_not_found" });
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorLicenseSubject
             {
@@ -271,6 +275,10 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
+            if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
+                return Results.BadRequest(new { error = "customer_not_found" });
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorInstallation { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 InstallationCode = requestedCode ?? string.Empty, Name = name, Environment = environment,
@@ -331,6 +339,10 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
+            if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
+                return Results.BadRequest(new { error = "customer_not_found" });
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorContract { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 ContractNumber = number, Status = "Draft", StartsAtUtc = request.StartsAtUtc,
@@ -450,6 +462,10 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
+            if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
+                return Results.BadRequest(new { error = "customer_not_found" });
             // One installation carries one live license; changes go through an amendment. The row lock makes
             // concurrent creates and moves for the same installation take turns.
             if (request.InstallationId.HasValue)
@@ -467,6 +483,14 @@ public static class VendorBusinessEndpoints
                     }
                     return Results.Conflict(new { error = "installation_license_exists" });
                 }
+                // Read under the lock: a suspended installation takes no new license.
+                var targetStatus = await db.Installations.AsNoTracking()
+                    .Where(value => value.Id == request.InstallationId.Value && value.CustomerId == request.CustomerId)
+                    .Select(value => value.Status).SingleOrDefaultAsync(ct);
+                if (targetStatus is null)
+                    return Results.BadRequest(new { error = "installation_customer_mismatch" });
+                if (targetStatus != "Active")
+                    return Results.Conflict(new { error = "installation_inactive" });
             }
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorLicense { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
@@ -644,9 +668,8 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
-        // Delete is for records entered by mistake: business records keep a Restrict foreign key to the customer,
-        // so SQL Server itself refuses the delete when any of them exists. Approvals have no foreign key, so a
-        // pending one is checked here. Only setup drafts (wizard progress) are removed with the customer.
+        // Removes a customer whose setup was never finished, with its unfinished records (see
+        // VendorCustomerDeletion). The Restrict foreign keys stay as the safety net for anything missed.
         customerMutations.MapPost("/{id:guid}/delete", async (
             Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
@@ -672,22 +695,26 @@ public static class VendorBusinessEndpoints
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
-            // A status-change request takes the same lock, so none can appear between this check and the delete.
-            await VendorRowLocks.CustomerAsync(db, id, ct);
-            if (await db.ApprovalRequests.AnyAsync(value => value.ResourceType == "customer" &&
-                    value.ResourceId == id && value.Status == "Pending", ct))
-                return Results.Conflict(new { error = "customer_has_pending_approval" });
-            db.CustomerSetups.RemoveRange(await db.CustomerSetups.Where(value => value.CustomerId == id).ToListAsync(ct));
-            db.Customers.Remove(item);
+            var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
+                .Select(value => value.InstallationCode).ToListAsync(ct);
+            var (refusal, removed) = await VendorCustomerDeletion.StageAsync(db, authorization, context.User, item, ct);
+            if (refusal is not null) return refusal;
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 547 })
             {
-                return Results.Conflict(new { error = "customer_has_records" });
+                return Results.Conflict(new { error = VendorCustomerDeletion.Records });
             }
+            if (await VendorCustomerDeletion.HasRegistrationAsync(db, item.CustomerNumber, installationCodes, ct))
+                return Results.Conflict(new { error = VendorCustomerDeletion.IssuedLock });
+            var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+            // One event per removed record, so the trail still says what disappeared with the customer.
+            foreach (var (type, removedId) in removed)
+                await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.dependent-deleted",
+                    type, removedId.ToString("D"), correlationId), ct);
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.deleted",
                 nameof(VendorCustomer), id.ToString("D"),
-                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
+                correlationId,
                 // The row is gone, so the number (never the name) is what identifies it later.
                 VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(
                     new { field = "customerNumber", from = item.CustomerNumber }), out var metadata) ? metadata : null), ct);
@@ -1063,7 +1090,19 @@ public static class VendorBusinessEndpoints
                 if (await db.Licenses.AnyAsync(other => other.Id != item.Id &&
                         other.InstallationId == request.InstallationId.Value && other.Status != "Revoked", ct))
                     return Results.Conflict(new { error = "installation_license_exists" });
+                // Re-read under the lock: it may have been removed or deactivated since the check above.
+                var targetStatus = await db.Installations.AsNoTracking()
+                    .Where(value => value.Id == request.InstallationId.Value && value.CustomerId == item.CustomerId)
+                    .Select(value => value.Status).SingleOrDefaultAsync(ct);
+                if (targetStatus is null)
+                    return Results.BadRequest(new { error = "installation_customer_mismatch" });
+                if (targetStatus != "Active")
+                    return Results.Conflict(new { error = "installation_inactive" });
             }
+            // A binding sent from the setup wizard must still be what that setup selects.
+            if (request.SetupId is { } setupId &&
+                !await VendorRowLocks.SetupStillSelectsAsync(db, setupId, id, request.InstallationId, ct))
+                return Results.Conflict(new { error = "setup_selection_changed" });
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
             item.ContractId = request.ContractId;
             item.InstallationId = request.InstallationId;
@@ -1683,7 +1722,7 @@ public sealed record UpdateInstallationRequest(string? InstallationCode, string?
     string? ProductVersion = null, string? Edition = null, string? Notes = null);
 public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
-public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null, IReadOnlyList<VendorScopeDraftInput>? Scopes = null);
+public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null, IReadOnlyList<VendorScopeDraftInput>? Scopes = null, Guid? SetupId = null);
 /// <summary>Non-sensitive setup status included in the paged customer list for status/progress display.</summary>
 public sealed record CustomerListSetupSummaryResponse(
     string? Status, int? CurrentStep, IReadOnlyList<int> VerifiedSteps, string SoftwareStatus, DateTimeOffset? UpdatedAtUtc);

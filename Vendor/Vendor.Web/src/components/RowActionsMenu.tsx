@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MoreVertical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -26,6 +27,9 @@ type Props = {
  * laptop viewport and made the destructive action look identical to «پرونده». The overflow menu
  * keeps the row compact, stays keyboard operable (Arrow/Home/End/Escape) and closes on outside
  * pointer events.
+ *
+ * The popup is portaled to the document body with `position: fixed`, so no scrolling table wrapper
+ * can clip it; it opens upward when there is no room below and stays inside the viewport.
  */
 export function RowActionsMenu({ triggerLabel, items }: Props) {
   const [open, setOpen] = useState(false);
@@ -33,11 +37,40 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Written straight to the node before paint: no extra render, and the menu is focusable at once.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const menu = menuRef.current;
+      const trigger = triggerRef.current;
+      if (!menu || !trigger) return;
+      const position = menuPosition(trigger.getBoundingClientRect(), menu.offsetWidth, menu.offsetHeight,
+        document.documentElement.clientWidth || window.innerWidth, window.innerHeight);
+      menu.style.top = `${position.top}px`;
+      menu.style.left = `${position.left}px`;
+    };
+    // A menu whose row has scrolled out of sight would act on a record the operator cannot see: close it.
+    const follow = () => {
+      if (triggerRef.current && isOutOfSight(triggerRef.current)) setOpen(false);
+      else place();
+    };
+    place();
+    window.addEventListener('resize', follow);
+    // Capture: the table scrolls inside its own wrapper and that event does not bubble.
+    window.addEventListener('scroll', follow, true);
+    return () => {
+      window.removeEventListener('resize', follow);
+      window.removeEventListener('scroll', follow, true);
+    };
+  }, [open, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -76,6 +109,8 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(current => !current)}
         onKeyDown={event => {
+          // The popup lives at the end of the document, so tabbing away from the trigger must close it.
+          if (event.key === 'Tab') return setOpen(false);
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
           setOpen(true);
@@ -85,13 +120,14 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
         <MoreVertical size={16} aria-hidden="true" />
       </Button>
 
-      {open ? (
+      {open ? createPortal(
         <div
+          ref={menuRef}
           id={menuId}
           role="menu"
           aria-label={triggerLabel}
           dir="rtl"
-          className="vw-menu absolute z-30 mt-1 min-w-52 rounded-md border border-border bg-popover p-1 shadow-lg"
+          className="vw-menu fixed z-50 max-h-[calc(100vh-1rem)] min-w-52 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg"
           onKeyDown={event => {
             const current = itemRefs.current.findIndex(element => element === document.activeElement);
             if (event.key === 'ArrowDown') {
@@ -103,6 +139,10 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
             } else if (event.key === 'Home') {
               event.preventDefault();
               focusItem(0);
+            } else if (event.key === 'Tab') {
+              // The menu sits at the end of the document, so Tab continues from the trigger instead.
+              setOpen(false);
+              triggerRef.current?.focus();
             } else if (event.key === 'End') {
               event.preventDefault();
               focusItem(items.length - 1);
@@ -135,8 +175,39 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
               {item.label}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );
+}
+
+/** Whether scrolling left nothing of the element visible, in the window or in a scrolling wrapper. */
+function isOutOfSight(element: HTMLElement): boolean {
+  const bounds = element.getBoundingClientRect();
+  const outside = (area: { top: number; bottom: number; left: number; right: number }) =>
+    bounds.bottom < area.top || bounds.top > area.bottom || bounds.right < area.left || bounds.left > area.right;
+  if (outside({ top: 0, left: 0, bottom: window.innerHeight,
+    right: document.documentElement.clientWidth || window.innerWidth })) return true;
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    if ([overflowX, overflowY].some(value => value && value !== 'visible') && outside(parent.getBoundingClientRect())) return true;
+  }
+  return false;
+}
+
+/** Right-aligned with the trigger (RTL), below it or above when it does not fit, never off screen. */
+export function menuPosition(
+  trigger: { top: number; bottom: number; right: number },
+  width: number, height: number, viewportWidth: number, viewportHeight: number,
+): { top: number; left: number } {
+  const gap = 4;
+  const margin = 8;
+  const below = trigger.bottom + gap;
+  const preferredTop = below + height + margin <= viewportHeight || trigger.top - gap - height < margin
+    ? below
+    : trigger.top - gap - height;
+  const top = Math.max(margin, Math.min(preferredTop, viewportHeight - height - margin));
+  const left = Math.max(margin, Math.min(trigger.right - width, viewportWidth - width - margin));
+  return { top, left };
 }

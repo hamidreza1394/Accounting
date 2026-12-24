@@ -60,7 +60,7 @@ describe('customer list management', () => {
     />);
 
     const withoutApproval = await openRowMenu('الف');
-    expect(within(withoutApproval).queryByRole('menuitem', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(within(withoutApproval).queryByRole('menuitem', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
     unmount();
 
     render(<BusinessLists
@@ -69,12 +69,12 @@ describe('customer list management', () => {
     />);
 
     const active = await openRowMenu('الف');
-    expect(within(active).getByRole('menuitem', { name: 'تعلیق مشتری' })).toBeInTheDocument();
+    expect(within(active).getByRole('menuitem', { name: 'غیرفعال‌کردن مشتری' })).toBeInTheDocument();
 
     // A suspended customer offers reactivation, never a second suspension.
     const suspended = await openRowMenu('ب');
-    expect(within(suspended).getByRole('menuitem', { name: 'فعال‌سازی مجدد مشتری' })).toBeInTheDocument();
-    expect(within(suspended).queryByRole('menuitem', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(within(suspended).getByRole('menuitem', { name: 'فعال‌کردن مجدد مشتری' })).toBeInTheDocument();
+    expect(within(suspended).queryByRole('menuitem', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument();
   });
 
   it('opens the one-operator status dialog from the row menu', async () => {
@@ -84,9 +84,9 @@ describe('customer list management', () => {
       permissions={['vendor.customers.read', 'vendor.customers.manage', 'vendor.approvals.request']}
     />);
 
-    fireEvent.click(within(await openRowMenu('الف')).getByRole('menuitem', { name: 'تعلیق مشتری' }));
+    fireEvent.click(within(await openRowMenu('الف')).getByRole('menuitem', { name: 'غیرفعال‌کردن مشتری' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'تعلیق مشتری' });
+    const dialog = await screen.findByRole('dialog', { name: 'غیرفعال‌کردن مشتری' });
     expect(within(dialog).getByText(/CUS-0001/)).toBeInTheDocument();
     expect(within(dialog).getByText(/نیازی به تأیید اپراتور دوم ندارد/)).toBeInTheDocument();
   });
@@ -313,7 +313,7 @@ const suspendedRows = [
   rows[1],
 ];
 
-async function openStatusDialog(customerName: string, action = 'تعلیق مشتری') {
+async function openStatusDialog(customerName: string, action = 'غیرفعال‌کردن مشتری') {
   fireEvent.click(within(await openRowMenu(customerName)).getByRole('menuitem', { name: action }));
   return screen.findByRole('dialog', { name: action });
 }
@@ -326,12 +326,12 @@ describe('customer status operation generation', () => {
     render(<SectionHarness />);
 
     const first = await openStatusDialog('الف');
-    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     expect(await within(first).findByText('در حال ثبت…')).toBeInTheDocument();
 
     // Navigation closes the dialog while the request is still in flight.
     fireEvent.click(screen.getByRole('button', { name: 'رفتن به نصب‌ها' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'بازگشت به مشتریان' }));
     const second = await openStatusDialog('الف');
@@ -344,7 +344,7 @@ describe('customer status operation generation', () => {
     await new Promise(resolve => setTimeout(resolve, 30));
 
     // It must not close the new dialog, must not decide the old approval and must not post a notice…
-    expect(screen.getByRole('dialog', { name: 'تعلیق مشتری' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).toBeInTheDocument();
     expect(api.calls.decisions).toEqual([]);
     expect(screen.queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
 
@@ -354,7 +354,7 @@ describe('customer status operation generation', () => {
     fireEvent.click(within(second).getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
 
     expect(await screen.findByText(/تغییر کرد و در ممیزی ثبت شد/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument());
     expect(api.calls.statusChange).toBe(1);
     expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-old/decision']);
   });
@@ -364,21 +364,21 @@ describe('customer status operation generation', () => {
     render(<SectionHarness />);
 
     const first = await openStatusDialog('الف');
-    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     expect(await within(first).findByText('در حال ثبت…')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'رفتن به نصب‌ها' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'بازگشت به مشتریان' }));
 
     // A different customer: the menu offers reactivation for the suspended row.
-    fireEvent.click(within(await openRowMenu('ب')).getByRole('menuitem', { name: 'فعال‌سازی مجدد مشتری' }));
-    const other = await screen.findByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' });
+    fireEvent.click(within(await openRowMenu('ب')).getByRole('menuitem', { name: 'فعال‌کردن مجدد مشتری' }));
+    const other = await screen.findByRole('dialog', { name: 'فعال‌کردن مجدد مشتری' });
 
     api.firstRequest.resolve(response({ id: 'approval-old', rowVersion: 'AQIDBAUG' }, 202));
     await new Promise(resolve => setTimeout(resolve, 30));
 
-    expect(screen.getByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' })).toBe(other);
+    expect(screen.getByRole('dialog', { name: 'فعال‌کردن مجدد مشتری' })).toBe(other);
     expect(api.calls.decisions).toEqual([]);
     expect(screen.queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
     // A's accepted approval belongs to A: B is not told to continue somebody else's request.
@@ -390,7 +390,7 @@ describe('customer status operation generation', () => {
     render(<SectionHarness />);
 
     const first = await openStatusDialog('الف');
-    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     // The request is accepted and the decision stays in flight.
     expect(await within(first).findByText('در حال ثبت…')).toBeInTheDocument();
     api.firstRequest.resolve(response({ id: 'approval-old', rowVersion: 'AQIDBAUG' }, 202));
@@ -398,7 +398,7 @@ describe('customer status operation generation', () => {
 
     // Navigation closes the dialog (and its generation) while the decision is still running.
     fireEvent.click(screen.getByRole('button', { name: 'رفتن به نصب‌ها' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'بازگشت به مشتریان' }));
 
     // The operator opens the same customer again; this cycle must not be closed by the old answer.
@@ -411,13 +411,13 @@ describe('customer status operation generation', () => {
     await waitFor(() => expect(api.calls.customerList).toBeGreaterThan(listFetches));
 
     // The newer dialog keeps its own state and is not replaced by an obsolete notice…
-    expect(screen.getByRole('dialog', { name: 'تعلیق مشتری' })).toBe(second);
+    expect(screen.getByRole('dialog', { name: 'غیرفعال‌کردن مشتری' })).toBe(second);
     expect(within(second).queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
     // …but the row on screen is refetched from the server, so it cannot keep showing «فعال».
     await waitFor(() => {
       const row = screen.getByText('شرکت الف').closest('tr');
       expect(row).not.toBeNull();
-      expect(within(row as HTMLElement).getByText('تعلیق‌شده')).toBeInTheDocument();
+      expect(within(row as HTMLElement).getByText('غیرفعال')).toBeInTheDocument();
     });
   });
 
@@ -429,7 +429,7 @@ describe('customer status operation generation', () => {
     const first = await openStatusDialog('الف');
     // Opening a cycle without a retained approval asks the server once (reload/remount recovery).
     await waitFor(() => expect(api.calls.pending).toBe(1));
-    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'غیرفعال‌کردن مشتری' }));
     api.firstRequest.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
     // The decision fails with a permission answer, so the approval stays Pending.
     await waitFor(() => expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-1/decision']));
