@@ -20,7 +20,10 @@ export function TabList<T extends string>({
   value,
   onSelect,
   small,
+  idBase,
 }: {
+  /** Ties each tab to the one panel `${idBase}-panel`. */
+  idBase?: string;
   label: string;
   items: { id: T; label: string; count?: number }[];
   value: T;
@@ -34,6 +37,8 @@ export function TabList<T extends string>({
           key={item.id}
           type="button"
           role="tab"
+          id={idBase && `${idBase}-tab-${item.id}`}
+          aria-controls={idBase && `${idBase}-panel`}
           aria-selected={item.id === value}
           tabIndex={item.id === value ? 0 : -1}
           onKeyDown={(event) => {

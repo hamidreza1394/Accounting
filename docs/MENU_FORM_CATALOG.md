@@ -22,6 +22,7 @@
 | ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار و حسابداری انبار») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
 | ۳.۳.۲ | مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/storage-centers` | `inventory.storage-centers.view` | inventory |
 | ۳.۳.۳ | تعریف بخش‌ها (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/regions` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۴ | معرفی مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/storage-centers/new` | `inventory.storage-centers.create` | inventory |
 | ۴ | **گزارش‌ها و اطلاعات پایه** | گروه | — | — | — |
 | ۴.۱ | گزارش‌ها | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |
 | ۴.۲ | اطلاعات پایه | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |
@@ -55,7 +56,7 @@
 | `/` | داشبورد | core | — | منو (داشبورد) | — |
 | `/inventory/settings` | تنظیمات انبار، کالا و ویژگی | inventory | `inventory.settings.view` | منو | D-155 |
 | `/inventory/storage-centers` | مراکز نگهداری کالا | inventory | `inventory.storage-centers.view` | منو | D-162 |
-| `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | فرم فهرست | D-162 |
+| `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | منو و فرم فهرست | D-162 |
 | `/inventory/storage-centers/print` | طراحی چاپ مراکز | inventory | `inventory.storage-centers.view` | فرم فهرست | D-162؛ قالب‌ها در همان مرورگر |
 | `/inventory/storage-centers/:centerId` | مرکز نگهداری کالا | inventory | `inventory.storage-centers.view` | فرم فهرست | ۹ تب |
 | `/inventory/regions` | بخش‌های انبار | inventory | `inventory.storage-centers.view` | منو | درخت |

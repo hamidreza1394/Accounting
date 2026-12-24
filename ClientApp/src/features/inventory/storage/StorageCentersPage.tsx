@@ -998,7 +998,7 @@ export function StorageCentersPage({
       >
         {deleting ? (
           <p>
-            {deleting.length === 1 ? `«${deleting[0]?.name}»` : `${fa(deleting.length)} مرکز (${deleting.map((row) => row.name).join('، ')})`} حذف شود؟ این کار برگشت ندارد و یادداشت‌ها، گفتگو و پیوست‌ها هم حذف می‌شوند. مرکز دارای انبار، جایگاه یا تفصیلی
+            {deleting.length === 1 ? `«${deleting[0]?.name}»` : `${fa(deleting.length)} مرکز (${deleting.map((row) => row.name).join('، ')})`} حذف شود؟ این کار برگشت ندارد. مرکز دارای انبار، جایگاه، تفصیلی، یادداشت، گفتگو یا پیوست
             حذف نمی‌شود.
           </p>
         ) : null}

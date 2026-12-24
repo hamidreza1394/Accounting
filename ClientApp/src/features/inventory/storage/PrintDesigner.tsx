@@ -223,8 +223,9 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   };
   const removeLayout = (id: string) => {
     const rest = store.layouts.filter((l) => l.id !== id);
+    const removesCard = store.layouts.some((l) => l.id === id && l.doc.kind === 'card');
     // «چاپ شناسنامه» needs its own layout, and new layouts are always lists.
-    if (rest.length === 0 || !rest.some((l) => l.doc.kind === 'card')) {
+    if (rest.length === 0 || (removesCard && !rest.some((l) => l.doc.kind === 'card'))) {
       setMessage('آخرین چاپ شناسنامه حذف نمی‌شود.');
       return;
     }

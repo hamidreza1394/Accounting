@@ -60,9 +60,9 @@
 @media (max-width: 1100px) { .sc .layout { flex-direction: column; align-items: stretch; } .sc .rail { width: auto; } }
 @media (max-width: 800px) { .sc .fsec { grid-template-columns: minmax(0, 1fr); gap: 10px; } .sc .g12 > * { grid-column: 1 / -1 !important; } .sc .scroll-x { overflow-x: auto; } }
 /* The colour marks the icon only; the label stays in readable ink. */
-.sc .sc-status-active svg { color: #2e8b63; }
-.sc .sc-status-suspended svg { color: #a86f08; }
-.sc .sc-status-inactive svg { color: #6f7d8c; }
+.sc svg.sc-status-active, .sc .sc-status-active svg { color: #2e8b63; }
+.sc svg.sc-status-suspended, .sc .sc-status-suspended svg { color: #a86f08; }
+.sc svg.sc-status-inactive, .sc .sc-status-inactive svg { color: #6f7d8c; }
 .sc .note { border: 1px solid var(--sc-line); border-radius: 10px; padding: 8px 12px; }
 .sc .note.pinned { border-inline-start: 4px solid #d9a24b; background: #fffdf8; }
 .sc .drop { border: 1.5px dashed #9fb6c6; border-radius: 10px; background: #f8fafb; padding: 22px; text-align: center; cursor: pointer; display: block; }

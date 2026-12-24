@@ -314,8 +314,13 @@ export async function uploadAttachment(centerId: string, periodId: string, file:
   });
   await sendJson('POST', `${centersPath}/${encodeURIComponent(centerId)}/attachments`, { periodId, name: file.name, content });
 }
-export async function removeAttachment(centerId: string, id: string): Promise<void> {
-  await sendJson('POST', `${attachmentPath(centerId, id)}/delete`);
+export async function removeAttachment(centerId: string, periodId: string, id: string): Promise<void> {
+  try {
+    await sendJson('POST', `${attachmentPath(centerId, id)}/delete`, { periodId });
+  } catch (error) {
+    // Already gone: an earlier attempt succeeded and its answer was lost.
+    if (!(error instanceof ApiError && error.problemCode === 'storage_not_found')) throw error;
+  }
 }
 
 export async function changeStatus(id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string): Promise<void> {
@@ -353,7 +358,7 @@ const byCode: Record<string, string> = {
   storage_duplicate_name: 'مرکز دیگری همین عنوان را دارد.',
   storage_duplicate_region: 'در همین سطح بخشی با این عنوان هست.',
   storage_duplicate_warehouse: 'انبار دیگری همین کد یا عنوان را دارد.',
-  storage_center_in_use: 'مرکز دارای انبار، جایگاه یا تفصیلی است و حذف نمی‌شود.',
+  storage_center_in_use: 'مرکز دارای انبار، جایگاه، تفصیلی یا سابقه (یادداشت، گفتگو یا پیوست) است و حذف نمی‌شود.',
   storage_center_has_stock: 'مرکز موجودی یا سند دارد و غیرفعال نمی‌شود.',
   storage_deactivate_forbidden: 'شما مجوز تغییر وضعیت مرکز را ندارید.',
   storage_attachment_too_large: 'اندازهٔ هر پیوست حداکثر ۵ مگابایت است.',

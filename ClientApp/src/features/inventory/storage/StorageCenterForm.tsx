@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
@@ -73,6 +73,9 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   const [tafsiliOn, setTafsiliOn] = useState(false);
   const [pending, setPending] = useState<PendingFile[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
+  /** Counts «ذخیره و جدید», so the editors kept mounted start empty for the next center. */
+  const [generation, setGeneration] = useState(0);
+  const tabsId = useId();
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
 
@@ -206,7 +209,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   /** Uploads and removals run after the record is saved; what fails stays pending. */
   const syncAttachments = async (id: string, periodId: string) => {
     for (const attachmentId of removed) {
-      await removeAttachment(id, attachmentId);
+      await removeAttachment(id, periodId, attachmentId);
       setRemoved((current) => current.filter((item) => item !== attachmentId));
     }
     for (const item of pending) {
@@ -242,7 +245,20 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
           if (failed(error)) return;
           // Some removals may have succeeded, so the attachment list is read again.
           await loadCenter(result.id).then(
-            (fresh) => rebase({ ...result, attachments: fresh.attachments }),
+            (fresh) => {
+              rebase({ ...result, attachments: fresh.attachments });
+              // A file whose upload succeeded but whose answer was lost must not be sent twice.
+              const known = new Set(result.attachments.map((item) => item.id));
+              const arrived = fresh.attachments.filter((item) => !known.has(item.id));
+              setPending((current) =>
+                current.filter((entry) => {
+                  const index = arrived.findIndex((item) => item.name === entry.file.name && item.size === entry.file.size);
+                  if (index < 0) return true;
+                  arrived.splice(index, 1);
+                  return false;
+                }),
+              );
+            },
             () => undefined,
           );
           setErrors(['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)]);
@@ -265,6 +281,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         setDraft(value);
         setBaseline(value);
         setTafsiliOn(false);
+        setGeneration((current) => current + 1);
         setSaved(true);
         setTab('main');
         return;
@@ -293,6 +310,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', name);
       // The warehouse exists now; a failed refresh must not make the user create it again.
       change({ warehouseIds: [...draft.warehouseIds, added.id] });
+      setOptions((current) => (current ? { ...current, warehouses: [...current.warehouses, added] } : current));
       storageChanged();
       created = true;
       setOptions(await loadOptions());
@@ -302,6 +320,11 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
 
   const addFiles = (files: File[]) => {
     if (readOnly) return;
+    // Uploading needs the edit permission, also for a center that is being created.
+    if (!canEdit) {
+      setMessage('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.');
+      return;
+    }
     if (busy) {
       setMessage('تا پایان ذخیره صبر کنید و دوباره فایل را اضافه کنید.');
       return;
@@ -448,8 +471,8 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
 
       <div className="layout">
         <section className="panel min-h-[640px] min-w-0 flex-1">
-          <TabList<TabId> label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
-          <div role="tabpanel" aria-label={tabItems.find((item) => item.id === tab)?.label} className="px-[22px] py-[18px]">
+          <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
+          <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
             <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
               {tab === 'main' ? (
                 <MainTab
@@ -469,10 +492,10 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
               {tab === 'log' ? <StatusLogTab history={newRecordHistory} /> : null}
               {tab === 'audit' ? <AuditTab history={newRecordHistory} /> : null}
               {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
-              <div hidden={tab !== 'chat'}>
+              <div key={`chat:${centerId}:${generation}`} hidden={tab !== 'chat'}>
                 <ChatTab draft={draft} change={change} />
               </div>
-              <div hidden={tab !== 'notes'}>
+              <div key={`notes:${centerId}:${generation}`} hidden={tab !== 'notes'}>
                 <NotesTab draft={draft} change={change} notify={setMessage} />
               </div>
               {tab === 'files' ? <FilesTab centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}

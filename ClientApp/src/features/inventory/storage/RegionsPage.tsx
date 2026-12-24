@@ -87,6 +87,8 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
   const dirty = editing !== null && (editing.id === NEW || (editing.base !== null && JSON.stringify(editing.fields) !== JSON.stringify(fieldsOf(editing.base))));
   const outdated = dirty && saved !== null && editing?.base !== null && saved.rowVersion !== editing?.base?.rowVersion;
   const [failure, setFailure] = useState<string | null>(null);
+  /** The server answered with a refusal, so nothing was changed and the error may be dismissed. */
+  const [refused, setRefused] = useState(false);
   useFormGuard({ dirty, saving: busy, errorMessage: failure, title: 'تقسیمات جغرافیایی' });
 
   const writes = data?.allowsWrites ?? false;
@@ -124,6 +126,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
+    setRefused(false);
     setErrors([]);
     setFailure(null);
     setMessage('');
@@ -132,6 +135,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
     } catch (reason) {
       if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
       if (reason instanceof ApiError && reason.problemCode === 'inventory_concurrency_conflict') reload();
+      setRefused(reason instanceof ApiError && reason.status >= 400 && reason.status < 500);
       setErrors(storageErrors(reason, true));
       setFailure(storageErrors(reason, true)[0] ?? null);
     } finally {
@@ -228,7 +232,20 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
       ) : null}
       {loadError ? <ErrorState message={loadError} onRetry={reload} /> : null}
       {!data && !loadError ? <LoadingState label="در حال دریافت بخش‌ها…" /> : null}
-      {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
+      {errors.length > 0 ? (
+        <Alert
+          tone="error"
+          action={
+            refused ? (
+              <button type="button" className="btn" onClick={() => { setErrors([]); setFailure(null); }}>
+                متوجه شدم
+              </button>
+            ) : undefined
+          }
+        >
+          {errors.join(' ')}
+        </Alert>
+      ) : null}
       {outdated && saved ? (
         <Alert tone="error">
           این منطقه را کاربر دیگری تغییر داده است.{' '}
