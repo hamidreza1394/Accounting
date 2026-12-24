@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import App from './App';
 
@@ -51,6 +51,14 @@ function installApi(permissions: string[] = ALL_PERMISSIONS) {
 async function sidebar() {
   return screen.findByRole('navigation', { name: 'منوی اصلی' });
 }
+
+// The one-form install is a lazy chunk whose date-picker dependencies (react-day-picker,
+// date-fns-jalali) take seconds to compile in vite-node, longer than the 5 s query budget on a
+// loaded CI runner. Compile it once up front, so the route check below measures the redirect and
+// the render, not the compiler.
+beforeAll(async () => {
+  await import('./QuickInstall');
+});
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
