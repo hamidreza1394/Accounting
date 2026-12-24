@@ -5716,3 +5716,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **آزمایش منوی ردیف:** تست regression و clamp منوی بالای viewport به‌طور موقت روی شاخه آزمایش شدند؛ چون build و بازتولید دارایی‌های تولیدی Vendor در این محیط قابل اجرا نبود، تغییر منبع و تست از diff نهایی برگردانده شد و رفع‌شده ادعا نمی‌شود.
 - **CI PR:** روی SHA `c4e5b7a081bec53b1754422de3d8b7be47eb9efb` در زمان ثبت، Vendor CI `51535807206` و .NET CI `51535807318` در انتظار، Semgrep `51535807289` در صف و PR check `51535804915` در صف بود؛ نتیجهٔ نهایی اعلام نمی‌شود.
 - **وضعیت:** PR #1046 ادغام نشد. هیچ Customer-side consumer، `Server/**` یا Migration مشتری تغییر نکرد. جزئیات و ریسک‌های باز: `docs/handoffs/ISSUE-UNNUMBERED-vendor-pr1046-review.md`.
+
+## 2026-12-24 — بستن رقابت‌های هم‌زمانی PR #1046 (`UNNUMBERED`، D-162)
+
+- تأیید معلقِ بدون مقصد و خطاهای ۵۰۰ هنگام حذف هم‌زمان مشتری رفع شد؛ اتصال و صدور لایسنس در ویزارد با انتخاب فعلی سرور کنترل می‌شود. Migration ندارد.
+- Vendor.Host.Tests: ۱۶۵۱ موفق، ۰ ناموفق، ۶۱ اجرا نشده. Vitest: ۷۱۳ موفق. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-pr1046-review.md`.
