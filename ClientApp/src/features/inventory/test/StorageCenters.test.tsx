@@ -437,6 +437,30 @@ describe('StorageCenterForm attachments and new records', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it('keeps a refused file that has the name and size of one just uploaded', async () => {
+    let uploads = 0;
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({
+        status: 200,
+        body: detail(uploads > 0 ? { rowVersion: 'v2', attachments: [{ id: 'a1', name: 'نامه.txt', size: 3 }] } : {}),
+      }),
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => ((uploads += 1) === 1 ? { status: 204 } : { status: 429, body: {} }),
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, [new File(['abc'], 'نامه.txt'), new File(['xyz'], 'نامه.txt')]);
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+
+    // One stored and one still waiting, so saving stays possible.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۲'));
+    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('takes no files from a user who may create but not edit', async () => {
     stubApi(routes);
     const user = userEvent.setup();

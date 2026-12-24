@@ -49,6 +49,15 @@ type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 'taf' | 'links';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 let pendingSequence = 0;
+
+type UploadProgress = { sent: File[]; inFlight: PendingFile | null };
+
+/** Whether the server holds one more file like `file` than the acknowledged uploads explain. */
+function storedAfter(before: CenterDetail['attachments'], after: CenterDetail['attachments'], sent: File[], file: File): boolean {
+  const known = new Set(before.map((item) => item.id));
+  const same = (other: { name: string; size: number }) => other.name === file.name && other.size === file.size;
+  return after.filter((item) => !known.has(item.id) && same(item)).length > sent.filter(same).length;
+}
 const maxAttachments = 20;
 
 export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
@@ -207,13 +216,16 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   };
 
   /** Uploads and removals run after the record is saved; what fails stays pending. */
-  const syncAttachments = async (id: string, periodId: string) => {
+  const syncAttachments = async (id: string, periodId: string, progress: UploadProgress) => {
     for (const attachmentId of removed) {
       await removeAttachment(id, periodId, attachmentId);
       setRemoved((current) => current.filter((item) => item !== attachmentId));
     }
     for (const item of pending) {
+      progress.inFlight = item;
       await uploadAttachment(id, periodId, item.file);
+      progress.inFlight = null;
+      progress.sent.push(item.file);
       setPending((current) => current.filter((entry) => entry.id !== item.id));
     }
   };
@@ -239,25 +251,21 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       rebase(result);
       const hasFiles = pending.length > 0 || removed.length > 0;
       if (hasFiles) {
+        const progress: UploadProgress = { sent: [], inFlight: null };
         try {
-          await syncAttachments(result.id, periodId);
+          await syncAttachments(result.id, periodId, progress);
         } catch (error) {
           if (failed(error)) return;
           // Some removals may have succeeded, so the attachment list is read again.
           await loadCenter(result.id).then(
             (fresh) => {
               rebase({ ...result, attachments: fresh.attachments });
-              // A file whose upload succeeded but whose answer was lost must not be sent twice.
-              const known = new Set(result.attachments.map((item) => item.id));
-              const arrived = fresh.attachments.filter((item) => !known.has(item.id));
-              setPending((current) =>
-                current.filter((entry) => {
-                  const index = arrived.findIndex((item) => item.name === entry.file.name && item.size === entry.file.size);
-                  if (index < 0) return true;
-                  arrived.splice(index, 1);
-                  return false;
-                }),
-              );
+              // An upload whose answer was lost may have succeeded and must not be sent twice.
+              const lost = progress.inFlight;
+              const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+              if (lost && !refused && storedAfter(result.attachments, fresh.attachments, progress.sent, lost.file)) {
+                setPending((current) => current.filter((entry) => entry.id !== lost.id));
+              }
             },
             () => undefined,
           );
