@@ -55,4 +55,14 @@ describe('RowActionsMenu', () => {
     // Too tall for either side: pinned to the top margin, where it scrolls.
     expect(menuPosition({ top: 100, bottom: 130, right: 500 }, 200, 900, 1000, 800).top).toBe(8);
   });
+
+  it('closes when scrolling takes its row out of the viewport', () => {
+    renderMenu();
+    const trigger = screen.getByRole('button', { name: 'عملیات' });
+    fireEvent.scroll(window);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ top: window.innerHeight + 10, bottom: window.innerHeight + 40, right: 100 } as DOMRect);
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
 });

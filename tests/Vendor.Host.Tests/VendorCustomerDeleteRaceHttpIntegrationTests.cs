@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
 using System.Security.Cryptography;
@@ -25,6 +26,17 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 {
     /// <summary>How long the second request is given to (wrongly) finish while the first one is paused.</summary>
     private static readonly TimeSpan RaceWindow = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Whether <paramref name="second"/> finishes while the first request is still paused. The window starts only
+    /// once its contested command has been sent, so a slow start is not mistaken for waiting on a lock.
+    /// </summary>
+    private static async Task<bool> OvertakesAsync(Task contested, Task second, CancellationToken ct)
+    {
+        await Task.WhenAny(contested, second).WaitAsync(TimeSpan.FromSeconds(20), ct);
+        await Task.WhenAny(second, Task.Delay(RaceWindow, ct));
+        return second.IsCompleted;
+    }
 
     [Theory]
     [InlineData("installation")]
@@ -63,10 +75,11 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 var first = creationFirst ? race.PostAsync(path, body) : race.PostAsync(deletePath, deleteBody);
                 if (await Task.WhenAny(reached, first) == first)
                     Assert.Fail($"{label}: finished before the pause: {await DescribeAsync(await first, ct)}");
+                var contested = race.Gate.Observe(text => text.Contains("WITH (UPDLOCK", StringComparison.Ordinal) ||
+                    text.Contains("DELETE FROM", StringComparison.Ordinal) || text.Contains("INSERT INTO", StringComparison.Ordinal));
                 var second = creationFirst ? race.PostAsync(deletePath, deleteBody) : race.PostAsync(path, body);
                 await listed.WaitAsync(TimeSpan.FromSeconds(20), ct);
-                await Task.WhenAny(second, Task.Delay(RaceWindow, ct));
-                var overtook = second.IsCompleted;
+                var overtook = await OvertakesAsync(contested, second, ct);
                 race.Gate.Release();
                 using var firstResponse = await first;
                 using var secondResponse = await second;
@@ -151,9 +164,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
                 await db.Installations.Where(item => item.Id == target.InstallationId)
                     .ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, "Suspended"), ct);
+                var contested = race.Gate.Observe(text => text.Contains("VendorInstallations", StringComparison.Ordinal));
                 var binding = race.PutAsync(path, BindBody(target, target.InstallationId));
-                await Task.WhenAny(binding, Task.Delay(RaceWindow, ct));
-                Assert.False(binding.IsCompleted);
+                Assert.False(await OvertakesAsync(contested, binding, ct));
                 await tx.CommitAsync(ct);
                 using var response = await binding;
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, "installation_inactive", ct);
@@ -165,12 +178,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var reached = race.Gate.Arm(text => text.Contains("UPDATE [VendorLicenses]", StringComparison.Ordinal));
             var first = race.PutAsync(path, BindBody(target, target.InstallationId));
             if (await Task.WhenAny(reached, first) == first) Assert.Fail(await DescribeAsync(await first, ct));
+            var changeSent = race.Gate.Observe(IsSetupUpdate);
             var changing = race.ChangeAsync(db => db.CustomerSetups.Where(item => item.Id == target.SetupId)
                 .ExecuteUpdateAsync(set => set.SetProperty(item => item.InstallationId, target.OtherInstallationId), ct));
+            var duplicateSent = race.Gate.Observe(text =>
+                text.Contains("FROM VendorLicenses WITH (UPDLOCK", StringComparison.Ordinal));
             var duplicate = race.PutAsync(path, BindBody(target, target.InstallationId));
-            await Task.WhenAny(changing, duplicate, Task.Delay(RaceWindow, ct));
-            var changedEarly = changing.IsCompleted;
-            var duplicatedEarly = duplicate.IsCompleted;
+            var changedEarly = await OvertakesAsync(changeSent, changing, ct);
+            var duplicatedEarly = await OvertakesAsync(duplicateSent, duplicate, ct);
             race.Gate.Release();
             using (var response = await first)
                 Assert.True(response.IsSuccessStatusCode, await DescribeAsync(response, ct));
@@ -257,10 +272,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     var deciding = race.PostAsync(path, body);
                     if (await Task.WhenAny(reached, deciding) == deciding)
                         Assert.Fail($"{label}: {await DescribeAsync(await deciding, ct)}");
+                    var changeSent = race.Gate.Observe(IsSetupUpdate);
                     var changing = race.ChangeAsync(db => db.CustomerSetups.Where(item => item.Id == target.SetupId)
                         .ExecuteUpdateAsync(set => set.SetProperty(item => item.InstallationId, target.OtherInstallationId), ct));
-                    await Task.WhenAny(changing, Task.Delay(RaceWindow, ct));
-                    var changedEarly = changing.IsCompleted;
+                    var changedEarly = await OvertakesAsync(changeSent, changing, ct);
                     race.Gate.Release();
                     using var response = await deciding;
                     Assert.True(response.IsSuccessStatusCode, $"{label}: {await DescribeAsync(response, ct)}");
@@ -529,12 +544,15 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     }
 
     /// <summary>Holds the first command that matches, just before it is sent, until <see cref="Release"/>.</summary>
+    private static bool IsSetupUpdate(string text) =>
+        text.Contains("UPDATE ", StringComparison.Ordinal) && text.Contains("FROM [VendorCustomerSetups]", StringComparison.Ordinal);
+
     private sealed class PauseGate : DbCommandInterceptor
     {
         private Func<string, bool>? _match;
         private TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private volatile Tuple<Func<string, bool>, TaskCompletionSource>? _observed;
+        private readonly ConcurrentQueue<(Func<string, bool> Match, TaskCompletionSource Seen)> _observed = new();
 
         public Task Arm(Func<string, bool> match)
         {
@@ -548,7 +566,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         public Task Observe(Func<string, bool> match)
         {
             var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _observed = Tuple.Create(match, seen);
+            _observed.Enqueue((match, seen));
             return seen.Task;
         }
 
@@ -572,7 +590,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
         private async Task WaitAsync(DbCommand command, CancellationToken cancellationToken)
         {
-            if (_observed is { } observed && observed.Item1(command.CommandText)) observed.Item2.TrySetResult();
+            foreach (var observer in _observed)
+                if (observer.Match(command.CommandText)) observer.Seen.TrySetResult();
             var match = Volatile.Read(ref _match);
             if (match is null || !match(command.CommandText) ||
                 Interlocked.CompareExchange(ref _match, null, match) != match) return;

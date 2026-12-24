@@ -124,7 +124,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   // Licenses already sent to automatic issuance; kept here because the step unmounts on navigation.
   const autoIssuedLicenses = useRef(new Set<string>());
   // One automatic license-to-installation binding per pair, kept here for the same reason.
-  const bindingAttempts = useRef(new Map<string, Promise<unknown>>());
+  const bindingAttempts = useRef(new Map<string, BindingAttempt>());
   const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canManageContracts = permissions.includes('vendor.contracts.manage');
@@ -871,6 +871,9 @@ function bindingErrorMessage(status: number, code: string): string {
 
 /** The existing license update with only the installation filled in; every other field is sent back as read.
  * The setup is named so the server can refuse if it no longer selects this installation. */
+/** One automatic binding request, remembered across remounts of the step. */
+type BindingAttempt = { request: Promise<unknown>; version: LicenseRow['rowVersion']; succeeded: boolean };
+
 function bindLicense(license: LicenseRow, installationId: string, setupId: string): Promise<unknown> {
   return sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}`, 'PUT', {
     contractId: license.contractId,
@@ -895,7 +898,7 @@ function bindLicense(license: LicenseRow, installationId: string, setupId: strin
  */
 function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged, onRefreshSetup, attempts }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canManage: boolean; permissions: string[];
-  onBindingChanged: () => void; onRefreshSetup: () => Promise<void>; attempts: Map<string, Promise<unknown>>;
+  onBindingChanged: () => void; onRefreshSetup: () => Promise<void>; attempts: Map<string, BindingAttempt>;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [editing, setEditing] = useState(false);
@@ -916,16 +919,22 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
     license.id === setup.licenseId && license.status === 'Draft' && !license.installationId &&
     !license.lastIssuedSequence && license.formatVersion !== 3 && Boolean(license.rowVersion);
   const attemptKey = automatic ? `${license.id}:${setup.installationId}` : '';
+  // Kept apart from attemptKey: a failed license read empties that one, and a retry must still find the attempt.
+  const lastAttemptKey = useRef('');
   useEffect(() => {
     if (!attemptKey) return;
     let active = true;
     setFailure('');
+    lastAttemptKey.current = attemptKey;
     let attempt = attempts.get(attemptKey);
-    if (!attempt) {
-      attempt = bindLicense(license!, setup.installationId!, setup.id);
-      attempts.set(attemptKey, attempt);
+    // A binding that succeeded and was cleared again shows up as a newer, unbound version of the license.
+    if (!attempt || (attempt.succeeded && attempt.version !== license!.rowVersion)) {
+      const sent: BindingAttempt = { version: license!.rowVersion, succeeded: false,
+        request: bindLicense(license!, setup.installationId!, setup.id) };
+      sent.request.then(() => { sent.succeeded = true; }, () => {});
+      attempts.set(attemptKey, attempt = sent);
     }
-    attempt.then(
+    attempt.request.then(
       () => { if (active) { setReload(value => value + 1); onBindingChanged(); } },
       (reason: unknown) => {
         if (!active) return;
@@ -939,7 +948,7 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
   }, [attemptKey]);
 
   async function retry() {
-    const key = attemptKey;
+    const key = lastAttemptKey.current;
     setFailure('');
     setLoadFailed(false);
     // Both are read again before anything is sent: the setup may select another installation by now,

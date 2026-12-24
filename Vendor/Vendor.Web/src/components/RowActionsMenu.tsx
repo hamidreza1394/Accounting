@@ -51,13 +51,19 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
       menu.style.top = `${position.top}px`;
       menu.style.left = `${position.left}px`;
     };
+    // A menu whose row has scrolled out of sight would act on a record the operator cannot see: close it.
+    const follow = () => {
+      const bounds = triggerRef.current?.getBoundingClientRect();
+      if (bounds && (bounds.bottom < 0 || bounds.top > window.innerHeight)) setOpen(false);
+      else place();
+    };
     place();
-    window.addEventListener('resize', place);
+    window.addEventListener('resize', follow);
     // Capture: the table scrolls inside its own wrapper and that event does not bubble.
-    window.addEventListener('scroll', place, true);
+    window.addEventListener('scroll', follow, true);
     return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', follow);
+      window.removeEventListener('scroll', follow, true);
     };
   }, [open, items.length]);
 

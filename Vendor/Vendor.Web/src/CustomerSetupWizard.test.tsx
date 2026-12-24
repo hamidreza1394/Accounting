@@ -468,6 +468,45 @@ describe('Customer setup wizard', () => {
     await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(2));
   });
 
+  it('binds again when a newer version of the license is unbound after a successful binding', async () => {
+    const license = { ...unboundDraft };
+    const fetchMock = mockUnbound(() => { license.installationId = 'installation-1'; return response({}); }, license);
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('در حال اتصال لایسنس به این نصب…')).not.toBeInTheDocument());
+    // Another tab clears the installation; the operator leaves step 4 and comes back.
+    Object.assign(license, { installationId: null, rowVersion: 'Cw==' });
+    fireEvent.click(screen.getByRole('button', { name: /بازگشت$/ }));
+    await screen.findByRole('heading', { name: /^مرحلهٔ ۳:/ });
+    fireEvent.click(stepButton('۴'));
+    await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(2));
+    expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')[1]).toMatchObject({ rowVersion: 'Cw==' });
+  });
+
+  it('retries with one click when the license read fails after a stale binding', async () => {
+    let stale = true;
+    let reads = 0;
+    const license = { ...unboundDraft };
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1') {
+        return response(setup({ currentStep: 4, verifiedSteps: [1, 3], licenseId: 'license-1', installationId: 'installation-1' }));
+      }
+      if (url === '/api/vendor/licenses/license-1' && init?.method === 'PUT') {
+        if (stale) return response({ error: 'stale_row_version' }, 409);
+        license.installationId = 'installation-1';
+        return response({});
+      }
+      // The read that follows the stale refusal fails.
+      if (url === '/api/vendor/licenses/license-1') return ++reads === 2 ? response({}, 500) : response({ ...license });
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByText('وضعیت لایسنس خوانده نشد')).toBeInTheDocument();
+    stale = false;
+    fireEvent.click(screen.getByRole('button', { name: 'تلاش دوباره' }));
+    await waitFor(() => expect(mutationBodies(fetchMock, 'PUT', '/licenses/license-1')).toHaveLength(2));
+  });
+
   it.each([
     ['bound to another installation', { installationId: 'installation-2' }],
     ['already issued', { status: 'Issued', lastIssuedSequence: 1 }],
