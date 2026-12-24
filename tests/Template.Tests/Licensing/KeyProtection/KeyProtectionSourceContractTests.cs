@@ -45,7 +45,7 @@ public sealed class KeyProtectionSourceContractTests
     }
 
     [Fact]
-    public void TheInstallationKeyCeremony_AutomaticallyFallsBackFromTpmToSoftware_AndReportsTheReason()
+    public void TheInstallationKeyCeremony_TriesTheTpmFirst_AndCreatesASoftwareKeyOnlyWithTheExplicitConsentFlag()
     {
         var command = Read("Server", "Infrastructure", "Licensing", "WindowsCngLicenseInstallationKeyCommand.cs");
 
@@ -55,6 +55,16 @@ public sealed class KeyProtectionSourceContractTests
         Assert.Contains("selectionReason", command);
         // The explicit consent path is preserved for the pre-existing behaviour.
         Assert.Contains("--confirm-software-provider-risk", command);
+        // An unusable TPM without the flag fails closed and names the flag (D-164); the automatic
+        // decision is never passed to the provisioner as the operator's consent.
+        Assert.Contains("software_provider_explicit_consent_required", command);
+        Assert.Contains("if (!explicitSoftwareConsent)", command);
+        Assert.DoesNotContain("automaticSoftwareSelection", command);
+        var singleSpaced = System.Text.RegularExpressions.Regex.Replace(command, @"\s+", " ");
+        Assert.Contains(
+            "confirmSoftwareProviderRisk: creationOptions.ProviderName == " +
+            "WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && explicitSoftwareConsent);",
+            singleSpaced);
     }
 
     [Fact]
