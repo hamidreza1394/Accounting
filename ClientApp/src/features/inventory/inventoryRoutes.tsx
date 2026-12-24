@@ -57,6 +57,7 @@ function useWarehouseRoute() {
   const companyId = data.context.company.id;
   return {
     contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    periodId: data.context.fiscalPeriod.id,
     canCreate: can(data.access, 'inventory.warehouses.create', companyId),
     canEdit: can(data.access, 'inventory.warehouses.edit', companyId),
     canDeactivate: can(data.access, 'inventory.warehouses.deactivate', companyId),

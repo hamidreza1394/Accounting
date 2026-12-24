@@ -1115,7 +1115,13 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var sheet = WarehouseWorkbook.Read(request.Content ?? [], ExcelHeaders.Length, failure => LogUnreadableWorkbook(loggerFactory, failure));
+		var sheet = WarehouseWorkbook.ReadTemplate(request.Content ?? [], ExcelHeaders, out var wrongHeader,
+			failure => LogUnreadableWorkbook(loggerFactory, failure));
+		if (wrongHeader)
+		{
+			return Invalid(["سرستون‌های فایل با الگو یکی نیست؛ فایل الگوی همین فهرست را دریافت و پر کنید."]);
+		}
+
 		if (sheet is null || sheet.Count == 0)
 		{
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
@@ -1315,13 +1321,20 @@ public static partial class StorageCenterEndpoints
 			return NotFound();
 		}
 
+		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
+		if (uploadId is { } repeated
+			&& await WarehouseFiles(database, scope).AnyAsync(x => x.Id == repeated && x.WarehouseId == warehouseId, cancellationToken))
+		{
+			return TypedResults.NoContent();
+		}
+
 		if (await WarehouseFiles(database, scope).CountAsync(x => x.WarehouseId == warehouseId, cancellationToken) >= MaxAttachments)
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_attachment_limit", "تعداد پیوست‌های این انبار به حد مجاز رسیده است.");
 		}
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
-		database.WarehouseAttachments.Add(new WarehouseAttachment
+		var attachment = new WarehouseAttachment
 		{
 			TenantId = scope.TenantId,
 			CompanyId = scope.CompanyId,
@@ -1331,7 +1344,13 @@ public static partial class StorageCenterEndpoints
 			Content = content,
 			CreatedAtUtc = now,
 			CreatedByUserId = scope.UserId,
-		});
+		};
+		if (uploadId is { } chosen)
+		{
+			attachment.SetId(chosen);
+		}
+
+		database.WarehouseAttachments.Add(attachment);
 		AddHistory(database, httpContext, scope, WarehouseEntity, warehouseId, "WarehouseAttachmentAdded", now,
 			[new FieldChange("پیوست‌ها", string.Empty, fileName)]);
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
@@ -1358,6 +1377,17 @@ public static partial class StorageCenterEndpoints
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<PeriodRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		if (request.PeriodId != scope.PeriodId)
+		{
+			return ContextChanged();
 		}
 
 		var file = await WarehouseFiles(database, scope)

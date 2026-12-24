@@ -39,7 +39,13 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var sheet = WarehouseWorkbook.Read(request.Content ?? [], CenterExcelHeaders.Length, failure => LogUnreadableWorkbook(loggerFactory, failure));
+		var sheet = WarehouseWorkbook.ReadTemplate(request.Content ?? [], CenterExcelHeaders, out var wrongHeader,
+			failure => LogUnreadableWorkbook(loggerFactory, failure));
+		if (wrongHeader)
+		{
+			return Invalid(["سرستون‌های فایل با الگو یکی نیست؛ فایل الگوی همین فهرست را دریافت و پر کنید."]);
+		}
+
 		if (sheet is null || sheet.Count == 0)
 		{
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);

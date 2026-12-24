@@ -117,6 +117,9 @@ public sealed class WarehouseMessage : Seedwork.Entity
 
 public sealed class WarehouseAttachment : Seedwork.Entity
 {
+	/// <summary>Takes the id chosen for the upload, so a retry of the same upload is recognised.</summary>
+	public void SetId(Guid id) => Id = id;
+
 	public Guid TenantId { get; set; }
 	public Guid CompanyId { get; set; }
 	public Guid WarehouseId { get; set; }

@@ -48,11 +48,24 @@ public static class WarehouseWorkbook
 	}
 
 	/// <summary>
+	/// Reads a file built on a template: <paramref name="wrongHeader"/> is set, and nothing returned, when the header row
+	/// is not the one of the template, so a sheet of another kind is never read column by column into the wrong fields.
+	/// </summary>
+	public static List<(int Row, string[] Cells)>? ReadTemplate(
+		byte[] content, IReadOnlyList<string> headers, out bool wrongHeader, Action<Exception>? unreadable = null) =>
+		Read(content, headers.Count, headers, out wrongHeader, unreadable);
+
+	/// <summary>
 	/// The non-empty data rows under the header row of the first sheet, each with its sheet row number and exactly
 	/// <paramref name="columns"/> texts; null when the file is not a readable workbook within the limits or holds a formula.
 	/// </summary>
-	public static List<(int Row, string[] Cells)>? Read(byte[] content, int columns, Action<Exception>? unreadable = null)
+	public static List<(int Row, string[] Cells)>? Read(byte[] content, int columns, Action<Exception>? unreadable = null) =>
+		Read(content, columns, headers: null, out _, unreadable);
+
+	private static List<(int Row, string[] Cells)>? Read(
+		byte[] content, int columns, IReadOnlyList<string>? headers, out bool wrongHeader, Action<Exception>? unreadable)
 	{
+		wrongHeader = false;
 		if (content.Length is 0 or > MaxFileBytes)
 		{
 			return null;
@@ -73,6 +86,17 @@ public static class WarehouseWorkbook
 			stream.Position = 0;
 			using var workbook = new XLWorkbook(stream);
 			var rows = new List<(int, string[])>();
+			if (headers is not null)
+			{
+				var first = workbook.Worksheet(1).Row(1);
+				wrongHeader = Enumerable.Range(1, columns).Any(x =>
+					first.Cell(x).HasFormula || HeaderKey(first.Cell(x).GetString()) != HeaderKey(headers[x - 1]));
+				if (wrongHeader)
+				{
+					return null;
+				}
+			}
+
 			foreach (var row in workbook.Worksheet(1).RowsUsed().Where(x => x.RowNumber() > 1))
 			{
 				// Reading a formula cell's text can run the formula (EXC-6), and the template never needs one.
@@ -102,4 +126,7 @@ public static class WarehouseWorkbook
 			return null;
 		}
 	}
+
+	/// <summary>A header retyped on another keyboard still matches.</summary>
+	private static string HeaderKey(string value) => value.Trim().Replace('ي', 'ی').Replace('ك', 'ک');
 }

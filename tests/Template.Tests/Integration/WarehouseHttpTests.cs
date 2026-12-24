@@ -50,6 +50,13 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    // The header rows of the two import templates.
+    private static readonly string[] WarehouseHeaders =
+        ["کد (خالی: خودکار)", "عنوان", "نوع", "کد مرکز نگهداری", "کد در سیستم بیرونی"];
+
+    private static readonly string[] CenterHeaders =
+        ["کد (خالی: خودکار)", "عنوان", "بخش (عنوان یا کد)", "تلفن", "نشانی", "کد پستی", "انباردار"];
+
     private async Task<Setup> SeedAsync(FiscalPeriodStatus status = FiscalPeriodStatus.Open, params string[] permissions)
     {
         var (user, company, period) = await TradeHttp.SeedAsync(factory, status, permissions.Length == 0 ? All : permissions);
@@ -266,7 +273,7 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
     {
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
-        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5"], rows);
+        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", WarehouseHeaders, rows);
 
         await RefusedAsync(await PostAsync(client, $"{Url}/import",
                 new { periodId = setup.PeriodId, content = Sheet(["", "الف", "", "", ""], ["", "", "", "", "x"]) }),
@@ -287,7 +294,7 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
         const string centers = "/api/v1/inventory/storage-centers";
-        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5", "6", "7"], rows);
+        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", CenterHeaders, rows);
         string[] good = ["1", "مرکز اول", "بخش آزمون", "021-12345678", "تهران", "", ""];
 
         await RefusedAsync(await PostAsync(client, $"{centers}/import",
@@ -303,6 +310,74 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         // Excel drops the leading zero of a typed code; the import puts it back.
         Assert.Equal("01", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.OK, template.StatusCode);
+    }
+
+    [Fact]
+    public async Task ImportRefusesAFileWhoseHeaderIsNotTheTemplates()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        const string centers = "/api/v1/inventory/storage-centers";
+        // The sheet of the other list, and one whose columns were swapped.
+        var other = WarehouseWorkbook.Write("x", CenterHeaders, [["", "الف", "", "", "", "", ""]]);
+        string[] swapped = ["عنوان", "کد (خالی: خودکار)", "نوع", "کد مرکز نگهداری", "کد در سیستم بیرونی"];
+
+        foreach (var content in new[] { other, WarehouseWorkbook.Write("x", swapped, [["الف", "", "", "", ""]]) })
+        {
+            await RefusedAsync(await PostAsync(client, $"{Url}/import", new { periodId = setup.PeriodId, content }),
+                HttpStatusCode.BadRequest, "سرستون");
+        }
+
+        await RefusedAsync(await PostAsync(client, $"{centers}/import",
+                new { periodId = setup.PeriodId, content = WarehouseWorkbook.Write("x", WarehouseHeaders, [["", "الف", "", "", ""]]) }),
+            HttpStatusCode.BadRequest, "سرستون");
+        Assert.Equal(0, (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").GetArrayLength());
+        // The downloaded template itself is accepted.
+        var template = await client.GetByteArrayAsync($"{Url}/import-template", Token);
+        Assert.NotNull(WarehouseWorkbook.ReadTemplate(template, WarehouseHeaders, out var wrongHeader));
+        Assert.False(wrongHeader);
+    }
+
+    [Fact]
+    public async Task AttachmentUploadIsStoredOnce_AndItsRemovalNeedsTheSamePeriod()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var warehouse = await CreateAsync(client, setup, "الف");
+        var path = $"{Url}/{Id(warehouse)}/attachments";
+        var upload = new { periodId = setup.PeriodId, uploadId = Guid.NewGuid(), name = "نامه.txt", content = Convert.ToBase64String([1, 2]) };
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var sent = await PostAsync(client, path, upload);
+            Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
+        }
+
+        var file = Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(warehouse)}", Token)))
+            .GetProperty("attachments").EnumerateArray());
+        Assert.Equal(upload.uploadId, file.GetProperty("id").GetGuid());
+
+        var remove = $"{path}/{upload.uploadId}/delete";
+        await RefusedAsync(await PostAsync(client, remove, new { periodId = Guid.NewGuid() }),
+            HttpStatusCode.Conflict, "inventory_context_changed");
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == setup.PeriodId);
+            period.Status = FiscalPeriodStatus.Closed;
+            await db.SaveChangesAsync();
+        });
+        Assert.False((await PostAsync(client, remove, new { periodId = setup.PeriodId })).IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{path}/{upload.uploadId}", Token)).StatusCode);
+
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == setup.PeriodId);
+            period.Status = FiscalPeriodStatus.Open;
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, remove, new { periodId = setup.PeriodId })).StatusCode);
+        await RefusedAsync(await PostAsync(client, remove, new { periodId = setup.PeriodId }),
+            HttpStatusCode.NotFound, "storage_not_found");
     }
 
     [Fact]
@@ -347,13 +422,13 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         await ReadAsync(await PostAsync(client, $"{centers}/import", new
         {
             periodId = setup.PeriodId,
-            content = WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5", "6", "7"],
+            content = WarehouseWorkbook.Write("x", CenterHeaders,
                 [["1", "مرکز", "بخش آزمون", "021-12345678", "تهران", "", ""]]),
         }));
         var rows = Enumerable.Range(1, 101).Select(x => new[] { "", $"انبار {x}", "", "1", "" });
 
         await RefusedAsync(await PostAsync(client, $"{Url}/import",
-                new { periodId = setup.PeriodId, content = WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5"], rows) }),
+                new { periodId = setup.PeriodId, content = WarehouseWorkbook.Write("x", WarehouseHeaders, rows) }),
             HttpStatusCode.BadRequest);
         Assert.Equal(0, (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").GetArrayLength());
     }

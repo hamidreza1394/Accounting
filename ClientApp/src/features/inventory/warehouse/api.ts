@@ -1,4 +1,4 @@
-import { apiUrl, getJson, sendJson } from '@/api/client';
+import { ApiError, apiUrl, getJson, sendJson } from '@/api/client';
 import { ContractError } from '../api';
 import {
   flag,
@@ -310,11 +310,16 @@ export function download(url: string): void {
 
 export const attachmentPathOf = (warehouseId: string, id: string) => `${at(warehouseId)}/attachments/${encodeURIComponent(id)}`;
 export const warehouseAttachmentUrl = (warehouseId: string, id: string) => apiUrl(attachmentPathOf(warehouseId, id));
-export async function uploadWarehouseAttachment(warehouseId: string, periodId: string, file: File): Promise<void> {
-  await sendJson('POST', `${at(warehouseId)}/attachments`, { periodId, name: file.name, content: await fileBase64(file) });
+export async function uploadWarehouseAttachment(warehouseId: string, periodId: string, uploadId: string, file: File): Promise<void> {
+  await sendJson('POST', `${at(warehouseId)}/attachments`, { periodId, uploadId, name: file.name, content: await fileBase64(file) });
 }
-export async function removeWarehouseAttachment(warehouseId: string, id: string): Promise<void> {
-  await sendJson('POST', `${attachmentPathOf(warehouseId, id)}/delete`);
+export async function removeWarehouseAttachment(warehouseId: string, periodId: string, id: string): Promise<void> {
+  try {
+    await sendJson('POST', `${attachmentPathOf(warehouseId, id)}/delete`, { periodId });
+  } catch (error) {
+    // Already gone: an earlier attempt succeeded and its answer was lost.
+    if (!(error instanceof ApiError && error.problemCode === 'storage_not_found')) throw error;
+  }
 }
 
 export const warehouseErrors = (reason: unknown, writing: boolean): string[] => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { Alert } from '@/components/ui/Alert';
+import { ApiError } from '@/api/client';
 import { storageChanged } from '../storage/changes';
 import { fa, latinDigits } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
@@ -44,6 +45,8 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
   const [codes, setCodes] = useState('');
   const [preview, setPreview] = useState<AssignResult | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Set when some warehouses were written and a later request failed, so closing still reloads the opener. */
+  const [partial, setPartial] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const report = (reason: unknown) => setError(warehouseErrors(reason, false)[0] ?? null);
 
@@ -97,6 +100,8 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
     if (busy || count === 0 || whs.length === 0) return;
     setBusy(true);
     setError(null);
+    let written = 0;
+    let added = 0;
     try {
       let total: AssignResult = { added: 0, skipped: 0, unknownCodes: [] };
       // One location belongs to one warehouse, so each warehouse with its own location is its own request.
@@ -108,6 +113,10 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
       for (const [location, ids] of byLocation) {
         const items = mode === 'pick' ? [...chosen.keys()].map((productId) => ({ productId, location })) : rows;
         const result = await assignItems(periodId, ids, items, dry);
+        if (!dry) {
+          written += ids.length;
+          added += result.added;
+        }
         total = { added: total.added + result.added, skipped: total.skipped + result.skipped, unknownCodes: result.unknownCodes };
       }
       if (dry) setPreview(total);
@@ -118,19 +127,38 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
         );
       }
     } catch (reason) {
-      setError(warehouseErrors(reason, true)[0] ?? null);
+      const problem = warehouseErrors(reason, true)[0] ?? null;
+      // Without an answer from the server the request may still have been written.
+      const unanswered = !dry && !(reason instanceof ApiError);
+      if (written === 0) {
+        setError(problem);
+        if (unanswered) storageChanged();
+      } else {
+        const done = `فقط بخشی ثبت شد: ${fa(added)} ارتباط تازه در ${fa(written)} انبار؛ ${unanswered ? 'نتیجهٔ بقیه نامشخص است' : 'بقیه ثبت نشد'}.`;
+        setPartial(done);
+        setError(problem ? `${done} ${problem}` : done);
+        storageChanged();
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  // A request on its way cannot be taken back, so the dialog stays until its result is known.
+  const close = () => {
+    if (busy) return;
+    if (partial) onDone(partial);
+    else onClose();
+  };
+
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') onClose();
+    if (event.key === 'Escape') close();
     if (event.key !== 'Tab') return;
     // Focus stays inside the dialog.
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('input:not([disabled]), select, textarea, button:not([disabled])')];
     const edge = items[event.shiftKey ? 0 : items.length - 1];
-    if (document.activeElement !== edge) return;
+    // The dialog itself holds the focus when it opens, and is outside the list above.
+    if (document.activeElement !== edge && document.activeElement !== event.currentTarget) return;
     event.preventDefault();
     items[event.shiftKey ? items.length - 1 : 0]?.focus();
   };
@@ -144,7 +172,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
               <Icon name="package" size={20} />
             </span>
             <b className="flex-1 text-[15px]">افزودن گروهی کالا به انبار</b>
-            <button type="button" className="tb" aria-label="بستن" onClick={onClose}>
+            <button type="button" className="tb" aria-label="بستن" disabled={busy} onClick={close}>
               <Icon name="x" size={16} />
             </button>
           </header>
@@ -293,7 +321,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
             <button type="button" className="btn pri" disabled={busy || count === 0 || whs.length === 0} onClick={() => void send(false)}>
               ثبت
             </button>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" disabled={busy} onClick={close}>
               انصراف
             </button>
           </footer>

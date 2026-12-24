@@ -8,7 +8,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
 import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useNavigate } from '@/lib/router';
-import { statusLabel, type HistoryEntry } from '../storage/api';
+import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, statusChoices } from '../storage/formModel';
 import { GridTable, TabList, ToolButton } from '../storage/formParts';
@@ -44,6 +44,8 @@ import '../storage/storage.css';
 export type WarehouseFormProps = {
   /** Null for a new warehouse. */
   warehouseId: string | null;
+  /** Fiscal period the page header shows; a form that would write to another one refuses to open. */
+  periodId?: string;
   /** UI hints; the server authorizes every request again. */
   canCreate: boolean;
   canEdit: boolean;
@@ -55,7 +57,6 @@ export type WarehouseFormProps = {
 type After = 'stay' | 'new' | 'close';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
-let pendingSequence = 0;
 
 export function blankWarehouse(code: string): WarehouseDraft {
   return {
@@ -93,7 +94,7 @@ const statusRows = (entries: HistoryEntry[]) =>
     return [{ key: String(index), at: entry.occurredAtUtc, from: changed.old || '—', to: changed.new, reason: reason || (changed.old ? '—' : 'تعریف انبار'), by: entry.userName }];
   });
 
-export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: WarehouseFormProps) {
+export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: WarehouseFormProps) {
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
@@ -126,6 +127,31 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   useDocumentTitle(title);
   const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
 
+  /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
+  const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
+  /** Set once the fields are on screen; until then a refusal has to replace the loading state. */
+  const ready = useRef(false);
+  /** The record a «new» form has already stored, so reloading it does not blank the form. */
+  const stored = useRef<string | null>(null);
+  stored.current = detail?.id ?? null;
+
+  const sameContext = useCallback((periodId: string) => {
+    if (openedPeriod.current !== null && periodId !== openedPeriod.current) {
+      setErrors([contextChangedMessage]);
+      return false;
+    }
+    openedPeriod.current = periodId;
+    return true;
+  }, []);
+  const adopt = useCallback(
+    (next: WarehouseOptions) => {
+      if (!sameContext(next.periodId)) return false;
+      setOptions(next);
+      return true;
+    },
+    [sameContext],
+  );
+
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
     [onUnauthenticated],
@@ -139,37 +165,55 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
     setBaseline(value);
   }, []);
 
+  /** Loading the newer version replaces the fields, but not the file work the server has not done yet. */
+  const reload = useCallback((next: WarehouseDetail) => {
+    rebase(next);
+    const ids = new Set(next.attachments.map((item) => item.id));
+    setPending((current) => current.filter((entry) => !ids.has(entry.id)));
+    setRemoved((current) => current.filter((id) => ids.has(id)));
+  }, [rebase]);
+
   useEffect(() => {
     const controller = new AbortController();
     setLoadError(null);
     setStale(null);
     setErrors([]);
     setFailure(null);
-    Promise.all([loadWarehouseOptions(controller.signal), warehouseId ? loadWarehouse(warehouseId, controller.signal) : Promise.resolve(null)]).then(
-      ([nextOptions, nextDetail]) => {
-        if (controller.signal.aborted) return;
-        setOptions(nextOptions);
-        if (nextDetail) {
-          rebase(nextDetail);
-          setPending([]);
-          setRemoved([]);
-        } else {
-          const value = blankWarehouse(nextOptions.nextCode ?? '');
-          setDraft(value);
-          setBaseline(value);
-        }
-      },
-      (error: unknown) => {
+    const recordId = warehouseId ?? stored.current;
+    const optionsRequest = loadWarehouseOptions(controller.signal);
+    const detailRequest = recordId ? loadWarehouse(recordId, controller.signal) : Promise.resolve(null);
+    // The options decide first: after a context change the record's result is ignored.
+    detailRequest.catch(() => {});
+    const refuse = () => {
+      if (!ready.current) setLoadError(contextChangedMessage);
+    };
+    optionsRequest
+      .then((nextOptions) => {
+        if (controller.signal.aborted) return undefined;
+        if (!adopt(nextOptions)) return refuse();
+        return detailRequest.then((nextDetail) => {
+          if (controller.signal.aborted) return;
+          if (nextDetail) {
+            if (!sameContext(nextDetail.periodId)) return refuse();
+            reload(nextDetail);
+          } else {
+            const value = blankWarehouse(nextOptions.nextCode ?? '');
+            setDraft(value);
+            setBaseline(value);
+          }
+          ready.current = true;
+        });
+      })
+      .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(warehouseErrors(error, false)[0] ?? null);
-      },
-    );
+      });
     return () => controller.abort();
-  }, [warehouseId, attempt, failed, rebase]);
+  }, [warehouseId, attempt, failed, adopt, sameContext, reload]);
 
   // Centers and types may change in another tab; the edited draft is left alone.
   useStorageChanges(() => {
-    loadWarehouseOptions().then(setOptions, (error: unknown) => void failed(error));
+    loadWarehouseOptions().then(adopt, (error: unknown) => void failed(error));
   });
 
   const version = detail?.rowVersion;
@@ -241,13 +285,14 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   };
 
   /** Uploads and removals run after the record is saved; what fails stays pending. */
-  const syncAttachments = async (id: string) => {
+  const syncAttachments = async (id: string, deleted: Set<string>) => {
     for (const attachmentId of removed) {
-      await removeWarehouseAttachment(id, attachmentId);
+      await removeWarehouseAttachment(id, periodId, attachmentId);
+      deleted.add(attachmentId);
       setRemoved((current) => current.filter((item) => item !== attachmentId));
     }
     for (const item of pending) {
-      await uploadWarehouseAttachment(id, periodId, item.file);
+      await uploadWarehouseAttachment(id, periodId, item.id, item.file);
       setPending((current) => current.filter((entry) => entry.id !== item.id));
     }
   };
@@ -274,14 +319,31 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
       const hasFiles = pending.length > 0 || removed.length > 0;
       let stored = result;
       if (hasFiles) {
+        const deleted = new Set<string>();
+        let synced = false;
         try {
-          await syncAttachments(result.id);
+          await syncAttachments(result.id, deleted);
+          synced = true;
           stored = await loadWarehouse(result.id);
           rebase(stored);
         } catch (error) {
           if (failed(error)) return;
-          await loadWarehouse(result.id).then(rebase, () => undefined);
-          setErrors(['انبار ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...warehouseErrors(error, true)]);
+          const problems = [synced ? 'انبار و پیوست‌ها ذخیره شدند، ولی بارگذاری دوبارهٔ رکورد ناموفق بود.' : 'انبار ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...warehouseErrors(error, true)];
+          // Some changes may have reached the server, so the attachment list is read again.
+          await loadWarehouse(result.id).then(
+            (fresh) => {
+              rebase({ ...result, attachments: fresh.attachments });
+              const ids = new Set(fresh.attachments.map((item) => item.id));
+              setPending((current) => current.filter((entry) => !ids.has(entry.id)));
+              setRemoved((current) => current.filter((id) => ids.has(id)));
+            },
+            (reloadError: unknown) => {
+              if (failed(reloadError)) return;
+              rebase({ ...result, attachments: result.attachments.filter((item) => !deleted.has(item.id)) });
+              problems.push('فهرست پیوست‌ها دوباره خوانده نشد؛ برای دیدن وضعیت واقعی، صفحه را تازه کنید.');
+            },
+          );
+          setErrors(problems);
           return;
         }
       }
@@ -294,8 +356,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
       }
       if (after === 'new') {
         const next = await loadWarehouseOptions();
-        const value = blankWarehouse(next.nextCode ?? '');
-        setOptions(next);
+        const value = blankWarehouse(adopt(next) ? (next.nextCode ?? '') : '');
         setDetail(null);
         setDraft(value);
         setBaseline(value);
@@ -312,6 +373,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   const copy = () =>
     run(async () => {
       const [fresh, list] = await Promise.all([loadWarehouseOptions(), loadWarehouses()]);
+      if (!sameContext(fresh.periodId)) return;
       if (!fresh.nextCode) {
         setErrors(['کد خالی باقی نمانده است.']);
         return;
@@ -367,7 +429,8 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
     }
     const accepted = files
       .filter((file) => file.size > 0 && file.size <= maxAttachmentBytes)
-      .map((file) => ({ id: `pending-warehouse-${(pendingSequence += 1)}`, file }));
+      // The id stays with the file, so sending it again after a lost answer stores it once.
+      .map((file) => ({ id: newUploadId(), file }));
     if (savedAttachments.length + pending.length + accepted.length > maxAttachments) {
       setMessage(`هر انبار حداکثر ${fa(maxAttachments)} پیوست دارد.`);
       return;
