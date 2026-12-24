@@ -77,7 +77,12 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
       if (event.defaultPrevented || (event.ctrlKey && event.altKey)) return;
       const pressed = combo(event);
       const id = (Object.keys(shortcutKeys) as ShortcutId[]).find((key) => shortcutKeys[key] === pressed);
-      if (!id || !root.current || document.querySelector('[aria-modal="true"]')) return;
+      if (!id || !root.current) return;
+      if (document.querySelector('[aria-modal="true"]')) {
+        // Nothing on the screen runs, but the browser's save or print must not open over the dialog either.
+        if (alwaysTaken.has(pressed)) event.preventDefault();
+        return;
+      }
       const target = root.current.querySelector<HTMLElement>(`[data-shortcut="${id}"]:not(:disabled)`);
       if (target || alwaysTaken.has(pressed)) event.preventDefault();
       if (!target || event.repeat) return;

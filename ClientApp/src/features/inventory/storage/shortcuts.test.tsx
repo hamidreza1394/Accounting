@@ -47,7 +47,8 @@ describe('keyboard shortcuts', () => {
   it('is silent while a dialog is open, on a held key and on AltGr', () => {
     const remove = vi.fn();
     const view = render(<Screen remove={remove} save={vi.fn()} dialog />);
-    fireEvent.keyDown(window, { code: 'KeyD', ctrlKey: true });
+    // The command does not run, and the browser's own action is still kept away.
+    expect(fireEvent.keyDown(window, { code: 'KeyD', ctrlKey: true })).toBe(false);
     view.rerender(<Screen remove={remove} save={vi.fn()} />);
 
     fireEvent.keyDown(window, { code: 'KeyD', ctrlKey: true, repeat: true });
