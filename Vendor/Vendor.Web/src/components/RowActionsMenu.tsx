@@ -187,7 +187,7 @@ export function menuPosition(
   const below = trigger.bottom + gap;
   const top = below + height + margin <= viewportHeight || trigger.top - gap - height < margin
     ? Math.max(margin, Math.min(below, viewportHeight - height - margin))
-    : trigger.top - gap - height;
+    : Math.max(margin, Math.min(trigger.top - gap - height, viewportHeight - height - margin));
   const left = Math.max(margin, Math.min(trigger.right - width, viewportWidth - width - margin));
   return { top, left };
 }
