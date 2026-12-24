@@ -53,4 +53,4 @@
 ## شناسه‌های Git
 - Branch: `claude/inventory-storage-centers`
 - Commit: آخرین Commit شاخه
-- Pull Request: پس از ساخت
+- Pull Request: https://github.com/hamidreza1394/Accounting/pull/1045
