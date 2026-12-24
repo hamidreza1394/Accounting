@@ -117,3 +117,13 @@ runtime: runtimes/win-x64/native/msalruntime.dll
 runtime: runtimes/win-x86/native/Microsoft.Data.SqlClient.SNI.dll
 runtime: runtimes/win-x86/native/msalruntime_x86.dll
 runtime: runtimes/win/lib/net9.0/Microsoft.Data.SqlClient.dll
+
+# ClosedXML 0.105.1 and its runtime dependencies, for the warehouse Excel files (D-163).
+root: ClosedXML.dll
+root: ClosedXML.Parser.dll
+root: DocumentFormat.OpenXml.dll
+root: DocumentFormat.OpenXml.Framework.dll
+root: ExcelNumberFormat.dll
+root: RBush.dll
+root: SixLabors.Fonts.dll
+root: System.IO.Packaging.dll
