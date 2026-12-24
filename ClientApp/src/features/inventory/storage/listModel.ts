@@ -1,6 +1,8 @@
 import { statusLabel, type CenterRow } from './api';
 import { fa, latinDigits, normalizedName } from './formModel';
 
+export type ColumnSpec = Record<string, { label: string; width: number }>;
+
 export type ColumnId = 'name' | 'code' | 'status' | 'region' | 'phone' | 'mod' | 'gate';
 export const columns: Record<ColumnId, { label: string; width: number }> = {
   name: { label: 'عنوان', width: 2.2 },
@@ -14,7 +16,6 @@ export const columns: Record<ColumnId, { label: string; width: number }> = {
 export const columnIds = Object.keys(columns) as ColumnId[];
 
 export type ListRow = Record<ColumnId, string> & { id: string; source: CenterRow };
-
 export function listRows(items: readonly CenterRow[], regionPaths: ReadonlyMap<string, string>, date: (iso: string) => string): ListRow[] {
   return items.map((item) => ({
     id: item.id,
@@ -90,55 +91,62 @@ export const inView = (row: ListRow, view: ViewId) =>
         ? row.source.defaultDock !== ''
         : true;
 
-export type Condition = { id: number; field: ColumnId; op: Operator; value: string };
+export type Condition<C extends string = string> = { id: number; field: C; op: Operator; value: string };
 export type ColumnFilter = { op?: Operator; value?: string };
 export type Filtering = {
   logic: 'and' | 'or';
   conditions: Condition[];
-  columnFilters: Partial<Record<ColumnId, ColumnFilter>>;
+  columnFilters: Partial<Record<string, ColumnFilter>>;
 };
 
 export const liveConditions = (conditions: readonly Condition[]) => conditions.filter((c) => c.value.trim() || needsNoValue(c.op));
-export const columnDefaultOp = (id: ColumnId): Operator => (id === 'status' ? 'eq' : 'has');
+export const columnDefaultOp = (id: string): Operator => (id === 'status' ? 'eq' : 'has');
 
-export function applyFilters(rows: readonly ListRow[], { logic, conditions, columnFilters }: Filtering): ListRow[] {
+const cellOf = (row: object, id: string) => String((row as Record<string, unknown>)[id] ?? '');
+
+export function applyFilters<R extends object>(rows: readonly R[], { logic, conditions, columnFilters }: Filtering): R[] {
   const live = liveConditions(conditions);
   return rows.filter((row) => {
-    if (live.length > 0 && !live[logic === 'and' ? 'every' : 'some']((c) => matches(row[c.field], c.op, c.value))) return false;
-    return (Object.entries(columnFilters) as [ColumnId, ColumnFilter][]).every(([id, filter]) =>
-      matches(row[id], filter.op ?? columnDefaultOp(id), filter.value ?? ''),
+    if (live.length > 0 && !live[logic === 'and' ? 'every' : 'some']((c) => matches(cellOf(row, c.field), c.op, c.value))) return false;
+    return (Object.entries(columnFilters) as [string, ColumnFilter][]).every(([id, filter]) =>
+      matches(cellOf(row, id), filter.op ?? columnDefaultOp(id), filter.value ?? ''),
     );
   });
 }
 
-export function sortRows(rows: readonly ListRow[], group: readonly ColumnId[], sort: { id: ColumnId; dir: 1 | -1 }): ListRow[] {
+export function sortRows<R extends object>(rows: readonly R[], group: readonly string[], sort: { id: string; dir: 1 | -1 }): R[] {
   return [...rows].sort((a, b) => {
     for (const id of group) {
-      const order = compare(fold(a[id]), fold(b[id]));
+      const order = compare(fold(cellOf(a, id)), fold(cellOf(b, id)));
       if (order) return order;
     }
-    return sort.dir * compare(fold(a[sort.id]), fold(b[sort.id]));
+    return sort.dir * compare(fold(cellOf(a, sort.id)), fold(cellOf(b, sort.id)));
   });
 }
 
-export type Layout = { name: string; order: ColumnId[]; hidden: ColumnId[] };
+export type Layout = { name: string; order: string[]; hidden: string[] };
 export type SavedFilter = { name: string; logic: 'and' | 'or'; conditions: Condition[] };
-export type Preferences = { order: ColumnId[]; hidden: ColumnId[]; layouts: Layout[]; filters: SavedFilter[] };
+export type Preferences = { order: string[]; hidden: string[]; layouts: Layout[]; filters: SavedFilter[] };
 
-export const defaultPreferences = (): Preferences => ({ order: [...columnIds], hidden: ['gate'], layouts: [], filters: [] });
+export const defaultPreferences = (ids: readonly string[] = columnIds, hidden: readonly string[] = ['gate']): Preferences => ({
+  order: [...ids],
+  hidden: [...hidden],
+  layouts: [],
+  filters: [],
+});
 
-const isColumn = (value: unknown): value is ColumnId => typeof value === 'string' && Object.hasOwn(columns, value);
-const columnList = (value: unknown) => (Array.isArray(value) ? value.filter(isColumn) : []);
-/** A stored order may miss columns added later, or name one that is gone. */
-const fullOrder = (value: unknown) => [...new Set([...columnList(value), ...columnIds])];
 const named = <T extends { name: string }>(value: unknown, read: (item: T) => T): T[] =>
   Array.isArray(value) ? (value as T[]).filter((item) => typeof item?.name === 'string').map(read) : [];
 
 /** Column layout and saved filters of this browser only; they hold no business records. */
-export function loadPreferences(key: string): Preferences {
+export function loadPreferences(key: string, ids: readonly string[] = columnIds, hidden: readonly string[] = ['gate']): Preferences {
+  const isColumn = (value: unknown): value is string => typeof value === 'string' && ids.includes(value);
+  const columnList = (value: unknown) => (Array.isArray(value) ? value.filter(isColumn) : []);
+  // A stored order may miss columns added later, or name one that is gone.
+  const fullOrder = (value: unknown) => [...new Set([...columnList(value), ...ids])];
   try {
     const stored = JSON.parse(window.localStorage.getItem(key) ?? 'null') as Partial<Preferences> | null;
-    if (!stored) return defaultPreferences();
+    if (!stored) return defaultPreferences(ids, hidden);
     return {
       order: fullOrder(stored.order),
       hidden: columnList(stored.hidden),
@@ -152,7 +160,7 @@ export function loadPreferences(key: string): Preferences {
       })),
     };
   } catch {
-    return defaultPreferences();
+    return defaultPreferences(ids, hidden);
   }
 }
 

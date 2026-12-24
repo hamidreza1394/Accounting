@@ -2,6 +2,7 @@ import { lazy, useContext } from 'react';
 import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import { useParams, type Route } from '@/lib/router';
+import { centersPrint } from './storage/centersPrint';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -69,6 +70,7 @@ function PrintRoute() {
   return (
     <LazyPrintDesigner
       key={contextKey}
+      profile={centersPrint}
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}

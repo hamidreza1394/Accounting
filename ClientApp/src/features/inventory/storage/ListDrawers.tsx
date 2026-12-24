@@ -3,16 +3,15 @@ import { loadCenter, storageErrors, type CenterDetail } from './api';
 import { fa } from './formModel';
 import { Icon } from './icons';
 import {
-  columns,
   operators,
-  type ColumnId,
+  type ColumnSpec,
   type Condition,
   type ListRow,
   type Operator,
   type Preferences,
   type SavedFilter,
 } from './listModel';
-import { printLayouts } from './printModel';
+import { loadPrintStore, type PrintProfile } from './printModel';
 
 export function Drawer({ label, title, lead, onClose, children }: { label: string; title: string; lead?: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -35,6 +34,8 @@ export function Drawer({ label, title, lead, onClose, children }: { label: strin
 }
 
 export function FilterDrawer({
+  columns,
+  fields,
   on,
   logic,
   conditions,
@@ -43,6 +44,9 @@ export function FilterDrawer({
   onChange,
   onSaved,
 }: {
+  columns: ColumnSpec;
+  /** The columns a condition can name; the first one starts a new condition. */
+  fields: readonly string[];
   on: boolean;
   logic: 'and' | 'or';
   conditions: Condition[];
@@ -72,10 +76,10 @@ export function FilterDrawer({
       </div>
       {conditions.map((c, index) => (
         <div key={c.id} className="cond" role="group" aria-label={`شرط ${new Intl.NumberFormat('fa-IR').format(index + 1)}`}>
-          <select className="in" aria-label="ستون" value={c.field} onChange={(event) => update(c.id, { field: event.target.value as ColumnId })}>
-            {(['name', 'code', 'status', 'region', 'phone'] as ColumnId[]).map((id) => (
+          <select className="in" aria-label="ستون" value={c.field} onChange={(event) => update(c.id, { field: event.target.value })}>
+            {fields.map((id) => (
               <option key={id} value={id}>
-                {columns[id].label}
+                {columns[id]!.label}
               </option>
             ))}
           </select>
@@ -95,7 +99,7 @@ export function FilterDrawer({
       <button
         type="button"
         className="btn"
-        onClick={() => onChange({ conditions: [...conditions, { id: Math.max(0, ...conditions.map((c) => c.id)) + 1, field: 'name', op: 'has', value: '' }] })}
+        onClick={() => onChange({ conditions: [...conditions, { id: Math.max(0, ...conditions.map((c) => c.id)) + 1, field: fields[0]!, op: 'has', value: '' }] })}
       >
         ＋ افزودن شرط
       </button>
@@ -160,11 +164,13 @@ export function FilterDrawer({
 }
 
 export function ColumnsDrawer({
+  columns,
   preferences,
   onClose,
   onChange,
   onReset,
 }: {
+  columns: ColumnSpec;
   preferences: Preferences;
   onClose: () => void;
   onChange: (patch: Partial<Preferences>) => void;
@@ -195,12 +201,12 @@ export function ColumnsDrawer({
                 onChange({ hidden: event.target.checked ? hidden.filter((x) => x !== id) : [...hidden, id] });
               }}
             />
-            {columns[id].label}
+            {columns[id]!.label}
           </label>
-          <button type="button" className="tb" aria-label={`${columns[id].label} به بالا`} disabled={index === 0} onClick={() => swap(index, -1)}>
+          <button type="button" className="tb" aria-label={`${columns[id]!.label} به بالا`} disabled={index === 0} onClick={() => swap(index, -1)}>
             ↑
           </button>
-          <button type="button" className="tb" aria-label={`${columns[id].label} به پایین`} disabled={index === order.length - 1} onClick={() => swap(index, 1)}>
+          <button type="button" className="tb" aria-label={`${columns[id]!.label} به پایین`} disabled={index === order.length - 1} onClick={() => swap(index, 1)}>
             ↓
           </button>
         </div>
@@ -300,8 +306,8 @@ export function DetailDrawer({ row, onClose, onEdit }: { row: ListRow; onClose: 
   );
 }
 
-export function PrintDrawer({ storageKey, onClose, onPrint, onDesign }: { storageKey: string; onClose: () => void; onPrint: (layoutId: string) => void; onDesign: () => void }) {
-  const [{ layouts, defaultId }] = useState(() => printLayouts(storageKey));
+export function PrintDrawer({ profile, storageKey, onClose, onPrint, onDesign }: { profile: PrintProfile; storageKey: string; onClose: () => void; onPrint: (layoutId: string) => void; onDesign: () => void }) {
+  const [{ layouts, defaultId }] = useState(() => loadPrintStore(storageKey, profile));
   return (
     <Drawer label="انتخاب چاپ" title="کدام چاپ؟" onClose={onClose}>
       {layouts.map((layout) => (

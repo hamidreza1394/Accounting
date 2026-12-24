@@ -437,7 +437,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
           <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
           <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
           <span className="sep" />
-          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ ids: null, layoutId: 'card', centerId }); navigate(`${centersRoute}/print`); }} />
+          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }} />
           <span className="flex-1" />
           <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
           <span className="sep" />

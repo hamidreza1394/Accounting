@@ -5,39 +5,38 @@ import { ErrorState, LoadingState } from '@/components/Feedback';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
+import { centersPrint } from './centersPrint';
 import { useStorageChanges } from './changes';
-import { loadCenter, loadCenters, loadOptions, storageErrors, type CenterDetail, type CenterList, type Warehouse } from './api';
 import { fa } from './formModel';
 import { Icon, type IconName } from './icons';
 import {
-  cardSections,
   elementTypes,
   fieldKinds,
   inks,
   loadPrintStore,
   pageSize,
-  printCells,
-  printColumnLabel,
   printLines,
   printPages,
   printScope,
   savePrintStore,
   standardDoc,
   subscribePrint,
-  type CardSection,
   type ElementType,
   type FieldKind,
   type PrintDoc,
+  type PrintCells,
   type PrintElement,
+  type PrintProfile,
   type PrintLayout,
   type PrintStore,
 } from './printModel';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
-import { regionTree } from './regionTree';
 import './storage.css';
 import './print.css';
 
 export type PrintDesignerProps = {
+  /** Which records are printed; centers when not given. */
+  profile?: PrintProfile;
   companyName: string;
   periodTitle: string;
   userName: string;
@@ -55,40 +54,11 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number][0];
 const maxPicture = 300 * 1024;
-const listCentersRoute = '/inventory/storage-centers';
 
-function cardData(detail: CenterDetail, list: CenterList, warehouses: Warehouse[]): CardData {
-  const region = regionTree(list.regions).find((node) => node.id === detail.regionId)?.path ?? '—';
-  const linked = warehouses.filter((w) => detail.warehouseIds.includes(w.id));
-  const tafsili: [string, string][] = detail.tafsiliCode || detail.tafsiliTitle ? [[fa(detail.tafsiliCode), detail.tafsiliTitle]] : [];
-  return {
-    code: detail.code,
-    sections: {
-      basic: [
-        ['کد', fa(detail.code)],
-        ['نام', detail.name],
-        ['وضعیت', detail.status === 'active' ? 'فعال' : detail.status === 'suspended' ? 'معلق' : 'غیرفعال'],
-      ],
-      place: [
-        ['بخش', region],
-        ['تلفن', fa(detail.phone || '—')],
-        ['کد پستی', fa(detail.postalCode || '—')],
-        ['آدرس', detail.address || '—'],
-      ],
-      docks: [
-        ...detail.docks.map((dock): [string, string] => [dock.isDefault ? 'جایگاه پیش‌فرض' : 'جایگاه', dock.name]),
-        ...linked.map((w): [string, string] => ['انبار', w.name]),
-      ],
-      links: tafsili,
-      notes: detail.notes.map((note): [string, string] => [`${note.title}:`, note.text]),
-    },
-  };
-}
-
-export function PrintDesigner({ companyName, periodTitle, userName, storageKey, onUnauthenticated }: PrintDesignerProps) {
+export function PrintDesigner({ profile = centersPrint, companyName, periodTitle, userName, storageKey, onUnauthenticated }: PrintDesignerProps) {
   const navigate = useNavigate();
-  const [store, setStore] = useState<PrintStore>(() => loadPrintStore(storageKey));
-  const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope.layoutId)?.id ?? store.defaultId);
+  const [store, setStore] = useState<PrintStore>(() => loadPrintStore(storageKey, profile));
+  const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
   const [past, setPast] = useState<PrintDoc[]>([]);
   const [future, setFuture] = useState<PrintDoc[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -96,9 +66,8 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
   const [message, setMessage] = useState('');
-  const [data, setData] = useState<CenterList | null>(null);
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [centerId, setCenterId] = useState<string | null>(printScope.centerId);
+  const [data, setData] = useState<PrintCells[] | null>(null);
+  const [recordId, setRecordId] = useState<string | null>(printScope(profile.kind).recordId);
   const [card, setCard] = useState<CardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -109,13 +78,13 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   // Layouts live only in this browser after «ذخیرهٔ قالب», so unsaved work is guarded like any form.
   const [kept, setKept] = useState(() => JSON.stringify(store));
   useFormGuard({ dirty: JSON.stringify(store) !== kept, saving: false, title: 'طراحی چاپ' });
-  const request = useSyncExternalStore(subscribePrint, () => printScope);
+  const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
   useEffect(() => {
     if (handled.current === request) return;
     handled.current = request;
     if (request.layoutId && store.layouts.some((l) => l.id === request.layoutId)) open(request.layoutId);
-    if (request.centerId) setCenterId(request.centerId);
+    if (request.recordId) setRecordId(request.recordId);
     setAttempt((n) => n + 1);
   });
   useStorageChanges(() => setAttempt((n) => n + 1));
@@ -136,7 +105,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   const fail = useCallback(
     (reason: unknown) => {
       if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
-      setError(storageErrors(reason, false)[0] ?? null);
+      setError(profile.errors(reason, false)[0] ?? null);
     },
     [onUnauthenticated],
   );
@@ -144,38 +113,32 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
-    Promise.all([loadCenters(controller.signal), loadOptions(controller.signal)]).then(
-      ([list, options]) => {
+    profile.loadRecords(controller.signal).then(
+      (records) => {
         if (controller.signal.aborted) return;
-        setData(list);
-        setWarehouses(options.warehouses);
-        setCenterId((id) => (list.items.some((item) => item.id === id) ? id : (list.items[0]?.id ?? null)));
+        setData(records);
+        setRecordId((id) => (records.some((item) => item.id === id) ? id : (records[0]?.id ?? null)));
       },
       (reason: unknown) => !controller.signal.aborted && fail(reason),
     );
     return () => controller.abort();
-  }, [attempt, fail]);
+  }, [attempt, fail, profile]);
 
   const needsCard = doc.kind === 'card' || job?.layouts.some((l) => l.doc.kind === 'card') === true;
   useEffect(() => {
-    if (!needsCard || !centerId || !data) return;
+    if (!needsCard || !recordId || !data) return;
     const controller = new AbortController();
     setCard(null);
-    loadCenter(centerId, controller.signal).then(
-      (detail) => !controller.signal.aborted && setCard(cardData(detail, data, warehouses)),
+    profile.loadCard(recordId, controller.signal).then(
+      (next) => !controller.signal.aborted && setCard(next),
       (reason: unknown) => !controller.signal.aborted && fail(reason),
     );
     return () => controller.abort();
-  }, [needsCard, centerId, data, warehouses, fail]);
+  }, [needsCard, recordId, data, fail, profile]);
 
   const cells = useMemo(() => {
-    if (!data) return [];
-    const paths = new Map(regionTree(data.regions).map((node) => [node.id, node.path]));
     const scope = request.ids && new Set(request.ids);
-    return printCells(
-      data.items.filter((item) => !scope || scope.has(item.id)),
-      paths,
-    );
+    return (data ?? []).filter((item) => !scope || scope.has(item.id));
   }, [data, request]);
 
   // The browser's own dialog chooses the printer or PDF; the sheets exist only while it is open.
@@ -352,7 +315,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   return (
     <div className="sc pd">
       <header className="pd-bar">
-        <button type="button" className="tb" onClick={() => navigate(listCentersRoute)}>
+        <button type="button" className="tb" onClick={() => navigate(profile.listRoute)}>
           ‹ فهرست
         </button>
         <span className="sep" />
@@ -451,7 +414,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
             {tab === 'layouts' ? (
               <>
                 <div className="row-gap">
-                  <button type="button" className="btn pri grow" onClick={() => create(`چاپ جدید ${fa(store.layouts.length + 1)}`, { ...standardDoc(), extras: [] })}>
+                  <button type="button" className="btn pri grow" onClick={() => create(`چاپ جدید ${fa(store.layouts.length + 1)}`, { ...standardDoc(profile), extras: [] })}>
                     ＋ چاپ جدید
                   </button>
                   <button type="button" className="btn grow" onClick={() => create(`${layout.name} (کپی)`, structuredClone(doc))}>
@@ -465,7 +428,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
                     </button>
                     <div className="row-gap">
                       <span className="muted small grow">
-                        {l.doc.size} {l.doc.orient === 'p' ? 'عمودی' : 'افقی'}، {l.doc.kind === 'card' ? 'تک‌مرکز' : `${fa(l.doc.cols.filter((c) => c.on).length)} ستون`}
+                        {l.doc.size} {l.doc.orient === 'p' ? 'عمودی' : 'افقی'}، {l.doc.kind === 'card' ? `تک‌${profile.noun}` : `${fa(l.doc.cols.filter((c) => c.on).length)} ستون`}
                       </span>
                       <button
                         type="button"
@@ -528,26 +491,26 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
                 {doc.kind === 'card' ? (
                   <>
                     <label className="l">
-                      مرکز نگهداری
-                      <select className="in" value={centerId ?? ''} onChange={(event) => setCenterId(event.target.value)}>
-                        {data.items.map((item) => (
+                      {profile.noun}
+                      <select className="in" value={recordId ?? ''} onChange={(event) => setRecordId(event.target.value)}>
+                        {data.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {fa(item.code)} — {item.name}
+                            {item.code} — {item.name}
                           </option>
                         ))}
                       </select>
                     </label>
                     <b>بخش‌های شناسنامه</b>
-                    {(Object.keys(cardSections) as CardSection[]).map((id) => (
+                    {Object.keys(profile.sections).map((id) => (
                       <label key={id} className="ck">
-                        <input type="checkbox" checked={doc.sec[id]} onChange={(event) => commit({ sec: { ...doc.sec, [id]: event.target.checked } })} />
-                        {cardSections[id]}
+                        <input type="checkbox" checked={doc.sec[id] === true} onChange={(event) => commit({ sec: { ...doc.sec, [id]: event.target.checked } })} />
+                        {profile.sections[id]}
                       </label>
                     ))}
                   </>
                 ) : (
                   <>
-                    <b>کدام مراکز چاپ شوند؟</b>
+                    <b>کدام رکوردها چاپ شوند؟</b>
                     {(['active', 'suspended', 'inactive'] as const).map((id) => (
                       <label key={id} className="ck">
                         <input type="checkbox" checked={doc.statuses[id]} onChange={(event) => commit({ statuses: { ...doc.statuses, [id]: event.target.checked } })} />
@@ -556,18 +519,23 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
                     ))}
                     <label className="l">
                       مرتب‌سازی بر اساس
-                      <select className="in" value={doc.sortBy} onChange={(event) => commit({ sortBy: event.target.value as PrintDoc['sortBy'] })}>
-                        <option value="code">کد</option>
-                        <option value="name">نام</option>
-                        <option value="region">بخش</option>
+                      <select className="in" value={doc.sortBy} onChange={(event) => commit({ sortBy: event.target.value })}>
+                        {profile.sortOptions.map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
                       </select>
                     </label>
                     <label className="l">
                       گروه‌بندی
-                      <select className="in" value={doc.groupBy} onChange={(event) => commit({ groupBy: event.target.value as PrintDoc['groupBy'] })}>
+                      <select className="in" value={doc.groupBy} onChange={(event) => commit({ groupBy: event.target.value })}>
                         <option value="">بدون گروه</option>
-                        <option value="region">بخش</option>
-                        <option value="status">وضعیت</option>
+                        {profile.groupOptions.map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
                       </select>
                     </label>
                     {check('mark', 'نشانهٔ معلق و غیرفعال')}
@@ -581,7 +549,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
             {tab === 'cols' ? (
               <>
                 {doc.cols.map((column, index) => {
-                  const label = printColumnLabel[column.id];
+                  const label = profile.columns[column.id] ?? '';
                   return (
                     <div key={column.id} className="pcol">
                       <div className="row-gap">
@@ -690,7 +658,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
                   type="button"
                   className="btn"
                   onClick={() => {
-                    commit({ ...standardDoc(), kind: doc.kind });
+                    commit({ ...standardDoc(profile), kind: doc.kind });
                     setSelected(null);
                   }}
                 >
@@ -716,7 +684,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
           <div className="ruler" style={{ width: width * zoom, backgroundSize: `${28.3 * zoom}px 9px, ${5.66 * zoom}px 4px` }} />
           <div dir="ltr" className="holder-zoom" style={{ width: width * zoom, height: height * zoom }}>
             <div className="scaled" style={{ transform: `scale(${zoom})` }}>
-              <PrintPaper doc={doc} context={context} lines={sheets[shownPage - 1] ?? []} records={records} page={shownPage} pages={sheets.length} card={card} events={events} />
+              <PrintPaper profile={profile} doc={doc} context={context} lines={sheets[shownPage - 1] ?? []} records={records} page={shownPage} pages={sheets.length} card={card} events={events} />
             </div>
           </div>
         </main>
@@ -898,7 +866,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
                   const printed = printLines(cells, l.doc);
                   const all = printPages(printed.lines, l.doc);
                   return all.map((rows, i) => (
-                    <PrintPaper key={`${copy}:${l.id}:${i}`} doc={l.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />
+                    <PrintPaper profile={profile} key={`${copy}:${l.id}:${i}`} doc={l.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />
                   ));
                 }),
               )}
