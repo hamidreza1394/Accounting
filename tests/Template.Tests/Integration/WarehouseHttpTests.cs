@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using Infrastructure.Licensing;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Server.Api.Inventory;
@@ -266,6 +268,160 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         await RefusedAsync(await PostAsync(client, $"{Url}/items",
                 new { periodId = setup.PeriodId, warehouseIds = new[] { Id(warehouse) }, items = new[] { new { productId = product } } }),
             HttpStatusCode.Forbidden, "warehouse_products_forbidden");
+    }
+
+    [Fact]
+    public async Task ProductDetailsAreHiddenWithoutTheProductViewPermission_AndSavingKeepsTheItems()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open, Writer);
+        using var client = await SignInAsync(setup);
+        var warehouse = await CreateAsync(client, setup, "الف");
+        var product = await ProductAsync(setup, "P-SECRET");
+        await factory.WithDatabaseAsync(async db =>
+        {
+            db.WarehouseItems.Add(new WarehouseItem
+            {
+                TenantId = TradeHttp.DeploymentTenantId,
+                CompanyId = setup.Company.Id,
+                WarehouseId = Guid.Parse(Id(warehouse)),
+                ProductId = product,
+                Location = "قفسه",
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var response = await client.GetAsync($"{Url}/{Id(warehouse)}", Token);
+        Assert.DoesNotContain("P-SECRET", await response.Content.ReadAsStringAsync(Token), StringComparison.Ordinal);
+        var detail = await ReadAsync(response);
+        var item = Assert.Single(detail.GetProperty("items").EnumerateArray());
+        Assert.Equal(product, item.GetProperty("productId").GetGuid());
+        Assert.Equal(string.Empty, item.GetProperty("name").GetString());
+        Assert.Equal("قفسه", item.GetProperty("location").GetString());
+
+        var saved = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(warehouse)}", new
+        {
+            periodId = setup.PeriodId,
+            rowVersion = Version(detail),
+            name = "ب",
+            code = detail.GetProperty("code").GetString(),
+            items = new[] { new { productId = product, location = "قفسه" } },
+        });
+        Assert.DoesNotContain("P-SECRET", await saved.Content.ReadAsStringAsync(Token), StringComparison.Ordinal);
+        Assert.Single((await ReadAsync(saved)).GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task MovingOrDetachingALinkedWarehouseNeedsTheCentreEditPermission()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open,
+            [.. All.Where(x => x != StorageCenterEndpoints.EditPermission)]);
+        using var client = await SignInAsync(setup);
+        const string centers = "/api/v1/inventory/storage-centers";
+        await ReadAsync(await PostAsync(client, $"{centers}/import", new
+        {
+            periodId = setup.PeriodId,
+            content = WarehouseWorkbook.Write("x", CenterHeaders,
+            [
+                ["1", "مرکز اول", "بخش آزمون", "021-12345678", "تهران", "", ""],
+                ["2", "مرکز دوم", "بخش آزمون", "021-12345678", "تهران", "", ""],
+            ]),
+        }));
+        Guid[] ids = [];
+        await factory.WithDatabaseAsync(async db => ids = await db.StorageCenters
+            .Where(x => x.CompanyId == setup.Company.Id).OrderBy(x => x.Code).Select(x => x.Id).ToArrayAsync());
+        var warehouse = await CreateAsync(client, setup, "الف");
+        Task<HttpResponseMessage> SaveAsync(JsonElement current, Guid? center) =>
+            TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(current)}", new
+            {
+                periodId = setup.PeriodId,
+                rowVersion = Version(current),
+                name = "الف",
+                code = current.GetProperty("code").GetString(),
+                centerSet = true,
+                storageCenterId = center,
+            });
+
+        var linked = await ReadAsync(await SaveAsync(warehouse, ids[0]));
+        var kept = await ReadAsync(await SaveAsync(linked, ids[0]));
+        foreach (var target in new Guid?[] { ids[1], null })
+        {
+            await RefusedAsync(await SaveAsync(kept, target), HttpStatusCode.Forbidden, "storage_center_edit_forbidden");
+        }
+
+        var after = await ReadAsync(await client.GetAsync($"{Url}/{Id(warehouse)}", Token));
+        Assert.Equal(ids[0], after.GetProperty("storageCenterId").GetGuid());
+    }
+
+    [Fact]
+    public async Task SavingAWarehouseWithoutItemsNeverReadsTheTradeTables()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "Commands are only intercepted on a relational database.");
+        var setup = await SeedAsync();
+        var guard = new NoProductReads();
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.ConfigureDbContext<TradeDbContext>(options => options.AddInterceptors(guard))));
+        using var client = await SignInAsync(setup, host);
+
+        var created = await CreateAsync(client, setup, "الف");
+        await ReadAsync(await client.GetAsync($"{Url}/{Id(created)}", Token));
+
+        Assert.Equal(0, guard.Reads);
+    }
+
+    private sealed class NoProductReads : DbCommandInterceptor
+    {
+        public int Reads { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("Products", StringComparison.Ordinal))
+            {
+                Reads++;
+            }
+
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task TheSaveBodyHoldsEveryItemAWarehouseMayHave()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var location = new string('ق', 100);
+
+        // Far over the 1 MiB default: it must reach the form rules instead of being refused as too large.
+        await RefusedAsync(await PostAsync(client, Url, new
+        {
+            periodId = setup.PeriodId,
+            name = "الف",
+            items = Enumerable.Range(0, 4000).Select(_ => new { productId = Guid.NewGuid(), location }),
+        }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public void ALeadingApostropheSurvivesExportAndImport()
+    {
+        var content = WarehouseWorkbook.Write("x", ["a", "b", "c"], [["'ABC", "ABC", "=1+1"]]);
+
+        var row = Assert.Single(WarehouseWorkbook.Read(content, 3)!);
+
+        Assert.Equal(["'ABC", "ABC", "=1+1"], row.Cells);
+    }
+
+    [Fact]
+    public async Task ExportCanLeaveWarehousesOut()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var first = await CreateAsync(client, setup, "الف");
+        await CreateAsync(client, setup, "ب");
+
+        var export = WarehouseWorkbook.Read(await client.GetByteArrayAsync($"{Url}/export?except={Id(first)}", Token), 9);
+
+        Assert.Equal("ب", Assert.Single(export!).Cells[1]);
     }
 
     [Fact]

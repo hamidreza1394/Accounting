@@ -10,7 +10,7 @@ namespace Server.Api.Inventory;
 
 /// <summary>
 /// The warehouse list, form, item assignment and Excel files. Products belong to the Trade module: choosing products
-/// also needs the product view permission, while the items a warehouse already holds are shown with the warehouse.
+/// and reading the code, name or group of the items a warehouse holds also need the product view permission.
 /// </summary>
 public static partial class StorageCenterEndpoints
 {
@@ -27,6 +27,8 @@ public static partial class StorageCenterEndpoints
 	private const int MaxItemAssignments = 2000;
 	private const int MaxCatalogRows = 200;
 	private const decimal MaxQuantity = 999_999_999m;
+	/// <summary>The form sends every item on each save: <see cref="MaxWarehouseItems"/> rows with full locations, plus notes.</summary>
+	private const int MaxWarehouseSaveBytes = 4 * 1024 * 1024;
 
 	private static readonly string[] TypeKeys =
 		["product", "rawMaterial", "parts", "consignment", "returns", "waste", "quarantine", "service", "mobile"];
@@ -142,13 +144,15 @@ public static partial class StorageCenterEndpoints
 		[FromServices] Data.DatabaseContext database,
 		[FromServices] TradeDbContext trade,
 		[FromServices] IStorageUsageRegistry usage,
+		[FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
 		CancellationToken cancellationToken) =>
 		Verified(httpContext) is { } scope
-			? await WarehouseDetailAsync(database, trade, usage, scope, warehouseId, cancellationToken)
+			? await WarehouseDetailAsync(database, trade, usage, companyAccess, scope, warehouseId, cancellationToken)
 			: ContextRequired();
 
 	private static async Task<IResult> WarehouseDetailAsync(
-		Data.DatabaseContext database, TradeDbContext trade, IStorageUsageRegistry usage, Scope scope, Guid warehouseId,
+		Data.DatabaseContext database, TradeDbContext trade, IStorageUsageRegistry usage,
+		Infrastructure.Tenancy.CompanyAccessService companyAccess, Scope scope, Guid warehouseId,
 		CancellationToken cancellationToken)
 	{
 		var warehouse = await Warehouses(database, scope).AsNoTracking()
@@ -161,10 +165,17 @@ public static partial class StorageCenterEndpoints
 		var items = await WarehouseItems(database, scope).AsNoTracking()
 			.Where(x => x.WarehouseId == warehouseId).ToListAsync(cancellationToken);
 		var productIds = items.Select(x => x.ProductId).ToList();
-		var products = await trade.Products.AsNoTracking()
-			.Where(x => x.TenantId == scope.TenantId && x.CompanyId == scope.CompanyId && productIds.Contains(x.Id))
-			.Select(x => new { x.Id, x.Code, x.Name, x.ProductGroupCode })
-			.ToDictionaryAsync(x => x.Id, cancellationToken);
+		// Without the product view permission the ids and places still go out, so saving the form keeps every item.
+		var showProducts = productIds.Count > 0
+			&& await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, TradePermissionCodes.FormView("product"), cancellationToken);
+		// The Trade tables are optional (installed only once Trade is activated), so they are read only when needed.
+		var products = (showProducts
+				? await trade.Products.AsNoTracking()
+					.Where(x => x.TenantId == scope.TenantId && x.CompanyId == scope.CompanyId && productIds.Contains(x.Id))
+					.Select(x => new { x.Id, x.Code, x.Name, x.ProductGroupCode })
+					.ToListAsync(cancellationToken)
+				: [])
+			.ToDictionary(x => x.Id);
 		var others = await (
 				from item in WarehouseItems(database, scope)
 				join other in Warehouses(database, scope) on item.WarehouseId equals other.Id
@@ -206,7 +217,7 @@ public static partial class StorageCenterEndpoints
 			items.Select(x => new WarehouseItemRow(
 					x.ProductId,
 					products.TryGetValue(x.ProductId, out var product) ? product.Code : string.Empty,
-					product?.Name ?? "کالای حذف‌شده",
+					product?.Name ?? (showProducts ? "کالای حذف‌شده" : string.Empty),
 					product?.ProductGroupCode ?? string.Empty,
 					x.Location, x.MinQuantity, x.MaxQuantity, otherNames[x.ProductId].Order().ToList()))
 				.OrderBy(x => x.Code, StringComparer.Ordinal).ToList(),
@@ -278,7 +289,7 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		var (request, bodyError) = await InventoryJsonBody.ReadAsync<SaveWarehouseRequest>(httpContext);
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<SaveWarehouseRequest>(httpContext, MaxWarehouseSaveBytes);
 		if (request is null)
 		{
 			return bodyError!;
@@ -443,6 +454,14 @@ public static partial class StorageCenterEndpoints
 			&& !await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, WarehouseDeactivatePermission, cancellationToken))
 		{
 			return Problem(StatusCodes.Status403Forbidden, "warehouse_deactivate_forbidden", "شما مجوز تغییر وضعیت انبار را ندارید.");
+		}
+
+		// Moving or detaching a warehouse changes the old center, which the warehouse permission alone does not cover.
+		if (currentCenter is not null && centerId != currentCenter
+			&& !await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, EditPermission, cancellationToken))
+		{
+			return Problem(StatusCodes.Status403Forbidden, "storage_center_edit_forbidden",
+				"تغییر یا برداشتن مرکز نگهداری انبار به مجوز ویرایش مراکز نگهداری نیاز دارد.");
 		}
 
 		var added = wanted?.Where(x => !existingIds.Contains(x.ProductId)).Select(x => x.ProductId).ToList() ?? [];
@@ -625,7 +644,7 @@ public static partial class StorageCenterEndpoints
 			await transaction.CommitAsync(cancellationToken);
 		}
 
-		return await WarehouseDetailAsync(database, trade, usage, scope, warehouse.Id, cancellationToken);
+		return await WarehouseDetailAsync(database, trade, usage, companyAccess, scope, warehouse.Id, cancellationToken);
 	}
 
 	private static Dictionary<string, string> Snapshot(
@@ -1052,6 +1071,7 @@ public static partial class StorageCenterEndpoints
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
 		[FromQuery] Guid[]? id,
+		[FromQuery] Guid[]? except,
 		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -1064,6 +1084,13 @@ public static partial class StorageCenterEndpoints
 		{
 			var chosen = id.ToHashSet();
 			rows = rows.Where(x => chosen.Contains(x.Id)).ToList();
+		}
+
+		// A long filtered list is named by what it leaves out, so the address stays short.
+		if (except is { Length: > 0 })
+		{
+			var left = except.ToHashSet();
+			rows = rows.Where(x => !left.Contains(x.Id)).ToList();
 		}
 
 		var content = WarehouseWorkbook.Write("انبارها",

@@ -197,6 +197,14 @@ const requests: Partial<Record<PrintKindId, PrintRequest>> = {};
 const idle: Partial<Record<PrintKindId, PrintRequest>> = {};
 export const printScope = (kind: PrintKindId): PrintRequest => requests[kind] ?? (idle[kind] ??= emptyRequest(kind));
 const printListeners = new Set<() => void>();
+let requestContext = '';
+/** Rows chosen in one company and fiscal period never filter the print of another. */
+export function scopePrintRequests(context: string): void {
+  if (context === requestContext) return;
+  requestContext = context;
+  delete requests.centers;
+  delete requests.warehouses;
+}
 /** A new object per request, so a designer tab that is already open sees it. */
 export function requestPrint(next: PrintRequest): void {
   requests[next.kind] = next;

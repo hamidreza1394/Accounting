@@ -68,7 +68,8 @@ function combo(event: KeyboardEvent): string {
 export function useShortcuts(root: RefObject<HTMLElement | null>): void {
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
-  const active = !tabs || tabs.state.activeKey === tabKey;
+  // Outside the multi-tab shell there is no pane key: the page on screen is the only one.
+  const active = !tabs || tabKey === null || tabs.state.activeKey === tabKey;
 
   useEffect(() => {
     if (!active) return undefined;
@@ -87,7 +88,11 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
       if (target || alwaysTaken.has(pressed)) event.preventDefault();
       if (!target || event.repeat) return;
       if (target instanceof HTMLInputElement) target.focus();
-      else target.click();
+      else {
+        // Arrow keys move from the focused tab, so the selected one takes the focus.
+        if (target.getAttribute('role') === 'tab') target.focus();
+        target.click();
+      }
     };
     window.addEventListener('keydown', run);
     return () => window.removeEventListener('keydown', run);

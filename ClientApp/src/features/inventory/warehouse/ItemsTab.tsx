@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { fa, latinDigits } from '../storage/formModel';
 import { fold } from '../storage/listModel';
 import { Icon } from '../storage/icons';
-import type { WarehouseItem } from './api';
+import { itemName, type WarehouseItem } from './api';
 
 export type ItemsTabProps = {
   items: WarehouseItem[];
@@ -52,7 +52,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
     change(items.map((item) => (item.productId === productId ? { ...item, ...next } : item)));
 
   const saveName = () => {
-    if (!naming) return;
+    if (!naming || readOnly) return;
     const name = naming.name.trim();
     if (!name) return;
     if (naming.old === null) {
@@ -125,13 +125,14 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                   aria-label="نام محل"
                   maxLength={100}
                   value={naming.name}
+                  disabled={readOnly}
                   onChange={(event) => setNaming({ ...naming, name: event.target.value })}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') saveName();
                     if (event.key === 'Escape') setNaming(null);
                   }}
                 />
-                <button type="button" className="btn" aria-label="ثبت محل" onClick={saveName}>
+                <button type="button" className="btn" aria-label="ثبت محل" disabled={readOnly} onClick={saveName}>
                   <Icon name="check" />
                 </button>
               </div>
@@ -147,11 +148,12 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
             {useLocations ? (
               <label className="flex items-center gap-1">
                 <Icon name="boxes" />
-                <select className="in w-36" aria-label="انتقال به محل دیگر" disabled={readOnly || chosen.length === 0} value="" onChange={(event) => move(event.target.value === '-' ? '' : event.target.value)}>
+                <select className="in w-36" aria-label="انتقال به محل دیگر" disabled={readOnly || chosen.length === 0} value="" onChange={(event) => move(event.target.value === 'none' ? '' : event.target.value.slice(3))}>
                   <option value="">انتقال محل</option>
-                  <option value="-">بدون محل</option>
+                  <option value="none">بدون محل</option>
                   {places.map((name) => (
-                    <option key={name} value={name}>
+                    // Prefixed, so no place name can be taken for one of the two entries above.
+                    <option key={name} value={`at:${name}`}>
                       {name}
                     </option>
                   ))}
@@ -233,7 +235,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                     <td className="td">
                       <input
                         type="checkbox"
-                        aria-label={item.name}
+                        aria-label={itemName(item)}
                         checked={picked.has(item.productId)}
                         onChange={(event) => {
                           const next = new Set(picked);
@@ -247,7 +249,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                       {item.code}
                     </td>
                     <td className="td">
-                      <b>{item.name}</b>
+                      <b>{itemName(item)}</b>
                     </td>
                     {show('place') ? <td className="td">{item.location || '—'}</td> : null}
                     {show('limits') ? (
@@ -259,7 +261,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                               className="in w-20"
                               dir="ltr"
                               inputMode="decimal"
-                              aria-label={`${key === 'minQuantity' ? 'حداقل' : 'حداکثر'} ${item.name}`}
+                              aria-label={`${key === 'minQuantity' ? 'حداقل' : 'حداکثر'} ${itemName(item)}`}
                               disabled={readOnly}
                               value={item[key]}
                               onChange={(event) => {
@@ -273,7 +275,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
                     ) : null}
                     {show('others') ? <td className="td">{item.otherWarehouses.join('، ') || '—'}</td> : null}
                     <td className="td">
-                      <button type="button" className="ib" aria-label={`افزودن ${item.name} به انبارهای دیگر`} title="افزودن به انبارهای دیگر" disabled={readOnly} onClick={() => openBulk('pick', [item])}>
+                      <button type="button" className="ib" aria-label={`افزودن ${itemName(item)} به انبارهای دیگر`} title="افزودن به انبارهای دیگر" disabled={readOnly} onClick={() => openBulk('pick', [item])}>
                         <Icon name="plus" />
                       </button>
                     </td>

@@ -67,7 +67,7 @@ export type RecordListConfig<R extends RecordRow> = {
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
   copy?: (row: R, periodId: string, all: readonly R[]) => Promise<string>;
-  exportRows: (rows: readonly R[], visible: readonly string[]) => string | Promise<string>;
+  exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[]) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
   headerActions?: (writes: boolean) => ReactNode;
   rowActions?: (row: R, writes: boolean) => RowAction[];
@@ -295,7 +295,7 @@ export function RecordList<R extends RecordRow>({
   };
   const exportRows = (rows: R[]) => {
     if (!data) return;
-    void report(async () => config.exportRows(rows, visible), false);
+    void report(async () => config.exportRows(rows, visible, all), false);
   };
   const receiveChanges = () => {
     compareWith.current = new Map(all.map((row) => [row.id, row.source.rowVersion]));

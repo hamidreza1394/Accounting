@@ -2,7 +2,7 @@ import { formatPersianDate } from '@/lib/date';
 import { statusLabel } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
-import { loadWarehouse, loadWarehouseOptions, loadWarehouses, warehouseErrors, warehousesRoute } from './api';
+import { loadWarehouse, loadWarehouseOptions, loadWarehouses, warehouseErrors, warehousesRoute, itemName } from './api';
 
 const signatures = ['امضای انباردار', 'تأیید مدیر'] as const;
 const sections = { basic: 'مشخصات', place: 'مرکز و شناسه‌ها', policy: 'سیاست موجودی و فروش', items: 'کالاها و جانمایی', links: 'تفصیلی‌های مرتبط', notes: 'یادداشت‌ها' };
@@ -99,7 +99,7 @@ export const warehousesPrint: PrintProfile = {
           ['موجودی منفی', negativeStockLabel[detail.negativeStock]],
           ['قابل فروش', detail.sellable ? 'بله' : 'خیر'],
         ],
-        items: detail.items.map((item): [string, string] => [fa(item.code), item.location ? `${item.name} (${item.location})` : item.name]),
+        items: detail.items.map((item): [string, string] => [fa(item.code), item.location ? `${itemName(item)} (${item.location})` : itemName(item)]),
         links: detail.tafsiliCode || detail.tafsiliTitle ? [[fa(detail.tafsiliCode), detail.tafsiliTitle]] : [],
         notes: detail.notes.map((note): [string, string] => [`${note.title}:`, note.text]),
       },

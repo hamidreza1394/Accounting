@@ -90,6 +90,8 @@ export type WarehouseDetail = WarehouseDraft & {
   createdAtUtc: string;
   updatedAtUtc: string;
 };
+/** The server leaves the name empty for someone without the product view permission. */
+export const itemName = (item: { name: string }) => item.name || 'کالا (بدون مجوز مشاهده)';
 export type CatalogItem = { id: string; code: string; name: string; group: string };
 export type AssignRow = { productId?: string; code?: string; location: string };
 export type AssignResult = { added: number; skipped: number; unknownCodes: string[] };
@@ -294,8 +296,8 @@ export async function importWarehouses(periodId: string, file: File): Promise<nu
   return int(body['created']);
 }
 
-export const exportUrl = (ids: readonly string[]) => {
-  const query = ids.map((id) => `id=${encodeURIComponent(id)}`).join('&');
+export const exportUrl = (ids: readonly string[], except: readonly string[] = []) => {
+  const query = [...ids.map((id) => `id=${encodeURIComponent(id)}`), ...except.map((id) => `except=${encodeURIComponent(id)}`)].join('&');
   return apiUrl(`${warehousesPath}/export${query ? `?${query}` : ''}`);
 };
 export const templateUrl = () => apiUrl(`${warehousesPath}/import-template`);
@@ -327,5 +329,6 @@ export const warehouseErrors = (reason: unknown, writing: boolean): string[] => 
   // These two codes are shared with the centers, where they speak about a center.
   if (known === 'storage_warehouse_in_use') return ['انباری که موجودی یا سند دارد غیرفعال یا از مرکز جدا نمی‌شود.'];
   if (known === 'storage_attachment_limit') return ['تعداد پیوست‌های این انبار به حد مجاز رسیده است.'];
+  if (known === 'storage_center_edit_forbidden') return ['تغییر یا برداشتن مرکز نگهداری انبار به مجوز ویرایش مراکز نگهداری نیاز دارد.'];
   return storageErrors(reason, writing);
 };

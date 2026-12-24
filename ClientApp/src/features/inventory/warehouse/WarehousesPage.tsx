@@ -182,11 +182,16 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
         await copyWarehouse(period, detail, options.nextCode, name);
         return `رونوشت «${name}» ساخته شد.`;
       },
-      exportRows(rows) {
+      exportRows(rows, _visible, all) {
         if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
-        // The ids go in the address, so a very long selection exports everything instead.
-        download(exportUrl(rows.length > 100 ? [] : rows.map((row) => row.id)));
-        return rows.length > 100 ? 'خروجی Excel همهٔ انبارها دریافت می‌شود.' : `خروجی Excel ${fa(rows.length)} انبار دریافت می‌شود.`;
+        // The ids go in the address, which is short: a long list names what it leaves out instead, and is never widened.
+        const chosen = new Set(rows.map((row) => row.id));
+        const left = all.filter((row) => !chosen.has(row.id)).map((row) => row.id);
+        if (left.length === 0) download(exportUrl([]));
+        else if (rows.length <= 100) download(exportUrl([...chosen]));
+        else if (left.length <= 100) download(exportUrl([], left));
+        else return 'برای خروجی، حداکثر ۱۰۰ انبار را انتخاب کنید یا فیلتر را بردارید.';
+        return `خروجی Excel ${fa(rows.length)} انبار دریافت می‌شود.`;
       },
       async importFile(file, period) {
         const created = await importWarehouses(period, file);
@@ -240,7 +245,8 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
   }, [navigate, props.canCreate, canAddItems]);
 
   // The dialog belongs to this tab; a hidden tab keeps no dialog open over another one.
-  const hidden = tabs !== null && tabs !== undefined && tabs.state.activeKey !== tabKey;
+  // Outside the multi-tab shell there is no pane key and the page is never hidden.
+  const hidden = tabs !== null && tabKey !== null && tabs.state.activeKey !== tabKey;
 
   return (
     <>

@@ -28,7 +28,8 @@ public static class WarehouseWorkbook
 			{
 				var cell = sheet.Cell(line, column + 1);
 				cell.Style.NumberFormat.Format = "@";
-				cell.SetValue(row[column]);
+				// A leading apostrophe is read as Excel's quote prefix and dropped, so one is added for it to take.
+				cell.SetValue(row[column].StartsWith('\'') ? "'" + row[column] : row[column]);
 			}
 
 			line++;

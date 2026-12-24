@@ -112,6 +112,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useFormTab(warehouseId);
   const [attempt, setAttempt] = useState(0);
+  /** Changes when «ذخیره و جدید» starts another record in place, so typed chat and note text is dropped. */
+  const [generation, setGeneration] = useState(0);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState('');
@@ -300,8 +302,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const missing = [
     !draft.name.trim() && 'عنوان انبار',
     !draft.code && 'کد',
-    // Required here only: the small box of the center form creates a warehouse before the center exists.
-    !draft.storageCenterId && 'مرکز نگهداری',
+    // Required for a new warehouse and kept for a linked one; a stored warehouse without a center stays editable.
+    !draft.storageCenterId && (!detail || detail.storageCenterId !== null) && 'مرکز نگهداری',
     draft.status !== 'active' && !draft.statusReason.trim() && 'دلیل تغییر وضعیت',
   ].filter(Boolean);
 
@@ -332,10 +334,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           // Some changes may have reached the server, so the attachment list is read again.
           await loadWarehouse(result.id).then(
             (fresh) => {
-              rebase({ ...result, attachments: fresh.attachments });
-              const ids = new Set(fresh.attachments.map((item) => item.id));
-              setPending((current) => current.filter((entry) => !ids.has(entry.id)));
-              setRemoved((current) => current.filter((id) => ids.has(id)));
+              // The whole record, so fields, rowVersion and files all come from the same read.
+              reload(fresh);
             },
             (reloadError: unknown) => {
               if (failed(reloadError)) return;
@@ -358,6 +358,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         const next = await loadWarehouseOptions();
         const value = blankWarehouse(adopt(next) ? (next.nextCode ?? '') : '');
         setDetail(null);
+        setGeneration((current) => current + 1);
         setDraft(value);
         setBaseline(value);
         setSaved(true);
@@ -466,7 +467,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
   const places = new Set(draft.items.map((item) => item.location).filter(Boolean)).size;
   const entries = warehouseId ? history.entries : [];
-  const hidden = tabs !== null && tabs !== undefined && tabs.state.activeKey !== tabKey;
+  // Outside the multi-tab shell there is no pane key and the page is never hidden.
+  const hidden = tabs !== null && tabKey !== null && tabs.state.activeKey !== tabKey;
 
   const tabItems: { id: WarehouseTabId; label: string; count?: number; icon: IconName }[] = [
     { id: 'main', icon: 'info', label: 'اطلاعات اصلی' },
@@ -591,10 +593,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               />
             ) : null}
             {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
-            <div hidden={tab !== 'chat'}>
+            <div key={`chat-${generation}`} hidden={tab !== 'chat'}>
               <ChatTab draft={draft} change={change} />
             </div>
-            <div hidden={tab !== 'notes'} className="flex flex-col gap-4">
+            <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
               <NotesTab draft={draft} change={change} notify={setMessage} />
               <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>

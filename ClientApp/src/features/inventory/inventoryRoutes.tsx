@@ -3,6 +3,7 @@ import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import { useParams, type Route } from '@/lib/router';
 import { centersPrint } from './storage/centersPrint';
+import { scopePrintRequests } from './storage/printModel';
 import { warehousesPrint } from './warehouse/print';
 
 const LazyInventorySettingsPage = lazy(() =>
@@ -40,6 +41,7 @@ function useStorageRoute() {
   const data = useContext(AppRouteDataContext);
   if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
   const companyId = data.context.company.id;
+  scopePrintRequests(`${companyId}:${data.context.fiscalPeriod.id}`);
   return {
     contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
     periodId: data.context.fiscalPeriod.id,
@@ -55,6 +57,7 @@ function useWarehouseRoute() {
   const data = useContext(AppRouteDataContext);
   if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
   const companyId = data.context.company.id;
+  scopePrintRequests(`${companyId}:${data.context.fiscalPeriod.id}`);
   return {
     contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
     periodId: data.context.fiscalPeriod.id,

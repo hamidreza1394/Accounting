@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { statusLabel } from '../storage/api';
 import { latinDigits, fa, statusChoices } from '../storage/formModel';
@@ -40,6 +40,8 @@ function Card({ title, icon, wide, children }: { title: string; icon: IconName; 
 }
 
 export function MainTab({ draft, options, change, isNew, savedStatus, canDeactivate, canAddType, addType }: MainTabProps) {
+  // Workspace tabs keep every open form mounted, so the ids belong to this one.
+  const id = useId();
   const [typeOpen, setTypeOpen] = useState(false);
   const [typeName, setTypeName] = useState('');
   const createType = () => {
@@ -61,10 +63,10 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
             <input className="in" maxLength={200} aria-required value={draft.name} onChange={(event) => change({ name: event.target.value })} />
           </label>
           <div className="l md:col-span-4">
-            <label htmlFor="warehouse-code">کد *</label>
+            <label htmlFor={`${id}-code`}>کد *</label>
             <div className="flex gap-1">
               <input
-                id="warehouse-code"
+                id={`${id}-code`}
                 className="in"
                 dir="ltr"
                 inputMode="numeric"
@@ -80,10 +82,10 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
             <span className="text-[11px] font-normal text-[var(--sc-muted)]">عدد، {fa(options.codeLength)} رقم طبق تنظیمات</span>
           </div>
           <div className="l md:col-span-6">
-            <label htmlFor="warehouse-type">نوع انبار *</label>
+            <label htmlFor={`${id}-type`}>نوع انبار *</label>
             <div className="flex gap-1">
               <select
-                id="warehouse-type"
+                id={`${id}-type`}
                 className="in"
                 value={draft.type}
                 onChange={(event) => {
@@ -181,8 +183,8 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
             <span className="text-[11px] font-normal text-[var(--sc-muted)]">مانند فراپیام</span>
           </label>
           <div className="l md:col-span-6">
-            <label htmlFor="warehouse-start">تاریخ شروع بهره‌برداری</label>
-            <JalaliDateField id="warehouse-start" value={draft.startDate} onChange={(startDate) => change({ startDate })} />
+            <label htmlFor={`${id}-start`}>تاریخ شروع بهره‌برداری</label>
+            <JalaliDateField id={`${id}-start`} value={draft.startDate} onChange={(startDate) => change({ startDate })} />
             <span className="text-[11px] font-normal text-[var(--sc-muted)]">پیش از آن سند ثبت نمی‌شود</span>
           </div>
         </div>

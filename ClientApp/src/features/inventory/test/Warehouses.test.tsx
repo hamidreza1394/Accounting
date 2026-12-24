@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
+import { WorkspaceTabsProvider } from '@/components/shell/WorkspaceTabs';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
 import { TabList } from '../storage/formParts';
 import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
+import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
@@ -90,6 +92,45 @@ describe('WarehouseForm', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('مرکز');
   });
 
+  it('keeps the shortcuts in the single-page layout, where no pane has a key', async () => {
+    api();
+    inRouter(
+      <WorkspaceTabsProvider workspaceTabs={false}>
+        <WarehouseForm warehouseId={null} {...rights} />
+      </WorkspaceTabsProvider>,
+    );
+    const name = await screen.findByLabelText(/^عنوان انبار/);
+
+    fireEvent.keyDown(name, { code: 'KeyS', ctrlKey: true });
+
+    expect((await screen.findByRole('alert')).textContent).toContain('عنوان انبار');
+  });
+
+  it('gives each open form its own field ids', async () => {
+    api();
+    inRouter(
+      <>
+        <WarehouseForm warehouseId={null} {...rights} />
+        <WarehouseForm warehouseId={null} {...rights} />
+      </>,
+    );
+
+    await waitFor(() => expect(screen.getAllByLabelText('کد *')).toHaveLength(2));
+    const [first, second] = screen.getAllByLabelText('کد *');
+    expect(first!.id).not.toBe(second!.id);
+  });
+
+  it('moves the focus to the tab its number selects', async () => {
+    api();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await screen.findByLabelText(/^عنوان انبار/);
+    screen.getByRole('tab', { selected: true }).focus();
+
+    press('Digit3', { altKey: true });
+
+    expect(screen.getByRole('tab', { selected: true })).toHaveFocus();
+  });
+
   it('switches tabs with Alt and a number', async () => {
     api();
     inRouter(<WarehouseForm warehouseId={null} {...rights} />);
@@ -125,6 +166,15 @@ describe('tabs inside a modal', () => {
 describe('parseCodeRows', () => {
   it('reads one code and place per line', () => {
     expect(parseCodeRows('1001\n1002\tقفسه الف')).toHaveLength(2);
+  });
+
+  it('keeps the punctuation of a location', () => {
+    expect(parseCodeRows('1001\tسالن الف، قفسه ۲\n1002,سالن ب، قفسه ۱\n1003;"راهرو ""۳""، بالا"\n1004,الف,,')).toEqual([
+      { code: '1001', location: 'سالن الف، قفسه ۲' },
+      { code: '1002', location: 'سالن ب، قفسه ۱' },
+      { code: '1003', location: 'راهرو "۳"، بالا' },
+      { code: '1004', location: 'الف' },
+    ]);
   });
 });
 
@@ -339,6 +389,43 @@ describe('BulkAddDialog', () => {
     expect(screen.getByRole('button', { name: 'انصراف' })).toHaveFocus();
   });
 
+  it('drops a preview answered for codes that have changed meanwhile', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    stubApi(dialogRoutes);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      input === `${base}/items` ? new Promise<Response>((resolve) => (answer = resolve)) : answered(input, init));
+    const user = userEvent.setup();
+    open();
+    await screen.findByLabelText('محل در انبار قطعات');
+    await user.click(screen.getByRole('tab', { name: /ورود کدها/ }));
+    await user.type(screen.getByLabelText('کدهای کالا'), '1001');
+    await user.click(screen.getByRole('button', { name: 'پیش‌نمایش' }));
+    await user.type(screen.getByLabelText('کدهای کالا'), '2');
+
+    await act(async () => answer(new Response(JSON.stringify({ added: 2, skipped: 0, unknownCodes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    await waitFor(() => expect((screen.getByRole('button', { name: 'ثبت' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/آمادهٔ ثبت است/)).toBeNull();
+  });
+
+  it('hands an unknown result to the opener when the only write is not answered', async () => {
+    stubApi(dialogRoutes);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      input === `${base}/items` ? Promise.reject(new TypeError('offline')) : answered(input, init));
+    const user = userEvent.setup();
+    const { onClose, onDone } = open();
+    await screen.findByLabelText('محل در انبار قطعات');
+
+    await user.click(screen.getByRole('button', { name: 'ثبت' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'انصراف' }));
+
+    expect(onDone).toHaveBeenCalledWith(expect.stringContaining('نتیجهٔ ذخیره مشخص نیست'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('stays open while a request is on its way', async () => {
     stubApi(dialogRoutes);
     const answered = vi.mocked(fetch).getMockImplementation()!;
@@ -349,10 +436,159 @@ describe('BulkAddDialog', () => {
     await screen.findByLabelText('محل در انبار قطعات');
 
     await user.click(screen.getByRole('button', { name: 'ثبت' }));
+    expect(screen.getByRole('dialog')).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 
     expect(onClose).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: 'بستن' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'انصراف' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+const item = (overrides: Record<string, unknown> = {}) => ({
+  productId: 'i1', code: '1001', name: 'پیچ', group: '', location: '-', minQuantity: null, maxQuantity: null, otherWarehouses: [], ...overrides,
+});
+const openItems = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole('tab', { name: /جانمایی/ }));
+
+describe('WarehouseForm items', () => {
+  const show = (items: unknown[], put: unknown = { status: 200, body: detail() }) => {
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: { status: 200, body: detail({ items }) },
+      [`PUT ${base}/w1`]: put as { status: number },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+    return { api, user };
+  };
+
+  it('moves to a place called «-» and, apart from it, to no place', async () => {
+    const { user } = show([item(), item({ productId: 'i2', name: 'مهره', location: '' })]);
+    await openItems(user);
+    const move = () => screen.getByRole('combobox', { name: 'انتقال به محل دیگر' });
+
+    await user.click(screen.getByRole('checkbox', { name: 'مهره' }));
+    await user.selectOptions(move(), 'at:-');
+    expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۲');
+    await user.selectOptions(move(), 'none');
+    expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
+  });
+
+  it('locks an open place editor while the warehouse is being saved', async () => {
+    const { user } = show([item()]);
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => undefined));
+    await user.type(screen.getByLabelText('نام محل'), 'قفسه');
+    await user.click(screen.getByRole('checkbox', { name: 'پیچ' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انتقال به محل دیگر' }), 'none');
+
+    await user.click(save());
+
+    expect((screen.getByLabelText('نام محل') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'ثبت محل' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says that a product is hidden and still sends the item back', async () => {
+    const { api, user } = show([item({ code: '', name: '' })]);
+    await openItems(user);
+    expect(screen.getByText('کالا (بدون مجوز مشاهده)')).toBeTruthy();
+
+    await user.click(screen.getByRole('checkbox', { name: 'کالا (بدون مجوز مشاهده)' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انتقال به محل دیگر' }), 'none');
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i1', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+});
+
+describe('WarehouseForm saving', () => {
+  it('saves a stored warehouse that has no center', async () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: { status: 200, body: detail({ storageCenterId: null }) },
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ storageCenterId: null, name: 'تازه' }) },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), ' دو');
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+  });
+
+  it('takes the whole fresh record when files fail after the save', async () => {
+    let reads = 0;
+    const api = stubApi({
+      ...formRoutes,
+      [`GET ${base}/w1`]: () => ({ status: 200, body: detail((reads += 1) === 1 ? {} : { rowVersion: 'v9', name: 'تغییر دیگران' }) }),
+      [`PUT ${base}/w1`]: { status: 200, body: detail({ rowVersion: 'v2' }) },
+      [`POST ${base}/w1/attachments`]: { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByRole('heading', { name: 'تغییر دیگران' })).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v9', name: 'تغییر دیگران' });
+  });
+
+  it('drops typed chat text when «ذخیره و جدید» starts another warehouse', async () => {
+    stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail() } });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
+    await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
+    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    const chat = () => document.querySelector<HTMLInputElement>('[role="tabpanel"] fieldset textarea, [role="tabpanel"] fieldset input')!;
+    await user.type(chat(), 'پیام نیمه‌کاره');
+
+    await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
+
+    expect(chat().value).toBe('');
+  });
+});
+
+describe('print requests', () => {
+  it('are forgotten when the company or period changes, and kept otherwise', () => {
+    scopePrintRequests('a:1');
+    requestPrint({ kind: 'warehouses', ids: ['w1'], layoutId: null, recordId: null });
+    scopePrintRequests('a:1');
+    expect(printScope('warehouses').ids).toEqual(['w1']);
+
+    scopePrintRequests('b:1');
+    expect(printScope('warehouses').ids).toBeNull();
+  });
+});
+
+describe('exporting a long filtered list', () => {
+  it('names the few left out instead of exporting everything', async () => {
+    const many = Array.from({ length: 103 }, (_, index) => row(`w${index}`, String(index), index < 2 ? `کنار ${index}` : `انبار ${index}`));
+    stubApi({
+      ...antiforgeryRoute,
+      [`GET ${base}`]: { status: 200, body: { ...list, items: many } },
+      [`GET ${base}/options`]: { status: 200, body: options },
+    });
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      addresses.push(this.getAttribute('href') ?? '');
+    });
+    const addresses: string[] = [];
+    const user = userEvent.setup();
+    inRouter(<WarehousesPage {...rights} />);
+    await screen.findByRole('table');
+
+    await user.type(screen.getByLabelText('جستجوی سریع'), 'انبار ');
+    press('KeyX', { altKey: true });
+
+    await waitFor(() => expect(addresses).toEqual([`${base}/export?except=w0&except=w1`]));
+    clicked.mockRestore();
   });
 });

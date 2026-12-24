@@ -23,11 +23,23 @@ export type BulkAddDialogProps = {
 type Mode = 'pick' | 'codes';
 type CodeRow = { code: string; location: string };
 
-/** One row per line: product code and an optional location, split by tab, comma or semicolon (as pasted from Excel). */
+const unquote = (value: string) => {
+  const cell = value.trim();
+  return cell.length > 1 && cell.startsWith('"') && cell.endsWith('"') ? cell.slice(1, -1).replaceAll('""', '"').trim() : cell;
+};
+
+/**
+ * One row per line: product code and an optional location. A line with a tab (pasted from Excel) is split by tabs only;
+ * otherwise the first comma or semicolon ends the code and the rest is the location, punctuation included.
+ */
 export function parseCodeRows(value: string): CodeRow[] {
   return value
     .split(/\r?\n/)
-    .map((line) => line.split(/[\t,;،]/).map((cell) => cell.trim()))
+    .map((line) => {
+      if (line.includes('\t')) return line.split('\t').map((cell) => cell.trim());
+      const [, code = '', rest = ''] = /^([^,;،]*)(?:[,;،](.*))?$/.exec(line) ?? [];
+      return [unquote(code), unquote(rest.replace(/[\s,;،]+$/, ''))];
+    })
     .filter((cells) => cells[0])
     .map((cells) => ({ code: latinDigits(cells[0]!), location: cells[1] ?? '' }));
 }
@@ -48,6 +60,12 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
   /** Set when some warehouses were written and a later request failed, so closing still reloads the opener. */
   const [partial, setPartial] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  /** Counts input changes, so a preview answered for older codes or warehouses is not shown. */
+  const revision = useRef(0);
+  const dropPreview = () => {
+    revision.current += 1;
+    setPreview(null);
+  };
   const report = (reason: unknown) => setError(warehouseErrors(reason, false)[0] ?? null);
 
   // Focus goes into the dialog and back to what opened it.
@@ -56,6 +74,10 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
     dialog.current?.focus();
     return () => from?.focus();
   }, []);
+  // The pressed button gets disabled while sending, which would drop the focus out of the dialog.
+  useEffect(() => {
+    if (busy) dialog.current?.focus();
+  }, [busy]);
   useEffect(() => {
     loadWarehouses().then((data) => setWarehouses(data.items.filter((item) => item.status !== 'inactive')), report);
   }, []);
@@ -85,7 +107,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
     return next;
   };
   const pick = (items: CatalogItem[], on: boolean) => {
-    setPreview(null);
+    dropPreview();
     setChosen((current) => {
       const next = new Map(current);
       for (const item of items) {
@@ -102,6 +124,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
     setError(null);
     let written = 0;
     let added = 0;
+    const asked = revision.current;
     try {
       let total: AssignResult = { added: 0, skipped: 0, unknownCodes: [] };
       // One location belongs to one warehouse, so each warehouse with its own location is its own request.
@@ -119,8 +142,9 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
         }
         total = { added: total.added + result.added, skipped: total.skipped + result.skipped, unknownCodes: result.unknownCodes };
       }
-      if (dry) setPreview(total);
-      else {
+      if (dry) {
+        if (asked === revision.current) setPreview(total);
+      } else {
         storageChanged();
         onDone(
           `${fa(total.added)} ارتباط تازه ثبت شد${total.skipped ? `، ${fa(total.skipped)} تکراری رد شد` : ''}${total.unknownCodes.length ? `، ${fa(total.unknownCodes.length)} کد تعریف نشده` : ''}.`,
@@ -132,7 +156,11 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
       const unanswered = !dry && !(reason instanceof ApiError);
       if (written === 0) {
         setError(problem);
-        if (unanswered) storageChanged();
+        if (unanswered) {
+          // The request may have been written, so closing reloads the opener and repeats the warning there.
+          setPartial(problem);
+          storageChanged();
+        }
       } else {
         const done = `فقط بخشی ثبت شد: ${fa(added)} ارتباط تازه در ${fa(written)} انبار؛ ${unanswered ? 'نتیجهٔ بقیه نامشخص است' : 'بقیه ثبت نشد'}.`;
         setPartial(done);
@@ -186,7 +214,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
             value={mode}
             onSelect={(next) => {
               setMode(next);
-              setPreview(null);
+              dropPreview();
             }}
           />
           <div className="flex flex-col gap-3 p-4">
@@ -256,7 +284,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
                       value={codes}
                       onChange={(event) => {
                         setCodes(event.target.value);
-                        setPreview(null);
+                        dropPreview();
                       }}
                     />
                     <button type="button" className="btn self-start" disabled={busy || rows.length === 0 || whs.length === 0} onClick={() => void send(true)}>
@@ -289,7 +317,7 @@ export function BulkAddDialog({ periodId, initial, products = [], initialMode = 
                             type="checkbox"
                             checked={targets.has(warehouse.id)}
                             onChange={(event) => {
-                              setPreview(null);
+                              dropPreview();
                               setTargets((current) => toggle(current, warehouse.id, event.target.checked));
                             }}
                           />
