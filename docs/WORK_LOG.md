@@ -5706,6 +5706,17 @@ C# build/tests & SQL Server tests are Not Verified locally
 - منوی ردیف دیگر بریده نمی‌شود؛ مشتری نیمه‌کاره بدون قفل و پرداخت حذف می‌شود؛ «تعلیق» به «غیرفعال‌کردن» تغییر نام داد؛ «راه‌اندازی مشتری جدید» یک‌فرمی شد؛ لایسنس خودکار به نصب وصل می‌شود. Migration ندارد.
 - جزئیات، آزمون‌ها و کار باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-vendor-easy-setup.md`.
 
+
+## 2026-12-24 — بازبینی مستقل PR #1046 و تکمیل ADR مربوط به D-162
+
+- **مبنای main:** `f1400a4b9511019b93e5fea1641e0206d2f3911c`. CI روی main: Vendor CI، .NET CI، Customer Windows Installer Checks و Semgrep همگی موفق.
+- **تاریخچهٔ merge:** #281، #282 و #284 بسته و ادغام‌شده‌اند؛ CI پس از merge #282 و #284 در هر سه Workflow اصلی موفق است. برای #281، .NET CI و Semgrep موفق‌اند و Vendor CI روی merge commit در دادهٔ جاری موجود نیست.
+- **PR #1046:** چهار ترد از پنج ترد inline در ابتدا باز بودند؛ ترد حفظ شمار approval در تست حذف حل شده است. در بازبینی نهایی سه ترد inline دربارهٔ recovery binding، جلوگیری از PUT تکراری با stale read و تاریخ تقویمی یک‌ساله همچنان حل‌نشده‌اند. دو یافتهٔ معماری دربارهٔ رقابت approval/deletion و تغییر هم‌زمان نصب منتخب نیز مانع باقی‌مانده‌اند.
+- **تغییر این اجرا:** ساختار ADR D-162 در `docs/DECISIONS.md` کامل شد؛ handoff در `docs/handoffs/ISSUE-UNNUMBERED-vendor-pr1046-review.md` ثبت شد. تصمیم حذف/غیرفعال‌سازی، API، Schema و Customer تغییر نکرد.
+- **آزمایش منوی ردیف:** تست regression و clamp منوی بالای viewport به‌طور موقت روی شاخه آزمایش شدند؛ چون build و بازتولید دارایی‌های تولیدی Vendor در این محیط قابل اجرا نبود، تغییر منبع و تست از diff نهایی برگردانده شد و رفع‌شده ادعا نمی‌شود.
+- **CI PR:** روی SHA `c4e5b7a081bec53b1754422de3d8b7be47eb9efb` در زمان ثبت، Vendor CI `51535807206` و .NET CI `51535807318` در انتظار، Semgrep `51535807289` در صف و PR check `51535804915` در صف بود؛ نتیجهٔ نهایی اعلام نمی‌شود.
+- **وضعیت:** PR #1046 ادغام نشد. هیچ Customer-side consumer، `Server/**` یا Migration مشتری تغییر نکرد. جزئیات و ریسک‌های باز: `docs/handoffs/ISSUE-UNNUMBERED-vendor-pr1046-review.md`.
+
 ## 2026-12-24 — فعال‌سازی تک‌فایلی و تحمل فهرست ابطال منقضی، سمت مشتری (`UNNUMBERED`، D-163، D-164)
 
 - وضعیت: `Implemented` سمت مشتری، Commit نشده؛ Vendor `NotImplemented`. Migration ندارد.
