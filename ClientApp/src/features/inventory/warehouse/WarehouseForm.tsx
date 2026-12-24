@@ -1,0 +1,628 @@
+import { useCallback, useContext, useEffect, useState, type KeyboardEvent } from 'react';
+import { ApiError, UnauthenticatedError } from '@/api/client';
+import { ErrorState, LoadingState } from '@/components/Feedback';
+import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useFormGuard } from '@/lib/formGuard';
+import { formatDateTime } from '@/lib/format';
+import { useDocumentTitle, useNavigate } from '@/lib/router';
+import { statusLabel, type HistoryEntry } from '../storage/api';
+import { storageChanged, useStorageChanges } from '../storage/changes';
+import { fa, normalizedName, statusChoices } from '../storage/formModel';
+import { GridTable, TabList, ToolButton } from '../storage/formParts';
+import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
+import { Icon } from '../storage/icons';
+import { requestPrint } from '../storage/printModel';
+import {
+  addWarehouseType,
+  copyWarehouse,
+  deleteWarehouse,
+  loadWarehouse,
+  loadWarehouseHistory,
+  loadWarehouseOptions,
+  loadWarehouses,
+  removeWarehouseAttachment,
+  saveWarehouse,
+  uploadWarehouseAttachment,
+  warehouseAttachmentUrl,
+  warehouseErrors,
+  warehousesRoute,
+  type WarehouseDetail,
+  type WarehouseDraft,
+  type WarehouseItem,
+  type WarehouseOptions,
+} from './api';
+import { BulkAddDialog } from './BulkAddDialog';
+import { takeFormTab, type WarehouseTabId } from './formTab';
+import { ItemsTab } from './ItemsTab';
+import { MainTab } from './MainTab';
+import '../storage/storage.css';
+
+export type WarehouseFormProps = {
+  /** Null for a new warehouse. */
+  warehouseId: string | null;
+  /** UI hints; the server authorizes every request again. */
+  canCreate: boolean;
+  canEdit: boolean;
+  canDeactivate: boolean;
+  canDelete: boolean;
+  onUnauthenticated: (error: unknown) => boolean;
+};
+
+type After = 'stay' | 'new' | 'close';
+const maxAttachmentBytes = 5 * 1024 * 1024;
+const maxAttachments = 20;
+let pendingSequence = 0;
+
+export function blankWarehouse(code: string): WarehouseDraft {
+  return {
+    code,
+    name: '',
+    status: 'active',
+    statusReason: '',
+    type: 'product',
+    storageCenterId: null,
+    gln: '',
+    externalCode: '',
+    startDate: '',
+    stockControl: 'follow',
+    negativeStock: 'follow',
+    sellable: true,
+    tafsiliCode: '',
+    tafsiliTitle: '',
+    items: [],
+    notes: [],
+    messages: [],
+  };
+}
+
+/** Only the fields the user edits, in one fixed order, so that two drafts can be compared. */
+function draftOf(detail: WarehouseDetail): WarehouseDraft {
+  const draft = blankWarehouse('');
+  return Object.fromEntries(Object.keys(draft).map((key) => [key, detail[key as keyof WarehouseDraft]])) as WarehouseDraft;
+}
+
+const statusRows = (entries: HistoryEntry[]) =>
+  entries.flatMap((entry, index) => {
+    const changed = entry.changes.find((item) => item.field === 'وضعیت');
+    if (!changed) return [];
+    const reason = entry.changes.find((item) => item.field === 'دلیل وضعیت')?.new;
+    return [{ key: String(index), at: entry.occurredAtUtc, from: changed.old || '—', to: changed.new, reason: reason || (changed.old ? '—' : 'تعریف انبار'), by: entry.userName }];
+  });
+
+export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: WarehouseFormProps) {
+  const navigate = useNavigate();
+  const tabs = useOptionalWorkspaceTabs();
+  const tabKey = useContext(PaneTabKeyContext);
+
+  const [options, setOptions] = useState<WarehouseOptions | null>(null);
+  const [detail, setDetail] = useState<WarehouseDetail | null>(null);
+  const [draft, setDraft] = useState<WarehouseDraft>(() => blankWarehouse(''));
+  const [baseline, setBaseline] = useState<WarehouseDraft>(() => blankWarehouse(''));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [stale, setStale] = useState<'changed' | 'gone' | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<WarehouseTabId>(() => takeFormTab(warehouseId));
+  const [attempt, setAttempt] = useState(0);
+  const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
+  const [confirming, setConfirming] = useState(false);
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState<PendingFile[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [bulk, setBulk] = useState<{ mode: 'pick' | 'codes'; products: WarehouseItem[] } | null>(null);
+  /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
+  const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
+  const title = warehouseId ? `انبار ${detail?.name ?? ''}`.trim() : 'انبار جدید';
+  useDocumentTitle(title);
+  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+
+  const failed = useCallback(
+    (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
+    [onUnauthenticated],
+  );
+
+  /** Takes over what the server stored; files still waiting to be uploaded or removed are kept. */
+  const rebase = useCallback((next: WarehouseDetail) => {
+    const value = draftOf(next);
+    setDetail(next);
+    setDraft(value);
+    setBaseline(value);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadError(null);
+    setStale(null);
+    setErrors([]);
+    setFailure(null);
+    Promise.all([loadWarehouseOptions(controller.signal), warehouseId ? loadWarehouse(warehouseId, controller.signal) : Promise.resolve(null)]).then(
+      ([nextOptions, nextDetail]) => {
+        if (controller.signal.aborted) return;
+        setOptions(nextOptions);
+        if (nextDetail) {
+          rebase(nextDetail);
+          setPending([]);
+          setRemoved([]);
+        } else {
+          const value = blankWarehouse(nextOptions.nextCode ?? '');
+          setDraft(value);
+          setBaseline(value);
+        }
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted || failed(error)) return;
+        setLoadError(warehouseErrors(error, false)[0] ?? null);
+      },
+    );
+    return () => controller.abort();
+  }, [warehouseId, attempt, failed, rebase]);
+
+  // Centers and types may change in another tab; the edited draft is left alone.
+  useStorageChanges(() => {
+    loadWarehouseOptions().then(setOptions, (error: unknown) => void failed(error));
+  });
+
+  const version = detail?.rowVersion;
+  useEffect(() => {
+    if (!warehouseId) return undefined;
+    const controller = new AbortController();
+    loadWarehouseHistory(warehouseId, controller.signal).then(
+      (entries) => {
+        if (!controller.signal.aborted) setHistory({ entries, error: null });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted || failed(error)) return;
+        setHistory({ entries: null, error: warehouseErrors(error, false)[0] ?? null });
+      },
+    );
+    return () => controller.abort();
+  }, [warehouseId, version, failed]);
+
+  const closeThisTab = useCallback(() => {
+    const own = tabs?.state.tabs.find((entry) => entry.key === tabKey);
+    if (tabs && own) tabs.forceClose(own);
+    else navigate(warehousesRoute);
+  }, [tabs, tabKey, navigate]);
+
+  // After a create the record opens in its own tab; the "new" tab closes once it is no longer active.
+  const activeKey = tabs?.state.activeKey;
+  useEffect(() => {
+    if (leaving === null || busy) return;
+    if (leaving === 'whenHidden' && tabs && activeKey === tabKey) return;
+    setLeaving(null);
+    closeThisTab();
+  }, [leaving, busy, activeKey, tabKey, tabs, closeThisTab]);
+
+  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  if (!options || (warehouseId && !detail)) return <LoadingState label="در حال دریافت انبار…" />;
+
+  const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
+  const periodId = options.periodId;
+  const readOnly = !allowsWrites || !(warehouseId ? canEdit : canCreate) || stale !== null;
+  const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
+  const change = (patch: Partial<WarehouseDraft>) => {
+    setSaved(false);
+    setMessage('');
+    setDraft((current) => ({ ...current, ...patch }));
+  };
+
+  const report = (error: unknown) => {
+    if (failed(error)) return;
+    if (error instanceof ApiError && error.problemCode === 'inventory_concurrency_conflict') setStale('changed');
+    else if (error instanceof ApiError && error.problemCode === 'storage_not_found') setStale('gone');
+    else setErrors(warehouseErrors(error, true));
+    setFailure(warehouseErrors(error, true)[0] ?? null);
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setErrors([]);
+    setFailure(null);
+    setMessage('');
+    setSaved(false);
+    try {
+      await action();
+    } catch (error) {
+      report(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Uploads and removals run after the record is saved; what fails stays pending. */
+  const syncAttachments = async (id: string) => {
+    for (const attachmentId of removed) {
+      await removeWarehouseAttachment(id, attachmentId);
+      setRemoved((current) => current.filter((item) => item !== attachmentId));
+    }
+    for (const item of pending) {
+      await uploadWarehouseAttachment(id, periodId, item.file);
+      setPending((current) => current.filter((entry) => entry.id !== item.id));
+    }
+  };
+
+  const missing = [
+    !draft.name.trim() && 'عنوان انبار',
+    !draft.code && 'کد',
+    // Required here only: the small box of the center form creates a warehouse before the center exists.
+    !draft.storageCenterId && 'مرکز نگهداری',
+    draft.status !== 'active' && !draft.statusReason.trim() && 'دلیل تغییر وضعیت',
+  ].filter(Boolean);
+
+  const save = (after: After) =>
+    run(async () => {
+      if (missing.length > 0) {
+        setTab('main');
+        setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
+        return;
+      }
+      // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
+      const result = await saveWarehouse(warehouseId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
+      storageChanged();
+      rebase(result);
+      const hasFiles = pending.length > 0 || removed.length > 0;
+      let stored = result;
+      if (hasFiles) {
+        try {
+          await syncAttachments(result.id);
+          stored = await loadWarehouse(result.id);
+          rebase(stored);
+        } catch (error) {
+          if (failed(error)) return;
+          await loadWarehouse(result.id).then(rebase, () => undefined);
+          setErrors(['انبار ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...warehouseErrors(error, true)]);
+          return;
+        }
+      }
+      if (warehouseId) {
+        setSaved(true);
+        if (after === 'new') navigate(`${warehousesRoute}/new`);
+        // Closed by the effect above, after the form is registered as clean.
+        if (after === 'close') setLeaving('now');
+        return;
+      }
+      if (after === 'new') {
+        const next = await loadWarehouseOptions();
+        const value = blankWarehouse(next.nextCode ?? '');
+        setOptions(next);
+        setDetail(null);
+        setDraft(value);
+        setBaseline(value);
+        setSaved(true);
+        setTab('main');
+        return;
+      }
+      if (after === 'stay') navigate(`${warehousesRoute}/${stored.id}`);
+      // Without tabs the record page simply replaces this one.
+      if (after === 'stay' && !tabs) return;
+      setLeaving(after === 'stay' ? 'whenHidden' : 'now');
+    });
+
+  const copy = () =>
+    run(async () => {
+      const [fresh, list] = await Promise.all([loadWarehouseOptions(), loadWarehouses()]);
+      if (!fresh.nextCode) {
+        setErrors(['کد خالی باقی نمانده است.']);
+        return;
+      }
+      const taken = new Set(list.items.map((item) => normalizedName(item.name)));
+      let name = `${draft.name} (رونوشت)`;
+      for (let n = 2; taken.has(normalizedName(name)); n += 1) name = `${draft.name} (رونوشت ${fa(n)})`;
+      const result = await copyWarehouse(periodId, draft, fresh.nextCode, name);
+      storageChanged();
+      setMessage(`رونوشت «${name}» ساخته شد.`);
+      navigate(`${warehousesRoute}/${result.id}`);
+    });
+
+  const confirmDelete = () =>
+    run(async () => {
+      if (!detail) return;
+      await deleteWarehouse(detail.id, periodId, detail.rowVersion);
+      setConfirming(false);
+      setBaseline(draft);
+      setPending([]);
+      setRemoved([]);
+      storageChanged();
+      closeThisTab();
+    });
+
+  const addType = async (name: string) => {
+    let created = false;
+    await run(async () => {
+      const type = await addWarehouseType(periodId, name);
+      setOptions((current) => (current ? { ...current, types: [...current.types, type] } : current));
+      change({ type: type.key });
+      created = true;
+    });
+    return created;
+  };
+
+  const checkChanges = () => {
+    if (!detail) {
+      setMessage('انبار هنوز ذخیره نشده است.');
+      return;
+    }
+    void run(async () => {
+      const fresh = await loadWarehouse(detail.id);
+      if (fresh.rowVersion !== detail.rowVersion) setStale('changed');
+      else setMessage('تغییری توسط دیگران ثبت نشده است.');
+    });
+  };
+
+  const addFiles = (files: File[]) => {
+    if (readOnly || busy) return;
+    if (files.some((file) => file.size > maxAttachmentBytes || file.size === 0)) {
+      setMessage('اندازهٔ هر پیوست حداکثر ۵ مگابایت است و فایل خالی پذیرفته نمی‌شود.');
+    }
+    const accepted = files
+      .filter((file) => file.size > 0 && file.size <= maxAttachmentBytes)
+      .map((file) => ({ id: `pending-warehouse-${(pendingSequence += 1)}`, file }));
+    if (savedAttachments.length + pending.length + accepted.length > maxAttachments) {
+      setMessage(`هر انبار حداکثر ${fa(maxAttachments)} پیوست دارد.`);
+      return;
+    }
+    setPending((current) => [...current, ...accepted]);
+  };
+  const removeFile = (id: string) => {
+    if (pending.some((item) => item.id === id)) setPending((current) => current.filter((item) => item.id !== id));
+    else setRemoved((current) => [...current, id]);
+  };
+
+  /** The dialog writes at once, so the form must hold nothing unsaved. */
+  const openBulk = (mode: 'pick' | 'codes', products: WarehouseItem[] = []) => {
+    if (!options.canChooseProducts) {
+      setMessage('برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.');
+      return;
+    }
+    if (!detail || dirty) {
+      setMessage('اول انبار را ذخیره کنید، سپس کالا اضافه کنید.');
+      return;
+    }
+    setBulk({ mode, products });
+  };
+
+  const print = () => {
+    requestPrint({ kind: 'warehouses', ids: null, layoutId: 'card', recordId: warehouseId });
+    navigate(`${warehousesRoute}/print`);
+  };
+
+  const canSave = !readOnly && !busy && (warehouseId === null || dirty);
+  const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
+  const center = options.centers.find((item) => item.id === draft.storageCenterId);
+  const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
+  const places = new Set(draft.items.map((item) => item.location).filter(Boolean)).size;
+  const entries = warehouseId ? history.entries : [];
+  const hidden = tabs !== null && tabs !== undefined && tabs.state.activeKey !== tabKey;
+
+  const keys = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      if (canSave) void save('stay');
+    }
+  };
+
+  const tabItems: { id: WarehouseTabId; label: string; count?: number }[] = [
+    { id: 'main', label: 'اطلاعات اصلی' },
+    { id: 'items', label: 'کالاها و جانمایی', count: draft.items.length },
+    { id: 'log', label: 'تاریخچهٔ وضعیت' },
+    { id: 'audit', label: 'سوابق تغییرات' },
+    { id: 'chat', label: 'گفتگو', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
+    { id: 'notes', label: 'یادداشت و پیوست', ...(draft.notes.length + savedAttachments.length + pending.length ? { count: draft.notes.length + savedAttachments.length + pending.length } : {}) },
+    { id: 'links', label: 'تفصیلی‌های مرتبط' },
+    { id: 'proc', label: 'فرآیندها' },
+  ];
+
+  const historyState = history.error ? (
+    <Alert tone="error">{history.error}</Alert>
+  ) : !entries ? (
+    <LoadingState label="در حال دریافت سوابق…" />
+  ) : null;
+
+  return (
+    <div className="sc" onKeyDown={keys}>
+      <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی انبار</span>
+
+      {!allowsWrites ? (
+        <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
+          دورهٔ مالی بسته است. این انبار فقط خواندنی است.
+        </div>
+      ) : null}
+      {stale === 'changed' ? (
+        <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>بارگذاری نسخهٔ تازه</Button>}>
+          این انبار بعد از باز شدن این تب، در جای دیگری تغییر کرده است.
+        </Alert>
+      ) : null}
+      {stale === 'gone' ? (
+        <Alert tone="error" action={<Button type="button" variant="outline" onClick={() => { guard.markClean(); setBaseline(draft); setPending([]); setRemoved([]); closeThisTab(); }}>بستن تب</Button>}>
+          این انبار حذف شده است.
+        </Alert>
+      ) : null}
+      {errors.length > 0 && !confirming ? (
+        <Alert tone="error">
+          {errors.map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
+        </Alert>
+      ) : null}
+
+      <div className="panel">
+        <div className="hd">
+          <span className="flex size-11 items-center justify-center rounded-xl bg-[var(--sc-soft)] text-[var(--sc-teal)]">
+            <Icon name="boxes" size={22} />
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-[19px] font-bold">{draft.name || 'انبار جدید'}</h1>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="tag">{draft.code ? fa(draft.code) : '—'}</span>
+              <span className="tag">{typeTitle}</span>
+              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
+                <Icon name={status.icon} size={14} stroke={2} />
+                {statusLabel[status.value]}
+              </span>
+            </div>
+          </div>
+          <div className="flex-1" />
+          {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
+          {[
+            ['مرکز نگهداری', center?.name ?? '—'],
+            ['کالاها', fa(draft.items.length)],
+            ['محل‌ها', fa(places)],
+            ['سرپرست', '—'],
+          ].map(([label, value]) => (
+            <div key={label} className="px-3 text-center">
+              <div className="text-[11px] text-[var(--sc-muted)]">{label}</div>
+              <b>{value}</b>
+            </div>
+          ))}
+        </div>
+        <div className="bar" role="toolbar" aria-label="عملیات فرم">
+          <ToolButton icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${warehousesRoute}/new`)} />
+          <ToolButton icon="open" label="باز کردن" onClick={() => navigate(warehousesRoute)} />
+          <span className="sep" />
+          <ToolButton icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
+          <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
+          <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
+          <span className="sep" />
+          <ToolButton icon="print" label="چاپ" disabled={!warehouseId} onClick={print} />
+          <ToolButton icon="copy" label="رونوشت" disabled={!warehouseId || !canCreate || !allowsWrites || dirty || busy} onClick={() => void copy()} />
+          <span className="flex-1" />
+          <span role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : 'text-[var(--sc-danger)]'}>
+            {saved ? 'ذخیره شد.' : message}
+          </span>
+          <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!warehouseId || !canDelete || !allowsWrites || busy || stale !== null} onClick={() => { setErrors([]); setConfirming(true); }} />
+          <span className="sep" />
+          <ToolButton icon="bell" label="اطلاع از تغییرات" iconOnly onClick={checkChanges} />
+          <ToolButton icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره می‌کند.')} />
+        </div>
+      </div>
+
+      <section className="panel min-h-[520px] min-w-0">
+        <TabList<WarehouseTabId> label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
+        <div role="tabpanel" aria-label={tabItems.find((item) => item.id === tab)?.label} className="px-[22px] py-[18px]">
+          {tab === 'items' ? (
+            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} />
+          ) : null}
+          <fieldset disabled={readOnly || busy}>
+            {tab === 'main' ? (
+              <MainTab
+                draft={draft}
+                options={options}
+                change={change}
+                isNew={!warehouseId && !detail}
+                savedStatus={detail?.status ?? 'active'}
+                canDeactivate={canDeactivate}
+                canAddType={canCreate && !readOnly}
+                addType={addType}
+              />
+            ) : null}
+            {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
+            <div hidden={tab !== 'chat'}>
+              <ChatTab draft={draft} change={change} />
+            </div>
+            <div hidden={tab !== 'notes'} className="flex flex-col gap-4">
+              <NotesTab draft={draft} change={change} notify={setMessage} />
+              <FilesTab centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+            </div>
+          </fieldset>
+
+          {tab === 'log'
+            ? (historyState ?? (
+                <GridTable
+                  label="تاریخچهٔ وضعیت"
+                  empty="وضعیتی ثبت نشده است."
+                  rows={statusRows(entries ?? [])}
+                  rowKey={(row) => row.key}
+                  columns={[
+                    { head: 'تاریخ', width: '', cell: (row) => formatDateTime(row.at) },
+                    { head: 'از', width: '', cell: (row) => row.from },
+                    { head: 'به', width: '', cell: (row) => row.to },
+                    { head: 'دلیل', width: '', cell: (row) => row.reason },
+                    { head: 'کاربر', width: '', cell: (row) => row.by },
+                  ]}
+                />
+              ))
+            : null}
+          {tab === 'audit' ? (
+            <div className="flex flex-col gap-3">
+              <h2 className="font-bold">سابقهٔ سرپرستان</h2>
+              <GridTable<never>
+                label="سابقهٔ سرپرستان"
+                empty="سرپرستی ثبت نشده است؛ پس از تعریف اشخاص فعال می‌شود."
+                rows={[]}
+                rowKey={() => ''}
+                columns={['سرپرست', 'از تاریخ', 'تا تاریخ', 'ثبت‌کننده'].map((head) => ({ head, width: '', cell: () => null }))}
+              />
+              <h2 className="font-bold">تغییرات</h2>
+              {historyState ?? (
+                <GridTable
+                  label="تغییرات"
+                  empty="تغییری ثبت نشده است."
+                  rows={(entries ?? []).flatMap((entry, at) => entry.changes.map((item, index) => ({ ...item, entry, key: `${at}-${index}` })))}
+                  rowKey={(row) => row.key}
+                  columns={[
+                    { head: 'تاریخ', width: 'w-[18%]', cell: (row) => formatDateTime(row.entry.occurredAtUtc) },
+                    { head: 'فیلد', width: 'w-[16%]', cell: (row) => <b>{row.field}</b> },
+                    { head: 'پیشین', width: 'w-1/4', cell: (row) => row.old || '—' },
+                    { head: 'تازه', width: 'w-1/4', cell: (row) => row.new || '—' },
+                    { head: 'کاربر', width: 'w-[16%]', cell: (row) => row.entry.userName },
+                  ]}
+                />
+              )}
+            </div>
+          ) : null}
+          {tab === 'links' ? (
+            <div className="flex flex-col gap-3">
+              <div className="rounded-lg bg-[#fff6df] px-3 py-1.5 text-xs text-[var(--sc-warn)]">تفصیلی‌ها پس از ساخت حسابداری قابل انتخاب می‌شوند.</div>
+              <GridTable<never>
+                label="تفصیلی‌های مرتبط"
+                empty="تفصیلی‌ای ثبت نشده است."
+                rows={[]}
+                rowKey={() => ''}
+                columns={['ردیف', 'تفصیلی', 'نوع', 'وضعیت'].map((head) => ({ head, width: '', cell: () => null }))}
+              />
+            </div>
+          ) : null}
+          {tab === 'proc' ? <div className="rounded-lg bg-[#fff6df] px-3 py-1.5 text-xs text-[var(--sc-warn)]">فرآیندها هنوز در فرانو وجود ندارند.</div> : null}
+        </div>
+      </section>
+
+      {bulk && detail && !hidden ? (
+        <BulkAddDialog
+          periodId={periodId}
+          initial={bulk.products.length ? [] : [detail.id]}
+          initialMode={bulk.mode}
+          products={bulk.products.map((item) => ({ id: item.productId, code: item.code, name: item.name, group: item.group }))}
+          onClose={() => setBulk(null)}
+          onDone={(line) => {
+            setBulk(null);
+            setAttempt((value) => value + 1);
+            setMessage(line);
+          }}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={confirming}
+        tone="danger"
+        title={`حذف انبار «${detail?.name ?? ''}»`}
+        description="این کار برگشت ندارد. انبار دارای کالا، تفصیلی، موجودی یا سند حذف نمی‌شود."
+        confirmLabel="حذف"
+        busy={busy}
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirming(false)}
+      >
+        {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
+      </ConfirmDialog>
+    </div>
+  );
+}

@@ -97,28 +97,28 @@ export type HistoryEntry = {
 
 type Json = Record<string, unknown>;
 
-function record(value: unknown): Json {
+export function record(value: unknown): Json {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new ContractError();
   return value as Json;
 }
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new ContractError();
   return value;
 }
-function text(value: unknown): string {
+export function text(value: unknown): string {
   if (typeof value !== 'string') throw new ContractError();
   return value;
 }
-function int(value: unknown): number {
+export function int(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value)) throw new ContractError();
   return value;
 }
-function flag(value: unknown): boolean {
+export function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new ContractError();
   return value;
 }
-const optionalText = (value: unknown): string | null => (value === null || value === undefined ? null : text(value));
-function status(value: unknown): CenterStatus {
+export const optionalText = (value: unknown): string | null => (value === null || value === undefined ? null : text(value));
+export function status(value: unknown): CenterStatus {
   if (value !== 'active' && value !== 'suspended' && value !== 'inactive') throw new ContractError();
   return value;
 }
@@ -258,7 +258,7 @@ export function parseDetail(value: unknown): CenterDetail {
   };
 }
 
-function parseHistory(value: unknown): HistoryEntry[] {
+export function parseHistory(value: unknown): HistoryEntry[] {
   return list(value).map((entry) => {
     const item = record(entry);
     return {
@@ -353,6 +353,9 @@ const byCode: Record<string, string> = {
   storage_duplicate_name: 'مرکز دیگری همین عنوان را دارد.',
   storage_duplicate_region: 'در همین سطح بخشی با این عنوان هست.',
   storage_duplicate_warehouse: 'انبار دیگری همین کد یا عنوان را دارد.',
+  storage_duplicate_warehouse_type: 'این نوع انبار از قبل هست.',
+  warehouse_products_forbidden: 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.',
+  warehouse_deactivate_forbidden: 'شما مجوز تغییر وضعیت انبار را ندارید.',
   storage_center_in_use: 'مرکز دارای انبار، جایگاه یا تفصیلی است و حذف نمی‌شود.',
   storage_center_has_stock: 'مرکز موجودی یا سند دارد و غیرفعال نمی‌شود.',
   storage_deactivate_forbidden: 'شما مجوز تغییر وضعیت مرکز را ندارید.',

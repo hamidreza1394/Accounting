@@ -3,6 +3,7 @@ import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import { useParams, type Route } from '@/lib/router';
 import { centersPrint } from './storage/centersPrint';
+import { warehousesPrint } from './warehouse/print';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -30,6 +31,8 @@ const LazyStorageCentersPage = lazy(() =>
 const LazyStorageCenterForm = lazy(() =>
   import('./storage/StorageCenterForm').then((module) => ({ default: module.StorageCenterForm })),
 );
+const LazyWarehousesPage = lazy(() => import('./warehouse/WarehousesPage').then((module) => ({ default: module.WarehousesPage })));
+const LazyWarehouseForm = lazy(() => import('./warehouse/WarehouseForm').then((module) => ({ default: module.WarehouseForm })));
 const LazyPrintDesigner = lazy(() => import('./storage/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
@@ -47,6 +50,58 @@ function useStorageRoute() {
   };
 }
 
+function useWarehouseRoute() {
+  const data = useContext(AppRouteDataContext);
+  if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
+  const companyId = data.context.company.id;
+  return {
+    contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    canCreate: can(data.access, 'inventory.warehouses.create', companyId),
+    canEdit: can(data.access, 'inventory.warehouses.edit', companyId),
+    canDeactivate: can(data.access, 'inventory.warehouses.deactivate', companyId),
+    canDelete: can(data.access, 'inventory.warehouses.delete', companyId),
+    onUnauthenticated: data.onUnauthenticated,
+  };
+}
+
+/** The center form can also create a warehouse, which needs the warehouse permission. */
+function useCanAddWarehouse() {
+  const data = useContext(AppRouteDataContext);
+  return data ? can(data.access, 'inventory.warehouses.create', data.context.company.id) : false;
+}
+
+function WarehousesRoute() {
+  const { contextKey, ...props } = useWarehouseRoute();
+  return <LazyWarehousesPage key={contextKey} storageKey={`farano.warehouses:${contextKey.split(':')[0]}`} {...props} />;
+}
+
+function NewWarehouseRoute() {
+  const { contextKey, ...props } = useWarehouseRoute();
+  return <LazyWarehouseForm key={contextKey} warehouseId={null} {...props} />;
+}
+
+function WarehouseRoute() {
+  const { contextKey, ...props } = useWarehouseRoute();
+  const warehouseId = useParams()['warehouseId'] ?? '';
+  return <LazyWarehouseForm key={`${contextKey}:${warehouseId}`} warehouseId={warehouseId} {...props} />;
+}
+
+function WarehousePrintRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, onUnauthenticated } = useWarehouseRoute();
+  return (
+    <LazyPrintDesigner
+      key={contextKey}
+      profile={warehousesPrint}
+      companyName={data!.context.company.name}
+      periodTitle={data!.context.fiscalPeriod.title}
+      userName={data!.session.fullName || data!.session.username}
+      storageKey={`farano.warehouses:${data!.context.company.id}`}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
+}
+
 function StorageCentersRoute() {
   const route = useStorageRoute();
   const { contextKey, ...props } = route;
@@ -55,13 +110,15 @@ function StorageCentersRoute() {
 
 function NewStorageCenterRoute() {
   const { contextKey, ...props } = useStorageRoute();
-  return <LazyStorageCenterForm key={contextKey} centerId={null} {...props} />;
+  const canAddWarehouse = useCanAddWarehouse();
+  return <LazyStorageCenterForm key={contextKey} centerId={null} canAddWarehouse={canAddWarehouse} {...props} />;
 }
 
 function StorageCenterRoute() {
   const { contextKey, ...props } = useStorageRoute();
   const centerId = useParams()['centerId'] ?? '';
-  return <LazyStorageCenterForm key={`${contextKey}:${centerId}`} centerId={centerId} {...props} />;
+  const canAddWarehouse = useCanAddWarehouse();
+  return <LazyStorageCenterForm key={`${contextKey}:${centerId}`} centerId={centerId} canAddWarehouse={canAddWarehouse} {...props} />;
 }
 
 function PrintRoute() {
@@ -90,6 +147,10 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/storage-centers/new', element: NewStorageCenterRoute, title: 'مرکز نگهداری جدید', permission: 'inventory.storage-centers.create' },
   { path: '/inventory/storage-centers/print', element: PrintRoute, title: 'طراحی چاپ مراکز', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/storage-centers/:centerId', element: StorageCenterRoute, title: 'مرکز نگهداری', permission: 'inventory.storage-centers.view' },
+  { path: '/inventory/warehouses', element: WarehousesRoute, title: 'انبارها', permission: 'inventory.warehouses.view' },
+  { path: '/inventory/warehouses/new', element: NewWarehouseRoute, title: 'انبار جدید', permission: 'inventory.warehouses.create' },
+  { path: '/inventory/warehouses/print', element: WarehousePrintRoute, title: 'طراحی چاپ انبارها', permission: 'inventory.warehouses.view' },
+  { path: '/inventory/warehouses/:warehouseId', element: WarehouseRoute, title: 'انبار', permission: 'inventory.warehouses.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },
 ];

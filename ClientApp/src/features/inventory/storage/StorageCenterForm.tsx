@@ -42,6 +42,8 @@ export type StorageCenterFormProps = {
   canEdit: boolean;
   canDeactivate: boolean;
   canDelete: boolean;
+  /** Creating a warehouse from here needs the warehouse permission; defaults to `canCreate`. */
+  canAddWarehouse?: boolean;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -51,7 +53,7 @@ const maxAttachmentBytes = 5 * 1024 * 1024;
 let pendingSequence = 0;
 const maxAttachments = 20;
 
-export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
+export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate, canDelete, canAddWarehouse, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -460,7 +462,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
                   codeLocked={codeLocked}
                   usedWarehouseIds={usedWarehouseIds}
                   canDeactivate={canDeactivate}
-                  canCreate={canCreate && !readOnly}
+                  canCreate={(canAddWarehouse ?? canCreate) && !readOnly}
                   change={change}
                   notify={setMessage}
                   createWarehouse={createWarehouse}
