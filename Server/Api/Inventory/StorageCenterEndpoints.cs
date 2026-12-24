@@ -1403,13 +1403,20 @@ public static class StorageCenterEndpoints
 
 		// Two uploads at once must not both take the last free slot.
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
+		if (uploadId is { } repeated
+			&& await Attachments(database, scope).AnyAsync(x => x.Id == repeated && x.CenterId == centerId, cancellationToken))
+		{
+			return TypedResults.NoContent();
+		}
+
 		if (await Attachments(database, scope).CountAsync(x => x.CenterId == centerId, cancellationToken) >= MaxAttachments)
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_attachment_limit", "تعداد پیوست‌های این مرکز به حد مجاز رسیده است.");
 		}
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
-		database.StorageCenterAttachments.Add(new StorageCenterAttachment
+		var attachment = new StorageCenterAttachment
 		{
 			TenantId = scope.TenantId,
 			CompanyId = scope.CompanyId,
@@ -1419,7 +1426,13 @@ public static class StorageCenterEndpoints
 			Content = content,
 			CreatedAtUtc = now,
 			CreatedByUserId = scope.UserId,
-		});
+		};
+		if (uploadId is { } chosen)
+		{
+			attachment.SetId(chosen);
+		}
+
+		database.StorageCenterAttachments.Add(attachment);
 		AddHistory(database, httpContext, scope, centerId, "StorageCenterAttachmentAdded", now,
 			[new FieldChange("پیوست‌ها", string.Empty, fileName)]);
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
@@ -1628,7 +1641,8 @@ public sealed record SaveStorageCenterRequest(
 
 public sealed record ChangeStorageCenterStatusRequest(Guid PeriodId, string? RowVersion, string? Status, string? Reason);
 
-public sealed record UploadAttachmentRequest(Guid PeriodId, string? Name, byte[]? Content);
+/// <param name="UploadId">Chosen by the client and kept for retries, so a repeated upload stores one file.</param>
+public sealed record UploadAttachmentRequest(Guid PeriodId, string? Name, byte[]? Content, Guid? UploadId = null);
 
 public sealed record DockPairInput(Guid WarehouseId, string? DockName);
 

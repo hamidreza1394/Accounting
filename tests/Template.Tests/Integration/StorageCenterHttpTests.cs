@@ -465,6 +465,18 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
 
         var kept = await UploadAsync(client, setup, path, "دیگر.txt", [9]);
         Assert.Equal(HttpStatusCode.NoContent, kept.StatusCode);
+        // A retry after a lost answer carries the same id and stores nothing twice.
+        var retried = new { periodId = setup.PeriodId, uploadId = Guid.NewGuid(), name = "تکرار.txt", content = Convert.ToBase64String([7]) };
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var sent = await TradeHttp.SendAsync(client, HttpMethod.Post, path, retried);
+            Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
+        }
+
+        var listed = (await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token))).GetProperty("attachments").EnumerateArray().ToList();
+        var once = Assert.Single(listed, x => x.GetProperty("id").GetGuid() == retried.uploadId);
+        await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(once)}/delete", new { periodId = setup.PeriodId });
+
         // A removal queued in another period is refused like an upload, and the file stays.
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(file)}/delete", new { periodId = Guid.NewGuid() }),
             HttpStatusCode.Conflict, "inventory_context_changed");
