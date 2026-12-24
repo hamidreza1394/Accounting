@@ -1,5 +1,8 @@
 const messages: Record<string, string> = {
-  customer_has_records: 'این مشتری حذف نشد چون سابقه دارد (نصب، لایسنس، قرارداد، سفارش یا درخواست). برای توقف کار با او «تعلیق مشتری» را بزنید.',
+  customer_has_issued_lock: 'این مشتری حذف نشد چون برای او قفل صادر شده یا سابقهٔ تبادل فایل با برنامهٔ او وجود دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
+  customer_has_payments: 'این مشتری حذف نشد چون پرداخت ثبت‌شده دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
+  customer_has_records: 'این مشتری حذف نشد چون رکوردهای او هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید و دوباره تلاش کنید.',
+  customer_has_signed_contract: 'این مشتری حذف نشد چون قرارداد امضاشده دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
   customer_has_pending_approval: 'برای این مشتری یک درخواست تأیید باز است؛ ابتدا آن را تأیید یا رد کنید.',
   stale_row_version: 'اطلاعات مشتری هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید و دوباره تلاش کنید.',
   invalid_antiforgery_token: 'نشست شما تازه نیست؛ صفحه را بارگذاری مجدد کنید.',
@@ -9,7 +12,7 @@ const messages: Record<string, string> = {
 export async function confirmAndDeleteCustomer(
   id: string, name: string, rowVersion: string,
 ): Promise<{ deleted: boolean; unknown?: boolean; message: string } | null> {
-  if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟ این کار برگشت ندارد.`)) return null;
+  if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟\nنصب ناتمام، لایسنس پیش‌نویس، قراردادها و سفارش‌های بدون پرداخت او هم پاک می‌شوند. این کار برگشت ندارد.`)) return null;
   const failed = (message: string) => ({ deleted: false, message });
   const unknown = { deleted: false, unknown: true, message: 'نتیجهٔ حذف معلوم نیست؛ ممکن است مشتری حذف شده باشد. اطلاعات تازه‌سازی شد؛ وضعیت را بررسی کنید.' };
   let sent = false;
@@ -24,7 +27,7 @@ export async function confirmAndDeleteCustomer(
       body: JSON.stringify({ rowVersion }),
     });
     if (response.ok) return { deleted: true, message: `مشتری «${name}» حذف شد.` };
-    if (response.status === 403) return failed('مجوز حذف مشتری را ندارید.');
+    if (response.status === 403) return failed('مجوز حذف این مشتری یا رکوردهای وابسته‌اش (نصب، لایسنس، قرارداد یا سفارش) را ندارید.');
     if (response.status === 404) return failed('این مشتری پیدا نشد؛ فهرست را تازه‌سازی کنید.');
     if (response.status >= 500) return unknown;
     const body = (await response.json().catch(() => null)) as { error?: string } | null;

@@ -47,7 +47,7 @@ type SetupSummary = {
   softwareStatus: string;
   updatedAtUtc: string | null;
 };
-type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' | 'setupSummary' };
+type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'customerStatus' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' | 'setupSummary' };
 type CustomerSortKey = 'customerNumber' | 'legalName' | 'displayName' | 'status' | 'setupSummary' | 'createdAtUtc';
 
 const resources: Record<BusinessSection, { title: string; description: string; endpoint: string; columns: Column[] }> = {
@@ -59,7 +59,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'customerNumber', label: 'شماره مشتری' },
       { key: 'legalName', label: 'نام حقوقی' },
       { key: 'displayName', label: 'نام نمایشی' },
-      { key: 'status', label: 'وضعیت مشتری', kind: 'status' },
+      { key: 'status', label: 'وضعیت مشتری', kind: 'customerStatus' },
       { key: 'setupSummary', label: 'وضعیت راه‌اندازی', kind: 'setupSummary' },
       { key: 'tenantView', label: 'فضای کاری (مشتق از حساب مشتری)', kind: 'tenantView' },
       { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'dateTime' },
@@ -114,6 +114,8 @@ const statusLabels: Record<string, string> = {
   Expired: 'منقضی',
   Revoked: 'لغوشده',
 };
+// A suspended customer is shown as «غیرفعال»; installations, contracts and licenses keep their own wording.
+const customerStatusLabels: Record<string, string> = { ...statusLabels, Suspended: 'غیرفعال' };
 const setupStatusLabels: Record<string, string> = {
   InProgress: 'در حال راه‌اندازی',
   Completed: 'تکمیل‌شده',
@@ -140,6 +142,7 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
   if (value === null || value === undefined || value === '') return '—';
   const raw = String(value);
   if (kind === 'status') return statusLabels[raw] ?? raw;
+  if (kind === 'customerStatus') return customerStatusLabels[raw] ?? raw;
   if (kind === 'environment') return environmentLabels[raw] ?? raw;
   if (kind === 'licenseKind') return licenseKindLabels[raw] ?? raw;
   if (kind === 'subsystems') {
@@ -159,7 +162,7 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
     if (!view || typeof view !== 'object') return '—';
     if (view.derivedFrom !== 'customer-account') return '—';
     const reference = typeof view.workspaceReference === 'string' ? view.workspaceReference : '';
-    const status = typeof view.status === 'string' ? (statusLabels[view.status] ?? view.status) : '';
+    const status = typeof view.status === 'string' ? (customerStatusLabels[view.status] ?? view.status) : '';
     return `مشتق از حساب مشتری — مرجع: ${reference}${status ? ` — وضعیت: ${status}` : ''}`;
   }
   // Contract/license validity days are date-only (UTC midnight on the wire); created/seen are points in time.
@@ -825,7 +828,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     if (canChangeCustomerStatus && (row.status === 'Active' || row.status === 'Suspended')) {
       items.push({
         id: 'status',
-        label: row.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری',
+        label: row.status === 'Active' ? 'غیرفعال‌کردن مشتری' : 'فعال‌کردن مجدد مشتری',
         destructive: row.status === 'Active',
         onSelect: () => openCustomerStatus(row),
       });
@@ -897,7 +900,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                   value={customerStatusFilter} onChange={event => setCustomerStatusFilter(event.target.value)}>
                   <option value="all">همهٔ وضعیت‌ها</option>
                   <option value="Active">فعال</option>
-                  <option value="Suspended">تعلیق‌شده</option>
+                  <option value="Suspended">غیرفعال</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs text-muted-foreground">

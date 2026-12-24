@@ -250,6 +250,12 @@ public static class VendorApprovalEndpoints
                 await VendorRowLocks.CustomerAsync(db, request.ResourceId, ct);
                 if (!await db.Customers.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
             }
+            else
+            {
+                // Customer deletion holds this lock while it checks for pending approvals and removes the installation.
+                await VendorRowLocks.InstallationAsync(db, request.ResourceId, ct);
+                if (!await db.Installations.AnyAsync(item => item.Id == request.ResourceId, ct)) return Results.NotFound();
+            }
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),
@@ -319,6 +325,7 @@ public static class VendorApprovalEndpoints
             // Same order as customer deletion (customer, then approvals), so the two cannot deadlock.
             if (resourceType == "customer") await VendorRowLocks.CustomerAsync(db, target.ResourceId, ct);
             else if (resourceType == "license") await VendorRowLocks.LicenseAsync(db, target.ResourceId, ct);
+            else if (resourceType == "installation") await VendorRowLocks.InstallationAsync(db, target.ResourceId, ct);
             else if (resourceType == "licenseAmendment")
             {
                 // An amendment signs too: neither its license nor the owner may change until it commits.
@@ -435,6 +442,24 @@ public static class VendorApprovalEndpoints
             {
                 if (approval.TargetStatus == "Issued")
                 {
+                    // Signing is irreversible: no open setup may select another installation for this license,
+                    // whoever decides (wizard or approvals queue).
+                    var signed = await db.Licenses.AsNoTracking().Where(item => item.Id == approval.ResourceId)
+                        .Select(item => new { item.CustomerId, item.InstallationId }).SingleOrDefaultAsync(ct);
+                    if (signed is not null)
+                    {
+                        // Lock order: license (held), customer, installation, setup.
+                        await VendorRowLocks.CustomerAsync(db, signed.CustomerId, ct);
+                        if (signed.InstallationId is { } signedInstallationId)
+                            await VendorRowLocks.InstallationAsync(db, signedInstallationId, ct);
+                        if (await VendorRowLocks.OpenSetupSelectsOtherInstallationAsync(
+                                db, signed.CustomerId, approval.ResourceId, signed.InstallationId, ct))
+                            return Results.Conflict(new { error = "setup_selection_changed" });
+                    }
+                    // The wizard is stricter: its own setup must still be open and select exactly this pair.
+                    if (request.SetupId is { } setupId &&
+                        !await VendorRowLocks.SetupStillSelectsAsync(db, setupId, approval.ResourceId, signed?.InstallationId, ct))
+                        return Results.Conflict(new { error = "setup_selection_changed" });
                     var issuance = await licenseIssuance.IssueApprovedAsync(
                         approval, actor.Id, expectedApprovalVersion,
                         request.Comment, CorrelationId(), ct);
@@ -608,7 +633,7 @@ public static class VendorApprovalEndpoints
 
             var license = await db.Licenses.AsNoTracking()
                 .Where(item => item.Id == id)
-                .Select(item => new { item.Id, item.Status, item.RowVersion })
+                .Select(item => new { item.Id, item.Status, item.RowVersion, item.InstallationId })
                 .SingleOrDefaultAsync(ct);
             if (license is null) return Results.NotFound();
             if (!license.RowVersion.AsSpan().SequenceEqual(expectedResourceVersion))
@@ -629,6 +654,9 @@ public static class VendorApprovalEndpoints
             await VendorRowLocks.LicenseAsync(db, id, ct);
             if (!await db.Licenses.AnyAsync(item => item.Id == id && item.RowVersion == expectedResourceVersion, ct))
                 return Results.Conflict(new { error = "stale_row_version" });
+            if (request.SetupId is { } setupId &&
+                !await VendorRowLocks.SetupStillSelectsAsync(db, setupId, id, license.InstallationId, ct))
+                return Results.Conflict(new { error = "setup_selection_changed" });
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),
@@ -737,9 +765,9 @@ public sealed record CreateVendorApprovalRequest(
     string? ResourceType, Guid ResourceId, string? TargetStatus, string? RowVersion);
 
 public sealed record DecideVendorApprovalRequest(
-    string? Decision, string? RowVersion, string? Comment);
+    string? Decision, string? RowVersion, string? Comment, Guid? SetupId = null);
 
-public sealed record CreateVendorLicenseApprovalRequest(string? Action, string? RowVersion);
+public sealed record CreateVendorLicenseApprovalRequest(string? Action, string? RowVersion, Guid? SetupId = null);
 /// <summary>
 /// Answer of the pending-approval lookup. `Id` and `RowVersion` exist only on the `Pending` answer and
 /// are omitted from the payload otherwise (never `00000000-…` and never an empty string), so a client
