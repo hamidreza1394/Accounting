@@ -59,6 +59,7 @@ The existing one-time operator command is `Server.exe --provisioning-ack-key cre
 public metadata/SPKI. It does **not** enable signing. Register the public key locally under
 `Provisioning:TrustedAcknowledgementKeys:<keyId>` and at Vendor under `ProvisioningAcknowledgementTrust:Keys`
 before setting `Enabled=true`.
+With the Software KSP the command also requires `--confirm-software-provider-risk` (exit code 3 without it).
 
 | Binding setting | Type / Default | Consumed at | Meaning / absent behavior |
 |---|---|---|---|

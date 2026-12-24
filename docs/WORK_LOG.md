@@ -5724,3 +5724,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - اجرا نشد: هر رفتار Windows (نصاب، CNG، TPM، DPAPI، `icacls`) و بررسی مرورگر.
 - بازبینی دوم و اجرای نهایی: `security-reviewer` دو بار بخش‌های اصلاح‌شده را دوباره دید؛ مورد مهم باقی‌ماندهٔ کد ندارد. اجرای نهایی Lead روی SQL Server: Release build هر دو Solution موفق؛ Template.Tests ۳۱۱۹ (۳۰۸۹ موفق، ۰ ناموفق، ۳۰ رد‌شده)؛ Licensing.Contracts.Tests ۴۹۳/۴۹۳؛ Vendor.Host.Tests ۱۶۹۷ (۱۶۳۶ موفق، ۰ ناموفق، ۶۱ رد‌شده)؛ check_static_assets و git diff --check موفق. Vitest (گزارش پیاده‌ساز) ۱۵۸۸: ۱۵۸۵ موفق، ۳ ناموفق CSV که روی نسخهٔ پایه هم رخ می‌دهد. اجرا نشد: هر رفتار Windows و بررسی مرورگر. باقی‌مانده (nit): فرمان کنسول `WindowsCngLicenseInstallationKeyCommand` هنوز کلید نرم‌افزاری را خودکار می‌سازد (رفتار قبلی، مغایر D-058)؛ تغییر `-DataPath` بدون `DataDirectory` قبلی، binding را در پوشهٔ پیش‌فرض جا می‌گذارد.
 - جزئیات و تعهدات Vendor: `docs/handoffs/ISSUE-UNNUMBERED-single-file-activation.md`.
+
+## 2026-12-24 — رفع نظرهای بازبینی PR #1049 (`UNNUMBERED`، D-164)
+
+- وضعیت: `Implemented`؛ Migration، جدول و وابستگی تازه ندارد.
+- تغییر: رضایت صریح برای هر دو کلید نرم‌افزاری و فرمان ACK؛ انتخاب async بدون انتظار همگام؛ مقایسهٔ حساس به حروف برای هویت؛ قفل SQL مشترک فعال‌سازی، بازیابی و ساخت کاربر؛ حذف `.bak` قدیمی؛ دامنهٔ Tenant برای نام کاربری؛ Audit پذیرش فهرست ابطال تازه‌تر؛ رد نام تکراری در `vendor-trust.json`؛ رد `DataDirectory` نسبی در نصاب؛ کد خروجی ۳ فرمان CNG.
+- آزمون‌ها و CI در handoff ثبت شده است.

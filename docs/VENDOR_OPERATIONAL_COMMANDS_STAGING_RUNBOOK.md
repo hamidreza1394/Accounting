@@ -66,6 +66,8 @@ staging run is **Not Run — Infrastructure unavailable**; use this runbook on o
   default to TPM KSP, version 1, machine scope; `Enabled` remains false during key creation).
 - Run the existing one-time command from the Customer executable directory/normal deployment environment:
   `Server.exe --provisioning-ack-key create`
+  With the Microsoft Software Key Storage Provider add `--confirm-software-provider-risk`; without it the
+  command creates nothing and exits with code 3.
   It creates a non-exportable ECDSA P-256 key and emits public metadata/SPKI only. Do not capture stdout in
   a public log. The private key remains in the selected Windows KSP.
 - Add the returned public SPKI to Customer `Provisioning:TrustedAcknowledgementKeys:<keyId>` so the local

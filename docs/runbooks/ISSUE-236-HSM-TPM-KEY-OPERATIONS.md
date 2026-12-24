@@ -87,6 +87,7 @@
 
 - در نسخهٔ Windows، اپراتور محلی با حسابی که باید مالک/دارندهٔ دسترسی کلید نصب باشد، فرمان زیر را اجرا می‌کند:
   `dotnet Server.dll --provisioning-ack-key create`
+- با Software KSP باید پرچم `--confirm-software-provider-risk` هم داده شود؛ بدون آن کلیدی ساخته نمی‌شود و کد خروجی ۳ است.
 - فرمان فقط روی Windows اجرا می‌شود و InstallationId را از تنظیمات معتبر نصب، ProviderName/KeyVersion/MachineKey را از بخش Provisioning:CustomerAcknowledgementSigning می‌خواند.
 - خروجی فقط metadata و Base64 کلید عمومی SubjectPublicKeyInfo را چاپ می‌کند؛ private key هرگز export یا نمایش داده نمی‌شود. ایجاد کلید موجود با همان نسخه رد می‌شود؛ برای rotation باید KeyVersion جدید تعیین شود.
 - این فرمان Enabled را تغییر نمی‌دهد. تا ثبت و تطبیق public key در Trust Store مشتری و Vendor و تأیید ceremony، گزینهٔ Enabled باید false بماند.
