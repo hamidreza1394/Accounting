@@ -152,6 +152,27 @@ public sealed class FirstActivationLocalAdministratorHttpTests : IClassFixture<A
         await AssertNothingWrittenAsync();
     }
 
+    [Theory]
+    [InlineData("name")]
+    [InlineData("email")]
+    public async Task ATakenAdministratorNameOrEmail_IsRefusedBeforeAnyWrite(string taken)
+    {
+        var client = await PristineAsync();
+        var existing = await _factory.WithDatabaseAsync(db => TestData.AddUserAsync(db));
+        var administrator = taken == "name"
+            ? Admin(userName: existing.Username.ToUpperInvariant(), email: "fresh.admin@example.test")
+            : Admin(userName: "fresh.admin", email: $"{existing.Username.ToUpperInvariant()}@example.test");
+
+        var (status, body) = await ActivateAsync(client, Bundle(), administrator);
+
+        // The typing user corrects the value; no key, binding, revocation state, identity or license exists yet.
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("activation_administrator_invalid", Code(body));
+        Assert.Equal((0, 0, 1, 0, 0), await _factory.CountsAsync());
+        Assert.Equal(0, await _factory.WithDatabaseAsync(db => db.SecurityAuditEvents.CountAsync()));
+        Assert.Null(await _factory.RevocationStore.GetCurrentAsync());
+    }
+
     [Fact]
     public async Task OlderSchema_RefusesAnAdministrator_AndCreatesNothing()
     {

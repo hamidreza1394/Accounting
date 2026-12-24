@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -13,6 +14,9 @@ namespace Template.Tests.Integration;
 /// <summary>Stands for everything a restart keeps: the trusted keys and the TPM-like anchor.</summary>
 internal sealed class DurableTrust : IDisposable
 {
+    /// <summary>Key id of the revocation signer (a public name, not a secret).</summary>
+    public const string RevocationKeyId = "revocation-key-1";
+
     public ActivationMaterial Material { get; } = new();
     public ECDsa RevocationKey { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     public ChainAnchor Anchor { get; } = new();
@@ -54,7 +58,7 @@ internal sealed class RealRevocationActivationFactory : ActivationFactory
 
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
-        ["Licensing:OfflineRevocation:TrustedKeys:revocation-key-1"] =
+        ["Licensing:OfflineRevocation:TrustedKeys:" + DurableTrust.RevocationKeyId] =
             Convert.ToBase64String(_trust.RevocationKey.ExportSubjectPublicKeyInfo())
     };
 
@@ -85,7 +89,7 @@ public sealed class FirstActivationExpiredSnapshotTests
         };
         var json = OfflineRevocationListValidator.Serialize(
             new OfflineRevocationList(1, "list-expired", 1, now.AddDays(-10), now.AddDays(-1), []));
-        var snapshot = new OfflineRevocationListEnvelope(1, "revocation-key-1", LicenseAlgorithms.EcdsaP256Sha256, json,
+        var snapshot = new OfflineRevocationListEnvelope(1, DurableTrust.RevocationKeyId, LicenseAlgorithms.EcdsaP256Sha256, json,
             Convert.ToBase64String(trust.RevocationKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
         return trust.Material.Bundle(
@@ -134,6 +138,11 @@ public sealed class FirstActivationExpiredSnapshotTests
         Assert.True(activated.Status == HttpStatusCode.OK, activated.Body);
         Assert.Equal((1, 1, 1, 1, 1), await factory.CountsAsync());
         Assert.Equal(LicenseRuntimeState.Active, (await StateAsync(factory)).State);
+        // The acceptance of an expired snapshot is never silent: the log and the activation audit both say so.
+        Assert.Contains(factory.Logs.Messages, message => message.Contains("EXPIRED offline revocation snapshot", StringComparison.Ordinal));
+        var audit = await factory.WithDatabaseAsync(db => db.SecurityAuditEvents
+            .Where(item => item.EventType == "InstallationActivationApplied").ToListAsync());
+        Assert.Contains("\"expiredSnapshotAccepted\":true", Assert.Single(audit).DetailsJson);
 
         using var restarted = new RealRevocationActivationFactory(trust);
         await restarted.InitializeAsync();

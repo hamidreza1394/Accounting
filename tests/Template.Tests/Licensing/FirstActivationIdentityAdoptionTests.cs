@@ -219,6 +219,45 @@ public sealed class FirstActivationIdentityAdoptionTests
     }
 
     [Fact]
+    public async Task ARevocationStateWithoutAnyBinding_PinsTheIdentity_UntilTheBindingIsRestored()
+    {
+        // The data directory of an installation that accepted a revocation state is lost: no file proves which
+        // installation the state (and its rollback anchor) belongs to, so no file may adopt the identity.
+        using var factory = await PristineAsync();
+        var client = factory.CreateLocalBrowser();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+            database.CustomerOfflineRevocationStates.Add(new Domain.CustomerOfflineRevocationState());
+            await database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var genuine = await ActivateAsync(factory, client, Bundle(factory));
+        var other = await ActivateAsync(factory, client, Bundle(factory, "installation-other-0002"));
+
+        Assert.Equal(HttpStatusCode.Conflict, genuine.Status);
+        Assert.Contains("installation_binding_missing", genuine.Body);
+        Assert.Contains("installation_binding_missing", other.Body);
+        Assert.False(File.Exists(factory.BindingFile));
+        Assert.Empty(factory.Keys.Calls);
+        Assert.Empty(Settings(factory).InstallationId);
+        Assert.Equal((0, 0, 0, 0, 0), await factory.CountsAsync());
+
+        // The binding restored from the data-directory backup names the installation the state belongs to.
+        new InstallationBindingStore(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                    { [InstallationBindingStore.DirectoryKey] = factory.DataDirectory })
+                .Build())
+            .Save(new InstallationBinding(1, ActivationHttp.InstallationId, ActivationHttp.CustomerReference, Guid.NewGuid()));
+        using var restored = new UnboundActivationFactory(factory.DataDirectory, factory.Material);
+        await restored.InitializeAsync();
+
+        var activated = await ActivateAsync(restored, restored.CreateLocalBrowser(), Bundle(restored));
+
+        Assert.True(activated.Status == HttpStatusCode.OK, activated.Body);
+    }
+
+    [Fact]
     public async Task ASnapshotThatRevokesItsOwnLicense_IsRefusedBeforeAnyWrite()
     {
         using var factory = await PristineAsync();
