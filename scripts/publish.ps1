@@ -12,18 +12,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 . (Join-Path $PSScriptRoot 'lib/PublishOutput.ps1')
+. (Join-Path $PSScriptRoot 'lib/VendorTrustFile.ps1')
 
 if ($VendorTrustFile) {
-    # Early refusal only; Server.exe validates every key strictly at start.
+    # The same strict rules Server.exe applies at start (VendorTrustFile.Parse): a file that would stop the
+    # installed service is refused before anything is built.
     $VendorTrustFile = (Resolve-Path -LiteralPath $VendorTrustFile).ProviderPath
-    $trustText = Get-Content -LiteralPath $VendorTrustFile -Raw
-    if ($trustText -match 'PRIVATE') { throw 'publish: the vendor trust file must contain public keys only.' }
-    $trust = $trustText | ConvertFrom-Json
-    foreach ($purpose in 'licenseKeys', 'provisioningKeys', 'revocationKeys') {
-        if (-not $trust.PSObject.Properties[$purpose] -or -not @($trust.$purpose.PSObject.Properties).Count) {
-            throw "publish: the vendor trust file has no $purpose."
-        }
-    }
+    Assert-FaranouVendorTrustFile $VendorTrustFile
 }
 
 if (-not $VendorTrustFile) {

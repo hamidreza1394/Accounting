@@ -36,20 +36,11 @@ done
 [ -n "$requested_given" ] || requested="$repo_root/artifacts/publish"
 
 if [ -n "$vendor_trust" ]; then
-  # Early refusal only; the server validates every key strictly at start.
+  # The same strict rules Server.exe applies at start (VendorTrustFile.Parse): a file that would stop the
+  # installed service is refused before anything is built (scripts/lib/check-vendor-trust-file.mjs).
   [ -f "$vendor_trust" ] || { echo "publish: the vendor trust file does not exist" >&2; exit 1; }
   vendor_trust="$(realpath -- "$vendor_trust")"
-  if grep -qi 'PRIVATE' "$vendor_trust"; then
-    echo "publish: the vendor trust file must contain public keys only." >&2; exit 1
-  fi
-  node -e '
-    const trust = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, ""));
-    for (const purpose of ["licenseKeys", "provisioningKeys", "revocationKeys"]) {
-      if (!trust[purpose] || !Object.keys(trust[purpose]).length) {
-        console.error(`publish: the vendor trust file has no ${purpose}.`);
-        process.exit(1);
-      }
-    }' "$vendor_trust"
+  node "$repo_root/scripts/lib/check-vendor-trust-file.mjs" "$vendor_trust"
 else
   echo "publish: WARNING: no --vendor-trust-file; the package carries no vendor trust anchors." >&2
 fi

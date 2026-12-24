@@ -219,14 +219,20 @@ exit 7
     Check 'no service decision: installation untouched' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
 
     # The packaged public trust anchors survive an update and are never silently dropped or replaced.
-    $trust = '{"formatVersion":1,"licenseKeys":{"l1":"A"},"provisioningKeys":{"p1":"B"},"revocationKeys":{"r1":"C"}}'
+    # Real P-256 public keys: the package file also has to pass the server's strict rules.
+    function New-PublicKey {
+        $key = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+        try { [Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo()) } finally { $key.Dispose() }
+    }
+    $A = New-PublicKey; $B = New-PublicKey; $C = New-PublicKey; $D = New-PublicKey; $E = New-PublicKey
+    $trust = '{"formatVersion":1,"licenseKeys":{"l1":"' + $A + '"},"provisioningKeys":{"p1":"' + $B + '"},"revocationKeys":{"r1":"' + $C + '"}}'
     $c = New-Case 0
     Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
     $code = Invoke-Update $c
     Check 'vendor trust: a package without the file keeps the installed one' (($code -eq 0) -and
         (Get-Content (Join-Path $c.Install 'vendor-trust.json')) -ceq $trust)
 
-    foreach ($replacement in $trust.Replace('"l1":"A"', '"l2":"A"'), $trust.Replace('"r1":"C"', '"r1":"D"')) {
+    foreach ($replacement in $trust.Replace('"l1":"' + $A + '"', '"l2":"' + $A + '"'), $trust.Replace('"r1":"' + $C + '"', '"r1":"' + $D + '"')) {
         $c = New-Case 0
         Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
         Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $replacement
@@ -236,9 +242,29 @@ exit 7
             -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
     }
 
+    # A package file the server would refuse at start (VendorTrustFile.Parse) is refused here, before anything
+    # ran or changed - also when no trust file is installed yet.
+    $invalid = @(
+        $trust.Replace('"formatVersion":1', '"formatVersion":2'),
+        $trust.Replace('"revocationKeys":{"r1":"' + $C + '"}', '"revocationKeys":{}'),
+        $trust.Replace('"l1":"' + $A + '"', '"l1":"not-a-key"'),
+        $trust.Replace('"l1":"' + $A + '"', '"l 1":"' + $A + '"'),
+        $trust.Replace('"p1":"' + $B + '"', '"p1":"' + $B + '","extra":1'),
+        '{ half'
+    )
+    foreach ($packaged in $invalid) {
+        $c = New-Case 0
+        Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $packaged
+        $code = Invoke-Update $c
+        Check 'vendor trust: a file the server would refuse is refused' (($code -ne 0) -and ($c.Output -match 'vendor-trust.json was refused'))
+        Check 'vendor trust: the invalid file changed nothing' (-not (Test-Path (Join-Path $c.Case 'call.txt')) -and
+            -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old' -and
+            -not (Test-Path (Join-Path $c.Install 'vendor-trust.json')))
+    }
+
     $c = New-Case 0
     Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
-    $rotated = $trust.Replace('"l1":"A"', '"l1":"A","l2":"E"')
+    $rotated = $trust.Replace('"l1":"' + $A + '"', '"l1":"' + $A + '","l2":"' + $E + '"')
     Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $rotated
     $code = Invoke-Update $c
     Check 'vendor trust: added keys are installed' (($code -eq 0) -and

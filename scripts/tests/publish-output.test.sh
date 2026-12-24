@@ -80,6 +80,65 @@ mkdir -p "$sandbox/outside/empty"
 expect_accepted "existing empty directory" "$sandbox/work" "$sandbox/outside/empty" "$sandbox/outside/empty"
 expect_accepted "relative path" "$sandbox/outside" "relative-out" "$sandbox/outside/relative-out"
 
+# --- vendor trust file (same strict rules as Server.exe at start; refused before anything runs) ----
+trust_dir="$sandbox/trust"; mkdir -p "$trust_dir"
+node - "$trust_dir" <<'NODE'
+const { generateKeyPairSync } = require("node:crypto");
+const fs = require("node:fs");
+const dir = process.argv[2];
+const key = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey
+  .export({ type: "spki", format: "der" }).toString("base64");
+const valid = { formatVersion: 1, licenseKeys: { "license-1": key() },
+  provisioningKeys: { "vendor-1": key() }, revocationKeys: { "revocation-1": key() } };
+const write = (name, value) => fs.writeFileSync(`${dir}/${name}.json`,
+  typeof value === "string" ? value : JSON.stringify(value));
+write("valid", valid);
+write("bom", "\uFEFF" + JSON.stringify(valid));
+write("format-version", { ...valid, formatVersion: 2 });
+write("unknown-property", { ...valid, extra: {} });
+write("empty-purpose", { ...valid, revocationKeys: {} });
+write("missing-purpose", { formatVersion: 1, licenseKeys: valid.licenseKeys, provisioningKeys: valid.provisioningKeys });
+write("bad-id", { ...valid, licenseKeys: { "license 1": key() } });
+write("not-a-key", { ...valid, licenseKeys: { "license-1": "bm90LWEta2V5" } });
+write("p384", { ...valid, licenseKeys: { "license-1": generateKeyPairSync("ec", { namedCurve: "secp384r1" })
+  .publicKey.export({ type: "spki", format: "der" }).toString("base64") } });
+write("rsa", { ...valid, licenseKeys: { "license-1": generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .publicKey.export({ type: "spki", format: "der" }).toString("base64") } });
+write("private", { ...valid, licenseKeys: { "license-1": generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "pem" }) } });
+write("duplicate-id", JSON.stringify(valid).replace('"license-1"', `"license-1":"${key()}","license-1"`));
+write("not-json", "{ half");
+NODE
+
+expect_trust_refused() { # expect_trust_refused <name> <file>
+  local name="$1" file="$2"
+  if run "$sandbox/work" --vendor-trust-file "$file" "$sandbox/outside/trust-out"; then
+    echo "FAIL trust $name: accepted"; failures=$((failures + 1)); return
+  fi
+  if ! grep -q "vendor trust file was refused" "$sandbox/stderr"; then
+    echo "FAIL trust $name: no refusal message: $(cat "$sandbox/stderr")"; failures=$((failures + 1)); return
+  fi
+  if [ -e "$sandbox/outside/trust-out" ]; then
+    echo "FAIL trust $name: the output directory was created before the refusal"; failures=$((failures + 1)); return
+  fi
+  echo "ok   trust $name"; passed=$((passed + 1))
+}
+for case in format-version unknown-property empty-purpose missing-purpose bad-id not-a-key p384 rsa private duplicate-id not-json; do
+  expect_trust_refused "$case" "$trust_dir/$case.json"
+done
+if run "$sandbox/work" --vendor-trust-file "$sandbox/trust/absent.json" "$sandbox/outside/trust-out"; then
+  echo "FAIL trust absent: accepted"; failures=$((failures + 1))
+else
+  echo "ok   trust absent"; passed=$((passed + 1))
+fi
+for case in valid bom; do
+  if run "$sandbox/work" --vendor-trust-file "$trust_dir/$case.json" "$sandbox/outside/trust-out-$case"; then
+    echo "ok   trust $case accepted"; passed=$((passed + 1))
+  else
+    echo "FAIL trust $case: refused: $(cat "$sandbox/stderr")"; failures=$((failures + 1))
+  fi
+done
+
 # The default (artifacts/publish in the repository) must keep working. It is only touched when
 # it does not exist yet or was created by a publish, and it is cleaned up again.
 default_out="$repo_root/artifacts/publish"

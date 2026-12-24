@@ -150,6 +150,77 @@ function Read-InstalledPackageManifest {
     return $table
 }
 
+# The packaged vendor-trust.json has to pass the SAME strict rules Server.exe applies at start
+# (Server/Infrastructure/Licensing/VendorTrustFile.Parse; mirrored by scripts/lib/VendorTrustFile.ps1), so a file
+# that would stop the installed service is refused before anything is copied, stopped or replaced. A package
+# without the file is allowed (the installed one is kept). Windows PowerShell 5.1 and PowerShell 7.
+function Assert-VendorTrustFileValid([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    $refused = "The package vendor-trust.json was refused: "
+    $file = Get-Item -LiteralPath $Path
+    if ($file.Length -gt 65536) { throw ($refused + 'it is too large. Nothing was changed.') }
+    $text = [IO.File]::ReadAllText($file.FullName)
+    if ($text -match '(?i)PRIVATE') { throw ($refused + 'it must contain public keys only. Nothing was changed.') }
+    $json = $text.TrimStart([char]0xFEFF)
+    if ($json.TrimStart() -notlike '{*') { throw ($refused + 'unknown format. Nothing was changed.') }
+    try { $trust = ConvertFrom-Json -InputObject $json -ErrorAction Stop }
+    catch { throw ($refused + 'it is not valid JSON. Nothing was changed.') }
+
+    $purposes = 'licenseKeys', 'provisioningKeys', 'revocationKeys'
+    foreach ($property in $trust.PSObject.Properties) {
+        if ($property.Name -cne 'formatVersion' -and $purposes -cnotcontains $property.Name) {
+            throw ($refused + 'unknown format. Nothing was changed.')
+        }
+    }
+    $version = $trust.PSObject.Properties['formatVersion']
+    if (-not $version -or -not ($version.Value -is [int] -or $version.Value -is [long]) -or $version.Value -ne 1 -or
+        $json -notmatch '"formatVersion"\s*:\s*1\s*[,}]') {
+        throw ($refused + 'unknown format. Nothing was changed.')
+    }
+    foreach ($purpose in $purposes) {
+        $keys = $trust.PSObject.Properties[$purpose]
+        if (-not $keys -or $null -eq $keys.Value -or $keys.Value -isnot [System.Management.Automation.PSCustomObject] -or
+            @($keys.Value.PSObject.Properties).Count -eq 0) {
+            throw ($refused + 'a key purpose is missing. Nothing was changed.')
+        }
+        foreach ($key in $keys.Value.PSObject.Properties) {
+            if ($key.Name -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $key.Value -isnot [string] -or
+                -not (Test-P256PublicKey ([string]$key.Value))) {
+                throw ($refused + "the $purpose entry '$($key.Name)' is not an ECDSA P-256 public key. Nothing was changed.")
+            }
+        }
+    }
+}
+
+# The base64 SubjectPublicKeyInfo of an ECDSA P-256 public key (uncompressed point, 91 bytes).
+function Test-P256PublicKey([string] $Base64) {
+    $compact = $Base64 -replace '[ \t\r\n]', ''
+    if ($compact -cnotmatch '^[A-Za-z0-9+/]+={0,2}$' -or ($compact.Length % 4) -ne 0) { return $false }
+    try { $bytes = [Convert]::FromBase64String($compact) } catch { return $false }
+    if ($bytes.Length -ne 91) { return $false }
+    $head = [BitConverter]::ToString($bytes, 0, 27).Replace('-', '').ToLowerInvariant()
+    if ($head -cne '3059301306072a8648ce3d020106082a8648ce3d03010703420004') { return $false }
+    # Where the runtime knows the curve (.NET Framework 4.7+, PowerShell 7) the point is imported as well, so an
+    # off-curve point is refused exactly as the server's import refuses it; byte arrays only (no Span binding).
+    $curve = $null
+    try { $curve = [System.Security.Cryptography.ECCurve+NamedCurves]::nistP256 } catch { $curve = $null }
+    if ($null -eq $curve) { return $true }
+    $point = New-Object System.Security.Cryptography.ECPoint
+    $point.X = [byte[]]$bytes[27..58]
+    $point.Y = [byte[]]$bytes[59..90]
+    $parameters = New-Object System.Security.Cryptography.ECParameters
+    $parameters.Curve = $curve
+    $parameters.Q = $point
+    $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+    try {
+        $ecdsa.ImportParameters($parameters)
+        return ($ecdsa.KeySize -eq 256)
+    }
+    catch [System.Security.Cryptography.CryptographicException] { return $false }
+    catch { return $true }
+    finally { $ecdsa.Dispose() }
+}
+
 # An upgrade must never lose a packaged trust anchor: every key the installed vendor-trust.json names has to be
 # in the new one with the same value. A package without the file keeps the installed one.
 function Assert-VendorTrustPreserved([string] $InstalledPath, [string] $PackagedPath) {
@@ -342,6 +413,7 @@ try {
 
         # Before anything is copied or stopped.
         $installedTrust = Join-Path $install 'vendor-trust.json'
+        Assert-VendorTrustFileValid (Join-Path $package 'vendor-trust.json')
         Assert-VendorTrustPreserved $installedTrust (Join-Path $package 'vendor-trust.json')
 
         # Set first: a copy that fails half way is this run's folder too.
