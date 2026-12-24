@@ -237,7 +237,8 @@ exit 7
         Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
         Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $replacement
         $code = Invoke-Update $c
-        Check 'vendor trust: a missing or changed key is refused' (($code -ne 0) -and ($c.Output -match 'vendor-trust'))
+        $diag = "code=$code output=" + (($c.Output -replace '\s+', ' ').Substring(0, [Math]::Min(900, $c.Output.Length)))
+        Check "vendor trust: a missing or changed key is refused [$diag]" (($code -ne 0) -and ($c.Output -match 'vendor-trust'))
         Check 'vendor trust: refused before anything ran or changed' (-not (Test-Path (Join-Path $c.Case 'call.txt')) -and
             -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
     }
@@ -256,7 +257,8 @@ exit 7
         $c = New-Case 0
         Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $packaged
         $code = Invoke-Update $c
-        Check 'vendor trust: a file the server would refuse is refused' (($code -ne 0) -and ($c.Output -match 'vendor-trust.json was refused'))
+        $diag = "code=$code case=" + $packaged.Substring(0, [Math]::Min(60, $packaged.Length)) + " output=" + (($c.Output -replace '\s+', ' ').Substring(0, [Math]::Min(900, $c.Output.Length)))
+        Check "vendor trust: a file the server would refuse is refused [$diag]" (($code -ne 0) -and ($c.Output -match 'vendor-trust.json was refused'))
         Check 'vendor trust: the invalid file changed nothing' (-not (Test-Path (Join-Path $c.Case 'call.txt')) -and
             -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old' -and
             -not (Test-Path (Join-Path $c.Install 'vendor-trust.json')))
