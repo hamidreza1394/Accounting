@@ -409,6 +409,46 @@ describe('StorageCenterForm after a failed upload', () => {
   });
 });
 
+describe('StorageCenterForm attachments and new records', () => {
+  it('does not upload again a file whose upload succeeded although the answer was lost', async () => {
+    let stored = false;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({
+        status: 200,
+        body: detail(stored ? { rowVersion: 'v2', attachments: [{ id: 'a1', name: 'نامه.txt', size: 3 }] } : {}),
+      }),
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => {
+        stored = true;
+        return { status: 500, body: {} };
+      },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+
+    expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
+    expect(sent(api, 'POST')).toHaveLength(1);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it('takes no files from a user who may create but not edit', async () => {
+    stubApi(routes);
+    const user = userEvent.setup();
+    form(null, { canEdit: false });
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+
+    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+  });
+});
+
 describe('RegionsPage', () => {
   const page = () => inRouter(<RegionsPage canCreate canEdit canDelete onUnauthenticated={() => true} />);
 
@@ -453,6 +493,18 @@ describe('RegionsPage', () => {
 
     await waitFor(() => expect(sent(api, 'PUT').length).toBe(2));
     expect((sent(api, 'PUT')[1] as { rowVersion: string }).rowVersion).toBe(regions[0]!.rowVersion);
+  });
+
+  it('lets a refused deletion be acknowledged', async () => {
+    stubApi({ ...routes, 'POST /api/v1/inventory/regions/r2/delete': { status: 409, body: { detail: 'storage_region_in_use' } } });
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'حذف تهران' }));
+    await user.click(screen.getByRole('button', { name: 'حذف' }));
+    await user.click(await screen.findByRole('button', { name: 'متوجه شدم' }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('asks before leaving unsaved changes, keeps a parent from deletion and searches the tree', async () => {

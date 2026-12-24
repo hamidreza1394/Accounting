@@ -342,6 +342,10 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         });
 
         await RefusedAsync(response, HttpStatusCode.Conflict, "inventory_code_length_locked");
+
+        // Settings show the length the records use, so the rest of the form can still be saved.
+        var shown = await ReadAsync(await client.GetAsync("/api/v1/inventory/settings", Token));
+        Assert.Equal(2, shown.GetProperty("settings").GetProperty("storageCenterCodeLength").GetInt32());
     }
 
     [Fact]
@@ -462,7 +466,10 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
 
         var kept = await UploadAsync(client, setup, path, "دیگر.txt", [9]);
         Assert.Equal(HttpStatusCode.NoContent, kept.StatusCode);
-        var removed = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(file)}/delete");
+        // A removal queued in another period is refused like an upload, and the file stays.
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(file)}/delete", new { periodId = Guid.NewGuid() }),
+            HttpStatusCode.Conflict, "inventory_context_changed");
+        var removed = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{path}/{Id(file)}/delete", new { periodId = setup.PeriodId });
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         await RefusedAsync(await client.GetAsync($"{path}/{Id(file)}", Token), HttpStatusCode.NotFound);
         file = Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token)))

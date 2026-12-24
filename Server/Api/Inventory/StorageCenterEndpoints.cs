@@ -813,6 +813,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		// A file, note or warehouse added between the checks below and the delete would be erased with the center.
+		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var center = await Centers(database, scope).Include(x => x.Docks).SingleOrDefaultAsync(x => x.Id == centerId, cancellationToken);
 		if (center is null)
 		{
@@ -858,7 +860,17 @@ public static partial class StorageCenterEndpoints
 		AddHistory(database, httpContext, scope, center.Id, "StorageCenterDeleted", now,
 			[new FieldChange("مرکز", $"{center.Code} - {center.Name}", string.Empty)]);
 		database.StorageCenters.Remove(center);
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 
 	private static async Task<IResult> CreateRegionAsync(
@@ -1352,6 +1364,17 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<PeriodRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		if (request.PeriodId != scope.PeriodId)
+		{
+			return ContextChanged();
+		}
+
 		var file = await Attachments(database, scope)
 			.Where(x => x.Id == attachmentId && x.CenterId == centerId)
 			.Select(x => new { x.FileName })
@@ -1543,6 +1566,8 @@ public sealed record AttachmentRow(Guid Id, string Name, int Size);
 
 public sealed record DockInput(Guid? Id, string? Name, bool IsActive, bool IsDefault);
 
+
+internal sealed record PeriodRequest(Guid PeriodId);
 
 public sealed record RowVersionRequest(Guid PeriodId, string? RowVersion);
 

@@ -25,6 +25,7 @@ let dockSequence = 0;
 export function MainTab(props: MainTabProps) {
   const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canDeactivate, canCreate, change, notify, createWarehouse } = props;
   const [sub, setSub] = useState<Sub>('docks');
+  const tabsId = useId();
   const [dockName, setDockName] = useState('');
   const [storeId, setStoreId] = useState('');
   const [newStore, setNewStore] = useState('');
@@ -206,6 +207,7 @@ export function MainTab(props: MainTabProps) {
       <Section title="انبار و جایگاه" note="اختیاری است و بعداً هم می‌شود تکمیلش کرد.">
         <div className="flex min-w-0 flex-col gap-2.5">
           <TabList<Sub>
+            idBase={tabsId}
             label="انبار و جایگاه"
             small
             value={sub}
@@ -216,185 +218,187 @@ export function MainTab(props: MainTabProps) {
               { id: 'pairs', label: 'جایگاه–انبار', count: draft.dockPairs.length },
             ]}
           />
-          {sub === 'docks' ? (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <input className="in w-72" aria-label="نام جایگاه" placeholder="نام جایگاه ارسال و دریافت" maxLength={100} value={dockName} onChange={(event) => setDockName(event.target.value)} />
-                <button type="button" className="btn" onClick={addDock}>
-                  <Icon name="plus" size={15} />
-                  افزودن جایگاه
-                </button>
-              </div>
-              <GridTable
-                label="جایگاه‌ها"
-                empty="جایگاهی ثبت نشده است."
-                rows={draft.docks}
-                rowKey={(dock) => dock.key}
-                columns={[
-                  { head: 'کد', width: 'w-[90px]', cell: (dock) => fa(draft.docks.indexOf(dock) + 1) },
-                  { head: 'نام', width: '', cell: (dock) => <b>{dock.name}</b> },
-                  {
-                    head: 'وضعیت',
-                    width: 'w-[110px]',
-                    cell: (dock) => (
-                      <button
-                        type="button"
-                        className="tb"
-                        onClick={() => change({ docks: draft.docks.map((item) => (item === dock ? { ...item, isActive: !item.isActive, isDefault: false } : item)) })}
-                      >
-                        {dock.isActive ? 'فعال' : 'غیرفعال'}
-                      </button>
-                    ),
-                  },
-                  {
-                    head: 'پیش‌فرض',
-                    width: 'w-[110px]',
-                    cell: (dock) => (
-                      <button
-                        type="button"
-                        className={dock.isDefault ? 'tb text-[#d9a24b]' : 'tb text-[#b9c7d3]'}
-                        title="تعیین پیش‌فرض"
-                        aria-label={`تعیین ${dock.name} به عنوان پیش‌فرض`}
-                        aria-pressed={dock.isDefault}
-                        onClick={() => {
-                          if (dock.isActive) change({ docks: draft.docks.map((item) => ({ ...item, isDefault: item === dock })) });
-                        }}
-                      >
-                        <Icon name="star" size={16} />
-                      </button>
-                    ),
-                  },
-                  {
-                    head: 'حذف',
-                    width: 'w-[60px]',
-                    cell: (dock) => (
-                      <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف جایگاه ${dock.name}`} onClick={() => removeDock(dock)}>
-                        <Icon name="x" size={16} />
-                      </button>
-                    ),
-                  },
-                ]}
-              />
-            </>
-          ) : null}
-          {sub === 'stores' ? (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <select className="in w-80" aria-label="انبار برای اتصال" value={storeId} onChange={(event) => setStoreId(event.target.value)}>
-                  <option value="">انتخاب انبار…</option>
-                  {options.warehouses
-                    .filter((warehouse) => !draft.warehouseIds.includes(warehouse.id))
-                    .map((warehouse) => {
-                      const elsewhere = warehouse.storageCenterId !== null && warehouse.storageCenterId !== centerId;
-                      const owner = options.centers.find((center) => center.id === warehouse.storageCenterId);
-                      return (
-                        <option key={warehouse.id} value={warehouse.id} disabled={elsewhere}>
-                          {warehouse.name}
-                          {elsewhere ? ` (وصل به ${owner?.name ?? 'مرکز دیگر'})` : ''}
-                        </option>
-                      );
-                    })}
-                </select>
-                <button type="button" className="btn" onClick={addStore}>
-                  <Icon name="plus" size={15} />
-                  اتصال انبار
-                </button>
-              </div>
-              <span className="text-[11px] text-[#8595a5]">هر انبار فقط به یک مرکز وصل می‌شود. انبارِ دارای موجودی یا سند از مرکز جدا نمی‌شود.</span>
-              <GridTable
-                label="انبارهای متصل"
-                empty="انباری ثبت نشده است."
-                rows={stores}
-                rowKey={(store) => store.id}
-                columns={[
-                  { head: 'کد', width: 'w-[110px]', cell: (store) => <bdi dir="ltr">{fa(store.code)}</bdi> },
-                  { head: 'نام', width: '', cell: (store) => <b>{store.name}</b> },
-                  {
-                    head: 'حذف',
-                    width: 'w-[60px]',
-                    cell: (store) => {
-                      const used = usedWarehouseIds.includes(store.id);
-                      return (
-                        <button
-                          type="button"
-                          className="tb text-[var(--sc-danger)]"
-                          aria-label={`قطع اتصال انبار ${store.name}`}
-                          title={used ? 'موجودی یا سند دارد و جدا نمی‌شود' : 'قطع اتصال'}
-                          disabled={used}
-                          onClick={() =>
-                            change({
-                              warehouseIds: draft.warehouseIds.filter((id) => id !== store.id),
-                              dockPairs: draft.dockPairs.filter((pair) => pair.warehouseId !== store.id),
-                            })
-                          }
-                        >
-                          <Icon name="x" size={16} />
-                        </button>
-                      );
-                    },
-                  },
-                ]}
-              />
-              {canCreate ? (
+          <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${sub}`} className="flex min-w-0 flex-col gap-2.5">
+            {sub === 'docks' ? (
+              <>
                 <div className="flex flex-wrap gap-2">
-                  <input className="in w-72" aria-label="عنوان انبار جدید" placeholder="انبار در فهرست نیست؟ عنوان انبار جدید" maxLength={200} value={newStore} onChange={(event) => setNewStore(event.target.value)} />
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={!newStore.trim()}
-                    onClick={() => void createWarehouse(newStore).then((created) => (created ? setNewStore('') : undefined))}
-                  >
-                    تعریف انبار
+                  <input className="in w-72" aria-label="نام جایگاه" placeholder="نام جایگاه ارسال و دریافت" maxLength={100} value={dockName} onChange={(event) => setDockName(event.target.value)} />
+                  <button type="button" className="btn" onClick={addDock}>
+                    <Icon name="plus" size={15} />
+                    افزودن جایگاه
                   </button>
                 </div>
-              ) : null}
-            </>
-          ) : null}
-          {sub === 'pairs' ? (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <select className="in w-60" aria-label="انبار" value={pairStore} onChange={(event) => setPairStore(event.target.value)}>
-                  <option value="">انتخاب انبار…</option>
-                  {stores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      {store.name}
-                    </option>
-                  ))}
-                </select>
-                <select className="in w-60" aria-label="جایگاه" value={pairDock} onChange={(event) => setPairDock(event.target.value)}>
-                  <option value="">انتخاب جایگاه…</option>
-                  {draft.docks.map((dock) => (
-                    <option key={dock.key} value={dock.name}>
-                      {dock.name}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" className="btn" onClick={addPair}>
-                  <Icon name="plus" size={15} />
-                  اتصال
-                </button>
-              </div>
-              <GridTable
-                label="اتصال جایگاه و انبار"
-                empty="برای اتصال، اول انبار و جایگاه ثبت کنید."
-                rows={draft.dockPairs}
-                rowKey={(pair) => `${pair.warehouseId}|${pair.dockName}`}
-                columns={[
-                  { head: 'انبار', width: '', cell: (pair) => <b>{options.warehouses.find((item) => item.id === pair.warehouseId)?.name}</b> },
-                  { head: 'جایگاه ارسال و دریافت', width: '', cell: (pair) => pair.dockName },
-                  {
-                    head: 'حذف',
-                    width: 'w-[60px]',
-                    cell: (pair) => (
-                      <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف اتصال ${pair.dockName}`} onClick={() => change({ dockPairs: draft.dockPairs.filter((item) => item !== pair) })}>
-                        <Icon name="x" size={16} />
-                      </button>
-                    ),
-                  },
-                ]}
-              />
-            </>
-          ) : null}
+                <GridTable
+                  label="جایگاه‌ها"
+                  empty="جایگاهی ثبت نشده است."
+                  rows={draft.docks}
+                  rowKey={(dock) => dock.key}
+                  columns={[
+                    { head: 'کد', width: 'w-[90px]', cell: (dock) => fa(draft.docks.indexOf(dock) + 1) },
+                    { head: 'نام', width: '', cell: (dock) => <b>{dock.name}</b> },
+                    {
+                      head: 'وضعیت',
+                      width: 'w-[110px]',
+                      cell: (dock) => (
+                        <button
+                          type="button"
+                          className="tb"
+                          onClick={() => change({ docks: draft.docks.map((item) => (item === dock ? { ...item, isActive: !item.isActive, isDefault: false } : item)) })}
+                        >
+                          {dock.isActive ? 'فعال' : 'غیرفعال'}
+                        </button>
+                      ),
+                    },
+                    {
+                      head: 'پیش‌فرض',
+                      width: 'w-[110px]',
+                      cell: (dock) => (
+                        <button
+                          type="button"
+                          className={dock.isDefault ? 'tb text-[#d9a24b]' : 'tb text-[#b9c7d3]'}
+                          title="تعیین پیش‌فرض"
+                          aria-label={`تعیین ${dock.name} به عنوان پیش‌فرض`}
+                          aria-pressed={dock.isDefault}
+                          onClick={() => {
+                            if (dock.isActive) change({ docks: draft.docks.map((item) => ({ ...item, isDefault: item === dock })) });
+                          }}
+                        >
+                          <Icon name="star" size={16} />
+                        </button>
+                      ),
+                    },
+                    {
+                      head: 'حذف',
+                      width: 'w-[60px]',
+                      cell: (dock) => (
+                        <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف جایگاه ${dock.name}`} onClick={() => removeDock(dock)}>
+                          <Icon name="x" size={16} />
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
+            {sub === 'stores' ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <select className="in w-80" aria-label="انبار برای اتصال" value={storeId} onChange={(event) => setStoreId(event.target.value)}>
+                    <option value="">انتخاب انبار…</option>
+                    {options.warehouses
+                      .filter((warehouse) => !draft.warehouseIds.includes(warehouse.id))
+                      .map((warehouse) => {
+                        const elsewhere = warehouse.storageCenterId !== null && warehouse.storageCenterId !== centerId;
+                        const owner = options.centers.find((center) => center.id === warehouse.storageCenterId);
+                        return (
+                          <option key={warehouse.id} value={warehouse.id} disabled={elsewhere}>
+                            {warehouse.name}
+                            {elsewhere ? ` (وصل به ${owner?.name ?? 'مرکز دیگر'})` : ''}
+                          </option>
+                        );
+                      })}
+                  </select>
+                  <button type="button" className="btn" onClick={addStore}>
+                    <Icon name="plus" size={15} />
+                    اتصال انبار
+                  </button>
+                </div>
+                <span className="text-[11px] text-[#8595a5]">هر انبار فقط به یک مرکز وصل می‌شود. انبارِ دارای موجودی یا سند از مرکز جدا نمی‌شود.</span>
+                <GridTable
+                  label="انبارهای متصل"
+                  empty="انباری ثبت نشده است."
+                  rows={stores}
+                  rowKey={(store) => store.id}
+                  columns={[
+                    { head: 'کد', width: 'w-[110px]', cell: (store) => <bdi dir="ltr">{fa(store.code)}</bdi> },
+                    { head: 'نام', width: '', cell: (store) => <b>{store.name}</b> },
+                    {
+                      head: 'حذف',
+                      width: 'w-[60px]',
+                      cell: (store) => {
+                        const used = usedWarehouseIds.includes(store.id);
+                        return (
+                          <button
+                            type="button"
+                            className="tb text-[var(--sc-danger)]"
+                            aria-label={`قطع اتصال انبار ${store.name}`}
+                            title={used ? 'موجودی یا سند دارد و جدا نمی‌شود' : 'قطع اتصال'}
+                            disabled={used}
+                            onClick={() =>
+                              change({
+                                warehouseIds: draft.warehouseIds.filter((id) => id !== store.id),
+                                dockPairs: draft.dockPairs.filter((pair) => pair.warehouseId !== store.id),
+                              })
+                            }
+                          >
+                            <Icon name="x" size={16} />
+                          </button>
+                        );
+                      },
+                    },
+                  ]}
+                />
+                {canCreate ? (
+                  <div className="flex flex-wrap gap-2">
+                    <input className="in w-72" aria-label="عنوان انبار جدید" placeholder="انبار در فهرست نیست؟ عنوان انبار جدید" maxLength={200} value={newStore} onChange={(event) => setNewStore(event.target.value)} />
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!newStore.trim()}
+                      onClick={() => void createWarehouse(newStore).then((created) => (created ? setNewStore('') : undefined))}
+                    >
+                      تعریف انبار
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {sub === 'pairs' ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <select className="in w-60" aria-label="انبار" value={pairStore} onChange={(event) => setPairStore(event.target.value)}>
+                    <option value="">انتخاب انبار…</option>
+                    {stores.map((store) => (
+                      <option key={store.id} value={store.id}>
+                        {store.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="in w-60" aria-label="جایگاه" value={pairDock} onChange={(event) => setPairDock(event.target.value)}>
+                    <option value="">انتخاب جایگاه…</option>
+                    {draft.docks.map((dock) => (
+                      <option key={dock.key} value={dock.name}>
+                        {dock.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn" onClick={addPair}>
+                    <Icon name="plus" size={15} />
+                    اتصال
+                  </button>
+                </div>
+                <GridTable
+                  label="اتصال جایگاه و انبار"
+                  empty="برای اتصال، اول انبار و جایگاه ثبت کنید."
+                  rows={draft.dockPairs}
+                  rowKey={(pair) => `${pair.warehouseId}|${pair.dockName}`}
+                  columns={[
+                    { head: 'انبار', width: '', cell: (pair) => <b>{options.warehouses.find((item) => item.id === pair.warehouseId)?.name}</b> },
+                    { head: 'جایگاه ارسال و دریافت', width: '', cell: (pair) => pair.dockName },
+                    {
+                      head: 'حذف',
+                      width: 'w-[60px]',
+                      cell: (pair) => (
+                        <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف اتصال ${pair.dockName}`} onClick={() => change({ dockPairs: draft.dockPairs.filter((item) => item !== pair) })}>
+                          <Icon name="x" size={16} />
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
+          </div>
         </div>
       </Section>
     </div>

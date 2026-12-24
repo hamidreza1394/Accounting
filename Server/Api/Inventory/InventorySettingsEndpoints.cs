@@ -75,8 +75,21 @@ public static class InventorySettingsEndpoints
 		source ??= Default();
 		var locked = await items.HasItemsAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
 		var used = await items.GetUsedAttributeKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
+		// Storage records, once defined, decide the code lengths; a period may still hold an older value.
+		var centerCode = await database.StorageCenters
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var warehouseCode = await database.Warehouses
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var draft = ToDraft(source);
+		draft = draft with
+		{
+			StorageCenterCodeLength = centerCode?.Length ?? draft.StorageCenterCodeLength,
+			WarehouseCodeLength = warehouseCode?.Length ?? draft.WarehouseCodeLength,
+		};
 		return TypedResults.Ok(new InventorySettingsResponse(
-			ToDraft(source),
+			draft,
 			Saved: saved is not null,
 			RowVersion: saved is null ? null : Convert.ToBase64String(saved.RowVersion),
 			CopiedFromPeriodTitle: copiedFrom,

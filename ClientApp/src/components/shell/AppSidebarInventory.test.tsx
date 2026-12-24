@@ -45,6 +45,7 @@ describe('AppSidebar inventory menu', () => {
     await openInventory((permission) => permission === 'inventory.storage-centers.view');
     expect(screen.getByRole('link', { name: 'مرکز نگهداری کالا' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'تعریف بخش‌ها' })).toBeInTheDocument();
   });
 
   it('highlights only the definition form, not the list its address lives under', async () => {
