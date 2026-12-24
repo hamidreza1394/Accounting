@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -5,8 +6,10 @@ using System.Text;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Provisioning;
+using Infrastructure.Settings;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -40,6 +43,16 @@ public sealed record ActivatedCompany(
     string InitialAdminUserName,
     string? EnrollmentToken);
 
+/// <summary>Write-free answer about an activation file, given only after every signature and binding check passed.</summary>
+public sealed record CustomerActivationInspection(
+    bool Success,
+    string? ErrorCode,
+    string? CompanyName,
+    bool RequiresAdministrator)
+{
+    public static CustomerActivationInspection Failure(string errorCode) => new(false, errorCode, null, false);
+}
+
 public sealed record CustomerActivationResult(
     bool Success,
     string? ErrorCode,
@@ -65,6 +78,8 @@ public sealed class CustomerActivationService
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
 
     // One activation at a time per process; the SQL application lock extends this across processes.
+    private static readonly System.Text.RegularExpressions.Regex AdoptableInstallationId =
+        new(@"\A[A-Za-z0-9._-]{8,64}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly SemaphoreSlim ProcessGate = new(1, 1);
 
     private readonly Data.DatabaseContext _database;
@@ -77,9 +92,14 @@ public sealed class CustomerActivationService
     private readonly CustomerLicenseImportService _importService;
     private readonly CustomerProvisioningApplyService _provisioningApply;
     private readonly CustomerProvisioningPackageVerifier _packageVerifier;
+    private readonly ApplicationSettings _applicationSettings;
     private readonly IServiceProvider _services;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CustomerActivationService> _logger;
+    private readonly InstallationBindingStore _binding;
+    private readonly IActivationKeyProvisioner _keys;
+    private readonly IOptions<WindowsCngCustomerAcknowledgementSigningOptions> _signing;
+    private readonly IConfiguration _configuration;
 
     public CustomerActivationService(
         Data.DatabaseContext database,
@@ -92,10 +112,19 @@ public sealed class CustomerActivationService
         CustomerLicenseImportService importService,
         CustomerProvisioningApplyService provisioningApply,
         CustomerProvisioningPackageVerifier packageVerifier,
+        ApplicationSettings applicationSettings,
         IServiceProvider services,
         TimeProvider timeProvider,
-        ILogger<CustomerActivationService> logger)
+        ILogger<CustomerActivationService> logger,
+        InstallationBindingStore binding,
+        IActivationKeyProvisioner keys,
+        IOptions<WindowsCngCustomerAcknowledgementSigningOptions> signing,
+        IConfiguration configuration)
     {
+        _binding = binding;
+        _keys = keys;
+        _signing = signing;
+        _configuration = configuration;
         _database = database;
         _settings = settings;
         _gate = gate;
@@ -106,6 +135,7 @@ public sealed class CustomerActivationService
         _importService = importService;
         _provisioningApply = provisioningApply;
         _packageVerifier = packageVerifier;
+        _applicationSettings = applicationSettings;
         _services = services;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -121,9 +151,10 @@ public sealed class CustomerActivationService
     public async Task<ActivationStateSnapshot> GetStateAsync(CancellationToken cancellationToken)
     {
         var installationId = _settings.Value.InstallationId;
-        var configured = !string.IsNullOrWhiteSpace(installationId);
-        var phase = configured
-            ? await ComputePhaseAsync(installationId, cancellationToken)
+        var adopting = await CanAdoptIdentityAsync(cancellationToken);
+        var configured = adopting || !string.IsNullOrWhiteSpace(installationId);
+        var phase = adopting ? ActivationPhase.Unlicensed
+            : configured ? await ComputePhaseAsync(installationId, cancellationToken)
             : ActivationPhase.Completed;
         return new ActivationStateSnapshot(
             phase,
@@ -180,28 +211,57 @@ public sealed class CustomerActivationService
     // Activation
     // ---------------------------------------------------------------------------------------------
 
-    public async Task<CustomerActivationResult> ActivateAsync(
-        string? bundleJson,
-        bool confirmSoftwareProviderRisk,
-        string? remoteIpAddress,
-        CancellationToken cancellationToken)
+    /// <summary>Cheap, write-free refusals that need neither the database nor any signature.</summary>
+    private string? ReadBundle(string? bundleJson, out CustomerActivationBundle? bundle)
     {
-        // Cheap, write-free refusals come first.
+        bundle = null;
         if (IsCloud)
-            return CustomerActivationResult.Failure("activation_cloud_blocked");
+            return "activation_cloud_blocked";
 
-        var installationId = _settings.Value.InstallationId;
-        if (string.IsNullOrWhiteSpace(installationId) || installationId.Length > 128)
-            return CustomerActivationResult.Failure("installation_not_configured");
-
-        if (!CustomerActivationBundle.TryParse(bundleJson, out var bundle) || bundle is null ||
+        if (!CustomerActivationBundle.TryParse(bundleJson, out bundle) || bundle is null ||
             bundle.FormatVersion != CustomerActivationBundle.CurrentFormatVersion ||
             string.IsNullOrWhiteSpace(bundle.LicenseEnvelopeJson) ||
             bundle.RevocationSnapshot is null ||
             bundle.ProvisioningPackages is not { Count: > 0 } packages ||
             packages.Count > CustomerActivationBundle.MaximumProvisioningPackages ||
             packages.Any(package => package is null))
-            return CustomerActivationResult.Failure("activation_bundle_invalid");
+            return "activation_bundle_invalid";
+
+        return null;
+    }
+
+    /// <summary>Checks an activation file without writing anything, not even an audit row.</summary>
+    public async Task<CustomerActivationInspection> InspectAsync(string? bundleJson, CancellationToken cancellationToken)
+    {
+        var refusal = ReadBundle(bundleJson, out var bundle);
+        if (refusal is not null)
+            return CustomerActivationInspection.Failure(refusal);
+
+        var adopting = await CanAdoptIdentityAsync(cancellationToken);
+        var installationId = _settings.Value.InstallationId;
+        if (!adopting && !IsUsableInstallationId(installationId))
+            return CustomerActivationInspection.Failure("installation_not_configured");
+        var phase = adopting ? ActivationPhase.Unlicensed : await ComputePhaseAsync(installationId, cancellationToken);
+        if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+            return CustomerActivationInspection.Failure("activation_closed");
+
+        var (errorCode, checkedBundle) = await PreValidateAsync(bundle!, adopting, phase, cancellationToken);
+        return checkedBundle is null
+            ? CustomerActivationInspection.Failure(errorCode!)
+            : new CustomerActivationInspection(
+                true, null, checkedBundle.Packages[0].Payload.CompanyName, checkedBundle.RequiresAdministrator);
+    }
+
+    public async Task<CustomerActivationResult> ActivateAsync(
+        string? bundleJson,
+        bool confirmSoftwareProviderRisk,
+        string? remoteIpAddress,
+        CancellationToken cancellationToken,
+        CustomerProvisioningAdministrator? administrator = null)
+    {
+        var refusal = ReadBundle(bundleJson, out var bundle);
+        if (refusal is not null)
+            return CustomerActivationResult.Failure(refusal);
 
         if (!await ProcessGate.WaitAsync(0, cancellationToken))
             return CustomerActivationResult.Failure("activation_busy");
@@ -224,7 +284,7 @@ public sealed class CustomerActivationService
             }
 
             return await ActivateLockedAsync(
-                bundle, packages, installationId, confirmSoftwareProviderRisk, remoteIpAddress, cancellationToken);
+                bundle!, administrator, confirmSoftwareProviderRisk, remoteIpAddress, cancellationToken);
         }
         finally
         {
@@ -236,20 +296,145 @@ public sealed class CustomerActivationService
         }
     }
 
-    private async Task<CustomerActivationResult> ActivateLockedAsync(
-        CustomerActivationBundle bundle,
-        IReadOnlyList<CustomerProvisioningPackage> packages,
-        string installationId,
+    private sealed record CheckedBundle(
+        LicensePayload License,
+        LicenseStatus LicenseStatus,
+        IReadOnlyList<(CustomerProvisioningPackage Package, CustomerProvisioningPayload Payload)> Packages,
+        CustomerProvisioningSettings Identity)
+    {
+        public bool RequiresAdministrator => Packages.Any(item =>
+            item.Payload.SchemaVersion == CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion);
+
+        /// <summary>A perpetual Dedicated license is activated even with an expired revocation snapshot.</summary>
+        public bool ToleratesExpiredSnapshot => ExpiredRevocationSnapshotTolerance.AppliesTo(License);
+    }
+
+    private static bool IsUsableInstallationId(string? installationId) =>
+        !string.IsNullOrWhiteSpace(installationId) && installationId.Length <= 128;
+
+    /// <summary>
+    /// A server with no configured installation ID takes its identity from the first genuine activation file.
+    /// Configuration always wins, and the adoption is final once any license row exists.
+    /// </summary>
+    private async Task<bool> CanAdoptIdentityAsync(CancellationToken cancellationToken)
+    {
+        var settings = _settings.Value;
+        if (IsCloud || !string.IsNullOrWhiteSpace(settings.InstallationId) && !settings.InstallationIdFromBinding)
+            return false;
+
+        return !await _database.InstalledLicenses.AsNoTracking().AnyAsync(cancellationToken) &&
+               !await _database.Users.AsNoTracking().AnyAsync(cancellationToken) &&
+               !await _database.Companies.AsNoTracking().AnyAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Once an identity row or an accepted revocation state exists, the local keys and anchors belong to that
+    /// installation ID; another file must not move them.
+    /// </summary>
+    private async Task<bool> IsPinnedToAnotherIdentityAsync(string installationId, CancellationToken cancellationToken)
+    {
+        if (await _database.InstallationIdentities.AsNoTracking()
+                .AnyAsync(item => item.InstallationId != installationId, cancellationToken))
+            return true;
+
+        return _binding.Current is { } bound &&
+               !string.Equals(bound.InstallationId, installationId, StringComparison.Ordinal) &&
+               (await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken) ||
+                await _database.CustomerOfflineRevocationStates.AsNoTracking().AnyAsync(cancellationToken));
+    }
+
+    /// <summary>The identity every signed package of the file agrees on; configured fields still win.</summary>
+    private (string? ErrorCode, CustomerProvisioningSettings? Identity) ReadSignedIdentity(CustomerActivationBundle bundle)
+    {
+        string? installationId = null;
+        string? customerReference = null;
+        foreach (var package in bundle.ProvisioningPackages!)
+        {
+            if (!_packageVerifier.TryVerifySignature(package, out var payload, out var error) || payload is null)
+                return (string.IsNullOrWhiteSpace(error) ? "activation_bundle_invalid" : error, null);
+            if (installationId is not null &&
+                (!string.Equals(installationId, payload.InstallationId, StringComparison.Ordinal) ||
+                 !string.Equals(customerReference, payload.CustomerReference, StringComparison.Ordinal)))
+                return ("activation_binding_mismatch", null);
+            installationId = payload.InstallationId;
+            customerReference = payload.CustomerReference;
+        }
+
+        // The shape Vendor issues and the local key names accept.
+        if (installationId is null || !AdoptableInstallationId.IsMatch(installationId))
+            return ("provisioning_installation_mismatch", null);
+
+        var settings = _settings.Value;
+        var configuredReference = settings.CustomerReferenceFromBinding ? string.Empty : settings.CustomerReference;
+        var boundary = !settings.CustomerBoundaryIdFromBinding && settings.CustomerBoundaryId != Guid.Empty
+            ? settings.CustomerBoundaryId
+            : _binding.Current is { } previous && previous.InstallationId == installationId
+                ? previous.CustomerBoundaryId
+                : Guid.NewGuid();
+        return (null, new CustomerProvisioningSettings
+        {
+            InstallationId = installationId,
+            CustomerReference = string.IsNullOrWhiteSpace(configuredReference) ? customerReference! : configuredReference,
+            CustomerBoundaryId = boundary,
+            AllowAnyCustomerReference = settings.AllowAnyCustomerReference,
+            RequireRegisteredTenant = settings.RequireRegisteredTenant
+        });
+    }
+
+    /// <summary>
+    /// Creates missing local keys (only while no identity row of any state exists) and remembers an adopted
+    /// identity, updating the cached options so no restart is needed. Runs inside the activation lock.
+    /// </summary>
+    private async Task<string?> PrepareInstallationAsync(
+        CustomerProvisioningSettings identity,
+        bool adopting,
         bool confirmSoftwareProviderRisk,
-        string? remoteIpAddress,
         CancellationToken cancellationToken)
     {
-        // The phase is evaluated INSIDE the lock: there is no check-then-act window between two requests.
-        var phase = await ComputePhaseAsync(installationId, cancellationToken);
-        if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
-            return await RejectAsync("activation_closed", phase, remoteIpAddress, cancellationToken);
+        // With an identity row nothing is created, but the existing acknowledgement public half is read back.
+        var createMissing = !await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken);
+        var keys = _keys.Ensure(identity.InstallationId, confirmSoftwareProviderRisk, createMissing);
+        if (!keys.Success)
+            return keys.ErrorCode ?? "installation_identity_key_unavailable";
 
-        // ---- write-free pre-validation (no state is changed before everything below has passed) ----
+        if (!adopting && keys.AcknowledgementPublicKey is null)
+            return null;
+
+        // A configured identity replaces an unreadable file; an adopted one never gets here with one.
+        var previous = _binding.TryGetCurrent() is { } current && current.InstallationId == identity.InstallationId
+            ? current
+            : null;
+        var binding = new InstallationBinding(
+            InstallationBinding.CurrentFormatVersion,
+            identity.InstallationId,
+            identity.CustomerReference,
+            identity.CustomerBoundaryId,
+            keys.AcknowledgementKeyId ?? previous?.AcknowledgementKeyId,
+            keys.AcknowledgementPublicKey ?? previous?.AcknowledgementPublicKey,
+            keys.AcknowledgementProviderName ?? previous?.AcknowledgementProviderName);
+        try
+        {
+            _binding.Save(binding);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError("The installation binding could not be saved. ExceptionType={ExceptionType}.",
+                exception.GetType().FullName);
+            return "installation_binding_unavailable";
+        }
+
+        InstallationBindingOptionsSetup.Apply(_settings.Value, binding);
+        InstallationBindingOptionsSetup.Apply(_signing.Value, binding, _configuration);
+        return null;
+    }
+
+    /// <summary>Every signature and binding check of an activation file. Writes nothing.</summary>
+    private async Task<(string? ErrorCode, CheckedBundle? Bundle)> PreValidateAsync(
+        CustomerActivationBundle bundle,
+        bool adopting,
+        ActivationPhase phase,
+        CancellationToken cancellationToken)
+    {
         LicenseEnvelope? envelope;
         try
         {
@@ -262,18 +447,40 @@ public sealed class CustomerActivationService
         }
 
         if (envelope is null || string.IsNullOrWhiteSpace(envelope.PayloadJson))
-            return await RejectAsync("activation_bundle_invalid", phase, remoteIpAddress, cancellationToken);
+            return ("activation_bundle_invalid", null);
 
         // Individual (scope-only) licenses cannot be provisioned until AccountingScope exists (D-141 PR-5).
         // The classification reads the still-untrusted payload bytes and can only ever REJECT: a forged
         // classification gains nothing, because the signature check below covers those exact bytes.
         if (IsIndividualScopePayload(envelope.PayloadJson))
-            return await RejectAsync("activation_individual_scope_not_supported", phase, remoteIpAddress, cancellationToken);
+            return ("activation_individual_scope_not_supported", null);
+
+        // Packages first: their verifier names a file of another customer or installation precisely, which the
+        // license validator cannot.
+        var identity = _settings.Value;
+        if (adopting)
+        {
+            var (identityError, signed) = ReadSignedIdentity(bundle);
+            if (signed is null)
+                return (identityError, null);
+            if (await IsPinnedToAnotherIdentityAsync(signed.InstallationId, cancellationToken))
+                return ("provisioning_installation_mismatch", null);
+            identity = signed;
+        }
+
+        var installationId = identity.InstallationId;
+        var verified = new List<(CustomerProvisioningPackage Package, CustomerProvisioningPayload Payload)>();
+        foreach (var package in bundle.ProvisioningPackages!)
+        {
+            if (!_packageVerifier.TryVerify(package!, identity, out var payload, out var packageError) || payload is null)
+                return (string.IsNullOrWhiteSpace(packageError) ? "activation_bundle_invalid" : packageError, null);
+            verified.Add((package!, payload));
+        }
 
         var preValidation = ActivatorUtilities.CreateInstance<LicenseEnvelopeValidator>(_services)
             .Validate(envelope, installationId);
         if (!preValidation.Success || preValidation.Payload is null)
-            return await RejectAsync(preValidation.ErrorCode ?? "license_validation_failed", phase, remoteIpAddress, cancellationToken);
+            return (preValidation.ErrorCode ?? "license_validation_failed", null);
 
         var license = preValidation.Payload;
         var entitledReferences = (license.CompanyEntitlements ?? Array.Empty<CompanyLicenseEntitlement?>())
@@ -281,44 +488,53 @@ public sealed class CustomerActivationService
             .Select(item => item!.CompanyReference)
             .ToHashSet(StringComparer.Ordinal);
         if (entitledReferences.Count == 0)
-            return await RejectAsync("activation_binding_mismatch", phase, remoteIpAddress, cancellationToken);
+            return ("activation_binding_mismatch", null);
 
-        var verified = new List<(CustomerProvisioningPackage Package, CustomerProvisioningPayload Payload)>();
+        // A locally typed administrator belongs to one company: a v6 package must be alone in its bundle.
+        if (verified.Count > 1 && verified.Any(item =>
+                item.Payload.SchemaVersion == CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion))
+            return ("activation_bundle_invalid", null);
+
         var seenRequests = new HashSet<string>(StringComparer.Ordinal);
         var seenCompanies = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var package in packages)
+        foreach (var (_, payload) in verified)
         {
-            if (!_packageVerifier.TryVerify(package, out var payload, out var packageError) || payload is null)
-                return await RejectAsync(string.IsNullOrWhiteSpace(packageError) ? "activation_bundle_invalid" : packageError,
-                    phase, remoteIpAddress, cancellationToken);
-
             // Cross binding: the package must belong to THIS license and to a company it entitles.
             if (!string.Equals(payload.LicenseId, license.LicenseId, StringComparison.Ordinal) ||
                 payload.Sequence != license.Sequence ||
                 string.IsNullOrWhiteSpace(payload.CompanyReference) ||
                 !entitledReferences.Contains(payload.CompanyReference))
-                return await RejectAsync("activation_binding_mismatch", phase, remoteIpAddress, cancellationToken);
+                return ("activation_binding_mismatch", null);
 
             if (!seenRequests.Add(payload.RequestId) || !seenCompanies.Add(payload.CompanyReference))
-                return await RejectAsync("activation_bundle_invalid", phase, remoteIpAddress, cancellationToken);
+                return ("activation_bundle_invalid", null);
 
             // Write-free entitlement check (the same rule the provisioning apply step enforces later): a package asking for
             // a subsystem the signed license does not grant must be refused BEFORE the license is imported, so a rejected
             // bundle never leaves a license without its company behind.
             if (!CustomerCompanyEntitlementResolver.AreSubsystemsEntitled(
                     license, payload.CompanyReference, payload.Subsystems, _timeProvider.GetUtcNow()))
-                return await RejectAsync("provisioning_not_entitled_for_company", phase, remoteIpAddress, cancellationToken);
-
-            verified.Add((package, payload));
+                return ("provisioning_not_entitled_for_company", null);
         }
 
         if (CustomerCompanyEntitlementResolver.GetMaxCompanies(license) is { } maxCompanies && verified.Count > maxCompanies)
-            return await RejectAsync("provisioning_company_capacity_exceeded", phase, remoteIpAddress, cancellationToken);
+            return ("provisioning_company_capacity_exceeded", null);
 
         if (!TryReadSnapshotIssuedAt(bundle.RevocationSnapshot!, out var snapshotIssuedAt))
-            return await RejectAsync("activation_bundle_invalid", phase, remoteIpAddress, cancellationToken);
+            return ("activation_bundle_invalid", null);
         if (snapshotIssuedAt < license.IssuedAtUtc - SnapshotClockSkew)
-            return await RejectAsync("activation_snapshot_older_than_license", phase, remoteIpAddress, cancellationToken);
+            return ("activation_snapshot_older_than_license", null);
+
+        var tolerateExpired = ExpiredRevocationSnapshotTolerance.AppliesTo(license);
+        var snapshotCheck = await RunRevocationStepAsync(
+            () => tolerateExpired
+                ? _revocationStep.VerifyAllowingExpiredAsync(bundle.RevocationSnapshot!, cancellationToken)
+                : _revocationStep.VerifyAsync(bundle.RevocationSnapshot!, cancellationToken));
+        if (!snapshotCheck.Success)
+            return (snapshotCheck.ErrorCode ?? UnavailableActivationRevocationStep.ErrorCode, null);
+        // Read only after the signature check above. Applying it would leave a revocation state and no license.
+        if (SnapshotRevokes(bundle.RevocationSnapshot!, license.LicenseId))
+            return ("license_revoked", null);
 
         // A pending installation accepts only the very same license: the anonymous path never replaces one.
         if (phase == ActivationPhase.BootstrapPending)
@@ -329,20 +545,103 @@ public sealed class CustomerActivationService
                     cancellationToken);
             if (current is null ||
                 !string.Equals(current.EnvelopeJson, bundle.LicenseEnvelopeJson, StringComparison.Ordinal))
-                return await RejectAsync("activation_closed", phase, remoteIpAddress, cancellationToken);
+                return ("activation_closed", null);
         }
 
-        // ---- ordered, idempotent steps (D-142 decision 3) ----
-        ActivationRevocationStepResult revocation;
+        return (null, new CheckedBundle(license, preValidation.Status, verified, identity));
+    }
+
+    private async Task<ActivationRevocationStepResult> RunRevocationStepAsync(
+        Func<Task<ActivationRevocationStepResult>> step)
+    {
         try
         {
-            revocation = await _revocationStep.ApplyAsync(bundle.RevocationSnapshot!, cancellationToken);
+            return await step();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _logger.LogError("Activation revocation step failed. ExceptionType={ExceptionType}.", exception.GetType().FullName);
-            revocation = ActivationRevocationStepResult.Failed(UnavailableActivationRevocationStep.ErrorCode);
+            return ActivationRevocationStepResult.Failed(UnavailableActivationRevocationStep.ErrorCode);
         }
+    }
+
+    /// <summary>
+    /// The policy of every new account, plus one rule: the configured Infrastructure name always signs in as that
+    /// account, so a company administrator with the same name could never sign in.
+    /// </summary>
+    private string? FindAdministratorError(CustomerProvisioningAdministrator administrator)
+    {
+        var userName = administrator.UserName.Trim();
+        var email = administrator.Email.Trim();
+        if (!new RegularExpressionAttribute(Constants.RegularExpression.Username).IsValid(userName) ||
+            userName.Length is < Constants.MinLength.Username or > Constants.MaxLength.Username ||
+            string.Equals(userName, _applicationSettings.MasterUsername, StringComparison.OrdinalIgnoreCase) ||
+            email.Length is 0 or > Constants.MaxLength.EmailAddress ||
+            !new RegularExpressionAttribute(Constants.RegularExpression.EmailAddress).IsValid(email) ||
+            !System.Net.Mail.MailAddress.TryCreate(email, out _))
+            return "activation_administrator_invalid";
+
+        var password = administrator.Password;
+        if (string.IsNullOrWhiteSpace(password) ||
+            password.Length < Constants.MinLength.UserPassword ||
+            password.Length > Constants.MaxLength.UserPassword ||
+            password.Any(char.IsControl) ||
+            !new ViewModels.Validation.NotCommonPasswordAttribute().IsValid(password))
+            return "activation_password_policy";
+
+        return null;
+    }
+
+    private async Task<CustomerActivationResult> ActivateLockedAsync(
+        CustomerActivationBundle bundle,
+        CustomerProvisioningAdministrator? administrator,
+        bool confirmSoftwareProviderRisk,
+        string? remoteIpAddress,
+        CancellationToken cancellationToken)
+    {
+        // The phase is evaluated INSIDE the lock: there is no check-then-act window between two requests.
+        var adopting = await CanAdoptIdentityAsync(cancellationToken);
+        var installationId = _settings.Value.InstallationId;
+        if (!adopting && !IsUsableInstallationId(installationId))
+            return CustomerActivationResult.Failure("installation_not_configured");
+        var phase = adopting ? ActivationPhase.Unlicensed : await ComputePhaseAsync(installationId, cancellationToken);
+        if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+            return await RejectAsync("activation_closed", phase, remoteIpAddress, cancellationToken);
+
+        // ---- write-free pre-validation (no state is changed before everything below has passed) ----
+        var (checkError, checkedBundle) = await PreValidateAsync(bundle, adopting, phase, cancellationToken);
+        if (checkedBundle is null)
+            return await RejectAsync(checkError!, phase, remoteIpAddress, cancellationToken);
+        var (license, licenseStatus, verified, identity) = checkedBundle;
+        installationId = identity.InstallationId;
+
+        // An administrator refusal is the typing user's to correct: it writes nothing at all.
+        var administratorError = checkedBundle.RequiresAdministrator
+            ? administrator is null ? "activation_administrator_required" : FindAdministratorError(administrator)
+            : administrator is null ? null : "activation_administrator_invalid";
+        if (administratorError is not null)
+        {
+            _logger.LogWarning("First activation refused: {ErrorCode}.", administratorError);
+            return CustomerActivationResult.Failure(administratorError);
+        }
+
+        var prepareError = await PrepareInstallationAsync(identity, adopting, confirmSoftwareProviderRisk, cancellationToken);
+        // The operator's to answer: nothing is written, the same file is sent again with the consent.
+        if (prepareError == WindowsCngActivationKeyProvisioner.ConsentRequired)
+            return CustomerActivationResult.Failure(prepareError);
+        if (prepareError is not null)
+            return await RejectAsync(prepareError, phase, remoteIpAddress, cancellationToken);
+
+        // Without a working acknowledgement signer the apply step cannot finish, so stop before the first write.
+        var signerError = await _provisioningApply.CheckAcknowledgementSignerAsync(cancellationToken);
+        if (signerError is not null)
+            return await RejectAsync(signerError, phase, remoteIpAddress, cancellationToken);
+
+        // ---- ordered, idempotent steps (D-142 decision 3) ----
+        var revocation = await RunRevocationStepAsync(
+            () => checkedBundle.ToleratesExpiredSnapshot
+                ? _revocationStep.ApplyAllowingExpiredAsync(bundle.RevocationSnapshot!, cancellationToken)
+                : _revocationStep.ApplyAsync(bundle.RevocationSnapshot!, cancellationToken));
 
         if (!revocation.Success)
             return await RejectAsync(
@@ -370,14 +669,22 @@ public sealed class CustomerActivationService
         var anyNew = !import.AlreadyInstalled;
         foreach (var (package, payload) in verified)
         {
-            var applied = await _provisioningApply.ApplyAsync(package, cancellationToken);
+            var applied = await _provisioningApply.ApplyAsync(
+                package, cancellationToken, checkedBundle.RequiresAdministrator ? administrator : null);
             if (!applied.Success)
-                return await RejectAsync(applied.ErrorCode ?? "provisioning_apply_failed", phase, remoteIpAddress, cancellationToken);
+            {
+                var applyError = checkedBundle.RequiresAdministrator &&
+                    applied.ErrorCode == CustomerProvisioningApplyService.AdministratorConflict
+                    ? "activation_administrator_invalid"
+                    : applied.ErrorCode ?? "provisioning_apply_failed";
+                return await RejectAsync(applyError, phase, remoteIpAddress, cancellationToken);
+            }
 
             if (!applied.Replayed)
                 anyNew = true;
             companies.Add(new ActivatedCompany(
-                payload.CompanyReference!, payload.CompanyName, payload.InitialAdminUserName, applied.EnrollmentToken));
+                payload.CompanyReference!, payload.CompanyName,
+                payload.InitialAdminUserName ?? administrator!.UserName.Trim(), applied.EnrollmentToken));
         }
 
         if (anyNew)
@@ -386,7 +693,7 @@ public sealed class CustomerActivationService
                 new { companies = companies.Count, licenseSequence = license.Sequence }, cancellationToken);
 
         return new CustomerActivationResult(
-            true, null, !anyNew, preValidation.Status.ToString(), companies);
+            true, null, !anyNew, licenseStatus.ToString(), companies);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -428,6 +735,15 @@ public sealed class CustomerActivationService
         }
 
         return false;
+    }
+
+    private static bool SnapshotRevokes(OfflineRevocationListEnvelope snapshot, string licenseId)
+    {
+        using var document = JsonDocument.Parse(snapshot.PayloadJson);
+        return document.RootElement.TryGetProperty("revokedLicenseIds", out var revoked) &&
+               revoked.ValueKind == JsonValueKind.Array &&
+               revoked.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String &&
+                   string.Equals(item.GetString(), licenseId, StringComparison.Ordinal));
     }
 
     private async Task<CustomerActivationResult> RejectAsync(
@@ -487,7 +803,7 @@ public sealed class CustomerActivationService
             new object[]
             {
                 result,
-                new SqlParameter("@resource", LockResource + ":" + _settings.Value.InstallationId),
+                new SqlParameter("@resource", LockResource),
                 new SqlParameter("@timeout", SqlLockTimeoutMilliseconds)
             },
             cancellationToken);
@@ -500,7 +816,7 @@ public sealed class CustomerActivationService
         {
             await _database.Database.ExecuteSqlRawAsync(
                 "EXEC sp_releaseapplock @Resource = @resource, @LockOwner = 'Session';",
-                new SqlParameter("@resource", LockResource + ":" + _settings.Value.InstallationId));
+                new SqlParameter("@resource", LockResource));
         }
         catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException or SqlException)
         {

@@ -15,8 +15,13 @@ public static class CustomerProvisioningPackageValidator
     public const int CurrentFormatVersion = 1;
     public const int CurrentPayloadSchemaVersion = 4;
     public const int CompanyReferencePayloadSchemaVersion = 5;
+    /// <summary>v5 without the initial administrator; the customer defines it locally.</summary>
+    public const int LocalAdministratorPayloadSchemaVersion = 6;
     public const int MaxPayloadJsonChars = 64 * 1024;
     public const int MaxPackageLifetimeHours = 24;
+    public const int LocalAdministratorPackageLifetimeDays = 30;
+    public const string PackageExpiredCode = "provisioning_package_expired";
+    public const string PackageNotYetValidCode = "provisioning_package_not_yet_valid";
     public const int ClockSkewMinutes = 2;
 
     private static readonly HashSet<string> CompanyTypes =
@@ -138,9 +143,14 @@ public static class CustomerProvisioningPackageValidator
             return false;
         }
 
-        if (payload is null || !HasValidPayload(payload, nowUtc, allowCompanyReference))
+        if (payload is null)
+            return false;
+
+        var payloadError = FindPayloadError(payload, nowUtc, allowCompanyReference);
+        if (payloadError is not null)
         {
             payload = null;
+            errorCode = payloadError;
             return false;
         }
 
@@ -166,23 +176,50 @@ public static class CustomerProvisioningPackageValidator
         return true;
     }
 
-    private static bool HasValidPayload(
+    /// <summary>
+    /// Returns <c>null</c> for a valid payload. The distinct expired / not-yet-valid codes exist only for v6;
+    /// v1-v5 keep reporting every refusal as <c>provisioning_payload_invalid</c>.
+    /// </summary>
+    private static string? FindPayloadError(
         CustomerProvisioningPayload payload, DateTimeOffset nowUtc, bool allowCompanyReference)
+    {
+        const string invalid = "provisioning_payload_invalid";
+        var isV6 = allowCompanyReference && payload.SchemaVersion == LocalAdministratorPayloadSchemaVersion;
+        var notYetValid = payload.IssuedAtUtc > nowUtc.ToUniversalTime().AddMinutes(ClockSkewMinutes);
+        var expired = payload.ExpiresAtUtc <= nowUtc.ToUniversalTime();
+        var lifetime = isV6
+            ? TimeSpan.FromDays(LocalAdministratorPackageLifetimeDays)
+            : TimeSpan.FromHours(MaxPackageLifetimeHours);
+
+        // Time refusals of v6 are reported last, so they only ever describe an otherwise valid package.
+        if (!isV6 && (notYetValid || expired))
+            return invalid;
+        if (!HasValidContent(payload, allowCompanyReference, lifetime))
+            return invalid;
+        if (notYetValid)
+            return PackageNotYetValidCode;
+        return expired ? PackageExpiredCode : null;
+    }
+
+    private static bool HasValidContent(
+        CustomerProvisioningPayload payload, bool allowCompanyReference, TimeSpan maximumLifetime)
     {
         var isV1 = payload.SchemaVersion == 1;
         var isV2 = payload.SchemaVersion == 2;
         var isV3 = payload.SchemaVersion == 3;
         var isV4 = payload.SchemaVersion == CurrentPayloadSchemaVersion;
         var isV5 = allowCompanyReference && payload.SchemaVersion == CompanyReferencePayloadSchemaVersion;
+        var isV6 = allowCompanyReference && payload.SchemaVersion == LocalAdministratorPayloadSchemaVersion;
 
-        if ((!isV1 && !isV2 && !isV3 && !isV4 && !isV5) ||
+        if ((!isV1 && !isV2 && !isV3 && !isV4 && !isV5 && !isV6) ||
             !Guid.TryParseExact(payload.RequestId, "D", out _) ||
             !IsBoundedText(payload.CustomerReference, 1, 128) ||
             !IsBoundedText(payload.InstallationId, 1, 128) ||
             !IsBoundedText(payload.CompanyName, 1, 200) ||
             !CompanyTypes.Contains(payload.CompanyType) ||
-            !IsBoundedText(payload.InitialAdminUserName, 3, 64) ||
-            payload.InitialAdminUserName.Any(char.IsControl) ||
+            (isV6
+                ? payload.InitialAdminUserName is not null || payload.InitialAdminEmail is not null
+                : !IsBoundedText(payload.InitialAdminUserName, 3, 64)) ||
             payload.Nonce is null || payload.Nonce.Length is < 32 or > 128 ||
             payload.Nonce.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) ||
             payload.Subsystems is null || payload.Subsystems.Count is < 1 or > MaxPackageSubsystemCount ||
@@ -190,10 +227,8 @@ public static class CustomerProvisioningPackageValidator
             payload.Subsystems.Distinct(StringComparer.Ordinal).Count() != payload.Subsystems.Count ||
             payload.IssuedAtUtc.Offset != TimeSpan.Zero ||
             payload.ExpiresAtUtc.Offset != TimeSpan.Zero ||
-            payload.IssuedAtUtc > nowUtc.ToUniversalTime().AddMinutes(ClockSkewMinutes) ||
-            payload.ExpiresAtUtc <= nowUtc.ToUniversalTime() ||
             payload.ExpiresAtUtc <= payload.IssuedAtUtc ||
-            payload.ExpiresAtUtc > payload.IssuedAtUtc.AddHours(MaxPackageLifetimeHours))
+            payload.ExpiresAtUtc - payload.IssuedAtUtc > maximumLifetime)
         {
             return false;
         }
@@ -225,15 +260,15 @@ public static class CustomerProvisioningPackageValidator
         if ((isV3 || isV4 || isV5) && !IsValidEmail(payload.InitialAdminEmail))
             return false;
 
-        if (!isV4 && !isV5 && (payload.LicenseId is not null || payload.Sequence is not null))
+        if (!isV4 && !isV5 && !isV6 && (payload.LicenseId is not null || payload.Sequence is not null))
             return false;
 
         // companyReference exists only from v5; it is required there and forbidden in v1-v4.
-        if (isV5 ? !StructuralValidation.IsValidCompanyReference(payload.CompanyReference)
+        if (isV5 || isV6 ? !StructuralValidation.IsValidCompanyReference(payload.CompanyReference)
                  : payload.CompanyReference is not null)
             return false;
 
-        if ((isV4 || isV5) && (!IsCanonicalLicenseId(payload.LicenseId) || payload.Sequence is not >= 1))
+        if ((isV4 || isV5 || isV6) && (!IsCanonicalLicenseId(payload.LicenseId) || payload.Sequence is not >= 1))
             return false;
 
         var hasParentReference = IsVendorIssuedRequestReference(payload.ParentCompanyReference);

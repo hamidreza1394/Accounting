@@ -26,7 +26,6 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
 {
     private readonly DatabaseContext _database;
     private readonly WindowsCngLicenseInstallationKeyOptions _baseOptions;
-    private readonly string _installationId;
     private readonly KeyProtectionProviderSelector _selector;
     private readonly IKeyProtectionRuntimeProber _prober;
     private readonly KeyProtectionOptions _keyProtectionOptions;
@@ -44,7 +43,7 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _baseOptions = baseOptions.Value;
-        _installationId = provisioningSettings.Value.InstallationId ?? string.Empty;
+        ArgumentNullException.ThrowIfNull(provisioningSettings);
         _selector = selector ?? throw new ArgumentNullException(nameof(selector));
         _prober = prober ?? throw new ArgumentNullException(nameof(prober));
         _keyProtectionOptions = keyProtectionOptions.Value;

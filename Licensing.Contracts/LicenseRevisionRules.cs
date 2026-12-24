@@ -63,6 +63,14 @@ public static class LicenseRevisionRules
 			return false;
 		}
 
+		// A v2 payload may gain a deployment model but never lose or change one.
+		if (current.DeploymentModel is not null &&
+			!string.Equals(current.DeploymentModel, candidate.DeploymentModel, StringComparison.Ordinal))
+		{
+			errorCode = LicensePayloadV3ErrorCodes.DeploymentModelChanged;
+			return false;
+		}
+
 		// A v1 -> v2 step may introduce CompanyReferences for the first time. Once a v2 payload
 		// exists the set is immutable: no reference may be changed, removed, replaced or added.
 		// Both payloads passed StructuralValidation above, so entries are non-null, valid and unique.
@@ -127,6 +135,14 @@ public static class LicenseRevisionRules
 
 		if (current.FormatVersion < LicensePayload.SubjectEntitlementFormatVersion)
 		{
+			// A v2 payload may gain a deployment model (v2 or v3 successor) but never lose or change one.
+			if (current.DeploymentModel is not null &&
+				!string.Equals(current.DeploymentModel, candidate.DeploymentModel, StringComparison.Ordinal))
+			{
+				errorCode = LicensePayloadV3ErrorCodes.DeploymentModelChanged;
+				return false;
+			}
+
 			// v1 has no Company entitlement contract. Inventing Subjects, ownership or allocations
 			// while upgrading would fabricate commercial rights; only the documented v2 -> v3
 			// conversion is supported. v3 -> v2 was rejected by the downgrade check above.

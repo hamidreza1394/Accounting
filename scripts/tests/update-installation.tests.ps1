@@ -217,6 +217,32 @@ exit 7
     Check 'no service decision: refused' ($code -ne 0)
     Check 'no service decision: nothing ran' (-not (Test-Path (Join-Path $c.Case 'call.txt')))
     Check 'no service decision: installation untouched' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
+
+    # The packaged public trust anchors survive an update and are never silently dropped or replaced.
+    $trust = '{"formatVersion":1,"licenseKeys":{"l1":"A"},"provisioningKeys":{"p1":"B"},"revocationKeys":{"r1":"C"}}'
+    $c = New-Case 0
+    Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
+    $code = Invoke-Update $c
+    Check 'vendor trust: a package without the file keeps the installed one' (($code -eq 0) -and
+        (Get-Content (Join-Path $c.Install 'vendor-trust.json')) -ceq $trust)
+
+    foreach ($replacement in $trust.Replace('"l1":"A"', '"l2":"A"'), $trust.Replace('"r1":"C"', '"r1":"D"')) {
+        $c = New-Case 0
+        Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
+        Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $replacement
+        $code = Invoke-Update $c
+        Check 'vendor trust: a missing or changed key is refused' (($code -ne 0) -and ($c.Output -match 'vendor-trust'))
+        Check 'vendor trust: refused before anything ran or changed' (-not (Test-Path (Join-Path $c.Case 'call.txt')) -and
+            -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
+    }
+
+    $c = New-Case 0
+    Set-Content -Path (Join-Path $c.Install 'vendor-trust.json') -Value $trust
+    $rotated = $trust.Replace('"l1":"A"', '"l1":"A","l2":"E"')
+    Set-Content -Path (Join-Path $c.Package 'vendor-trust.json') -Value $rotated
+    $code = Invoke-Update $c
+    Check 'vendor trust: added keys are installed' (($code -eq 0) -and
+        (Get-Content (Join-Path $c.Install 'vendor-trust.json')) -ceq $rotated)
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

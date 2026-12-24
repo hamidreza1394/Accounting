@@ -29,6 +29,10 @@ public static class LicensingActivationEndpoints
             .AllowAnonymous()
             .WithMetadata(new RequestSizeLimitAttribute(MaximumBodyBytes))
             .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
+        api.MapPost("/licensing/activation/inspect", InspectAsync)
+            .AllowAnonymous()
+            .WithMetadata(new RequestSizeLimitAttribute(MaximumBodyBytes))
+            .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
         return api;
     }
 
@@ -92,37 +96,50 @@ public static class LicensingActivationEndpoints
         });
     }
 
-    private sealed record ActivationRequest(string? BundleJson, bool ConfirmSoftwareProviderRisk);
+    // Not records: nothing may ever print the password through a generated ToString.
+    private sealed class AdministratorRequest
+    {
+        public string? UserName { get; init; }
+        public string? Email { get; init; }
+        public string? Password { get; init; }
+    }
 
-    private static async Task<IResult> ActivateAsync(
+    private sealed class ActivationRequest
+    {
+        public string? BundleJson { get; init; }
+        public bool ConfirmSoftwareProviderRisk { get; init; }
+        public AdministratorRequest? Administrator { get; init; }
+    }
+
+    /// <summary>The guards shared by every anonymous POST of this surface, in their fixed order.</summary>
+    private static async Task<(IResult? Refusal, ActivationRequest? Request)> ReadGuardedRequestAsync(
         HttpContext context,
-        [FromServices] IAntiforgery antiforgery,
-        [FromServices] CustomerActivationService service,
-        [FromServices] ILoggerFactory loggerFactory,
-        [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        IAntiforgery antiforgery,
+        ILoggerFactory loggerFactory,
+        Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
         CancellationToken cancellationToken)
     {
         if (!IsEnabled(context))
-            return TypedResults.NotFound();
+            return (TypedResults.NotFound(), null);
 
         var logger = loggerFactory.CreateLogger("Server.Api.LicensingActivation");
         if (!IsLocalRequest(context))
         {
             logger.LogWarning("First activation refused: request is not local.");
-            return Fail(context, "activation_local_only", StatusCodes.Status403Forbidden);
+            return (Fail(context, "activation_local_only", StatusCodes.Status403Forbidden), null);
         }
 
         if (!globalLimiter.TryAcquire())
-            return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
+            return (Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests), null);
 
         // L-2: cheap structural refusals before the anti-forgery validation and any body read.
         if (context.Request.ContentLength is > MaximumBodyBytes)
-            return Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge);
+            return (Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge), null);
         if (!(context.Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) ?? false))
-            return Fail(context, "activation_content_type_invalid", StatusCodes.Status415UnsupportedMediaType);
+            return (Fail(context, "activation_content_type_invalid", StatusCodes.Status415UnsupportedMediaType), null);
 
         if (!await antiforgery.IsRequestValidAsync(context))
-            return Fail(context, "activation_antiforgery_invalid", StatusCodes.Status400BadRequest);
+            return (Fail(context, "activation_antiforgery_invalid", StatusCodes.Status400BadRequest), null);
 
         // Bounded read independent of Content-Length (chunked bodies included).
         var buffer = new MemoryStream();
@@ -131,7 +148,7 @@ public static class LicensingActivationEndpoints
         while ((read = await context.Request.Body.ReadAsync(chunk, cancellationToken)) > 0)
         {
             if (buffer.Length + read > MaximumBodyBytes)
-                return Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge);
+                return (Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge), null);
             buffer.Write(chunk, 0, read);
         }
 
@@ -146,14 +163,55 @@ public static class LicensingActivationEndpoints
             request = null;
         }
 
-        if (request is null)
-            return Fail(context, "activation_bundle_invalid", StatusCodes.Status400BadRequest);
+        return request is null
+            ? (Fail(context, "activation_bundle_invalid", StatusCodes.Status400BadRequest), null)
+            : (null, request);
+    }
 
+    private static async Task<IResult> InspectAsync(
+        HttpContext context,
+        [FromServices] IAntiforgery antiforgery,
+        [FromServices] CustomerActivationService service,
+        [FromServices] ILoggerFactory loggerFactory,
+        [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        CancellationToken cancellationToken)
+    {
+        var (refusal, request) = await ReadGuardedRequestAsync(
+            context, antiforgery, loggerFactory, globalLimiter, cancellationToken);
+        if (refusal is not null)
+            return refusal;
+
+        var inspection = await service.InspectAsync(request!.BundleJson, cancellationToken);
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        return inspection.Success
+            ? TypedResults.Ok(new { inspection.CompanyName, inspection.RequiresAdministrator })
+            : Fail(context, inspection.ErrorCode!, MapStatus(inspection.ErrorCode));
+    }
+
+    private static async Task<IResult> ActivateAsync(
+        HttpContext context,
+        [FromServices] IAntiforgery antiforgery,
+        [FromServices] CustomerActivationService service,
+        [FromServices] ILoggerFactory loggerFactory,
+        [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        CancellationToken cancellationToken)
+    {
+        var (refusal, request) = await ReadGuardedRequestAsync(
+            context, antiforgery, loggerFactory, globalLimiter, cancellationToken);
+        if (refusal is not null)
+            return refusal;
+
+        var administrator = request!.Administrator is { } typed
+            ? new Infrastructure.Provisioning.CustomerProvisioningAdministrator(
+                typed.UserName ?? string.Empty, typed.Email ?? string.Empty, typed.Password ?? string.Empty)
+            : null;
         var result = await service.ActivateAsync(
             request.BundleJson,
             request.ConfirmSoftwareProviderRisk,
             context.Connection.RemoteIpAddress?.ToString(),
-            cancellationToken);
+            cancellationToken,
+            administrator);
 
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
@@ -162,7 +220,8 @@ public static class LicensingActivationEndpoints
 
         return TypedResults.Ok(new
         {
-            phase = "bootstrap_pending",
+            // Without a token to redeem (local administrator) the installation is finished.
+            phase = administrator is null ? "bootstrap_pending" : "completed",
             alreadyActivated = result.AlreadyActivated,
             licenseStatus = result.LicenseStatus,
             companies = result.Companies.Select(company => new
@@ -190,6 +249,7 @@ public static class LicensingActivationEndpoints
             "provisioning_apply_busy" or "provisioning_acknowledgement_missing" or "offline_revocation_sequence_invalid" => StatusCodes.Status409Conflict,
         "installation_not_configured" or "installation_identity_key_unavailable" or "installation_identity_proof_failed" or
             "installation_identity_proof_unavailable" or "offline_revocation_unavailable" or "license_audit_unavailable" or
+            "installation_binding_unavailable" or
             "provisioning_acknowledgement_signer_unavailable" or "provisioning_acknowledgement_signer_key_untrusted" or
             "provisioning_acknowledgement_signature_invalid" or "provisioning_seat_enforcement_unavailable" or
             "provisioning_license_unavailable" or

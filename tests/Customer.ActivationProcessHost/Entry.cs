@@ -140,6 +140,13 @@ internal static class Entry
     private sealed class ConsumerStep(OfflineRevocationConsumer consumer, IOfflineRevocationKeyResolver keys, FileRevocationState state)
         : IActivationRevocationStep
     {
+        public async Task<ActivationRevocationStepResult> VerifyAsync(OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
+        {
+            var verified = await new OfflineRevocationConsumer(keys, new ScratchState(), TimeProvider.System).ApplyAsync(snapshot, cancellationToken);
+            return verified.Success ? ActivationRevocationStepResult.Applied()
+                : ActivationRevocationStepResult.Failed(verified.ErrorCode ?? "offline_revocation_unavailable");
+        }
+
         public async Task<ActivationRevocationStepResult> ApplyAsync(OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
         {
             using var probe = JsonDocument.Parse(snapshot.PayloadJson);

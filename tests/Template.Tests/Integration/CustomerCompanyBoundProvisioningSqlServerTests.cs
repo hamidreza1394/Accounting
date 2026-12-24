@@ -455,9 +455,59 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
                 .ApplyAsync(harness.NewPackage("forged-admin", "company-ref-0001"), TestContext.Current.CancellationToken);
 
             Assert.False(result.Success);
-            Assert.Equal("provisioning_license_not_installed", result.ErrorCode);
+            // A missing revocation snapshot is momentary: nothing is stored, so the file is not poisoned.
+            Assert.Equal(
+                scenario == "no-revocation-snapshot"
+                    ? "provisioning_license_unavailable"
+                    : "provisioning_license_not_installed",
+                result.ErrorCode);
             Assert.Equal(0, await context.Companies.CountAsync(TestContext.Current.CancellationToken));
             Assert.Equal(0, await context.Users.CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Fact]
+    public async Task APackageImportedWithoutAnyLicense_IsStillRejectedFinally()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            await using var context = harness.CreateContext();
+
+            var result = await harness.CreateServiceWithRealEvaluator(context)
+                .ApplyAsync(harness.NewPackage("early-admin", "company-ref-0001"), TestContext.Current.CancellationToken);
+
+            Assert.Equal("provisioning_license_not_installed", result.ErrorCode);
+            Assert.NotNull(result.Acknowledgement);
+        });
+    }
+
+    [Fact]
+    public async Task MomentarilyUnusableLicense_IsRetryable_AndTheSameFileSucceedsAfterwards()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            await using var context = harness.CreateContext();
+            await harness.SeedSignedLicenseAsync(context, "company-ref-0001", harness.Settings.InstallationId);
+            var package = harness.NewPackage("retry-admin", "company-ref-0001");
+
+            var first = await harness.CreateServiceWithRealEvaluator(context)
+                .ApplyAsync(package, TestContext.Current.CancellationToken);
+            Assert.Equal("provisioning_license_unavailable", first.ErrorCode);
+            Assert.Null(first.Acknowledgement);
+            Assert.Equal(0, await context.SecurityAuditEvents.CountAsync(
+                item => item.EventType == "ProvisioningRejected", TestContext.Current.CancellationToken));
+
+            await harness.ApplyRevocationSnapshotAsync(context);
+            context.ChangeTracker.Clear();
+            var second = await harness.CreateServiceWithRealEvaluator(context)
+                .ApplyAsync(package, TestContext.Current.CancellationToken);
+
+            Assert.True(second.Success, second.ErrorCode);
+            Assert.False(second.Replayed);
         });
     }
 

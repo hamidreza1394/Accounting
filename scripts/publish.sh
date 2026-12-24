@@ -7,7 +7,8 @@
 #   5. dotnet publish of the server (net10.0, Release)
 #   6. checks of the publish output: app/index.html, its JS/CSS, fonts and images
 #   7. G2 content guard (D-041): package allow-list, no Vendor assemblies / private-key material
-# Usage: scripts/publish.sh [output-directory]   (default: artifacts/publish)
+# Usage: scripts/publish.sh [output-directory] [--vendor-trust-file <public-keys.json>]   (default: artifacts/publish)
+# --vendor-trust-file packages the public trust anchors as vendor-trust.json beside the server.
 # The output directory is validated before anything is built or deleted
 # (scripts/lib/publish-output.sh). FARANOU_PUBLISH_PREPARE_ONLY=1 stops after that step
 # (used by scripts/tests/publish-output.test.sh).
@@ -17,7 +18,41 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=lib/publish-output.sh
 source "$repo_root/scripts/lib/publish-output.sh"
 
-if [ "$#" -gt 0 ]; then requested="$1"; else requested="$repo_root/artifacts/publish"; fi
+requested=""
+requested_given=""
+vendor_trust=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --vendor-trust-file)
+      [ "$#" -ge 2 ] || { echo "publish: --vendor-trust-file needs a path" >&2; exit 1; }
+      vendor_trust="$2"; shift 2 ;;
+    --vendor-trust-file=*) vendor_trust="${1#*=}"; shift ;;
+    -*) echo "publish: unknown option $1" >&2; exit 1 ;;
+    *)
+      [ -z "$requested_given" ] || { echo "publish: give one output directory" >&2; exit 1; }
+      requested="$1"; requested_given=1; shift ;;
+  esac
+done
+[ -n "$requested_given" ] || requested="$repo_root/artifacts/publish"
+
+if [ -n "$vendor_trust" ]; then
+  # Early refusal only; the server validates every key strictly at start.
+  [ -f "$vendor_trust" ] || { echo "publish: the vendor trust file does not exist" >&2; exit 1; }
+  vendor_trust="$(realpath -- "$vendor_trust")"
+  if grep -qi 'PRIVATE' "$vendor_trust"; then
+    echo "publish: the vendor trust file must contain public keys only." >&2; exit 1
+  fi
+  node -e '
+    const trust = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, ""));
+    for (const purpose of ["licenseKeys", "provisioningKeys", "revocationKeys"]) {
+      if (!trust[purpose] || !Object.keys(trust[purpose]).length) {
+        console.error(`publish: the vendor trust file has no ${purpose}.`);
+        process.exit(1);
+      }
+    }' "$vendor_trust"
+else
+  echo "publish: WARNING: no --vendor-trust-file; the package carries no vendor trust anchors." >&2
+fi
 output="$(faranou_resolve_output "$requested" "$repo_root")"
 faranou_prepare_output "$output"
 echo "==> Output directory: $output"
@@ -50,6 +85,10 @@ ls "$output"/wwwroot/app/assets/*.css >/dev/null 2>&1 || { echo "no stylesheet i
 # The same static check as above, now against the publish output: every font, image and
 # bundle that the client references must be present in the published wwwroot.
 node "$repo_root/ClientApp/scripts/check-offline-build.mjs" --wwwroot "$output/wwwroot"
+
+if [ -n "$vendor_trust" ]; then
+  cp -- "$vendor_trust" "$output/vendor-trust.json"
+fi
 
 echo "==> Publish output: G2 content guard (D-041 allow-list; no Vendor assemblies / private keys)"
 faranou_assert_customer_publish_clean "$output"

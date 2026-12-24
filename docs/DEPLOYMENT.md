@@ -10,6 +10,7 @@ scripts/smoke-published-app.sh /srv/faranou/release-2026-10-20   # اختیار�
 ```powershell
 pwsh scripts/publish.ps1 -Output D:\Deploy\Faranou\release-2026-10-20   # Windows
 ```
+- **بستهٔ مشتری (D-164):** کلیدهای عمومی فروشنده را با `--vendor-trust-file <public-keys.json>` (در PowerShell: `-VendorTrustFile`) همراه بسته کنید؛ بدون آن نصب تازه فقط با پیکربندی دستی کلیدها فعال می‌شود. هر بستهٔ ارتقا باید همهٔ kidهای قبلی را با همان مقدار داشته باشد.
 - ترتیب ثابت: `npm ci` ← typecheck و تست کلاینت ← `npm run build` ← بررسی آفلاین ← `dotnet publish` (net10.0، Release) ← بررسی خروجی (`wwwroot/app/index.html`، JS، CSS، فونت و تصاویر).
 - **محافظ پوشه خروجی:** مسیر پیش از هر حذف به مسیر مطلق و canonical تبدیل می‌شود. اسکریپت این مسیرها را رد می‌کند و چیزی حذف نمی‌کند: ریشه فایل‌سیستم/درایو، ریشه مخزن، پوشه خانه، پوشه جاری یا هر والد آن‌ها، هر مسیر داخل مخزن به‌جز `artifacts/<name>`، پیوند نمادین (یا مسیری زیر آن)، فایل، و پوشه غیرخالی که نشانگر `.faranou-publish-output` انتشار قبلی را ندارد. پیش‌فرض (`artifacts/publish`) همچنان کار می‌کند. Bash و PowerShell قواعد یکسان دارند و هر دو در CI تست می‌شوند (PowerShell روی Windows واقعی و روی Linux).
 

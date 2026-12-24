@@ -150,6 +150,26 @@ function Read-InstalledPackageManifest {
     return $table
 }
 
+# An upgrade must never lose a packaged trust anchor: every key the installed vendor-trust.json names has to be
+# in the new one with the same value. A package without the file keeps the installed one.
+function Assert-VendorTrustPreserved([string] $InstalledPath, [string] $PackagedPath) {
+    if (-not (Test-Path -LiteralPath $InstalledPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $PackagedPath -PathType Leaf)) { return }
+    $installed = Get-Content -LiteralPath $InstalledPath -Raw | ConvertFrom-Json
+    $packaged = Get-Content -LiteralPath $PackagedPath -Raw | ConvertFrom-Json
+    foreach ($purpose in 'licenseKeys', 'provisioningKeys', 'revocationKeys') {
+        $old = $installed.PSObject.Properties[$purpose]
+        if (-not $old) { continue }
+        $new = $packaged.PSObject.Properties[$purpose]
+        foreach ($key in $old.Value.PSObject.Properties) {
+            $replacement = if ($new) { $new.Value.PSObject.Properties[$key.Name] } else { $null }
+            if (-not $replacement -or [string]$replacement.Value -cne [string]$key.Value) {
+                throw "The package vendor-trust.json lacks or changes the installed $purpose entry '$($key.Name)'. Publish it with every previously packaged key; nothing was changed."
+            }
+        }
+    }
+}
+
 function Test-IsWindows { $PSVersionTable.PSEdition -ne 'Core' -or $IsWindows }
 
 # Access rules (including disabled inheritance) of a path of the old installation, applied to its new copy.
@@ -320,6 +340,10 @@ try {
             $wasRunning = $service.Status -ne 'Stopped'
         }
 
+        # Before anything is copied or stopped.
+        $installedTrust = Join-Path $install 'vendor-trust.json'
+        Assert-VendorTrustPreserved $installedTrust (Join-Path $package 'vendor-trust.json')
+
         # Set first: a copy that fails half way is this run's folder too.
         $stagedCreated = $true
         Copy-Item -LiteralPath $package -Destination $staged -Recurse
@@ -335,6 +359,12 @@ try {
                 Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force
                 Copy-AccessRules $existing (Join-Path $staged $name)
             }
+        }
+
+        $stagedTrust = Join-Path $staged 'vendor-trust.json'
+        if ((Test-Path -LiteralPath $installedTrust -PathType Leaf) -and -not (Test-Path -LiteralPath $stagedTrust)) {
+            Copy-Item -LiteralPath $installedTrust -Destination $stagedTrust
+            Copy-AccessRules $installedTrust $stagedTrust
         }
 
         $oldWeb = Join-Path $install 'web.config'

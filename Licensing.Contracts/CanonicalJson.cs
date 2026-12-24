@@ -86,6 +86,7 @@ public static class CanonicalJson
 				})
 				.OrderBy(company => company?.CompanyReference, StringComparer.Ordinal)
 				.ToArray();
+			dto.DeploymentModel = payload.DeploymentModel;
 		}
 
 		return JsonSerializer.Serialize(dto, Options);
@@ -253,7 +254,8 @@ public static class CanonicalJson
 		{
 			SupportUntilUtc = supportUntil,
 			UpdatesUntilUtc = updatesUntil,
-			CompanyEntitlements = companies
+			CompanyEntitlements = companies,
+			DeploymentModel = dto.DeploymentModel
 		};
 		return true;
 	}
@@ -328,6 +330,8 @@ public static class CanonicalJson
 		public int Sequence { get; set; }
 		public LimitsDto? Limits { get; set; }
 		public CompanyEntitlementDto?[]? CompanyEntitlements { get; set; }
+		// Last, and omitted when null, so payloads without it keep their historical bytes.
+		public string? DeploymentModel { get; set; }
 	}
 
 	private sealed class LimitsDto

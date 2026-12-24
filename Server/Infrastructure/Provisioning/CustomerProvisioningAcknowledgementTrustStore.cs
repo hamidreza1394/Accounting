@@ -19,7 +19,9 @@ public interface ICustomerProvisioningAcknowledgementTrustStore
 /// (Provisioning:TrustedAcknowledgementKeys:&lt;keyId&gt; = Base64 SubjectPublicKeyInfo of an ECDSA P-256 key).
 /// Revocation is explicit and independent from retaining the public key for historical audit.
 /// </summary>
-public sealed class ConfigurationCustomerProvisioningAcknowledgementTrustStore(IConfiguration configuration)
+public sealed class ConfigurationCustomerProvisioningAcknowledgementTrustStore(
+    IConfiguration configuration,
+    Licensing.InstallationBindingStore? binding = null)
     : ICustomerProvisioningAcknowledgementTrustStore
 {
     public const string SectionPath = "Provisioning:TrustedAcknowledgementKeys";
@@ -39,7 +41,24 @@ public sealed class ConfigurationCustomerProvisioningAcknowledgementTrustStore(I
             return false;
         }
 
-        return ConfigurationTrustedPublicKeys.TryRead(configuration, SectionPath, keyId, out subjectPublicKeyInfo);
+        if (ConfigurationTrustedPublicKeys.TryRead(configuration, SectionPath, keyId, out subjectPublicKeyInfo))
+            return true;
+
+        // This installation's own acknowledgement key, created during its first activation. Configuration wins.
+        if (configuration[SectionPath + ":" + keyId] is not null ||
+            binding?.TryGetCurrent() is not { AcknowledgementPublicKey: { } local } current ||
+            !string.Equals(current.AcknowledgementKeyId, keyId, StringComparison.Ordinal))
+            return false;
+
+        try
+        {
+            subjectPublicKeyInfo = System.Convert.FromBase64String(local);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static bool IsValidKeyId(string? keyId) =>

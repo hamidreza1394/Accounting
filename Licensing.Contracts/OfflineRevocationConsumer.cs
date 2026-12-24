@@ -38,6 +38,17 @@ public interface IOfflineRevocationStateStore
         OfflineRevocationListEnvelope envelope,
         string snapshotDigest,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="TryApplyAsync"/> for a snapshot that may already have expired. Stores that re-check freshness
+    /// override this; the default keeps their behaviour.
+    /// </summary>
+    Task<bool> TryApplyAllowingExpiredAsync(
+        OfflineRevocationList list,
+        OfflineRevocationListEnvelope envelope,
+        string snapshotDigest,
+        CancellationToken cancellationToken = default) =>
+        TryApplyAsync(list, envelope, snapshotDigest, cancellationToken);
 }
 
 /// <summary>Raised when the configured hardware rollback anchor cannot be trusted or accessed.</summary>
@@ -140,8 +151,15 @@ public sealed class OfflineRevocationConsumer
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
+    public Task<OfflineRevocationApplyResult> ApplyAsync(
+        OfflineRevocationListEnvelope? envelope,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(envelope, allowExpired: false, cancellationToken);
+
+    /// <param name="allowExpired">True only for a license accepted by <see cref="ExpiredRevocationSnapshotTolerance"/>.</param>
     public async Task<OfflineRevocationApplyResult> ApplyAsync(
         OfflineRevocationListEnvelope? envelope,
+        bool allowExpired,
         CancellationToken cancellationToken = default)
     {
         if (envelope is null)
@@ -156,13 +174,7 @@ public sealed class OfflineRevocationConsumer
 
         // Verify the signed payload before touching the hardware anchor. Invalid or untrusted
         // requests must not be able to consume TPM authorization attempts.
-        if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                envelope,
-                trustedKey.Span,
-                _timeProvider.GetUtcNow(),
-                0,
-                out var list,
-                out var errorCode) || list is null)
+        if (!TryVerify(envelope, trustedKey.Span, allowExpired, out var list, out var errorCode) || list is null)
         {
             return OfflineRevocationApplyResult.Rejected(errorCode);
         }
@@ -179,13 +191,7 @@ public sealed class OfflineRevocationConsumer
 
         // State access can block on SQL/TPM operations. Revalidate freshness after that wait
         // and immediately before attempting to persist/extend the snapshot.
-        if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                envelope,
-                trustedKey.Span,
-                _timeProvider.GetUtcNow(),
-                0,
-                out list,
-                out errorCode) || list is null)
+        if (!TryVerify(envelope, trustedKey.Span, allowExpired, out list, out errorCode) || list is null)
         {
             return OfflineRevocationApplyResult.Rejected(errorCode);
         }
@@ -203,7 +209,9 @@ public sealed class OfflineRevocationConsumer
         bool applied;
         try
         {
-            applied = await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
+            applied = allowExpired
+                ? await _stateStore.TryApplyAllowingExpiredAsync(list, envelope, digest, cancellationToken)
+                : await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException)
         {
@@ -218,18 +226,49 @@ public sealed class OfflineRevocationConsumer
         // TryApplyAsync acquires its own application lock. The envelope can expire while waiting
         // for that second lock, so classify expiry again before treating a false result as a
         // sequence conflict (which would trigger applier reconciliation).
-        return list.ExpiresAtUtc <= _timeProvider.GetUtcNow()
+        return !allowExpired && list.ExpiresAtUtc <= _timeProvider.GetUtcNow()
             ? OfflineRevocationApplyResult.Rejected("offline_revocation_payload_invalid")
             : OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
+    }
+
+    private bool TryVerify(
+        OfflineRevocationListEnvelope envelope,
+        ReadOnlySpan<byte> trustedKey,
+        bool allowExpired,
+        out OfflineRevocationList? list,
+        out string errorCode) =>
+        allowExpired
+            ? OfflineRevocationListValidator.TryValidateAndVerifyAllowingExpired(
+                envelope, trustedKey, _timeProvider.GetUtcNow(), 0, out list, out errorCode)
+            : OfflineRevocationListValidator.TryValidateAndVerify(
+                envelope, trustedKey, _timeProvider.GetUtcNow(), 0, out list, out errorCode);
+
+    /// <summary>
+    /// Runtime check for an already validated license. Only a license accepted by
+    /// <see cref="ExpiredRevocationSnapshotTolerance"/> may be checked against an expired snapshot.
+    /// </summary>
+    public Task<OfflineRevocationCheckResult> CheckAsync(
+        LicensePayload payload,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return CheckCoreAsync(
+            payload.LicenseId, ExpiredRevocationSnapshotTolerance.AppliesTo(payload), cancellationToken);
     }
 
     /// <summary>
     /// A missing or expired snapshot is Unavailable, never equivalent to NotRevoked.
     /// Callers must fail closed when IsAvailable is false.
     /// </summary>
-    public async Task<OfflineRevocationCheckResult> CheckAsync(
+    public Task<OfflineRevocationCheckResult> CheckAsync(
         string licenseId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CheckCoreAsync(licenseId, allowExpired: false, cancellationToken);
+
+    private async Task<OfflineRevocationCheckResult> CheckCoreAsync(
+        string licenseId,
+        bool allowExpired,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(licenseId))
         {
@@ -237,7 +276,7 @@ public sealed class OfflineRevocationConsumer
         }
 
         var current = await _stateStore.GetCurrentAsync(cancellationToken);
-        if (current is null || current.ExpiresAtUtc <= _timeProvider.GetUtcNow())
+        if (current is null || !allowExpired && current.ExpiresAtUtc <= _timeProvider.GetUtcNow())
         {
             return new OfflineRevocationCheckResult(OfflineRevocationCheckStatus.Unavailable, current?.Sequence);
         }

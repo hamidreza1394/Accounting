@@ -38,6 +38,17 @@ public sealed class UnavailableCustomerProvisioningAcknowledgementSigningProvide
             false, null, null, "provisioning_acknowledgement_signer_unavailable"));
 }
 
+/// <summary>
+/// The first administrator of a schema v6 package, typed by the customer and already validated by the caller.
+/// Deliberately not a record: a generated <c>ToString</c> would print the password.
+/// </summary>
+public sealed class CustomerProvisioningAdministrator(string userName, string email, string password)
+{
+    public string UserName { get; } = userName;
+    public string Email { get; } = email;
+    public string Password { get; } = password;
+}
+
 public sealed record CustomerProvisioningApplyResult(
     bool Success,
     bool Replayed,
@@ -70,6 +81,11 @@ public sealed class CustomerProvisioningApplyService
     private const string NotEntitledForCompany = "provisioning_not_entitled_for_company";
     private const string CompanyReferenceConflict = "provisioning_company_reference_conflict";
     private const string CompanyCapacityExceeded = "provisioning_company_capacity_exceeded";
+
+    // Schema v6 carries no administrator: only the first activation can supply one.
+    public const string AdministratorRequired = "provisioning_administrator_required";
+    public const string AdministratorConflict = "provisioning_initial_admin_conflict";
+    private const string LicenseUnavailable = "provisioning_license_unavailable";
 
     // D-089: CustomerReference -> Tenant resolution fails closed without auto-creating a Tenant.
     public const string TenantNotFound = "provisioning_tenant_not_found";
@@ -124,13 +140,56 @@ public sealed class CustomerProvisioningApplyService
         _seatEnforcementOptions = seatEnforcementOptions?.Value;
     }
 
+    /// <summary>
+    /// Proves, without writing anything, that the acknowledgement signer works and that its key is trusted, so a
+    /// caller can stop before it changes state that an unsignable apply would leave half done. The signed bytes
+    /// are not acknowledgement JSON and can never be accepted as one.
+    /// </summary>
+    public async Task<string?> CheckAcknowledgementSignerAsync(CancellationToken cancellationToken)
+    {
+        var probe = Encoding.UTF8.GetBytes("faranou:acknowledgement-signer-probe:v1:" + Guid.NewGuid().ToString("N"));
+        CustomerProvisioningAcknowledgementSigningResult signing;
+        try
+        {
+            signing = await _acknowledgementSigner.SignAsync(probe, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogError(
+                "The acknowledgement signing provider failed with {ExceptionType}.", exception.GetType().Name);
+            return SignerUnavailable;
+        }
+
+        if (signing is null || !signing.Success || string.IsNullOrWhiteSpace(signing.KeyId) ||
+            string.IsNullOrWhiteSpace(signing.SignatureBase64))
+            return SignerUnavailable;
+        if (!_acknowledgementTrustStore.TryGetPublicKey(signing.KeyId, out var trustedPublicKey))
+            return SignerKeyUntrusted;
+
+        try
+        {
+            using var publicKey = ECDsa.Create();
+            publicKey.ImportSubjectPublicKeyInfo(trustedPublicKey, out _);
+            return publicKey.VerifyData(
+                probe, System.Convert.FromBase64String(signing.SignatureBase64), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+                ? null
+                : SignatureInvalid;
+        }
+        catch (Exception exception) when (exception is FormatException or CryptographicException)
+        {
+            return SignatureInvalid;
+        }
+    }
+
     public async Task<CustomerProvisioningApplyResult> ApplyAsync(
         CustomerProvisioningPackage package,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CustomerProvisioningAdministrator? administrator = null)
     {
         try
         {
-            return await ApplyOnceAsync(package, cancellationToken);
+            return await ApplyOnceAsync(package, administrator, cancellationToken);
         }
         catch (Exception exception) when (Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
         {
@@ -145,10 +204,18 @@ public sealed class CustomerProvisioningApplyService
 
     private async Task<CustomerProvisioningApplyResult> ApplyOnceAsync(
         CustomerProvisioningPackage package,
+        CustomerProvisioningAdministrator? administrator,
         CancellationToken cancellationToken)
     {
         if (!_verifier.TryVerify(package, out var payload, out var verificationError) || payload is null)
             return Failure(verificationError);
+
+        var localAdministrator =
+            payload.SchemaVersion == CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion;
+        if (localAdministrator && administrator is null)
+            return Failure(AdministratorRequired);
+        var adminUserName = (localAdministrator ? administrator!.UserName : payload.InitialAdminUserName!).Trim();
+        var adminEmail = (localAdministrator ? administrator!.Email : payload.InitialAdminEmail!).Trim();
 
         var requestId = Guid.ParseExact(payload.RequestId, "D");
         var payloadHash = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(package.PayloadJson)))
@@ -335,8 +402,8 @@ public sealed class CustomerProvisioningApplyService
             return await StoreRejectedAcknowledgementAsync(
                 payload, payloadHash, parentResolution.ErrorCode, now, transaction, cancellationToken, resolvedTenantId);
 
-        var normalizedAdminUsername = payload.InitialAdminUserName!.Trim().ToLowerInvariant();
-        var normalizedAdminEmail = payload.InitialAdminEmail!.Trim().ToLowerInvariant();
+        var normalizedAdminUsername = adminUserName.ToLowerInvariant();
+        var normalizedAdminEmail = adminEmail.ToLowerInvariant();
         if (await _database.Users.AnyAsync(user =>
                 (user.TenantId == resolvedTenantId &&
                  user.Username != null &&
@@ -344,8 +411,11 @@ public sealed class CustomerProvisioningApplyService
                 user.EmailAddress.ToLower() == normalizedAdminEmail,
                 cancellationToken))
         {
+            // A locally typed name can simply be typed again, so it must not poison the signed request.
+            if (localAdministrator)
+                return Failure(AdministratorConflict);
             return await StoreRejectedAcknowledgementAsync(
-                payload, payloadHash, "provisioning_initial_admin_conflict", now, transaction, cancellationToken, resolvedTenantId);
+                payload, payloadHash, AdministratorConflict, now, transaction, cancellationToken, resolvedTenantId);
         }
 
         var company = new Domain.Company
@@ -370,6 +440,11 @@ public sealed class CustomerProvisioningApplyService
             // (never from an installed-license row on its own). Without an evaluator the package is rejected.
             var license = CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
                 runtimeEvaluation, payload.LicenseId, _settings.InstallationId);
+
+            // A licence that cannot be evaluated right now says nothing final about this package: nothing is
+            // stored, so the same file works once the licence, or its revocation state, is readable again.
+            if (runtimeEvaluation is { IsUsable: false } && IsMomentary(runtimeEvaluation.ErrorCode))
+                return Failure(LicenseUnavailable);
 
             if (license is null)
                 return await StoreRejectedAcknowledgementAsync(
@@ -497,12 +572,12 @@ public sealed class CustomerProvisioningApplyService
             IsActive = true
         };
 
-        var randomUnavailablePassword = CreateOpaqueSecret();
-        var admin = new Domain.User(payload.InitialAdminEmail!.Trim())
+        // Without a locally typed password the account stays unusable until the one-time enrollment.
+        var admin = new Domain.User(adminEmail)
         {
             TenantId = resolvedTenantId,
-            Username = payload.InitialAdminUserName!.Trim(),
-            Password = _passwordHasher.Hash(randomUnavailablePassword),
+            Username = adminUserName,
+            Password = _passwordHasher.Hash(localAdministrator ? administrator!.Password : CreateOpaqueSecret()),
             IsActive = true,
             IsSystemic = false,
             IsProgrammer = false,
@@ -566,10 +641,12 @@ public sealed class CustomerProvisioningApplyService
             FiscalPeriodId = fiscalPeriod.Id,
             AdminUserId = admin.Id,
             EnrollmentTokenHash = HashHex(enrollmentToken),
-            EnrollmentExpiresAtUtc = now.Add(EnrollmentLifetime),
-            EnrollmentConsumedAtUtc = null,
+            // With a local password the enrollment is consumed in this same transaction and its token is
+            // never handed out, so no usable bootstrap secret ever exists.
+            EnrollmentExpiresAtUtc = localAdministrator ? now : now.Add(EnrollmentLifetime),
+            EnrollmentConsumedAtUtc = localAdministrator ? now : null,
             AppliedAtUtc = now,
-            MustChangePassword = true
+            MustChangePassword = !localAdministrator
         };
 
         var acknowledgement = CreateAcknowledgement(payload, payloadHash, "Applied", null, now);
@@ -644,8 +721,13 @@ public sealed class CustomerProvisioningApplyService
             return Failure("provisioning_apply_conflict");
         }
 
-        return new CustomerProvisioningApplyResult(true, false, null, signedAcknowledgement, enrollmentToken);
+        return new CustomerProvisioningApplyResult(
+            true, false, null, signedAcknowledgement, localAdministrator ? null : enrollmentToken);
     }
+
+    private static bool IsMomentary(string? licenseEvaluationError) => licenseEvaluationError is
+        "license_state_unavailable" or
+        "offline_revocation_unavailable" or "offline_revocation_anchor_unavailable";
 
     /// <summary>
     /// Subsystems the installed v1 licence sells beyond the licence version the package was made for. Unknown

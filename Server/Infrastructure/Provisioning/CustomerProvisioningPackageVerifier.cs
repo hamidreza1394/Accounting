@@ -18,17 +18,19 @@ public sealed class CustomerProvisioningPackageVerifier(
     public bool TryVerify(
         CustomerProvisioningPackage? package,
         out CustomerProvisioningPayload? payload,
+        out string errorCode) =>
+        TryVerify(package, options.Value, out payload, out errorCode);
+
+    /// <summary>
+    /// Trust, signature and content only, with no identity comparison: the first activation of an unconfigured
+    /// server learns its identity from this and then runs the full check against it.
+    /// </summary>
+    public bool TryVerifySignature(
+        CustomerProvisioningPackage? package,
+        out CustomerProvisioningPayload? payload,
         out string errorCode)
     {
         payload = null;
-        errorCode = "provisioning_consumer_not_configured";
-
-        var settings = options.Value;
-        if ((!settings.AllowAnyCustomerReference &&
-             (!IsValidReference(settings.CustomerReference) || settings.CustomerBoundaryId == Guid.Empty)) ||
-            !IsValidReference(settings.InstallationId))
-            return false;
-
         if (package is null)
         {
             errorCode = "provisioning_envelope_invalid";
@@ -41,13 +43,30 @@ public sealed class CustomerProvisioningPackageVerifier(
             return false;
         }
 
-        if (!CustomerProvisioningPackageValidator.TryValidateAndVerify(
-                package,
-                trustedPublicKey,
-                timeProvider.GetUtcNow(),
-                out payload,
-                out errorCode,
-                allowCompanyReference: true))
+        return CustomerProvisioningPackageValidator.TryValidateAndVerify(
+            package,
+            trustedPublicKey,
+            timeProvider.GetUtcNow(),
+            out payload,
+            out errorCode,
+            allowCompanyReference: true);
+    }
+
+    public bool TryVerify(
+        CustomerProvisioningPackage? package,
+        CustomerProvisioningSettings settings,
+        out CustomerProvisioningPayload? payload,
+        out string errorCode)
+    {
+        payload = null;
+        errorCode = "provisioning_consumer_not_configured";
+
+        if ((!settings.AllowAnyCustomerReference &&
+             (!IsValidReference(settings.CustomerReference) || settings.CustomerBoundaryId == Guid.Empty)) ||
+            !IsValidReference(settings.InstallationId))
+            return false;
+
+        if (!TryVerifySignature(package, out payload, out errorCode))
             return false;
 
         if (!settings.AllowAnyCustomerReference &&

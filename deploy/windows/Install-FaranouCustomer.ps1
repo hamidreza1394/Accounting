@@ -9,7 +9,10 @@ param(
     [string] $ServiceName = 'FaranouCustomer',
     [string] $DisplayName = 'Faranou Customer Service',
     [string] $InstallationId,
-    [string] $StartupDiagnosticsPath
+    [string] $StartupDiagnosticsPath,
+    # How long the browser first-activation page stays open after a fresh install.
+    [ValidateRange(1, 90)]
+    [int] $FirstActivationDays = 14
 )
 
 Set-StrictMode -Version Latest
@@ -64,6 +67,95 @@ function Ensure-FaranouEventSource {
     }
 }
 
+# A missing section or value is a normal configuration; StrictMode would throw on direct property access.
+function Get-InstallationIdValue($Configuration) {
+    if ($null -eq $Configuration) { throw 'The configuration file is empty.' }
+    $section = $Configuration.PSObject.Properties['Provisioning']
+    if (-not $section -or $null -eq $section.Value) { return '' }
+    $property = $section.Value.PSObject.Properties['InstallationId']
+    if (-not $property) { return '' }
+    return [string]$property.Value
+}
+
+function Get-Section($Parent, [string] $Name) {
+    if (-not $Parent.PSObject.Properties[$Name] -or $null -eq $Parent.$Name) {
+        $Parent | Add-Member -NotePropertyName $Name -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    return $Parent.$Name
+}
+
+function Set-Missing($Section, [string] $Name, $Value) {
+    if (-not $Section.PSObject.Properties[$Name]) {
+        $Section | Add-Member -NotePropertyName $Name -NotePropertyValue $Value
+    }
+}
+
+# Adds or replaces an absent or blank text value; an operator's value is never overwritten.
+function Set-Blank($Section, [string] $Name, [string] $Value) {
+    $property = $Section.PSObject.Properties[$Name]
+    if ($property -and -not [string]::IsNullOrWhiteSpace([string]$property.Value)) { return $false }
+    $Section | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
+    return $true
+}
+
+# An upgrade must never lose a packaged trust anchor: every key the installed vendor-trust.json names has to be
+# in the new one with the same value. A package without the file keeps the installed one.
+function Assert-VendorTrustPreserved([string] $InstalledPath, [string] $PackagedPath) {
+    if (-not (Test-Path -LiteralPath $InstalledPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $PackagedPath -PathType Leaf)) { return }
+    $installed = Get-Content -LiteralPath $InstalledPath -Raw | ConvertFrom-Json
+    $packaged = Get-Content -LiteralPath $PackagedPath -Raw | ConvertFrom-Json
+    foreach ($purpose in 'licenseKeys', 'provisioningKeys', 'revocationKeys') {
+        $old = $installed.PSObject.Properties[$purpose]
+        if (-not $old) { continue }
+        $new = $packaged.PSObject.Properties[$purpose]
+        foreach ($key in $old.Value.PSObject.Properties) {
+            $replacement = if ($new) { $new.Value.PSObject.Properties[$key.Name] } else { $null }
+            if (-not $replacement -or [string]$replacement.Value -cne [string]$key.Value) {
+                throw "The package vendor-trust.json lacks or changes the installed $purpose entry '$($key.Name)'. Publish it with every previously packaged key; nothing was changed."
+            }
+        }
+    }
+}
+
+# The identity a first activation stored in the data directory. Only files that do not exist count as absent.
+function Get-BoundInstallationId([string] $Directory) {
+    $primary = [IO.Path]::Combine($Directory, 'installation-binding.json')
+    $present = $false
+    foreach ($candidate in $primary, "$primary.bak") {
+        try {
+            $text = [IO.File]::ReadAllText($candidate)
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            continue
+        } catch {
+            $present = $true
+            continue
+        }
+        $present = $true
+        try {
+            $binding = $text | ConvertFrom-Json
+            $version = $binding.PSObject.Properties['formatVersion']
+            $identity = $binding.PSObject.Properties['installationId']
+            if ($version -and $version.Value -eq 1 -and $identity -and
+                -not [string]::IsNullOrWhiteSpace([string]$identity.Value)) {
+                return [string]$identity.Value
+            }
+        } catch {}
+    }
+    if ($present) {
+        throw "The installation binding file exists but cannot be read: $primary. Restore it from a backup of the data directory; nothing was changed."
+    }
+    return ''
+}
+
+function Get-DataDirectoryValue($Configuration) {
+    $section = if ($Configuration) { $Configuration.PSObject.Properties['Licensing'] }
+    if (-not $section -or $null -eq $section.Value) { return '' }
+    $property = $section.Value.PSObject.Properties['DataDirectory']
+    if (-not $property) { return '' }
+    return [string]$property.Value
+}
+
 Assert-Elevated
 Assert-SafeServiceName $ServiceName
 $resolvedPackage = (Resolve-Path -LiteralPath $PackagePath).Path
@@ -82,43 +174,71 @@ if (-not (Test-Path -LiteralPath $configPath -PathType Leaf) -and
     (Test-Path -LiteralPath $packageConfigPath -PathType Leaf)) {
     try {
         $packageConfig = Get-Content -LiteralPath $packageConfigPath -Raw | ConvertFrom-Json
-        $packageInstallationId = [string]$packageConfig.Provisioning.InstallationId
+        $packageInstallationId = Get-InstallationIdValue $packageConfig
     } catch {
         throw "Package production configuration is invalid; refusing to install an unverified installation identity. Details: $($_.Exception.Message)"
     }
-    if ($packageInstallationId -cnotmatch $installationIdPattern) {
-        throw 'Package appsettings.Production.json must contain a valid Provisioning.InstallationId.'
+    if (-not [string]::IsNullOrWhiteSpace($packageInstallationId)) {
+        if ($packageInstallationId -cnotmatch $installationIdPattern) {
+            throw 'Package appsettings.Production.json has an invalid Provisioning.InstallationId.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and
+            $requestedInstallationId -cne $packageInstallationId) {
+            throw 'The package InstallationId differs from the requested identity; refusing to install a mismatched license identity.'
+        }
+        $InstallationId = $packageInstallationId
     }
-    if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and
-        $requestedInstallationId -cne $packageInstallationId) {
-        throw 'The package InstallationId differs from the requested identity; refusing to install a mismatched license identity.'
-    }
-    $InstallationId = $packageInstallationId
 }
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
         $existingConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-        $existingInstallationId = [string]$existingConfig.Provisioning.InstallationId
+        $existingInstallationId = Get-InstallationIdValue $existingConfig
     } catch {
         throw "Existing production configuration is invalid; refusing to generate a replacement installation identity. Details: $($_.Exception.Message)"
     }
-    if ([string]::IsNullOrWhiteSpace($existingInstallationId)) {
-        throw 'Existing production configuration has no InstallationId; refusing to silently create a new installation identity.'
+    # An installation without a configured ID takes its identity from its first activation file.
+    # A blank installed ID takes the requested one; a set one is never rotated.
+    if (-not [string]::IsNullOrWhiteSpace($existingInstallationId)) {
+        if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and $requestedInstallationId -cne $existingInstallationId) {
+            throw 'The requested InstallationId differs from the installed identity; identity rotation requires a separate reviewed procedure.'
+        }
+        $InstallationId = $existingInstallationId
     }
-    if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and $requestedInstallationId -cne $existingInstallationId) {
-        throw 'The requested InstallationId differs from the installed identity; identity rotation requires a separate reviewed procedure.'
-    }
-    $InstallationId = $existingInstallationId
 }
-if ([string]::IsNullOrWhiteSpace($InstallationId)) {
-    Write-Warning 'No InstallationId was given. A random identity is saved, and a license issued by Vendor will not match it. Stop now and re-run with -InstallationId set to the installation code shown in Vendor (if already installed, remove appsettings.Production.json first).'
-    $InstallationId = [Guid]::NewGuid().ToString('D')
-}
-if ($InstallationId -cnotmatch $installationIdPattern) {
+# No identity is ever invented here: a server without one adopts it from the first signed activation file.
+if (-not [string]::IsNullOrWhiteSpace($InstallationId) -and $InstallationId -cnotmatch $installationIdPattern) {
     throw 'InstallationId must be the installation code shown in Vendor (8 to 64 characters: letters, digits, dot, underscore or hyphen).'
 }
 if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'DataPath must be separate from and outside the application directory.'
+}
+$defaultDataPath = "$env:ProgramData\Faranou\Customer"
+# An installation without a configured ID may hold one in installation-binding.json. It is read where the
+# installed service reads it, and it stays there: it is never rotated or copied into the configuration.
+$identityFromBinding = $false
+$configuredIdentity = ''
+$bindingDirectory = $dataFull
+if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    $configuredIdentity = $existingInstallationId
+    $bindingDirectory = Get-DataDirectoryValue $existingConfig
+    if ([string]::IsNullOrWhiteSpace($bindingDirectory)) { $bindingDirectory = $defaultDataPath }
+} elseif (Test-Path -LiteralPath $packageConfigPath -PathType Leaf) {
+    $packagedDirectory = Get-DataDirectoryValue $packageConfig
+    if (-not [string]::IsNullOrWhiteSpace($packagedDirectory)) { $bindingDirectory = $packagedDirectory }
+}
+if ([string]::IsNullOrWhiteSpace($configuredIdentity)) {
+    $boundInstallationId = Get-BoundInstallationId $bindingDirectory
+    if ($boundInstallationId) {
+        if (-not [string]::IsNullOrWhiteSpace($InstallationId) -and $InstallationId -cne $boundInstallationId) {
+            throw 'The requested InstallationId differs from the identity this server adopted (installation-binding.json); identity rotation requires a separate reviewed procedure.'
+        }
+        $identityFromBinding = $true
+    }
+}
+Assert-VendorTrustPreserved (Join-Path $installFull 'vendor-trust.json') (Join-Path $resolvedPackage 'vendor-trust.json')
+if ((Test-Path -LiteralPath $dataFull) -and
+    ((Get-Item -LiteralPath $dataFull -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'DataPath must be a real folder, not a link.'
 }
 $serviceAccount = "NT SERVICE\$ServiceName"
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -160,6 +280,11 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
         if (Test-Path -LiteralPath $previousConfig -PathType Leaf) {
             Copy-Item -LiteralPath $previousConfig -Destination $configPath -Force
         }
+        $previousTrust = Join-Path $installBackup 'vendor-trust.json'
+        $newTrust = Join-Path $installFull 'vendor-trust.json'
+        if ((Test-Path -LiteralPath $previousTrust -PathType Leaf) -and -not (Test-Path -LiteralPath $newTrust)) {
+            Copy-Item -LiteralPath $previousTrust -Destination $newTrust
+        }
     }
 
     # Keep the local activation transport client beside the service when installed from the
@@ -172,9 +297,39 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     # ASP.NET Core loads appsettings.Production.json by default. Keep it beside the app and never
     # replace it on update, so a stable installation ID cannot silently change between installs.
     $configPath = Join-Path $installFull 'appsettings.Production.json'
-    if (-not (Test-Path -LiteralPath $configPath)) {
-        $configuration = @{ Provisioning = @{ InstallationId = $InstallationId } } | ConvertTo-Json -Depth 8
-        [IO.File]::WriteAllText($configPath, $configuration, [Text.UTF8Encoding]::new($false))
+    $carriedOver = $installBackup -and
+        (Test-Path -LiteralPath (Join-Path $installBackup 'appsettings.Production.json') -PathType Leaf)
+    if (-not $carriedOver) {
+        # Fresh configuration: keep what the package ships and add only what is missing.
+        $configuration = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+            Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        } else {
+            [pscustomobject]@{}
+        }
+        if (-not $identityFromBinding -and -not [string]::IsNullOrWhiteSpace($InstallationId)) {
+            Set-Missing (Get-Section $configuration 'Provisioning') 'InstallationId' $InstallationId
+        }
+        $licensing = Get-Section $configuration 'Licensing'
+        Set-Missing $licensing 'DataDirectory' $dataFull
+        $firstActivation = Get-Section $licensing 'FirstActivation'
+        Set-Missing $firstActivation 'Enabled' $true
+        Set-Missing $firstActivation 'EnabledUntilUtc' ([DateTime]::UtcNow.AddDays($FirstActivationDays).ToString('o'))
+        [IO.File]::WriteAllText($configPath, ($configuration | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
+    } else {
+        # Carried-over configuration: rewritten only when something the service needs is absent.
+        $configuration = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        $changed = $false
+        if (-not $identityFromBinding -and -not [string]::IsNullOrWhiteSpace($InstallationId) -and
+            [string]::IsNullOrWhiteSpace((Get-InstallationIdValue $configuration))) {
+            $changed = Set-Blank (Get-Section $configuration 'Provisioning') 'InstallationId' $InstallationId
+        }
+        # The service may only write below DataPath; without this a custom DataPath would not be used.
+        if ($dataFull.TrimEnd('\', '/') -ine $defaultDataPath) {
+            if (Set-Blank (Get-Section $configuration 'Licensing') 'DataDirectory' $dataFull) { $changed = $true }
+        }
+        if ($changed) {
+            [IO.File]::WriteAllText($configPath, ($configuration | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
+        }
     }
 
     # Register/configure the service first: Windows materializes its Service SID only after this.
@@ -210,6 +365,12 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
 
     # Grant ACLs using the verified SID, avoiding account-name resolution (which fails with
     # ERROR_NONE_MAPPED on clean Windows runners). Preserve the minimum SYSTEM/Admin/service rights.
+    # Explicit entries or an owner somebody set before must not survive: own the tree, reset it, then grant.
+    # /L acts on a link itself and never on its target.
+    & icacls.exe $dataFull /setowner "*S-1-5-32-544" /T /L /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to set the data-directory owner (icacls exit $LASTEXITCODE)." }
+    & icacls.exe $dataFull /reset /T /L /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to reset the data-directory ACL (icacls exit $LASTEXITCODE)." }
     & icacls.exe $dataFull /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*$($serviceSid.Value):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Failed to set restricted data-directory ACL (icacls exit $LASTEXITCODE)." }
     & icacls.exe $installFull /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*$($serviceSid.Value):(OI)(CI)RX" | Out-Null
@@ -237,6 +398,13 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
         Assert-AclGrant $aclPath 'S-1-5-18' $fullControl
         Assert-AclGrant $aclPath 'S-1-5-32-544' $fullControl
     }
+    $dataAcl = Get-Acl -LiteralPath $dataFull
+    if ($dataAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') {
+        throw 'The data directory is not owned by Administrators.'
+    }
+    $unexpectedRules = @($dataAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+        Where-Object { $_.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544', $serviceSid.Value) })
+    if ($unexpectedRules.Count -gt 0) { throw 'The data directory ACL still grants access to another account.' }
     Assert-AclGrant $dataFull $serviceSid.Value $dataModify
     Assert-AclGrant $installFull $serviceSid.Value $readExecute
 

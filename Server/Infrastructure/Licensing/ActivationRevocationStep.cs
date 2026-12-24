@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Faranou.Licensing.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Infrastructure.Licensing;
 
@@ -23,6 +25,24 @@ public interface IActivationRevocationStep
     Task<ActivationRevocationStepResult> ApplyAsync(
         OfflineRevocationListEnvelope snapshot,
         CancellationToken cancellationToken);
+
+    /// <summary>Checks trust, signature and validity of the snapshot and writes nothing.</summary>
+    Task<ActivationRevocationStepResult> VerifyAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <see cref="ApplyAsync"/> for a license accepted by <see cref="ExpiredRevocationSnapshotTolerance"/>: an
+    /// expired snapshot is acceptable. The default stays strict.
+    /// </summary>
+    Task<ActivationRevocationStepResult> ApplyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) => ApplyAsync(snapshot, cancellationToken);
+
+    /// <summary>The write-free counterpart of <see cref="ApplyAllowingExpiredAsync"/>.</summary>
+    Task<ActivationRevocationStepResult> VerifyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) => VerifyAsync(snapshot, cancellationToken);
 }
 
 /// <summary>
@@ -37,6 +57,11 @@ public sealed class UnavailableActivationRevocationStep : IActivationRevocationS
         OfflineRevocationListEnvelope snapshot,
         CancellationToken cancellationToken) =>
         Task.FromResult(ActivationRevocationStepResult.Failed(ErrorCode));
+
+    public Task<ActivationRevocationStepResult> VerifyAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(ActivationRevocationStepResult.Failed(ErrorCode));
 }
 
 /// <summary>
@@ -46,17 +71,99 @@ public sealed class UnavailableActivationRevocationStep : IActivationRevocationS
 /// (anchor, state, audit, trust key) collapse to the fail-closed <see cref="UnavailableActivationRevocationStep.ErrorCode"/>;
 /// verification failures keep their specific code. The snapshot content is never logged here.
 /// </summary>
-public sealed class ApplierActivationRevocationStep(ICustomerOfflineRevocationApplier applier) : IActivationRevocationStep
+public sealed class ApplierActivationRevocationStep(
+    ICustomerOfflineRevocationApplier applier,
+    IServiceProvider? services = null,
+    TimeProvider? timeProvider = null) : IActivationRevocationStep
 {
-    public async Task<ActivationRevocationStepResult> ApplyAsync(
+    public Task<ActivationRevocationStepResult> ApplyAsync(
         OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) =>
+        ApplyCoreAsync(snapshot, allowExpired: false, cancellationToken);
+
+    public Task<ActivationRevocationStepResult> ApplyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) =>
+        ApplyCoreAsync(snapshot, allowExpired: true, cancellationToken);
+
+    private async Task<ActivationRevocationStepResult> ApplyCoreAsync(
+        OfflineRevocationListEnvelope snapshot,
+        bool allowExpired,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        var result = await applier.ApplyAsync(snapshot, null, cancellationToken);
-        return result.Success
-            ? ActivationRevocationStepResult.Applied()
-            : ActivationRevocationStepResult.Failed(Map(result.ErrorCode));
+        var result = allowExpired
+            ? await applier.ApplyAllowingExpiredAsync(snapshot, null, cancellationToken)
+            : await applier.ApplyAsync(snapshot, null, cancellationToken);
+        if (result.Success)
+            return ActivationRevocationStepResult.Applied();
+
+        // The applier reports a sequence refusal only after it verified the signature and validity, so an older
+        // snapshot (the file was issued before a later one was applied) has nothing left to add.
+        if (result.ErrorCode == CustomerOfflineRevocationApplyResult.SequenceInvalidCode &&
+            await IsSupersededByCurrentStateAsync(snapshot, allowExpired, cancellationToken))
+            return ActivationRevocationStepResult.Applied();
+
+        return ActivationRevocationStepResult.Failed(Map(result.ErrorCode));
+    }
+
+    public Task<ActivationRevocationStepResult> VerifyAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) => VerifyCore(snapshot, allowExpired: false);
+
+    public Task<ActivationRevocationStepResult> VerifyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope snapshot,
+        CancellationToken cancellationToken) => VerifyCore(snapshot, allowExpired: true);
+
+    private Task<ActivationRevocationStepResult> VerifyCore(OfflineRevocationListEnvelope snapshot, bool allowExpired)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        string errorCode;
+        try
+        {
+            var keys = services!.GetRequiredService<IOfflineRevocationKeyResolver>();
+            if (!keys.TryResolve(snapshot.KeyId ?? string.Empty, out var trustedKey) || trustedKey.IsEmpty)
+                errorCode = "offline_revocation_key_unknown";
+            else if (allowExpired
+                         ? OfflineRevocationListValidator.TryValidateAndVerifyAllowingExpired(
+                             snapshot, trustedKey.Span, (timeProvider ?? TimeProvider.System).GetUtcNow(), 0, out _, out errorCode)
+                         : OfflineRevocationListValidator.TryValidateAndVerify(
+                             snapshot, trustedKey.Span, (timeProvider ?? TimeProvider.System).GetUtcNow(), 0, out _, out errorCode))
+                return Task.FromResult(ActivationRevocationStepResult.Applied());
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            errorCode = UnavailableActivationRevocationStep.ErrorCode;
+        }
+
+        return Task.FromResult(ActivationRevocationStepResult.Failed(Map(errorCode)));
+    }
+
+    /// <summary>
+    /// Only a readable, anchor-verified newer state makes an older snapshot a no-op; it must also be unexpired
+    /// unless the license tolerates an expired one.
+    /// </summary>
+    private async Task<bool> IsSupersededByCurrentStateAsync(
+        OfflineRevocationListEnvelope snapshot, bool allowExpired, CancellationToken cancellationToken)
+    {
+        if (services is null)
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(snapshot.PayloadJson);
+            if (!document.RootElement.TryGetProperty("sequence", out var sequence) ||
+                !sequence.TryGetInt64(out var offered))
+                return false;
+
+            var current = await services.GetRequiredService<IOfflineRevocationStateStore>()
+                .GetCurrentAsync(cancellationToken);
+            return current is not null && offered < current.Sequence &&
+                (allowExpired || current.ExpiresAtUtc > (timeProvider ?? TimeProvider.System).GetUtcNow());
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     internal static string Map(string? errorCode) => errorCode switch

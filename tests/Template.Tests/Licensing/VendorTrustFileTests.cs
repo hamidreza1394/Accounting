@@ -1,0 +1,78 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Infrastructure.Licensing;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace Template.Tests.Licensing;
+
+public sealed class VendorTrustFileTests
+{
+    private static string NewPublicKey()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+    }
+
+    private static Dictionary<string, object> Valid() => new()
+    {
+        ["formatVersion"] = 1,
+        ["licenseKeys"] = new Dictionary<string, string> { ["license-1"] = NewPublicKey() },
+        ["provisioningKeys"] = new Dictionary<string, string> { ["vendor-1"] = NewPublicKey() },
+        ["revocationKeys"] = new Dictionary<string, string> { ["revocation-1"] = NewPublicKey() }
+    };
+
+    [Fact]
+    public void PackagedKeys_FillTheExistingSections_AndExplicitConfigurationWins()
+    {
+        var directory = Directory.CreateTempSubdirectory("faranou-trust-").FullName;
+        var file = Valid();
+        File.WriteAllText(Path.Combine(directory, VendorTrustFile.FileName), JsonSerializer.Serialize(file));
+        var configuration = new ConfigurationManager();
+        configuration["Licensing:TrustedLicenseKeys:license-1"] = "configured";
+
+        VendorTrustFile.Add(configuration, configuration, directory);
+
+        Assert.Equal("configured", configuration["Licensing:TrustedLicenseKeys:license-1"]);
+        Assert.NotNull(configuration["Provisioning:TrustedVendorKeys:vendor-1"]);
+        Assert.NotNull(configuration["Licensing:OfflineRevocation:TrustedKeys:revocation-1"]);
+    }
+
+    [Theory]
+    [InlineData("missing-purpose")]
+    [InlineData("empty-purpose")]
+    [InlineData("private-key")]
+    [InlineData("unknown-property")]
+    [InlineData("not-json")]
+    public void AnythingElse_IsRefused(string kind)
+    {
+        var file = Valid();
+        var json = "{";
+        if (kind == "missing-purpose")
+            file.Remove("revocationKeys");
+        if (kind == "empty-purpose")
+            file["revocationKeys"] = new Dictionary<string, string>();
+        if (kind == "private-key")
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            file["licenseKeys"] = new Dictionary<string, string> { ["license-1"] = Convert.ToBase64String(key.ExportPkcs8PrivateKey()) };
+        }
+
+        if (kind == "unknown-property")
+            file["extra"] = "value";
+        if (kind != "not-json")
+            json = JsonSerializer.Serialize(file);
+
+        Assert.Throws<InvalidOperationException>(() => VendorTrustFile.Parse(json));
+    }
+
+    [Fact]
+    public void AConfiguredPathThatDoesNotExist_Fails()
+    {
+        var configuration = new ConfigurationManager();
+        configuration[VendorTrustFile.PathKey] = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            VendorTrustFile.Add(configuration, configuration, AppContext.BaseDirectory));
+    }
+}

@@ -58,6 +58,16 @@ public interface ICustomerOfflineRevocationApplier
         OfflineRevocationListEnvelope? envelope,
         Guid? actorUserId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Applies a snapshot that may already have expired, for a license accepted by
+    /// <see cref="ExpiredRevocationSnapshotTolerance"/>. The default refuses expired snapshots.
+    /// </summary>
+    Task<CustomerOfflineRevocationApplyResult> ApplyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope? envelope,
+        Guid? actorUserId,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(envelope, actorUserId, cancellationToken);
 }
 
 public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocationApplier
@@ -106,10 +116,23 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         return await ApplyAsync(envelope, actorUserId, cancellationToken);
     }
 
-    public async Task<CustomerOfflineRevocationApplyResult> ApplyAsync(
+    public Task<CustomerOfflineRevocationApplyResult> ApplyAsync(
         OfflineRevocationListEnvelope? envelope,
         Guid? actorUserId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ApplyCoreAsync(envelope, actorUserId, allowExpired: false, cancellationToken);
+
+    public Task<CustomerOfflineRevocationApplyResult> ApplyAllowingExpiredAsync(
+        OfflineRevocationListEnvelope? envelope,
+        Guid? actorUserId,
+        CancellationToken cancellationToken = default) =>
+        ApplyCoreAsync(envelope, actorUserId, allowExpired: true, cancellationToken);
+
+    private async Task<CustomerOfflineRevocationApplyResult> ApplyCoreAsync(
+        OfflineRevocationListEnvelope? envelope,
+        Guid? actorUserId,
+        bool allowExpired,
+        CancellationToken cancellationToken)
     {
         if (envelope is null)
             return await RejectAsync(CustomerOfflineRevocationApplyResult.EnvelopeInvalidCode, null, actorUserId, cancellationToken);
@@ -142,9 +165,14 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             return await RejectAsync("offline_revocation_key_unknown", null, actorUserId, cancellationToken);
 
         // Signature, trust, issuer key, schema and freshness; sequence is checked against state below.
-        if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                envelope, trustedKey.Span, _timeProvider.GetUtcNow(), 0, out var list, out var errorCode) ||
-            list is null)
+        OfflineRevocationList? list;
+        string errorCode;
+        var verified = allowExpired
+            ? OfflineRevocationListValidator.TryValidateAndVerifyAllowingExpired(
+                envelope, trustedKey.Span, _timeProvider.GetUtcNow(), 0, out list, out errorCode)
+            : OfflineRevocationListValidator.TryValidateAndVerify(
+                envelope, trustedKey.Span, _timeProvider.GetUtcNow(), 0, out list, out errorCode);
+        if (!verified || list is null)
         {
             return await RejectAsync(errorCode, null, actorUserId, cancellationToken);
         }
@@ -158,7 +186,7 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         OfflineRevocationApplyResult applied;
         try
         {
-            applied = await consumer.ApplyAsync(envelope, cancellationToken);
+            applied = await consumer.ApplyAsync(envelope, allowExpired, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

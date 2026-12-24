@@ -83,6 +83,14 @@ public static class StructuralValidation
 			(payload.SupportUntilUtc is not null || payload.UpdatesUntilUtc is not null))
 			errors.Add("support/update dates require payload v2");
 
+		if (payload.DeploymentModel is not null &&
+			(payload.FormatVersion != LicensePayload.CurrentFormatVersion ||
+			 !LicenseDeploymentModels.IsValid(payload.DeploymentModel)))
+			errors.Add("deploymentModel is invalid");
+		else if (payload.DeploymentModel == LicenseDeploymentModels.Dedicated && payload.LicenseKind != LicensePayload.KindPerpetual ||
+				 payload.DeploymentModel == LicenseDeploymentModels.Cloud && payload.LicenseKind != LicensePayload.KindTerm)
+			errors.Add("deploymentModel does not match licenseKind");
+
 		if (payload.Limits is null)
 		{
 			errors.Add("limits is required");

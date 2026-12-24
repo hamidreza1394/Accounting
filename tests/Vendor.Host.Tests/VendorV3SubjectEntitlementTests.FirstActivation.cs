@@ -155,6 +155,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
     private sealed class ConsumerRevocationStep(
         OfflineRevocationConsumer consumer, IOfflineRevocationKeyResolver keyResolver, DurableRevocationState state, Func<bool> fail) : CLic.IActivationRevocationStep
     {
+        public async Task<CLic.ActivationRevocationStepResult> VerifyAsync(
+            OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
+        {
+            var verified = await new OfflineRevocationConsumer(
+                keyResolver, new DurableRevocationState(), TimeProvider.System).ApplyAsync(snapshot, cancellationToken);
+            return verified.Success
+                ? CLic.ActivationRevocationStepResult.Applied()
+                : CLic.ActivationRevocationStepResult.Failed(verified.ErrorCode ?? "offline_revocation_unavailable");
+        }
+
         public async Task<CLic.ActivationRevocationStepResult> ApplyAsync(
             OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
         {

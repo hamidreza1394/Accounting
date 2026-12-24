@@ -129,6 +129,111 @@ public sealed class CompanyEntitlementContractTests
 	}
 
 	[Fact]
+	public void PayloadV2_WithDeploymentModel_AppendsOneMemberToTheGoldenVector_AndRoundTrips()
+	{
+		var without = CanonicalJson.SerializePayload(SampleV2());
+
+		var json = CanonicalJson.SerializePayload(SampleV2() with { DeploymentModel = LicenseDeploymentModels.Dedicated });
+
+		Assert.Equal(without[..^1] + ",\"deploymentModel\":\"dedicated\"}", json);
+		Assert.True(CanonicalJson.TryParsePayload(json, out var parsed, out var error), error);
+		Assert.Equal(LicenseDeploymentModels.Dedicated, parsed!.DeploymentModel);
+		Assert.Empty(StructuralValidation.ValidatePayload(parsed));
+		Assert.Equal(json, CanonicalJson.SerializePayload(parsed));
+		using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var result = new LicenseEnvelopeValidator(
+			new StaticTrustedKeyResolver([new TrustedPublicKey("kid-0001", LicenseAlgorithms.EcdsaP256Sha256,
+				signingKey.ExportSubjectPublicKeyInfo())]),
+			new EcdsaP256Sha256Verifier(), new LicenseEvaluator(TimeProvider.System))
+			.Validate(Sign(json, signingKey) with { Kid = "kid-0001" }, parsed.InstallationId);
+		Assert.True(result.Success, result.ErrorCode);
+	}
+
+	[Theory]
+	[InlineData("\"Dedicated\"", "payload_structure_invalid")]
+	[InlineData("\"hybrid\"", "payload_structure_invalid")]
+	[InlineData("\"\"", "payload_structure_invalid")]
+	[InlineData("null", "payload_not_canonical")]
+	[InlineData("1", "payload_json_invalid")]
+	public void PayloadV2_WithAnUnknownDeploymentModel_FailsClosed(string value, string expected)
+	{
+		var json = CanonicalJson.SerializePayload(SampleV2());
+		json = json[..^1] + ",\"deploymentModel\":" + value + "}";
+		using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+		var result = new LicenseEnvelopeValidator(
+			new StaticTrustedKeyResolver([new TrustedPublicKey("kid-0001", LicenseAlgorithms.EcdsaP256Sha256,
+				signingKey.ExportSubjectPublicKeyInfo())]),
+			new EcdsaP256Sha256Verifier(), new LicenseEvaluator(TimeProvider.System))
+			.Validate(Sign(json, signingKey) with { Kid = "kid-0001" }, "installation-0001");
+
+		Assert.False(result.Success);
+		Assert.Equal(expected, result.ErrorCode);
+	}
+
+	[Theory]
+	[InlineData("Dedicated", "Dedicated", "cloud")]
+	[InlineData(null, "Dedicated", "cloud")]
+	[InlineData("Cloud", "Cloud", "dedicated")]
+	public void PayloadV2_DeploymentModelMustAgreeWithTheHost(string? expected, string host, string signed)
+	{
+		var payload = SampleV2() with { DeploymentModel = signed };
+		payload = payload with
+		{
+			LicenseKind = signed == "cloud" ? LicensePayload.KindTerm : LicensePayload.KindPerpetual,
+			ExpiresAtUtc = signed == "cloud" ? DateTimeOffset.UtcNow.AddDays(100) : null
+		};
+
+		var structural = StructuralValidation.ValidatePayload(payload);
+		Assert.Empty(structural);
+		Assert.Equal(LicensePayloadV3ErrorCodes.DeploymentModelMismatch,
+			ValidateOnHost(payload, new SubjectEntitlementEnforcementPolicy(false, expected) { HostDeploymentModel = host }).ErrorCode);
+		// Outside a host (tools) nothing is compared.
+		Assert.True(ValidateOnHost(payload, SubjectEntitlementEnforcementPolicy.Disabled).Success);
+	}
+
+	[Theory]
+	[InlineData("dedicated", LicensePayload.KindTerm)]
+	[InlineData("cloud", LicensePayload.KindPerpetual)]
+	public void PayloadV2_DeploymentModelAndLicenseKindMustMatch(string model, string kind)
+	{
+		var payload = SampleV2() with
+		{
+			DeploymentModel = model,
+			LicenseKind = kind,
+			ExpiresAtUtc = kind == LicensePayload.KindTerm ? DateTimeOffset.UtcNow.AddDays(100) : null
+		};
+
+		Assert.Contains("deploymentModel does not match licenseKind", StructuralValidation.ValidatePayload(payload));
+	}
+
+	[Theory]
+	[InlineData(null, "dedicated", true)]
+	[InlineData("dedicated", "dedicated", true)]
+	[InlineData("dedicated", null, false)]
+	public void RevisionRules_DeploymentModelIsNeverLostOrChanged(string? current, string? next, bool allowed)
+	{
+		var installed = SampleV2() with { DeploymentModel = current };
+		var successor = installed with { Sequence = installed.Sequence + 1, DeploymentModel = next };
+
+		var result = LicenseRevisionRules.TryValidateSuccessor(installed, successor, out var error);
+
+		Assert.True(result == allowed, error);
+		if (!allowed)
+			Assert.Equal(LicensePayloadV3ErrorCodes.DeploymentModelChanged, error);
+	}
+
+	private static LicenseValidationResult ValidateOnHost(LicensePayload payload, SubjectEntitlementEnforcementPolicy policy)
+	{
+		using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		return new LicenseEnvelopeValidator(
+			new StaticTrustedKeyResolver([new TrustedPublicKey("kid-0001", LicenseAlgorithms.EcdsaP256Sha256,
+				signingKey.ExportSubjectPublicKeyInfo())]),
+			new EcdsaP256Sha256Verifier(), new LicenseEvaluator(TimeProvider.System), policy)
+			.Validate(Sign(CanonicalJson.SerializePayload(payload), signingKey) with { Kid = "kid-0001" }, payload.InstallationId);
+	}
+
+	[Fact]
 	public void PayloadV1_IgnoresFieldsIntroducedByV2ToPreserveLegacyParsing()
 	{
 		var legacy = CanonicalJson.SerializePayload(SampleV1());

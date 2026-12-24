@@ -42,7 +42,10 @@ public sealed record LicensePayload(
 	/// <summary>Independent update entitlement end date; it does not expire a perpetual license.</summary>
 	public DateTimeOffset? UpdatesUntilUtc { get; init; }
 
-	/// <summary>Payload v3 only: <c>dedicated</c> or <c>cloud</c> (see <see cref="LicenseDeploymentModels"/>).</summary>
+	/// <summary>
+	/// <c>dedicated</c> or <c>cloud</c> (see <see cref="LicenseDeploymentModels"/>). Required in v3, optional in
+	/// v2 (omitted from the canonical form when null), absent from v1.
+	/// </summary>
 	public string? DeploymentModel { get; init; }
 
 	/// <summary>Payload v3 only. Null means the member was absent; an empty list is a valid explicit value.</summary>

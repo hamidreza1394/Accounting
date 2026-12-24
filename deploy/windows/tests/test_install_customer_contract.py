@@ -35,12 +35,37 @@ class CustomerInstallerContractTests(unittest.TestCase):
 
     def test_keeps_installation_identity_stable_across_updates(self):
         self.assertIn("appsettings.Production.json", SCRIPT)
-        self.assertIn("Provisioning = @{ InstallationId = $InstallationId }", SCRIPT)
-        self.assertIn("if (-not (Test-Path -LiteralPath $configPath))", SCRIPT)
+        self.assertIn("Set-Missing (Get-Section $configuration 'Provisioning') 'InstallationId' $InstallationId", SCRIPT)
+        self.assertIn("if (-not $carriedOver)", SCRIPT)
         self.assertIn("requestedInstallationId -cne $existingInstallationId", SCRIPT)
         self.assertIn("refusing to generate a replacement installation identity", SCRIPT)
         self.assertIn("if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull))", SCRIPT)
         self.assertIn("$failure = $_", SCRIPT)
+
+    def test_reads_configuration_safely_and_never_loses_trust_or_leaves_old_acl_entries(self):
+        self.assertIn("$packageInstallationId = Get-InstallationIdValue $packageConfig", SCRIPT)
+        self.assertIn("$existingInstallationId = Get-InstallationIdValue $existingConfig", SCRIPT)
+        self.assertLess(SCRIPT.index("Assert-VendorTrustPreserved (Join-Path"), SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
+        self.assertIn("Set-Blank (Get-Section $configuration 'Licensing') 'DataDirectory' $dataFull", SCRIPT)
+        self.assertLess(SCRIPT.index("icacls.exe $dataFull /setowner"), SCRIPT.index("icacls.exe $dataFull /reset"))
+        self.assertLess(SCRIPT.index("icacls.exe $dataFull /reset"), SCRIPT.index("icacls.exe $dataFull /inheritance:r"))
+
+    def test_never_overrides_the_identity_adopted_from_the_activation_file(self):
+        self.assertIn("'installation-binding.json'", SCRIPT)
+        self.assertIn('"$primary.bak"', SCRIPT)
+        self.assertIn("exists but cannot be read", SCRIPT)
+        self.assertLess(SCRIPT.index("Get-BoundInstallationId $bindingDirectory"),
+                        SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
+        self.assertIn("differs from the identity this server adopted", SCRIPT)
+        self.assertEqual(SCRIPT.count("-not $identityFromBinding -and"), 2)
+
+    def test_never_invents_an_installation_identity(self):
+        self.assertNotIn("$InstallationId = [Guid]", SCRIPT)
+
+    def test_fresh_install_opens_first_activation_for_a_limited_time(self):
+        self.assertIn("Set-Missing $firstActivation 'Enabled' $true", SCRIPT)
+        self.assertIn("Set-Missing $firstActivation 'EnabledUntilUtc'", SCRIPT)
+        self.assertIn("Set-Missing $licensing 'DataDirectory' $dataFull", SCRIPT)
 
     def test_captures_original_service_state_and_restores_before_restart(self):
         self.assertLess(SCRIPT.index("$originalServiceWasRunning ="), SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
@@ -51,7 +76,7 @@ class CustomerInstallerContractTests(unittest.TestCase):
     def test_validates_package_supplied_installation_identity_and_reports_real_config_path(self):
         self.assertIn("$packageConfigPath = Join-Path $resolvedPackage 'appsettings.Production.json'", SCRIPT)
         self.assertIn("package InstallationId differs from the requested identity", SCRIPT)
-        self.assertIn("Package appsettings.Production.json must contain a valid Provisioning.InstallationId.", SCRIPT)
+        self.assertIn("Package appsettings.Production.json has an invalid Provisioning.InstallationId.", SCRIPT)
         # -notmatch ignores case, and then some non-ASCII letters pass [A-Za-z]; Vendor would refuse such a code.
         self.assertEqual(SCRIPT.count("-cnotmatch $installationIdPattern"), 2)
         self.assertIn("ConfigurationPath = $configPath", SCRIPT)
@@ -67,7 +92,6 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("refusing to start a service without the expected identity", SCRIPT)
 
     def test_configuration_never_contains_private_key_material(self):
-        self.assertIn("Provisioning = @{ InstallationId = $InstallationId }", SCRIPT)
         self.assertNotIn("PrivateKey", SCRIPT)
         self.assertNotIn("Secret", SCRIPT)
         self.assertNotIn("Password", SCRIPT)
@@ -95,7 +119,7 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("DataPath must be separate from and outside", SCRIPT)
         self.assertIn(r"$installationIdPattern = '\A[A-Za-z0-9._-]{8,64}\z'", SCRIPT)
         self.assertIn("$InstallationId -cnotmatch $installationIdPattern", SCRIPT)
-        self.assertIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
+        self.assertNotIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
 
 

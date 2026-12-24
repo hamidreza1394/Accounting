@@ -5705,3 +5705,11 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 - منوی ردیف دیگر بریده نمی‌شود؛ مشتری نیمه‌کاره بدون قفل و پرداخت حذف می‌شود؛ «تعلیق» به «غیرفعال‌کردن» تغییر نام داد؛ «راه‌اندازی مشتری جدید» یک‌فرمی شد؛ لایسنس خودکار به نصب وصل می‌شود. Migration ندارد.
 - جزئیات، آزمون‌ها و کار باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-vendor-easy-setup.md`.
+
+## 2026-12-24 — فعال‌سازی تک‌فایلی و تحمل فهرست ابطال منقضی، سمت مشتری (`UNNUMBERED`، D-163، D-164)
+
+- وضعیت: `Implemented` سمت مشتری، Commit نشده؛ Vendor `NotImplemented`. Migration ندارد.
+- آزمون (گزارش Lead): `Template.Tests` ۳۰۷۹ موفق/۰ ناموفق/۳۰ ردشده از ۳۱۰۹؛ `Licensing.Contracts.Tests` ۴۹۳/۴۹۳؛ Python نصاب ۳۶/۳۶؛ `Vendor.Host.Tests` ۱۶۳۶ موفق/۰ ناموفق/۶۱ ردشده از ۱۶۹۷ (پیش از آخرین تغییر `ModuleEnforcementPolicy`)؛ Vitest قبلی ۱۵۸۴ موفق، ۳ ناموفق (خروجی CSV، بدون این تغییرات هم ناموفق).
+- اجرا نشد: هر رفتار Windows (نصاب، CNG، TPM، DPAPI، `icacls`) و بررسی مرورگر.
+- بازبینی دوم و اجرای نهایی: `security-reviewer` دو بار بخش‌های اصلاح‌شده را دوباره دید؛ مورد مهم باقی‌ماندهٔ کد ندارد. اجرای نهایی Lead روی SQL Server: Release build هر دو Solution موفق؛ Template.Tests ۳۱۱۹ (۳۰۸۹ موفق، ۰ ناموفق، ۳۰ رد‌شده)؛ Licensing.Contracts.Tests ۴۹۳/۴۹۳؛ Vendor.Host.Tests ۱۶۹۷ (۱۶۳۶ موفق، ۰ ناموفق، ۶۱ رد‌شده)؛ check_static_assets و git diff --check موفق. Vitest (گزارش پیاده‌ساز) ۱۵۸۸: ۱۵۸۵ موفق، ۳ ناموفق CSV که روی نسخهٔ پایه هم رخ می‌دهد. اجرا نشد: هر رفتار Windows و بررسی مرورگر. باقی‌مانده (nit): فرمان کنسول `WindowsCngLicenseInstallationKeyCommand` هنوز کلید نرم‌افزاری را خودکار می‌سازد (رفتار قبلی، مغایر D-058)؛ تغییر `-DataPath` بدون `DataDirectory` قبلی، binding را در پوشهٔ پیش‌فرض جا می‌گذارد.
+- جزئیات و تعهدات Vendor: `docs/handoffs/ISSUE-UNNUMBERED-single-file-activation.md`.

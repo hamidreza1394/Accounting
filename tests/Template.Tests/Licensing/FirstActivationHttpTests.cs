@@ -98,14 +98,36 @@ public sealed class ActivationMaterial : IDisposable
             LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
     }
 
-    public static OfflineRevocationListEnvelope Snapshot(DateTimeOffset? issuedAt = null)
+    public static OfflineRevocationListEnvelope Snapshot(DateTimeOffset? issuedAt = null, params string[] revoked)
     {
         var list = new OfflineRevocationList(
             OfflineRevocationListValidator.CurrentSchemaVersion, "list-1", 1,
-            issuedAt ?? DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(30), Array.Empty<string>());
+            issuedAt ?? DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(30), revoked);
         return new OfflineRevocationListEnvelope(
             1, "revocation-key-1", LicenseAlgorithms.EcdsaP256Sha256,
             JsonSerializer.Serialize(list, ActivationHttp.Web), "c2ln");
+    }
+
+    /// <summary>A schema v6 package: no administrator, thirty days at most.</summary>
+    public CustomerProvisioningPackage SignLocalAdministratorPackage(
+        DateTimeOffset? issuedAt = null,
+        string installationId = ActivationHttp.InstallationId,
+        string customerReference = ActivationHttp.CustomerReference)
+    {
+        var issued = issuedAt ?? DateTimeOffset.UtcNow.AddMinutes(-1);
+        var payload = new CustomerProvisioningPayload(
+            CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion,
+            Guid.NewGuid().ToString("D"), customerReference, installationId,
+            "شرکت فعال‌سازی نخست", "independent", null, new[] { "finance" },
+            issued, issued.AddDays(30), Guid.NewGuid().ToString("N"),
+            "سال مالی ۱۴۰۵", new DateOnly(2026, 3, 21), new DateOnly(2027, 3, 20), null,
+            null, ActivationHttp.LicenseId, 1, ActivationHttp.CompanyReference);
+        var json = CustomerProvisioningCanonicalJson.Serialize(payload);
+        var signature = VendorProvisioningKey.SignData(
+            Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        return new CustomerProvisioningPackage(
+            CustomerProvisioningPackageValidator.CurrentFormatVersion, "vendor-key-1",
+            LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
     }
 
     public string Bundle(
@@ -134,8 +156,10 @@ public class ActivationFactory : FaranouApplicationFactory
 {
     protected override bool UseActiveLicenseStateFixture => false;
 
-    public ActivationMaterial Material { get; } = new();
+    public ActivationMaterial Material { get; protected init; } = new();
     public InMemoryRevocationStore RevocationStore { get; } = new();
+    public CapturedLogs Logs { get; } = new();
+    public bool AcknowledgementSignerUnavailable { get; set; }
 
     protected virtual bool FirstActivationEnabled => true;
     protected virtual bool RegisterRevocationApplier => true;
@@ -170,6 +194,7 @@ public class ActivationFactory : FaranouApplicationFactory
     protected override void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<IStartupFilter>(new RemoteIpStartupFilter());
+        services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
         services.RemoveAll<Faranou.Licensing.Contracts.IOfflineRevocationStateStore>();
         services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationStateStore>(RevocationStore);
         // Replace the production registration in every test host. When this fixture opts out of
@@ -186,7 +211,7 @@ public class ActivationFactory : FaranouApplicationFactory
         services.AddScoped<IInstallationIdentityProofVerifier, FakeProofVerifier>();
         services.RemoveAll<ICustomerProvisioningAcknowledgementSigningProvider>();
         services.AddSingleton<ICustomerProvisioningAcknowledgementSigningProvider>(
-            new LocalAckSigner(Material.AcknowledgementKey));
+            new LocalAckSigner(Material.AcknowledgementKey, () => AcknowledgementSignerUnavailable));
     }
 
     public async Task ResetAsync()
@@ -309,6 +334,10 @@ public class ActivationFactory : FaranouApplicationFactory
             await store.TryApplyAsync(list, snapshot, "digest", cancellationToken);
             return ActivationRevocationStepResult.Applied();
         }
+
+        public Task<ActivationRevocationStepResult> VerifyAsync(
+            OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken) =>
+            Task.FromResult(ActivationRevocationStepResult.Applied());
     }
 
     private sealed class FakeKeyMetadataProvider : ILocalInstallationKeyMetadataProvider
@@ -327,11 +356,14 @@ public class ActivationFactory : FaranouApplicationFactory
             Task.FromResult(InstallationIdentityProofStatus.Valid);
     }
 
-    private sealed class LocalAckSigner(ECDsa key) : ICustomerProvisioningAcknowledgementSigningProvider
+    private sealed class LocalAckSigner(ECDsa key, Func<bool> unavailable) : ICustomerProvisioningAcknowledgementSigningProvider
     {
         public Task<CustomerProvisioningAcknowledgementSigningResult> SignAsync(
             ReadOnlyMemory<byte> canonicalAcknowledgementUtf8, CancellationToken cancellationToken)
         {
+            if (unavailable())
+                return Task.FromResult(new CustomerProvisioningAcknowledgementSigningResult(
+                    false, null, null, "provisioning_acknowledgement_signer_unavailable"));
             var signature = key.SignData(
                 canonicalAcknowledgementUtf8.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             return Task.FromResult(new CustomerProvisioningAcknowledgementSigningResult(

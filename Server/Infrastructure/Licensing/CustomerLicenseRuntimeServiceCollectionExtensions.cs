@@ -44,7 +44,11 @@ public static class CustomerLicenseRuntimeServiceCollectionExtensions
                 serviceProvider.GetService<IOptions<SubjectEntitlementEnforcementOptions>>()),
             deploymentModeConfigured
                 ? serviceProvider.GetService<IOptions<LicenseRuntimeGateOptions>>()?.Value.NormalisedDeploymentMode
-                : null));
+                : null)
+        {
+            HostDeploymentModel =
+                serviceProvider.GetService<IOptions<LicenseRuntimeGateOptions>>()?.Value.NormalisedDeploymentMode
+        });
         return services;
     }
 }
