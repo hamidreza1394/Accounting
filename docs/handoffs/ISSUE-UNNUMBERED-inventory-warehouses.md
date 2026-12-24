@@ -78,3 +78,4 @@
 ## شناسه‌های Git
 - Branch: `claude/inventory-warehouses`
 - Base: `claude/inventory-storage-centers`
+- Pull Request: https://github.com/hamidreza1394/Accounting/pull/1048
