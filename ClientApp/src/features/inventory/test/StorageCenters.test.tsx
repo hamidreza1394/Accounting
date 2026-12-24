@@ -5,6 +5,7 @@ import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
 import type { Region } from '../storage/api';
+import { storageChanged } from '../storage/changes';
 import { regionTree } from '../storage/regionTree';
 import { RegionsPage } from '../storage/RegionsPage';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
@@ -474,6 +475,132 @@ describe('StorageCenterForm attachments and new records', () => {
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
 
+    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+  });
+});
+
+describe('StorageCenterForm resumed after a version conflict or a context change', () => {
+  const attach = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+  };
+  const save = () => screen.getByRole('button', { name: 'ذخیره' });
+
+  it('refuses to open for another period than the page header shows', async () => {
+    stubApi(routes);
+    inRouter(<StorageCenterForm centerId={null} periodId="another-period" {...rights} />);
+
+    expect(await screen.findByText(/دورهٔ مالی|دوره/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ذخیره' })).toBeNull();
+  });
+
+  it('keeps the files that still wait when the newer version is loaded', async () => {
+    let uploads = 0;
+    let puts = 0;
+    let reads = 0;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({ status: 200, body: detail((reads += 1) === 1 ? {} : { rowVersion: 'v3', name: 'مرکز تازه' }) }),
+      'PUT /api/v1/inventory/storage-centers/c1': () =>
+        (puts += 1) === 2 ? { status: 409, body: { detail: 'inventory_concurrency_conflict' } } : { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => ((uploads += 1) === 1 ? { status: 429, body: {} } : { status: 204 }),
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+    expect(await screen.findByRole('heading', { name: 'مرکز تازه' })).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(2));
+    const posts = sent(api, 'POST') as { uploadId: string }[];
+    expect(posts[1]!.uploadId).toBe(posts[0]!.uploadId);
+  });
+
+  it('reloads the already stored record of a new form instead of blanking it', async () => {
+    const api = stubApi({
+      ...routes,
+      'POST /api/v1/inventory/storage-centers': { status: 200, body: detail() },
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v3', name: 'مرکز تغییرکرده' }) },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    form(null);
+
+    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
+    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+
+    expect(await screen.findByRole('heading', { name: 'مرکز تغییرکرده' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
+    await user.click(save());
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v3', name: 'مرکز تغییرکرده' });
+  });
+
+  it('never moves queued work to the period another browser tab switched to', async () => {
+    let switched = false;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options(switched ? { periodId: 'p2' } : {}) }),
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_context_changed' } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    switched = true;
+    storageChanged();
+    expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ periodId: 'p1' });
+    expect(sent(api, 'POST')).toHaveLength(0);
+  });
+
+  it('does not adopt another period when the newer version is loaded', async () => {
+    let switched = false;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options(switched ? { periodId: 'p2' } : {}) }),
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    await user.click(save());
+    switched = true;
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+    expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ periodId: 'p1' });
+  });
+
+  it('closes the file picker for a user who may create but not edit', async () => {
+    stubApi(routes);
+    const user = userEvent.setup();
+    form(null, { canEdit: false });
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+
+    expect((document.querySelector('input[type="file"]') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
   });
 });

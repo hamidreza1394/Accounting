@@ -38,6 +38,7 @@ function useStorageRoute() {
   const companyId = data.context.company.id;
   return {
     contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    periodId: data.context.fiscalPeriod.id,
     canCreate: can(data.access, 'inventory.storage-centers.create', companyId),
     canEdit: can(data.access, 'inventory.storage-centers.edit', companyId),
     canDeactivate: can(data.access, 'inventory.storage-centers.deactivate', companyId),

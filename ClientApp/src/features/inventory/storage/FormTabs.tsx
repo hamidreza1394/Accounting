@@ -190,12 +190,15 @@ export function NotesTab({ draft, change, notify }: DraftProps & { notify: (mess
 export type PendingFile = { id: string; file: File };
 
 export function FilesTab({
+  canUpload,
   centerId,
   saved,
   pending,
   onAdd,
   onRemove,
 }: {
+  /** Uploading needs the edit permission, also for a center that is being created. */
+  canUpload: boolean;
   centerId: string | null;
   saved: Attachment[];
   pending: PendingFile[];
@@ -217,6 +220,7 @@ export function FilesTab({
         <input
           type="file"
           multiple
+          disabled={!canUpload}
           className="mx-auto mt-2 block"
           onChange={(event) => {
             onAdd(Array.from(event.target.files ?? []));
@@ -224,6 +228,7 @@ export function FilesTab({
           }}
         />
       </label>
+      {canUpload ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.</p>}
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-2.5 rounded-lg border border-[var(--sc-line)] px-3 py-1.5">
           <span className="tag" dir="ltr">
