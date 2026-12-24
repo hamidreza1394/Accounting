@@ -191,8 +191,10 @@ public sealed class InstallationIdentityCompletionTests : IDisposable
     private static IServiceScopeFactory Database(ActivationMaterial material, bool licensed)
     {
         var services = new ServiceCollection();
-        services.AddDbContext<Data.DatabaseContext>(options =>
-            options.UseInMemoryDatabase(Guid.NewGuid().ToString("N")));
+        // One name for every scope: the options action runs per scope, so a name chosen inside it would give the
+        // seeding scope and the service's scope two different databases.
+        var databaseName = Guid.NewGuid().ToString("N");
+        services.AddDbContext<Data.DatabaseContext>(options => options.UseInMemoryDatabase(databaseName));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LicenseEvaluator>();
         services.AddSingleton<ILicenseSignatureVerifier, EcdsaP256Sha256Verifier>();

@@ -152,25 +152,27 @@ public sealed class FirstActivationLocalAdministratorHttpTests : IClassFixture<A
         await AssertNothingWrittenAsync();
     }
 
-    [Theory]
-    [InlineData("name")]
-    [InlineData("email")]
-    public async Task ATakenAdministratorNameOrEmail_IsRefusedBeforeAnyWrite(string taken)
+    [Fact]
+    public async Task ATakenAdministratorNameOrEmail_IsDetectedByTheWriteFreeCheck_CaseInsensitively()
     {
-        var client = await PristineAsync();
+        // A door that is still open never has a foreign user behind it (an Unlicensed database is empty; in
+        // BootstrapPending only the provisioned administrator of the earlier file exists), so the check that
+        // CustomerActivationService runs before the first key, binding, revocation state or row is written is
+        // exercised against the real database directly: any tenant, any letter case, name or e-mail.
+        await PristineAsync();
         var existing = await _factory.WithDatabaseAsync(db => TestData.AddUserAsync(db));
-        var administrator = taken == "name"
-            ? Admin(userName: existing.Username.ToUpperInvariant(), email: "fresh.admin@example.test")
-            : Admin(userName: "fresh.admin", email: $"{existing.Username.ToUpperInvariant()}@example.test");
+        using var scope = _factory.Services.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<CustomerProvisioningApplyService>();
+        var cancellationToken = TestContext.Current.CancellationToken;
 
-        var (status, body) = await ActivateAsync(client, Bundle(), administrator);
-
-        // The typing user corrects the value; no key, binding, revocation state, identity or license exists yet.
-        Assert.Equal(HttpStatusCode.BadRequest, status);
-        Assert.Equal("activation_administrator_invalid", Code(body));
+        Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
+            existing.Username.ToUpperInvariant(), "fresh.admin@example.test", cancellationToken));
+        Assert.Equal(CustomerProvisioningApplyService.AdministratorConflict, await apply.CheckAdministratorAvailableAsync(
+            "fresh.admin", $"{existing.Username.ToUpperInvariant()}@EXAMPLE.TEST", cancellationToken));
+        Assert.Null(await apply.CheckAdministratorAvailableAsync("fresh.admin", "fresh.admin@example.test", cancellationToken));
+        // The check itself writes nothing.
         Assert.Equal((0, 0, 1, 0, 0), await _factory.CountsAsync());
         Assert.Equal(0, await _factory.WithDatabaseAsync(db => db.SecurityAuditEvents.CountAsync()));
-        Assert.Null(await _factory.RevocationStore.GetCurrentAsync());
     }
 
     [Fact]
