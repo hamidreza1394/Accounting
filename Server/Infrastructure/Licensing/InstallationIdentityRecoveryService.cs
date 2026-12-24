@@ -47,9 +47,11 @@ public sealed class InstallationIdentityRecoveryService(
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // Start-up waits for the first attempt only; it never depends on the outcome.
+        // Start-up waits for the first attempt only; it never depends on the outcome. The retries run on the
+        // thread pool: a loop that never yields (an attempt that fails synchronously, a zero delay) must not keep
+        // the host start-up on this call.
         if (!await TryRecoverAsync(cancellationToken))
-            _retries = RetryAsync(_stopping.Token);
+            _retries = Task.Run(() => RetryAsync(_stopping.Token), CancellationToken.None);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

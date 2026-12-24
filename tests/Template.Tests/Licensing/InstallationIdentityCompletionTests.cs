@@ -90,7 +90,8 @@ public sealed class InstallationIdentityCompletionTests : IDisposable
             Configuration(),
             NullLogger<InstallationIdentityRecoveryService>.Instance)
         {
-            RetryDelays = [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero]
+            // Short but real delays: a zero delay completes synchronously and would turn the retries into a busy loop.
+            RetryDelays = [TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1)]
         };
 
     [Fact]
