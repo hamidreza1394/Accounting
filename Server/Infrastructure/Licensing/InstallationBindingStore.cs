@@ -96,7 +96,12 @@ public sealed class InstallationBindingStore
         }
     }
 
-    /// <summary>Flushed to disk and atomically replaced, so a crash never leaves half a file; then copied.</summary>
+    /// <summary>
+    /// Flushed to disk and atomically replaced, so a crash never leaves half a file; then copied. The primary file
+    /// is the save: as soon as it is replaced the cached binding follows it, so a later failure of the backup copy
+    /// can never leave the process remembering a different identity than the disk. A failed backup is reported
+    /// as a warning (the next save rewrites it); only a failed primary write is an error.
+    /// </summary>
     public void Save(InstallationBinding binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
@@ -105,9 +110,18 @@ public sealed class InstallationBindingStore
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var content = JsonSerializer.SerializeToUtf8Bytes(binding, JsonOptions);
             Write(_path, content);
-            Write(_path + BackupSuffix, content);
             _current = binding;
             _loaded = true;
+            try
+            {
+                Write(_path + BackupSuffix, content);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning(
+                    "The installation binding was saved, but its backup copy could not be written. ExceptionType={ExceptionType}.",
+                    exception.GetType().FullName);
+            }
         }
     }
 

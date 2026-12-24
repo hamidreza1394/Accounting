@@ -37,6 +37,20 @@ public sealed class InstallationBindingStoreTests : IDisposable
     }
 
     [Fact]
+    public void ABackupThatCannotBeWritten_DoesNotUndoTheSave()
+    {
+        // A directory squatting on the backup path makes only the copy fail; the primary write is the save.
+        Directory.CreateDirectory(Backup);
+        var store = Store();
+
+        store.Save(Binding);
+
+        Assert.Equal(Binding, store.Current);
+        Assert.Equal(Binding, Store().Current);
+        Assert.True(File.Exists(Primary));
+    }
+
+    [Fact]
     public void AnUnreadableFile_FailsClosed_AndTheFailureIsNotCached()
     {
         Store().Save(Binding);

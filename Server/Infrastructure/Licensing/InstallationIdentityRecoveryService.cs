@@ -16,6 +16,12 @@ namespace Infrastructure.Licensing;
 /// checks. It grants nothing by itself: the runtime evaluation and the local key proof still apply, so a database
 /// copied to another machine stays unusable. CustomerReference and CustomerBoundaryId are not recoverable.
 /// </summary>
+/// <remarks>
+/// The recovery shares the activation gate for its check-and-save and re-checks, under that gate, that there is
+/// still neither a configured identity nor a binding: an activation that adopted an identity in the meantime is
+/// never overwritten with the poorer recovered binding. While the database is not ready the attempt is repeated
+/// with a bounded back-off until the host stops, so a database that comes up late still recovers the identity.
+/// </remarks>
 public sealed class InstallationIdentityRecoveryService(
     IServiceScopeFactory scopes,
     IOptions<CustomerProvisioningSettings> settings,
@@ -29,11 +35,14 @@ public sealed class InstallationIdentityRecoveryService(
     private readonly CancellationTokenSource _stopping = new();
     private Task _retries = Task.CompletedTask;
 
-    /// <summary>Waits between background attempts while the database is not ready yet.</summary>
+    /// <summary>
+    /// Waits between background attempts while the database is not ready yet; the last delay is repeated until the
+    /// host stops (bounded back-off, unbounded attempts).
+    /// </summary>
     public IReadOnlyList<TimeSpan> RetryDelays { get; init; } =
         [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)];
 
-    /// <summary>The background attempts, completed when there are none.</summary>
+    /// <summary>The background attempts, completed when there are none (or the host is stopping).</summary>
     public Task Retries => _retries;
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -53,8 +62,11 @@ public sealed class InstallationIdentityRecoveryService(
     {
         try
         {
-            foreach (var delay in RetryDelays)
+            for (var attempt = 0; ; attempt++)
             {
+                var delay = RetryDelays.Count == 0
+                    ? TimeSpan.FromSeconds(60)
+                    : RetryDelays[Math.Min(attempt, RetryDelays.Count - 1)];
                 await Task.Delay(delay, cancellationToken);
                 if (await TryRecoverAsync(cancellationToken))
                     return;
@@ -71,8 +83,7 @@ public sealed class InstallationIdentityRecoveryService(
     {
         try
         {
-            if (gate.Value.NormalisedDeploymentMode == LicenseDeploymentModes.Cloud ||
-                !string.IsNullOrWhiteSpace(settings.Value.InstallationId))
+            if (!NeedsRecovery())
                 return true;
 
             await using var scope = scopes.CreateAsyncScope();
@@ -94,18 +105,40 @@ public sealed class InstallationIdentityRecoveryService(
                 return true;
             }
 
-            var acknowledgement = keys.Ensure(installationId, confirmSoftwareProviderRisk: false, createMissing: false);
-            var recovered = new InstallationBinding(
-                InstallationBinding.CurrentFormatVersion, installationId, string.Empty, Guid.Empty,
-                acknowledgement.AcknowledgementKeyId,
-                acknowledgement.AcknowledgementPublicKey,
-                acknowledgement.AcknowledgementProviderName);
-            binding.Save(recovered);
-            InstallationBindingOptionsSetup.Apply(settings.Value, recovered);
-            InstallationBindingOptionsSetup.Apply(signing.Value, recovered, configuration);
+            // The same gate an activation holds while it adopts an identity and saves the binding.
+            await CustomerActivationService.ProcessGate.WaitAsync(cancellationToken);
+            try
+            {
+                // Re-checked under the gate: an identity adopted meanwhile (configuration reload, a first activation
+                // that saved a binding, a parallel recovery) is never replaced by the poorer recovered binding.
+                if (!NeedsRecovery())
+                    return true;
+
+                var acknowledgement = keys.Ensure(installationId, confirmSoftwareProviderRisk: false, createMissing: false);
+                var recovered = new InstallationBinding(
+                    InstallationBinding.CurrentFormatVersion, installationId, string.Empty, Guid.Empty,
+                    acknowledgement.AcknowledgementKeyId,
+                    acknowledgement.AcknowledgementPublicKey,
+                    acknowledgement.AcknowledgementProviderName);
+                binding.Save(recovered);
+                InstallationBindingOptionsSetup.Apply(settings.Value, recovered);
+                InstallationBindingOptionsSetup.Apply(signing.Value, recovered, configuration);
+            }
+            finally
+            {
+                CustomerActivationService.ProcessGate.Release();
+            }
+
             logger.LogWarning(
                 "The installation identity was recovered from the installed license. Restore the data directory backup " +
                 "or set Provisioning:CustomerReference and Provisioning:CustomerBoundaryId before applying new packages.");
+            return true;
+        }
+        catch (InstallationBindingUnavailableException)
+        {
+            // An existing but unreadable binding is the operator's to restore; it is never overwritten (fail closed).
+            logger.LogError(
+                "The installation identity was not recovered: installation-binding.json exists but cannot be read. Restore it from the data directory backup.");
             return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -116,4 +149,13 @@ public sealed class InstallationIdentityRecoveryService(
             return false;
         }
     }
+
+    /// <summary>
+    /// Only an installation with neither a configured identity nor any binding (readable or not: an unreadable file
+    /// throws and is left alone) is recovered; Cloud never is.
+    /// </summary>
+    private bool NeedsRecovery() =>
+        gate.Value.NormalisedDeploymentMode != LicenseDeploymentModes.Cloud &&
+        string.IsNullOrWhiteSpace(settings.Value.InstallationId) &&
+        binding.Current is null;
 }
