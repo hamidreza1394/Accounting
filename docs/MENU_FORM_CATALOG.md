@@ -19,9 +19,9 @@
 | ۳.۱ | فروش | آیتم | به‌زودی | همیشه (غیرفعال) | sales |
 | ۳.۲ | بازرگانی خارجی (در کد: گروه مستقل «بازرگانی خارجی» با پنج فرزند: آیتم‌های واقعی «طرف‌حساب‌ها»، «کالاها»، «پرونده‌های واردات» (S3-2، به‌روزرسانی 2026-12-05) و «تنظیمات بازرگانی» (S3-1، به‌روزرسانی 2026-12-04) و placeholder صادق «واردات و صادرات» که تا وجود Route واقعی «به‌زودی» می‌ماند؛ طبق D-081 آیتم فعال فقط با Route واقعی می‌آید: S2-3 ← `/trade/parties` پیاده شده (`Implemented`، بدون اجرای end-to-end روی مرورگر/SQL Server)، S2-4 ← `/trade/products` در کلاینت پیاده شده (`Implemented`، بدون اجرای end-to-end روی مرورگر/SQL Server)) | گروه + آیتم | `/trade/parties` (آیتم «طرف‌حساب‌ها»)؛ «واردات و صادرات» به‌زودی | «طرف‌حساب‌ها»: فقط وقتی `GET /trade/capabilities` برابر `available` و دارای `trade.form.party.view` باشد؛ «کالاها»: همین قاعده با `trade.form.product.view`؛ «پرونده‌های واردات»: همین قاعده با `trade.form.import-case.view`؛ «تنظیمات بازرگانی»: همین قاعده با `trade.form.business-profile.view` (در بارگذاری/خطا/ماژول غیرفعال پنهان — fail-closed؛ منبع hint فقط همین Endpoint است نه `/me/permissions`)؛ placeholder: همیشه (غیرفعال) | TRADE_IMPORT |
 | ۳.۳ | انبار | آیتم | به‌زودی | همیشه (غیرفعال) | inventory |
-| ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار» ← «تنظیمات») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
-| ۳.۳.۲ | مراکز نگهداری کالا (در کد: گروه «انبار») | آیتم | `/inventory/storage-centers` | `inventory.storage-centers.view` | inventory |
-| ۳.۳.۳ | بخش‌های انبار (تقسیمات جغرافیایی) | آیتم | `/inventory/regions` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار و حسابداری انبار») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
+| ۳.۳.۲ | مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/storage-centers` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۳ | تعریف بخش‌ها (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/regions` | `inventory.storage-centers.view` | inventory |
 | ۴ | **گزارش‌ها و اطلاعات پایه** | گروه | — | — | — |
 | ۴.۱ | گزارش‌ها | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |
 | ۴.۲ | اطلاعات پایه | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |

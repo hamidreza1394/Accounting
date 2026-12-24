@@ -48,7 +48,7 @@ function useStorageRoute() {
 
 function StorageCentersRoute() {
   const route = useStorageRoute();
-  const { contextKey, canEdit: _canEdit, ...props } = route;
+  const { contextKey, ...props } = route;
   return <LazyStorageCentersPage key={contextKey} storageKey={`farano.storageCenters:${contextKey.split(':')[0]}`} {...props} />;
 }
 

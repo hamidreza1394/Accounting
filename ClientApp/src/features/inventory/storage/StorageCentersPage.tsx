@@ -53,6 +53,7 @@ export const centersRoute = '/inventory/storage-centers';
 export type StorageCentersPageProps = {
   /** UI hints; the server authorizes every request again. */
   canCreate: boolean;
+  canEdit?: boolean;
   canDeactivate?: boolean;
   canDelete?: boolean;
   /** Keeps the remembered layout apart for each company. */
@@ -73,6 +74,7 @@ type Ask = { rows: ListRow[]; status: CenterStatus } | null;
 
 export function StorageCentersPage({
   canCreate,
+  canEdit = false,
   canDeactivate = false,
   canDelete = false,
   storageKey = 'farano.storageCenters',
@@ -458,7 +460,7 @@ export function StorageCentersPage({
           </button>
           {menuFor === row.id ? (
             <div role="menu" className={index >= 5 ? 'pop row-menu up' : 'pop row-menu'}>
-              {menuItem('ویرایش', 'edit', () => open(row.id))}
+              {menuItem(writes && canEdit ? 'ویرایش' : 'مشاهده', writes && canEdit ? 'edit' : 'eye', () => open(row.id))}
               {menuItem('نمای سریع', 'eye', () => {
                 setPicked(row.id);
                 setDrawer('detail');
@@ -615,7 +617,7 @@ export function StorageCentersPage({
               <div role="toolbar" aria-label="عملیات روی انتخاب‌شده‌ها" className="selection">
                 <b>{fa(targets.length)} انتخاب‌شده</b>
                 <span className="sep" />
-                {barButton('ویرایش', 'edit', () => targets[0] && open(targets[0].id))}
+                {barButton(writes && canEdit ? 'ویرایش' : 'مشاهده', writes && canEdit ? 'edit' : 'eye', () => targets[0] && open(targets[0].id))}
                 {writes && canCreate ? barButton('رونوشت', 'copy', () => targets[0] && void copy(targets[0])) : null}
                 {writes && canDeactivate
                   ? statusChoices.map((choice) => (

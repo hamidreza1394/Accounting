@@ -186,6 +186,13 @@ describe('StorageCentersPage', () => {
     expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'رونوشت' })).toBeNull();
   });
+
+  it('offers viewing instead of editing without the edit permission', async () => {
+    await page({ canDelete: false });
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    expect(screen.getByRole('menuitem', { name: 'مشاهده' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'ویرایش' })).toBeNull();
+  });
 });
 
 describe('PrintDesigner', () => {
