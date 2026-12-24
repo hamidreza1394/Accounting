@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
+import { shortcutKeys, withKeys, type ShortcutId } from './shortcuts';
 
 /** A titled block of the main tab: heading and explanation beside a 12-column grid. */
 export function Section({ title, note, children }: { title: string; note: string; children: ReactNode }) {
@@ -46,6 +47,7 @@ export function TabList<T extends string>({
             (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
           }}
           className={small ? 'tab small' : 'tab'}
+          {...(small || index > 8 ? {} : { 'data-shortcut': `tab${index + 1}`, title: `${item.label} (Alt+${index + 1})` })}
           onClick={() => onSelect(item.id)}
         >
           {item.label}
@@ -101,6 +103,7 @@ export function ToolButton({
   disabled,
   tone,
   iconOnly,
+  shortcut,
 }: {
   icon: IconName;
   label: string;
@@ -108,12 +111,15 @@ export function ToolButton({
   disabled?: boolean;
   tone?: 'main' | 'danger';
   iconOnly?: boolean;
+  shortcut?: ShortcutId;
 }) {
   return (
     <button
       type="button"
       className={tone === 'main' ? 'ib main-act' : tone === 'danger' ? 'ib danger' : 'ib'}
-      title={label}
+      title={withKeys(label, shortcut)}
+      data-shortcut={shortcut}
+      aria-keyshortcuts={shortcut ? shortcutKeys[shortcut] : undefined}
       aria-label={label}
       disabled={disabled}
       onClick={onClick}

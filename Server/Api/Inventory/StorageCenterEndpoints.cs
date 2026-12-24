@@ -49,6 +49,8 @@ public static partial class StorageCenterEndpoints
 		Read(centers.MapGet("/{centerId:guid}", GetAsync));
 		Read(centers.MapGet("/{centerId:guid}/history", HistoryAsync));
 		Write(centers.MapPost("", CreateAsync), CreatePermission);
+		Read(centers.MapGet("/import-template", CenterImportTemplate));
+		Write(centers.MapPost("/import", ImportCentersAsync), CreatePermission, Sensitive);
 		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);

@@ -318,6 +318,19 @@ export async function removeAttachment(centerId: string, id: string): Promise<vo
   await sendJson('POST', `${attachmentPath(centerId, id)}/delete`);
 }
 
+export const centerTemplateUrl = () => apiUrl(`${centersPath}/import-template`);
+export async function importCenters(periodId: string, file: File): Promise<number> {
+  // The module gate accepts JSON bodies only, so the bytes travel as base64.
+  const content = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error('file_read_failed'));
+    reader.readAsDataURL(file);
+  });
+  const body = record(await (await sendJson('POST', `${centersPath}/import`, { periodId, content })).json());
+  return int(body['created']);
+}
+
 export async function changeStatus(id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string): Promise<void> {
   await sendJson('POST', `${centersPath}/${encodeURIComponent(id)}/status`, { periodId, rowVersion, status, reason });
 }

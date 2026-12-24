@@ -3,6 +3,7 @@ import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/
 import { formatDateTime } from '@/lib/format';
 import { useNavigate } from '@/lib/router';
 import { statusLabel } from '../storage/api';
+import { withKeys } from '../storage/shortcuts';
 import { storageChanged } from '../storage/changes';
 import { fa, normalizedName } from '../storage/formModel';
 import { Icon } from '../storage/icons';
@@ -200,7 +201,7 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
             </button>
           ) : null}
           {canAddItems && writes ? (
-            <button type="button" className="btn" onClick={() => setBulk([])}>
+            <button type="button" className="btn" title={withKeys('افزودن گروهی کالا', 'bulkAdd')} data-shortcut="bulkAdd" onClick={() => setBulk([])}>
               <Icon name="package" size={17} />
               افزودن گروهی کالا
             </button>

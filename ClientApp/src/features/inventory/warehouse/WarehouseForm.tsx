@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
@@ -38,6 +38,7 @@ import { BulkAddDialog } from './BulkAddDialog';
 import { takeFormTab, type WarehouseTabId } from './formTab';
 import { ItemsTab } from './ItemsTab';
 import { MainTab } from './MainTab';
+import { useShortcuts } from '../storage/shortcuts';
 import '../storage/storage.css';
 
 export type WarehouseFormProps = {
@@ -94,6 +95,8 @@ const statusRows = (entries: HistoryEntry[]) =>
 
 export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: WarehouseFormProps) {
   const navigate = useNavigate();
+  const root = useRef<HTMLDivElement>(null);
+  useShortcuts(root);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
 
@@ -402,13 +405,6 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   const entries = warehouseId ? history.entries : [];
   const hidden = tabs !== null && tabs !== undefined && tabs.state.activeKey !== tabKey;
 
-  const keys = (event: KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      if (canSave) void save('stay');
-    }
-  };
-
   const tabItems: { id: WarehouseTabId; label: string; count?: number }[] = [
     { id: 'main', label: 'اطلاعات اصلی' },
     { id: 'items', label: 'کالاها و جانمایی', count: draft.items.length },
@@ -427,7 +423,7 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
   ) : null;
 
   return (
-    <div className="sc" onKeyDown={keys}>
+    <div className="sc" ref={root}>
       <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی انبار</span>
 
       {!allowsWrites ? (
@@ -486,23 +482,23 @@ export function WarehouseForm({ warehouseId, canCreate, canEdit, canDeactivate, 
           ))}
         </div>
         <div className="bar" role="toolbar" aria-label="عملیات فرم">
-          <ToolButton icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${warehousesRoute}/new`)} />
-          <ToolButton icon="open" label="باز کردن" onClick={() => navigate(warehousesRoute)} />
+          <ToolButton shortcut="new" icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${warehousesRoute}/new`)} />
+          <ToolButton shortcut="open" icon="open" label="باز کردن" onClick={() => navigate(warehousesRoute)} />
           <span className="sep" />
-          <ToolButton icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
-          <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
-          <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
+          <ToolButton shortcut="save" icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
+          <ToolButton shortcut="saveNew" icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
+          <ToolButton shortcut="saveClose" icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
           <span className="sep" />
-          <ToolButton icon="print" label="چاپ" disabled={!warehouseId} onClick={print} />
-          <ToolButton icon="copy" label="رونوشت" disabled={!warehouseId || !canCreate || !allowsWrites || dirty || busy} onClick={() => void copy()} />
+          <ToolButton shortcut="print" icon="print" label="چاپ" disabled={!warehouseId} onClick={print} />
+          <ToolButton shortcut="copy" icon="copy" label="رونوشت" disabled={!warehouseId || !canCreate || !allowsWrites || dirty || busy} onClick={() => void copy()} />
           <span className="flex-1" />
           <span role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : 'text-[var(--sc-danger)]'}>
             {saved ? 'ذخیره شد.' : message}
           </span>
-          <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!warehouseId || !canDelete || !allowsWrites || busy || stale !== null} onClick={() => { setErrors([]); setConfirming(true); }} />
+          <ToolButton shortcut="delete" icon="trash" label="حذف" tone="danger" iconOnly disabled={!warehouseId || !canDelete || !allowsWrites || busy || stale !== null} onClick={() => { setErrors([]); setConfirming(true); }} />
           <span className="sep" />
-          <ToolButton icon="bell" label="اطلاع از تغییرات" iconOnly onClick={checkChanges} />
-          <ToolButton icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره می‌کند.')} />
+          <ToolButton shortcut="changes" icon="bell" label="اطلاع از تغییرات" iconOnly onClick={checkChanges} />
+          <ToolButton shortcut="help" icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.')} />
         </div>
       </div>
 

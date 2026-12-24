@@ -44,6 +44,7 @@ public sealed class TenantCompanyOwnershipContractTests
 		"InventoryCodingLayer.TenantId",
 		"InventoryCodingSettings.TenantId",
 		"InventoryRegion.TenantId",
+		"InventoryWarehouseType.TenantId",
 		"StorageCenter.TenantId",
 		"StorageCenterAttachment.TenantId",
 		"StorageCenterDock.TenantId",
@@ -51,6 +52,10 @@ public sealed class TenantCompanyOwnershipContractTests
 		"StorageCenterMessage.TenantId",
 		"StorageCenterNote.TenantId",
 		"Warehouse.TenantId",
+		"WarehouseAttachment.TenantId",
+		"WarehouseItem.TenantId",
+		"WarehouseMessage.TenantId",
+		"WarehouseNote.TenantId",
 	];
 
 	// Core company-owned/audit entities whose former legacy TenantId/DestinationTenantId columns were renamed to CompanyId/DestinationCompanyId.
@@ -71,6 +76,7 @@ public sealed class TenantCompanyOwnershipContractTests
 		"InventoryCodingLayer.CompanyId",
 		"InventoryCodingSettings.CompanyId",
 		"InventoryRegion.CompanyId",
+		"InventoryWarehouseType.CompanyId",
 		"StorageCenter.CompanyId",
 		"StorageCenterAttachment.CompanyId",
 		"StorageCenterDock.CompanyId",
@@ -78,6 +84,10 @@ public sealed class TenantCompanyOwnershipContractTests
 		"StorageCenterMessage.CompanyId",
 		"StorageCenterNote.CompanyId",
 		"Warehouse.CompanyId",
+		"WarehouseAttachment.CompanyId",
+		"WarehouseItem.CompanyId",
+		"WarehouseMessage.CompanyId",
+		"WarehouseNote.CompanyId",
 		"SecurityAuditEvent.CompanyId",
 		"UserCompanyMembership.CompanyId",
 	];

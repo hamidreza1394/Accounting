@@ -282,6 +282,28 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
     }
 
     [Fact]
+    public async Task CenterExcelImportKeepsTheFormRules_AndIsAllOrNothing()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        const string centers = "/api/v1/inventory/storage-centers";
+        byte[] Sheet(params string[][] rows) => WarehouseWorkbook.Write("x", ["1", "2", "3", "4", "5", "6", "7"], rows);
+        string[] good = ["", "مرکز اول", "بخش آزمون", "021-12345678", "تهران", "", ""];
+
+        await RefusedAsync(await PostAsync(client, $"{centers}/import",
+                new { periodId = setup.PeriodId, content = Sheet(good, ["", "مرکز دوم", "ناشناخته", "", "", "12", ""]) }),
+            HttpStatusCode.BadRequest);
+        var imported = await ReadAsync(await PostAsync(client, $"{centers}/import",
+            new { periodId = setup.PeriodId, content = Sheet(good) }));
+        var list = await ReadAsync(await client.GetAsync(centers, Token));
+        var template = await client.GetAsync($"{centers}/import-template", Token);
+
+        Assert.Equal(1, imported.GetProperty("created").GetInt32());
+        Assert.Equal("مرکز اول", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.OK, template.StatusCode);
+    }
+
+    [Fact]
     public async Task AnotherCompanySeesNothing_AndCannotAssignIntoIt()
     {
         var owner = await SeedAsync();
