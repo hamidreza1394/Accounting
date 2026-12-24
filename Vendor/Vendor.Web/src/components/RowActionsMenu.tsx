@@ -53,8 +53,7 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
     };
     // A menu whose row has scrolled out of sight would act on a record the operator cannot see: close it.
     const follow = () => {
-      const bounds = triggerRef.current?.getBoundingClientRect();
-      if (bounds && (bounds.bottom < 0 || bounds.top > window.innerHeight)) setOpen(false);
+      if (triggerRef.current && isOutOfSight(triggerRef.current)) setOpen(false);
       else place();
     };
     place();
@@ -181,6 +180,20 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
       ) : null}
     </div>
   );
+}
+
+/** Whether scrolling left nothing of the element visible, in the window or in a scrolling wrapper. */
+function isOutOfSight(element: HTMLElement): boolean {
+  const bounds = element.getBoundingClientRect();
+  const outside = (area: { top: number; bottom: number; left: number; right: number }) =>
+    bounds.bottom < area.top || bounds.top > area.bottom || bounds.right < area.left || bounds.left > area.right;
+  if (outside({ top: 0, left: 0, bottom: window.innerHeight,
+    right: document.documentElement.clientWidth || window.innerWidth })) return true;
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    if ([overflowX, overflowY].some(value => value && value !== 'visible') && outside(parent.getBoundingClientRect())) return true;
+  }
+  return false;
 }
 
 /** Right-aligned with the trigger (RTL), below it or above when it does not fit, never off screen. */

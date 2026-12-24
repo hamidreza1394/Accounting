@@ -56,12 +56,20 @@ describe('RowActionsMenu', () => {
     expect(menuPosition({ top: 100, bottom: 130, right: 500 }, 200, 900, 1000, 800).top).toBe(8);
   });
 
-  it('closes when scrolling takes its row out of the viewport', () => {
+  it.each([
+    ['below the window', () => ({ top: window.innerHeight + 10, bottom: window.innerHeight + 40, left: 60, right: 100 })],
+    ['left of the window', () => ({ top: 100, bottom: 130, left: -80, right: -40 })],
+    ['behind the edge of the scrolling table', () => ({ top: 100, bottom: 130, left: 10, right: 50 })],
+  ])('closes when scrolling takes its row %s', (_, position) => {
     renderMenu();
     const trigger = screen.getByRole('button', { name: 'عملیات' });
+    const bounds = vi.spyOn(trigger, 'getBoundingClientRect');
+    vi.spyOn(screen.getByTestId('wrapper'), 'getBoundingClientRect')
+      .mockReturnValue({ top: 0, bottom: 600, left: 200, right: 900 } as DOMRect);
+    bounds.mockReturnValue({ top: 100, bottom: 130, left: 300, right: 340 } as DOMRect);
     fireEvent.scroll(window);
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ top: window.innerHeight + 10, bottom: window.innerHeight + 40, right: 100 } as DOMRect);
+    bounds.mockReturnValue(position() as DOMRect);
     fireEvent.scroll(window);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
