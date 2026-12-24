@@ -106,6 +106,7 @@ public static class VendorCustomerDeletion
             .Concat(contracts.Select(value => (nameof(VendorContract), value.Id)))
             .Concat(orders.Select(value => (nameof(VendorSalesOrder), value.Id)))
             .Concat(provisioning.Select(value => (nameof(VendorProvisioningRequest), value.Id)))
+            .Concat(setups.Select(value => (nameof(VendorCustomerSetup), value.Id)))
             .ToList();
 
         db.CustomerSetups.RemoveRange(setups);

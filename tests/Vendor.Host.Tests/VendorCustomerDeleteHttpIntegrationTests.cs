@@ -283,9 +283,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                // The customer, plus one event for each removed installation, license, subject, contract and order.
-                Assert.Equal(auditBefore + 6, await db.AuditEvents.CountAsync(ct));
-                Assert.Equal(5, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
+                // The customer, plus one event for each removed installation, license, subject, contract, order and setup.
+                Assert.Equal(auditBefore + 7, await db.AuditEvents.CountAsync(ct));
+                Assert.Equal(6, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
                 Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
                     value.ActionCode == "vendor.customer.deleted" && value.SubjectId == target.Customer.Id.ToString("D"), ct));
             }

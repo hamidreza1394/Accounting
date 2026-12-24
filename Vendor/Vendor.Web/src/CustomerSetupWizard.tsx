@@ -901,7 +901,7 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
     if (!canRead || !setup.licenseId) return;
     let active = true;
     getJson<LicenseRow>(`/api/vendor/licenses/${encodeURIComponent(setup.licenseId)}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.')
-      .then(next => { if (active) { setLicense(next); setLoadFailed(false); } })
+      .then(next => { if (active) { setLicense(next); setLoadFailed(false); if (next.installationId === setup.installationId) onBindingChanged(); } })
       .catch(() => { if (active) { setLicense(null); setLoadFailed(true); } });
     return () => { active = false; };
   }, [canRead, setup.licenseId, reload]);
@@ -916,7 +916,7 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
     let active = true;
     let attempt = attempts.get(attemptKey);
     if (!attempt) {
-      attempt = bindLicense(license!, setup.installationId!).then(() => { attempts.delete(attemptKey); });
+      attempt = bindLicense(license!, setup.installationId!);
       attempts.set(attemptKey, attempt);
     }
     attempt.then(
