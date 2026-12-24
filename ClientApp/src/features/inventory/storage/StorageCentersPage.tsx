@@ -100,6 +100,12 @@ export function StorageCentersPage({
   const [picked, setPicked] = useState<string | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [page, setPage] = useState(1);
+  const focusRow = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusRow.current) return;
+    document.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(focusRow.current)}"]`)?.focus();
+    focusRow.current = null;
+  });
   const [size, setSize] = useState(10);
   const [dense, setDense] = useState(false);
   const [cardMode, setCardMode] = useState(false);
@@ -160,7 +166,7 @@ export function StorageCentersPage({
   }, [menuFor, viewOpen, opsFor]);
 
   const writes = data?.allowsWrites === true;
-  const paths = new Map(regionTree(data?.regions ?? []).map((node) => [node.id, node.name]));
+  const paths = new Map(regionTree(data?.regions ?? []).map((node) => [node.id, node.path]));
   const all = listRows(data?.items ?? [], paths, formatDateTime);
   const needle = fold(search);
   const viewed = all.filter(
@@ -180,7 +186,7 @@ export function StorageCentersPage({
   const visible = preferences.order.filter((id) => !preferences.hidden.includes(id));
   const grid = { gridTemplateColumns: `44px ${visible.map((id) => `minmax(0, ${columns[id].width}fr)`).join(' ')} 84px` };
   const checkedRows = shown.filter((row) => checked.has(row.id));
-  const pickedRow = all.find((row) => row.id === picked) ?? null;
+  const pickedRow = shown.find((row) => row.id === picked) ?? null;
   const targets = checkedRows.length > 0 ? checkedRows : pickedRow ? [pickedRow] : [];
   const live = filterOn ? liveConditions(conditions) : [];
 
@@ -306,8 +312,8 @@ export function StorageCentersPage({
     if (!next) return;
     setPicked(next.id);
     setPage(Math.floor(index / size) + 1);
-    const sibling = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-    (sibling as HTMLElement | null)?.focus();
+    // The next row may be on another page, so focus it once that page is on screen.
+    focusRow.current = next.id;
   };
 
   const menuItem = (label: string, icon: IconName, run: () => void, danger = false) => (
@@ -396,6 +402,7 @@ export function StorageCentersPage({
         role="row"
         tabIndex={0}
         className={`row line${row.source.status === 'inactive' ? ' off' : ''}${checked.has(row.id) ? ' marked' : ''}`}
+        data-row-id={row.id}
         aria-selected={picked === row.id}
         title="برای ویرایش دوبار کلیک کنید"
         style={{ ...grid, minHeight: dense ? 36 : 52 }}

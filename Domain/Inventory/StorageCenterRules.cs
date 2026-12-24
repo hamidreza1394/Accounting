@@ -38,7 +38,7 @@ public static class StorageCenterRules
 	}
 
 	/// <summary>The value two names are compared by.</summary>
-	public static string NameKey(string? name) => Clean(name).Replace('\u200c', ' ').ToUpperInvariant();
+	public static string NameKey(string? name) => Clean(name?.Replace('\u200c', ' ')).ToUpperInvariant();
 
 	/// <summary>Persian and Arabic digits as ASCII, without spaces.</summary>
 	public static string Digits(string? text) =>

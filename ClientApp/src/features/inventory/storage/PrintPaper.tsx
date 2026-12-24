@@ -216,6 +216,8 @@ export function PrintPaper({
                 onPointerDown: (event: PointerEvent<HTMLDivElement>) => events.onDown(event, element),
                 onPointerMove: (event: PointerEvent<HTMLDivElement>) => events.onMove(event, element),
                 onPointerUp: events.onUp,
+                onPointerCancel: events.onUp,
+                onLostPointerCapture: events.onUp,
                 onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => events.onKey(event, element),
               }
             : {})}

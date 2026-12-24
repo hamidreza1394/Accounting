@@ -44,7 +44,7 @@
 .sc .fsec:first-child { padding-top: 6px; }
 .sc .fsec:last-child { border-bottom: 0; padding-bottom: 0; }
 .sc .fsec h2 { font-size: 14px; }
-.sc .fsec p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.8; color: #8595a5; }
+.sc .fsec p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.8; color: #5f7080; }
 .sc .g12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; align-content: start; }
 .sc .g12 > * { min-width: 0; }
 .sc .seg { display: inline-flex; gap: 3px; background: #f0f3f6; border-radius: 10px; padding: 3px; align-self: flex-start; }
@@ -55,13 +55,14 @@
 .sc .rail { width: 240px; flex: none; }
 .sc .rail > div { padding: 14px 16px; border-top: 1px solid var(--sc-soft); display: flex; flex-direction: column; gap: 6px; }
 .sc .rail > div:first-child { border-top: 0; }
-.sc .rail small { font-size: 11px; color: #8595a5; }
+.sc .rail small { font-size: 11px; color: #5f7080; }
 .sc fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 @media (max-width: 1100px) { .sc .layout { flex-direction: column; align-items: stretch; } .sc .rail { width: auto; } }
 @media (max-width: 800px) { .sc .fsec { grid-template-columns: minmax(0, 1fr); gap: 10px; } .sc .g12 > * { grid-column: 1 / -1 !important; } .sc .scroll-x { overflow-x: auto; } }
-.sc .sc-status-active { color: #2e8b63; }
-.sc .sc-status-suspended { color: #c98a12; }
-.sc .sc-status-inactive { color: #8b97a5; }
+/* The colour marks the icon only; the label stays in readable ink. */
+.sc .sc-status-active svg { color: #2e8b63; }
+.sc .sc-status-suspended svg { color: #a86f08; }
+.sc .sc-status-inactive svg { color: #6f7d8c; }
 .sc .note { border: 1px solid var(--sc-line); border-radius: 10px; padding: 8px 12px; }
 .sc .note.pinned { border-inline-start: 4px solid #d9a24b; background: #fffdf8; }
 .sc .drop { border: 1.5px dashed #9fb6c6; border-radius: 10px; background: #f8fafb; padding: 22px; text-align: center; cursor: pointer; display: block; }
@@ -104,13 +105,13 @@
 .sc .st[aria-pressed="true"] { color: var(--sc-head); font-weight: 700; border-bottom-color: var(--sc-teal); }
 .sc .quick { position: relative; width: 280px; max-width: 100%; }
 .sc .quick .in { padding-inline-start: 34px; min-height: 32px; }
-.sc .quick svg { position: absolute; inset-inline-start: 10px; top: 8px; color: #8595a5; pointer-events: none; }
+.sc .quick svg { position: absolute; inset-inline-start: 10px; top: 8px; color: #5f7080; pointer-events: none; }
 .sc .tools { min-height: 50px; display: flex; align-items: center; padding: 0 10px; }
 .sc .tools .plain, .sc .tools .selection { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .sc .tools .selection { background: #eef6f7; border: 1px solid #cfe5e7; border-radius: 10px; padding: 2px 6px; }
 .sc .selection b { color: var(--sc-teal); padding: 0 8px; }
 .sc .tools .ib[aria-pressed="true"] { background: #e3f0f1; color: var(--sc-teal); }
-.sc .hint { font-size: 12px; color: #8595a5; padding: 0 8px; }
+.sc .hint { font-size: 12px; color: #5f7080; padding: 0 8px; }
 .sc .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; align-items: center; }
 .sc .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #bfe0e2; background: #eaf5f6; border-radius: 8px; padding: 2px 10px; font-size: 12px; color: var(--sc-ink); }
 .sc .chips .chip .tb { height: 24px; min-width: 24px; }
@@ -141,7 +142,7 @@
 .sc .line.off .cell, .sc .line.off .row-name, .sc .line.off .code-cell { color: #8693a0; }
 .sc .status-cell { display: flex; align-items: center; gap: 8px; }
 .sc .status-cell > span:last-child { display: flex; flex-direction: column; line-height: 1.45; min-width: 0; }
-.sc .status-cell .why { font-size: 11px; color: #8595a5; overflow: hidden; text-overflow: ellipsis; }
+.sc .status-cell .why { font-size: 11px; color: #5f7080; overflow: hidden; text-overflow: ellipsis; }
 .sc .row-actions { position: relative; display: flex; justify-content: flex-end; padding-inline-end: 6px; }
 .sc .ib.rb { opacity: .35; }
 .sc .line:hover .rb, .sc .line:focus-within .rb { opacity: 1; }

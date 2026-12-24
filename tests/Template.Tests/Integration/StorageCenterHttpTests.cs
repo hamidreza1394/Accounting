@@ -288,6 +288,18 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     }
 
     [Fact]
+    public async Task NotesAreHistoryThatBlocksDeletion()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var noted = await CreateAsync(client, Center(setup, "الف", notes: [new { title = "یادداشت", text = "متن", isPinned = false }]));
+
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Url}/{Id(noted)}/delete",
+                new { periodId = setup.PeriodId, rowVersion = Version(noted) }),
+            HttpStatusCode.Conflict, "storage_center_in_use");
+    }
+
+    [Fact]
     public async Task StaleRowVersionNeverOverwrites()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
@@ -334,6 +346,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     [Fact]
     public async Task RegionsFormATree_AndAUsedRegionStays()
     {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "Region writes need a serializable transaction (FARANOU_TEST_SQLSERVER).");
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
         var root = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, Regions, new { periodId = setup.PeriodId, name = "اصفهان", type = "province", code = "۳۱", phonePrefix = "۰۳۱" }));

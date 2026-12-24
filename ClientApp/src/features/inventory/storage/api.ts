@@ -290,6 +290,8 @@ export async function saveCenter(
     periodId,
     rowVersion,
     ...draft,
+    // The hyphen is only a reading aid; the server takes ten digits.
+    postalCode: draft.postalCode.replaceAll('-', ''),
     docks: draft.docks.map(({ key: _key, ...dock }) => dock),
     notes: draft.notes.map(({ id, title, text, isPinned }) => ({ id, title, text, isPinned })),
     // Sent messages never change, so only the new ones travel.

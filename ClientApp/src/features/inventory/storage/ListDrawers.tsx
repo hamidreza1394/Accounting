@@ -70,8 +70,8 @@ export function FilterDrawer({
         </select>
         <span>شرط‌ها</span>
       </div>
-      {conditions.map((c) => (
-        <div key={c.id} className="cond">
+      {conditions.map((c, index) => (
+        <div key={c.id} className="cond" role="group" aria-label={`شرط ${new Intl.NumberFormat('fa-IR').format(index + 1)}`}>
           <select className="in" aria-label="ستون" value={c.field} onChange={(event) => update(c.id, { field: event.target.value as ColumnId })}>
             {(['name', 'code', 'status', 'region', 'phone'] as ColumnId[]).map((id) => (
               <option key={id} value={id}>
@@ -252,7 +252,7 @@ export function DetailDrawer({ row, onClose, onEdit }: { row: ListRow; onClose: 
       (reason: unknown) => !controller.signal.aborted && setError(storageErrors(reason, false)[0] ?? ''),
     );
     return () => controller.abort();
-  }, [row.id]);
+  }, [row.id, row.source.rowVersion]);
   return (
     <Drawer label="نمای سریع" title={row.name} lead={<span className="tag">{row.code}</span>} onClose={onClose}>
       <dl className="facts">

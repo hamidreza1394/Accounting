@@ -79,7 +79,8 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
   const title = centerId ? `مرکز نگهداری ${detail?.name ?? ''}`.trim() : 'مرکز نگهداری جدید';
   useDocumentTitle(title);
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, title });
+  const [failure, setFailure] = useState<string | null>(null);
+  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
 
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
@@ -106,6 +107,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     setLoadError(null);
     setStale(null);
     setErrors([]);
+    setFailure(null);
     Promise.all([loadOptions(controller.signal), centerId ? loadCenter(centerId, controller.signal) : Promise.resolve(null)]).then(
       ([nextOptions, nextDetail]) => {
         if (controller.signal.aborted) return;
@@ -182,12 +184,14 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     if (error instanceof ApiError && error.problemCode === 'inventory_concurrency_conflict') setStale('changed');
     else if (error instanceof ApiError && error.problemCode === 'storage_not_found') setStale('gone');
     else setErrors(storageErrors(error, true));
+    setFailure(storageErrors(error, true)[0] ?? null);
   };
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
     setErrors([]);
+    setFailure(null);
     setMessage('');
     setSaved(false);
     try {
@@ -228,13 +232,19 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
       const result = await saveCenter(centerId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
       storageChanged();
+      // Stored: whatever fails from here on, a retry must update this record with its new version.
+      rebase(result);
       const hasFiles = pending.length > 0 || removed.length > 0;
       if (hasFiles) {
         try {
           await syncAttachments(result.id, periodId);
         } catch (error) {
           if (failed(error)) return;
-          rebase(result);
+          // Some removals may have succeeded, so the attachment list is read again.
+          await loadCenter(result.id).then(
+            (fresh) => rebase({ ...result, attachments: fresh.attachments }),
+            () => undefined,
+          );
           setErrors(['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)]);
           return;
         }
@@ -259,7 +269,6 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         setTab('main');
         return;
       }
-      setBaseline(draft);
       if (after === 'stay') navigate(`${centersRoute}/${result.id}`);
       // Without tabs the record page simply replaces this one.
       if (after === 'stay' && !tabs) return;
@@ -282,16 +291,21 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
     let created = false;
     await run(async () => {
       const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', name);
-      setOptions(await loadOptions());
+      // The warehouse exists now; a failed refresh must not make the user create it again.
       change({ warehouseIds: [...draft.warehouseIds, added.id] });
       storageChanged();
       created = true;
+      setOptions(await loadOptions());
     });
     return created;
   };
 
   const addFiles = (files: File[]) => {
     if (readOnly) return;
+    if (busy) {
+      setMessage('تا پایان ذخیره صبر کنید و دوباره فایل را اضافه کنید.');
+      return;
+    }
     if (files.some((file) => file.size > maxAttachmentBytes || file.size === 0)) {
       setMessage('اندازهٔ هر پیوست حداکثر ۵ مگابایت است و فایل خالی پذیرفته نمی‌شود.');
     }
@@ -325,7 +339,9 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
   const historyCount = history.entries?.reduce((sum, entry) => sum + entry.changes.length, 0) ?? 0;
   const last = history.entries?.[0];
   const hasDependents =
-    detail !== null && (detail.warehouseIds.length > 0 || detail.docks.length > 0 || detail.tafsiliCode !== '' || detail.tafsiliTitle !== '');
+    detail !== null &&
+    (detail.warehouseIds.length > 0 || detail.docks.length > 0 || detail.tafsiliCode !== '' || detail.tafsiliTitle !== '' ||
+      detail.notes.length > 0 || detail.messages.length > 0 || detail.attachments.length > 0);
 
   const askDelete = () => {
     setErrors([]);
@@ -334,6 +350,7 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
         detail.warehouseIds.length > 0 && 'انبارِ متصل',
         detail.docks.length > 0 && 'جایگاه',
         (detail.tafsiliCode || detail.tafsiliTitle) && 'تفصیلی',
+        (detail.notes.length || detail.messages.length || detail.attachments.length) > 0 && 'سابقه (یادداشت، گفتگو یا پیوست)',
       ].filter(Boolean);
       setMessage(`حذف نمی‌شود، چون این مرکز این وابسته‌ها را دارد: ${parts.join('، ')}.`);
       return;
@@ -451,8 +468,13 @@ export function StorageCenterForm({ centerId, canCreate, canEdit, canDeactivate,
               ) : null}
               {tab === 'log' ? <StatusLogTab history={newRecordHistory} /> : null}
               {tab === 'audit' ? <AuditTab history={newRecordHistory} /> : null}
-              {tab === 'chat' ? <ChatTab draft={draft} change={change} /> : null}
-              {tab === 'notes' ? <NotesTab draft={draft} change={change} notify={setMessage} /> : null}
+              {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
+              <div hidden={tab !== 'chat'}>
+                <ChatTab draft={draft} change={change} />
+              </div>
+              <div hidden={tab !== 'notes'}>
+                <NotesTab draft={draft} change={change} notify={setMessage} />
+              </div>
               {tab === 'files' ? <FilesTab centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
               {tab === 'proc' ? <ProcessTab /> : null}
               {tab === 'taf' ? (

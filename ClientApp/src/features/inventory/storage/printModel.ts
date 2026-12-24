@@ -249,5 +249,8 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
 export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLine[][] {
   const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / doc.rowH) - 1);
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
+  // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
+  const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
+  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / doc.rowH)) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
 }

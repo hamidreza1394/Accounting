@@ -100,7 +100,7 @@ export function NestedNavSections({
   const renderFold = (key: string, name: string, Icon: LucideIcon | undefined, inside: NestedNavLeaf[], content: ReactNode) => {
     const open = openSections[key] !== false;
     const sectionId = `nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`;
-    const active = inside.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to));
+    const active = inside.some((leaf) => leaf.to !== undefined && leaf.to === activeTo);
     const disabled = inside.every((leaf) => leaf.to === undefined);
     return (
       <li key={key} className="faranou-nav-section-item">

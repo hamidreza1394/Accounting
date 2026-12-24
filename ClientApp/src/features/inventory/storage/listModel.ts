@@ -98,7 +98,7 @@ export type Filtering = {
   columnFilters: Partial<Record<ColumnId, ColumnFilter>>;
 };
 
-export const liveConditions = (conditions: readonly Condition[]) => conditions.filter((c) => c.value || needsNoValue(c.op));
+export const liveConditions = (conditions: readonly Condition[]) => conditions.filter((c) => c.value.trim() || needsNoValue(c.op));
 export const columnDefaultOp = (id: ColumnId): Operator => (id === 'status' ? 'eq' : 'has');
 
 export function applyFilters(rows: readonly ListRow[], { logic, conditions, columnFilters }: Filtering): ListRow[] {

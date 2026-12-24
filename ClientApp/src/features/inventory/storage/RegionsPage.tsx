@@ -86,7 +86,8 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
   const saved = regions.find((item) => item.id === editing?.id) ?? null;
   const dirty = editing !== null && (editing.id === NEW || (editing.base !== null && JSON.stringify(editing.fields) !== JSON.stringify(fieldsOf(editing.base))));
   const outdated = dirty && saved !== null && editing?.base !== null && saved.rowVersion !== editing?.base?.rowVersion;
-  useFormGuard({ dirty, saving: busy, title: 'تقسیمات جغرافیایی' });
+  const [failure, setFailure] = useState<string | null>(null);
+  useFormGuard({ dirty, saving: busy, errorMessage: failure, title: 'تقسیمات جغرافیایی' });
 
   const writes = data?.allowsWrites ?? false;
   const mayAdd = canCreate && writes;
@@ -95,6 +96,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
 
   const show = (next: Editing) => {
     setEditing(next);
+    setFailure(null);
     setMessage('');
     setErrors([]);
   };
@@ -123,6 +125,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
     if (busy) return;
     setBusy(true);
     setErrors([]);
+    setFailure(null);
     setMessage('');
     try {
       await action();
@@ -130,6 +133,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
       if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
       if (reason instanceof ApiError && reason.problemCode === 'inventory_concurrency_conflict') reload();
       setErrors(storageErrors(reason, true));
+      setFailure(storageErrors(reason, true)[0] ?? null);
     } finally {
       setBusy(false);
     }
@@ -145,7 +149,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
       }
       const result = await saveRegion(data.periodId, editing.parentId, editing.fields, editing.base);
       setData({ ...data, regions: [...data.regions.filter((item) => item.id !== result.id), result] });
-      setEditing({ id: result.id, parentId: result.parentId, fields: fieldsOf(result), base: result });
+      setEditing((current) => (current?.id === editing.id ? { id: result.id, parentId: result.parentId, fields: fieldsOf(result), base: result } : current));
       setMessage('ذخیره شد.');
       storageChanged();
     });
@@ -165,7 +169,8 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
       setRemoving(null);
       await deleteRegion(data.periodId, target);
       setData({ ...data, regions: data.regions.filter((item) => item.id !== target.id) });
-      if (editing?.id === target.id) setEditing(null);
+      // Whatever was selected while the request ran stays.
+      setEditing((current) => (current?.id === target.id ? null : current));
       setMessage(`«${target.name}» حذف شد.`);
       storageChanged();
     });
@@ -361,7 +366,7 @@ export function RegionsPage({ canCreate, canEdit, canDelete, onUnauthenticated }
                 </label>
                 <label className="l">
                   کد دارایی
-                  <input className="in" dir="ltr" maxLength={20} value={editing.fields.assetCode} onChange={(event) => change({ assetCode: latinDigits(event.target.value) })} />
+                  <input className="in" dir="ltr" maxLength={50} value={editing.fields.assetCode} onChange={(event) => change({ assetCode: latinDigits(event.target.value) })} />
                 </label>
               </fieldset>
             ) : (

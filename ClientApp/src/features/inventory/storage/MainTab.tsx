@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { CenterDraft, CenterOptions, Dock } from './api';
 import { fa, latinDigits, nextCode, phoneMessage, postalMessage, statusChoices } from './formModel';
 import { GridTable, Section, TabList } from './formParts';
@@ -42,6 +42,7 @@ export function MainTab(props: MainTabProps) {
         : codeTaken
           ? 'این کد تکراری است.'
           : '';
+  const codeId = useId();
   const hasStock = usedWarehouseIds.length > 0;
   const nameMessage =
     draft.name && others.some((center) => center.name.trim() === draft.name.trim()) ? 'مرکزی با این نام وجود دارد.' : '';
@@ -70,7 +71,9 @@ export function MainTab(props: MainTabProps) {
   };
 
   const addPair = () => {
-    if (!pairStore || !pairDock || draft.dockPairs.some((pair) => pair.warehouseId === pairStore && pair.dockName === pairDock)) {
+    // An endpoint removed on another sub-tab must not be linked.
+    const gone = !draft.warehouseIds.includes(pairStore) || !draft.docks.some((dock) => dock.name === pairDock);
+    if (!pairStore || !pairDock || gone || draft.dockPairs.some((pair) => pair.warehouseId === pairStore && pair.dockName === pairDock)) {
       notify('انبار و جایگاهِ غیرتکراری انتخاب کنید.');
       return;
     }
@@ -87,12 +90,12 @@ export function MainTab(props: MainTabProps) {
       >
         <div className="g12">
           <div className="col-span-3 flex flex-col gap-[3px]">
-            <label className="l" htmlFor="sc-code">
+            <label className="l" htmlFor={codeId}>
               کد *
             </label>
             <div className="flex gap-1.5">
               <input
-                id="sc-code"
+                id={codeId}
                 className="in flex-1"
                 dir="ltr"
                 inputMode="numeric"

@@ -55,7 +55,7 @@ export function AuditTab({ history }: { history: HistoryState }) {
         { head: 'تاریخ', width: 'w-[18%]', cell: (row) => formatDateTime(row.entry.occurredAtUtc) },
         { head: 'کاربر', width: 'w-[16%]', cell: (row) => row.entry.userName },
         { head: 'فیلد', width: 'w-[16%]', cell: (row) => <b>{row.field}</b> },
-        { head: 'مقدار قبلی', width: 'w-1/4', cell: (row) => <span className="text-[#8595a5]">{row.old || '—'}</span> },
+        { head: 'مقدار قبلی', width: 'w-1/4', cell: (row) => <span className="text-[#5f7080]">{row.old || '—'}</span> },
         { head: 'مقدار جدید', width: 'w-1/4', cell: (row) => row.new || '—' },
       ]}
     />

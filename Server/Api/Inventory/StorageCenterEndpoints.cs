@@ -359,6 +359,8 @@ public static class StorageCenterEndpoints
 		var linked = center is null
 			? []
 			: await Warehouses(database, scope).Where(x => x.StorageCenterId == center.Id).ToListAsync(cancellationToken);
+		// A new code must not be written with a length that the settings are changing at the same moment.
+		await using var transaction = create ? await SerializableAsync(database, cancellationToken) : null;
 		var (codeLength, _) = await CodeLengthAsync(database, scope, warehouse: false, cancellationToken);
 
 		var errors = new List<string>();
@@ -617,6 +619,11 @@ public static class StorageCenterEndpoints
 			return failure;
 		}
 
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
 		database.ChangeTracker.Clear();
 		return await DetailAsync(database, usage, scope, center.Id, cancellationToken);
 	}
@@ -747,13 +754,14 @@ public static class StorageCenterEndpoints
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var changes = new List<FieldChange> { new("وضعیت", StatusTitle(center.Status), StatusTitle(target)) };
-		if (center.StatusReason != reason)
+		var newReason = target == StorageCenterStatus.Active ? string.Empty : reason;
+		if (center.StatusReason != newReason)
 		{
-			changes.Add(new FieldChange("دلیل وضعیت", center.StatusReason, reason));
+			changes.Add(new FieldChange("دلیل وضعیت", center.StatusReason, newReason));
 		}
 
 		center.Status = target;
-		center.StatusReason = reason;
+		center.StatusReason = target == StorageCenterStatus.Active ? string.Empty : reason;
 		center.UpdatedAtUtc = now;
 		center.UpdatedByUserId = scope.UserId;
 		AddHistory(database, httpContext, scope, center.Id, "StorageCenterStatusChanged", now, changes);
@@ -814,6 +822,13 @@ public static class StorageCenterEndpoints
 		if (center.TafsiliCode.Length > 0 || center.TafsiliTitle.Length > 0)
 		{
 			blockers.Add("تفصیلی");
+		}
+
+		// Notes, messages and files are the center's history; deleting the center would delete them with it.
+		if (await Centers(database, scope).AnyAsync(x => x.Id == centerId && (x.Notes.Any() || x.Messages.Any()), cancellationToken)
+			|| await Attachments(database, scope).AnyAsync(x => x.CenterId == centerId, cancellationToken))
+		{
+			blockers.Add("سابقه (یادداشت، گفتگو یا پیوست)");
 		}
 
 		if (blockers.Count > 0)
@@ -1061,6 +1076,7 @@ public static class StorageCenterEndpoints
 			}
 		}
 
+		await using var transaction = warehouse is null ? await SerializableAsync(database, cancellationToken) : null;
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var name = StorageCenterRules.Clean(request.Name);
 		var nameKey = StorageCenterRules.NameKey(request.Name);
@@ -1100,6 +1116,11 @@ public static class StorageCenterEndpoints
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
 		{
 			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
 		}
 
 		return TypedResults.Ok(new WarehouseRow(
@@ -1368,6 +1389,8 @@ public static class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
+		// Two uploads at once must not both take the last free slot.
+		await using var transaction = await SerializableAsync(database, cancellationToken);
 		if (await Attachments(database, scope).CountAsync(x => x.CenterId == centerId, cancellationToken) >= MaxAttachments)
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_attachment_limit", "تعداد پیوست‌های این مرکز به حد مجاز رسیده است.");
@@ -1387,7 +1410,17 @@ public static class StorageCenterEndpoints
 		});
 		AddHistory(database, httpContext, scope, centerId, "StorageCenterAttachmentAdded", now,
 			[new FieldChange("پیوست‌ها", string.Empty, fileName)]);
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 
 	private static IResult AttachmentTooLarge() =>
@@ -1468,6 +1501,12 @@ public static class StorageCenterEndpoints
 			IpAddress = httpContext.Connection.RemoteIpAddress?.ToString(),
 			DetailsJson = details,
 		};
+
+	private static async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> SerializableAsync(
+		Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		database.Database.IsRelational()
+			? await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+			: null;
 
 	private static async Task<IResult?> TrySaveAsync(Data.DatabaseContext database, CancellationToken cancellationToken)
 	{

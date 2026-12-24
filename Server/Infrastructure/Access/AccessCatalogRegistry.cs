@@ -112,6 +112,7 @@ public static class AccessCatalogRegistry
         new("/inventory/storage-centers", "مراکز نگهداری کالا", LicenseSubsystemCodes.Inventory, "inventory.storage-centers.view", "منو — انبار"),
         new("/inventory/storage-centers/new", "مرکز نگهداری جدید", LicenseSubsystemCodes.Inventory, "inventory.storage-centers.create", "فرم — مراکز نگهداری کالا"),
         new("/inventory/storage-centers/:centerId", "مرکز نگهداری کالا", LicenseSubsystemCodes.Inventory, "inventory.storage-centers.view", "فرم — مراکز نگهداری کالا"),
+        new("/inventory/storage-centers/print", "طراحی چاپ مراکز نگهداری", LicenseSubsystemCodes.Inventory, "inventory.storage-centers.view", "فرم — مراکز نگهداری کالا"),
         new("/inventory/regions", "بخش‌های انبار", LicenseSubsystemCodes.Inventory, "inventory.storage-centers.view", "منو — انبار"),
         new("/hr/org/units", "واحدهای سازمانی", "hr", "hr.units.view", "منو — منابع انسانی"),
         new("/hr/org/units/new", "ایجاد واحد سازمانی", "hr", "hr.units.view", "فرم — واحدهای سازمانی"),

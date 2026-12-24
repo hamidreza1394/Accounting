@@ -29,12 +29,22 @@ export function TabList<T extends string>({
 }) {
   return (
     <div role="tablist" aria-label={label} className="flex flex-wrap items-center border-b border-[var(--sc-line)] px-2.5">
-      {items.map((item) => (
+      {items.map((item, index) => (
         <button
           key={item.id}
           type="button"
           role="tab"
           aria-selected={item.id === value}
+          tabIndex={item.id === value ? 0 : -1}
+          onKeyDown={(event) => {
+            // Right to left: the left arrow goes forward.
+            const step = { ArrowLeft: 1, ArrowRight: -1, Home: -index, End: items.length - 1 - index }[event.key];
+            if (step === undefined) return;
+            event.preventDefault();
+            const next = (index + step + items.length) % items.length;
+            onSelect(items[next]!.id);
+            (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+          }}
           className={small ? 'tab small' : 'tab'}
           onClick={() => onSelect(item.id)}
         >

@@ -170,7 +170,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
 
   const cells = useMemo(() => {
     if (!data) return [];
-    const paths = new Map(regionTree(data.regions).map((node) => [node.id, node.name]));
+    const paths = new Map(regionTree(data.regions).map((node) => [node.id, node.path]));
     const scope = request.ids && new Set(request.ids);
     return printCells(
       data.items.filter((item) => !scope || scope.has(item.id)),
@@ -223,7 +223,11 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
   };
   const removeLayout = (id: string) => {
     const rest = store.layouts.filter((l) => l.id !== id);
-    if (rest.length === 0) return;
+    // «چاپ شناسنامه» needs its own layout, and new layouts are always lists.
+    if (rest.length === 0 || !rest.some((l) => l.doc.kind === 'card')) {
+      setMessage('آخرین چاپ شناسنامه حذف نمی‌شود.');
+      return;
+    }
     setStore((s) => ({ ...s, layouts: rest, defaultId: s.defaultId === id ? rest[0]!.id : s.defaultId }));
     if (id === current) open(rest[0]!.id);
   };
@@ -280,6 +284,7 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
       const at = clampAt(target, from.x + (event.clientX - from.cx) / from.scale, from.y + (event.clientY - from.cy) / from.scale);
       setLayout({ extras: doc.extras.map((e) => (e.id === target.id ? { ...e, ...at } : e)) });
     },
+    // Also runs when the browser cancels the gesture, so no element stays stuck to the pointer.
     onUp: () => {
       const from = drag.current;
       drag.current = null;
@@ -328,7 +333,15 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
     [next[index], next[other]] = [next[other]!, next[index]!];
     return next;
   };
+  // Focus goes back to the button that opened the print dialog.
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!printing) return;
+    const from = opener.current;
+    return () => from?.focus();
+  }, [printing]);
   const startPrint = () => {
+    opener.current = document.activeElement as HTMLElement | null;
     setChosen(new Set([layout.id]));
     setPrinting(true);
   };
@@ -411,9 +424,25 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
 
       <div className="pd-body">
         <aside className="pd-side" aria-label="ابزار طراحی">
-          <div role="tablist" className="pd-tabs">
-            {tabs.map(([id, label]) => (
-              <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+          <div role="tablist" aria-label="ابزارهای طراحی" className="pd-tabs">
+            {tabs.map(([id, label], index) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                className="tab"
+                aria-selected={tab === id}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => setTab(id)}
+                onKeyDown={(event) => {
+                  const step = { ArrowLeft: 1, ArrowRight: -1, Home: -index, End: tabs.length - 1 - index }[event.key];
+                  if (step === undefined) return;
+                  event.preventDefault();
+                  const next = (index + step + tabs.length) % tabs.length;
+                  setTab(tabs[next]![0]);
+                  (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+                }}
+              >
                 {label}
               </button>
             ))}
@@ -797,7 +826,22 @@ export function PrintDesigner({ companyName, periodTitle, userName, storageKey, 
 
       {printing ? (
         <div className="pd-overlay">
-          <div role="dialog" aria-modal="true" aria-label="تنظیمات چاپ" className="panel pd-dialog" onKeyDown={(event) => event.key === 'Escape' && setPrinting(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تنظیمات چاپ"
+            className="panel pd-dialog"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setPrinting(false);
+              if (event.key !== 'Tab') return;
+              // Focus stays inside the dialog.
+              const items = [...event.currentTarget.querySelectorAll<HTMLElement>('input, button:not([disabled])')];
+              const edge = items[event.shiftKey ? 0 : items.length - 1];
+              if (document.activeElement !== edge) return;
+              event.preventDefault();
+              items[event.shiftKey ? items.length - 1 : 0]?.focus();
+            }}
+          >
             <h2>چاپ</h2>
             <div className="choices">
               <b>کدام چاپ‌ها؟</b>

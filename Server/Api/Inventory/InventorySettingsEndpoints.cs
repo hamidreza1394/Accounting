@@ -169,8 +169,9 @@ public static class InventorySettingsEndpoints
 		}
 
 		// The first save of a period copies the settings of an earlier one, so those must not change between the
-		// comparison below and the insert. A later save is protected by its own row version alone.
-		await using var transaction = create && database.Database.IsRelational()
+		// comparison below and the insert. Every save also reads the first center and warehouse to hold the code
+		// lengths, so none may be created between that read and the commit.
+		await using var transaction = database.Database.IsRelational()
 			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
 			: null;
 		// Code lengths are fixed from the first storage center and warehouse of the company on.
