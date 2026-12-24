@@ -80,7 +80,7 @@
 |---|---|
 | `dotnet build Template.sln -c Release` | ۰ خطا |
 | `dotnet test Template.sln -c Release` با SQL Server آزمایشی | ۳۵۵۴ اجرا: ۳۵۲۴ موفق، ۰ ناموفق، ۳۰ اجرانشده (Skip) |
-| `vitest run` (Node 24) | ۱۶۱۴ از ۱۶۱۴ موفق |
+| `vitest run` (Node 24) | ۱۶۱۵ از ۱۶۱۵ موفق (پس از اصلاح تشخیص فایل هم‌نام؛ `.NET` تکرار نشد چون کد سرور تغییر نکرد) |
 | `typecheck`، `build`، `check:offline`، `check_static_assets.py`، نگهبان Migration | موفق |
 
 اجرا نشد: برنامهٔ واقعی در مرورگر، E2E، Windows، چاپگر واقعی.
