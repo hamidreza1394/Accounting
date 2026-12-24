@@ -1,0 +1,626 @@
+import { useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { ApiError, UnauthenticatedError } from '@/api/client';
+import { ErrorState, LoadingState } from '@/components/Feedback';
+import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useFormGuard } from '@/lib/formGuard';
+import { formatDateTime } from '@/lib/format';
+import { useDocumentTitle, useNavigate } from '@/lib/router';
+import {
+  addWarehouse,
+  contextChangedMessage,
+  deleteCenter,
+  loadCenter,
+  loadHistory,
+  loadOptions,
+  newUploadId,
+  removeAttachment,
+  saveCenter,
+  statusLabel,
+  storageErrors,
+  uploadAttachment,
+  type CenterDetail,
+  type CenterDraft,
+  type CenterOptions,
+} from './api';
+import { storageChanged, useStorageChanges } from './changes';
+import { blankDraft, draftOf, fa, missingFields, requiredTotal, statusChoices } from './formModel';
+import { TabList, ToolButton } from './formParts';
+import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
+import { Icon } from './icons';
+import { MainTab } from './MainTab';
+import { regionTree } from './regionTree';
+import { centersRoute } from './StorageCentersPage';
+import { requestPrint } from './printModel';
+import './storage.css';
+
+export type StorageCenterFormProps = {
+  /** Null for a new center. */
+  centerId: string | null;
+  /** Fiscal period the page header shows; a form that would write to another one refuses to open. */
+  periodId?: string;
+  /** UI hints; the server authorizes every request again. */
+  canCreate: boolean;
+  canEdit: boolean;
+  canDeactivate: boolean;
+  canDelete: boolean;
+  onUnauthenticated: (error: unknown) => boolean;
+};
+
+type After = 'stay' | 'new' | 'close';
+type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 'taf' | 'links';
+const maxAttachmentBytes = 5 * 1024 * 1024;
+const maxAttachments = 20;
+
+export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: StorageCenterFormProps) {
+  const navigate = useNavigate();
+  const tabs = useOptionalWorkspaceTabs();
+  const tabKey = useContext(PaneTabKeyContext);
+
+  const [options, setOptions] = useState<CenterOptions | null>(null);
+  const [detail, setDetail] = useState<CenterDetail | null>(null);
+  const [draft, setDraft] = useState<CenterDraft>(() => blankDraft(''));
+  const [baseline, setBaseline] = useState<CenterDraft>(() => blankDraft(''));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [stale, setStale] = useState<'changed' | 'gone' | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<TabId>('main');
+  const [attempt, setAttempt] = useState(0);
+  const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
+  const [dialog, setDialog] = useState<'delete' | null>(null);
+  const [message, setMessage] = useState('');
+  const [tafsiliOn, setTafsiliOn] = useState(false);
+  const [pending, setPending] = useState<PendingFile[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  /** Counts «ذخیره و جدید», so the editors kept mounted start empty for the next center. */
+  const [generation, setGeneration] = useState(0);
+  const tabsId = useId();
+  /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
+  const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
+  const title = centerId ? `مرکز نگهداری ${detail?.name ?? ''}`.trim() : 'مرکز نگهداری جدید';
+  useDocumentTitle(title);
+  const [failure, setFailure] = useState<string | null>(null);
+  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+
+  /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
+  const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
+  const hasOptions = useRef(false);
+  /** The record a «new» form has already stored, so reloading it does not blank the form. */
+  const stored = useRef<string | null>(null);
+  stored.current = detail?.id ?? null;
+
+  const adopt = useCallback((next: CenterOptions) => {
+    if (openedPeriod.current !== null && next.periodId !== openedPeriod.current) {
+      setErrors([contextChangedMessage]);
+      return false;
+    }
+    openedPeriod.current = next.periodId;
+    hasOptions.current = true;
+    setOptions(next);
+    return true;
+  }, []);
+
+  const failed = useCallback(
+    (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
+    [onUnauthenticated],
+  );
+
+  /** Takes over what the server stored; files still waiting to be uploaded or removed are kept. */
+  const rebase = useCallback((next: CenterDetail) => {
+    const value = draftOf(next);
+    setDetail(next);
+    setDraft(value);
+    setBaseline(value);
+    setTafsiliOn(value.tafsiliCode !== '' || value.tafsiliTitle !== '');
+  }, []);
+
+  const show = useCallback((next: CenterDetail) => {
+    rebase(next);
+    setPending([]);
+    setRemoved([]);
+  }, [rebase]);
+
+  /** Loading the newer version replaces the fields, but not the file work the server has not done yet. */
+  const reload = useCallback((next: CenterDetail) => {
+    rebase(next);
+    const ids = new Set(next.attachments.map((item) => item.id));
+    setPending((current) => current.filter((entry) => !ids.has(entry.id)));
+    setRemoved((current) => current.filter((id) => ids.has(id)));
+  }, [rebase]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadError(null);
+    setStale(null);
+    setErrors([]);
+    setFailure(null);
+    const recordId = centerId ?? stored.current;
+    const optionsRequest = loadOptions(controller.signal);
+    const detailRequest = recordId ? loadCenter(recordId, controller.signal) : Promise.resolve(null);
+    // The options decide first: after a context change the record is not read in the other company at all.
+    detailRequest.catch(() => {});
+    optionsRequest
+      .then((nextOptions) => {
+        if (controller.signal.aborted) return undefined;
+        if (!adopt(nextOptions)) {
+          // Nothing to keep on screen yet, so the reason replaces the loading state.
+          if (!hasOptions.current) setLoadError(contextChangedMessage);
+          return undefined;
+        }
+        return detailRequest.then((nextDetail) => {
+          if (controller.signal.aborted) return;
+          if (nextDetail) reload(nextDetail);
+          else {
+            const value = blankDraft(nextOptions.nextCode ?? '');
+            setDraft(value);
+            setBaseline(value);
+          }
+        });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || failed(error)) return;
+        setLoadError(storageErrors(error, false)[0] ?? null);
+      });
+    return () => controller.abort();
+  }, [centerId, attempt, failed, adopt, reload]);
+
+  // Regions and warehouses may change in another tab; the edited draft is left alone.
+  useStorageChanges(() => {
+    loadOptions().then(adopt, (error: unknown) => void failed(error));
+  });
+
+  // History feeds its two tabs, the count on the tab and the "last change" of the side panel.
+  const version = detail?.rowVersion;
+  useEffect(() => {
+    if (!centerId) return undefined;
+    const controller = new AbortController();
+    loadHistory(centerId, controller.signal).then(
+      (entries) => {
+        if (!controller.signal.aborted) setHistory({ entries, error: null });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted || failed(error)) return;
+        setHistory({ entries: null, error: storageErrors(error, false)[0] ?? null });
+      },
+    );
+    return () => controller.abort();
+  }, [centerId, version, failed]);
+
+  const closeThisTab = useCallback(() => {
+    const own = tabs?.state.tabs.find((entry) => entry.key === tabKey);
+    if (tabs && own) tabs.forceClose(own);
+    else navigate(centersRoute);
+  }, [tabs, tabKey, navigate]);
+
+  // After a create the record opens in its own tab; the "new" tab closes once it is no longer active.
+  const activeKey = tabs?.state.activeKey;
+  useEffect(() => {
+    if (leaving === null || busy) return;
+    if (leaving === 'whenHidden' && tabs && activeKey === tabKey) return;
+    setLeaving(null);
+    closeThisTab();
+  }, [leaving, busy, activeKey, tabKey, tabs, closeThisTab]);
+
+  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  if (!options || (centerId && !detail)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;
+
+  const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
+  const periodId = options.periodId;
+  const readOnly = !allowsWrites || !(centerId ? canEdit : canCreate) || stale !== null;
+  const codeLocked = detail?.codeLocked ?? false;
+  const usedWarehouseIds = detail?.usedWarehouseIds ?? [];
+  const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
+  const change = (patch: Partial<CenterDraft>) => {
+    setSaved(false);
+    setMessage('');
+    setDraft((current) => ({ ...current, ...patch }));
+  };
+
+  const report = (error: unknown) => {
+    if (failed(error)) return;
+    if (error instanceof ApiError && error.problemCode === 'inventory_concurrency_conflict') setStale('changed');
+    else if (error instanceof ApiError && error.problemCode === 'storage_not_found') setStale('gone');
+    else setErrors(storageErrors(error, true));
+    setFailure(storageErrors(error, true)[0] ?? null);
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setErrors([]);
+    setFailure(null);
+    setMessage('');
+    setSaved(false);
+    try {
+      await action();
+    } catch (error) {
+      report(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Uploads and removals run after the record is saved; what fails stays pending. */
+  const syncAttachments = async (id: string, periodId: string, deleted: Set<string>) => {
+    for (const attachmentId of removed) {
+      await removeAttachment(id, periodId, attachmentId);
+      deleted.add(attachmentId);
+      setRemoved((current) => current.filter((item) => item !== attachmentId));
+    }
+    for (const item of pending) {
+      await uploadAttachment(id, periodId, item.id, item.file);
+      setPending((current) => current.filter((entry) => entry.id !== item.id));
+    }
+  };
+
+  const missing = missingFields(draft);
+
+  const save = (after: After) =>
+    run(async () => {
+      if (missing.length > 0) {
+        setTab('main');
+        setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
+        return;
+      }
+      if (tafsiliOn && (!draft.tafsiliCode.trim() || !draft.tafsiliTitle.trim())) {
+        setTab('taf');
+        setErrors(['تفصیلی فعال شده است؛ کد و عنوان آن را بنویسید یا آن را خاموش کنید.']);
+        return;
+      }
+      // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
+      const result = await saveCenter(centerId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
+      storageChanged();
+      // Stored: whatever fails from here on, a retry must update this record with its new version.
+      rebase(result);
+      const hasFiles = pending.length > 0 || removed.length > 0;
+      if (hasFiles) {
+        const deleted = new Set<string>();
+        try {
+          await syncAttachments(result.id, periodId, deleted);
+        } catch (error) {
+          if (failed(error)) return;
+          const problems = ['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)];
+          // Some changes may have reached the server, so the attachment list is read again.
+          await loadCenter(result.id).then(
+            (fresh) => {
+              rebase({ ...result, attachments: fresh.attachments });
+              const stored = new Set(fresh.attachments.map((item) => item.id));
+              setPending((current) => current.filter((entry) => !stored.has(entry.id)));
+            },
+            (reloadError: unknown) => {
+              if (failed(reloadError)) return;
+              rebase({ ...result, attachments: result.attachments.filter((item) => !deleted.has(item.id)) });
+              problems.push('فهرست پیوست‌ها دوباره خوانده نشد؛ برای دیدن وضعیت واقعی، صفحه را تازه کنید.');
+            },
+          );
+          setErrors(problems);
+          return;
+        }
+      }
+      if (centerId) {
+        show(hasFiles ? await loadCenter(centerId) : result);
+        setSaved(true);
+        if (after === 'new') navigate(`${centersRoute}/new`);
+        // Closed by the effect below, after the form is registered as clean.
+        if (after === 'close') setLeaving('now');
+        return;
+      }
+      if (after === 'new') {
+        const next = await loadOptions();
+        const value = blankDraft(adopt(next) ? next.nextCode ?? '' : '');
+        setDetail(null);
+        setDraft(value);
+        setBaseline(value);
+        setTafsiliOn(false);
+        setGeneration((current) => current + 1);
+        setSaved(true);
+        setTab('main');
+        return;
+      }
+      if (after === 'stay') navigate(`${centersRoute}/${result.id}`);
+      // Without tabs the record page simply replaces this one.
+      if (after === 'stay' && !tabs) return;
+      setLeaving(after === 'stay' ? 'whenHidden' : 'now');
+    });
+
+  const confirmDelete = () =>
+    run(async () => {
+      if (!detail) return;
+      await deleteCenter(detail.id, periodId, detail.rowVersion);
+      setDialog(null);
+      setBaseline(draft);
+      setPending([]);
+      setRemoved([]);
+      storageChanged();
+      closeThisTab();
+    });
+
+  const createWarehouse = async (name: string) => {
+    let created = false;
+    await run(async () => {
+      const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', name);
+      // The warehouse exists now; a failed refresh must not make the user create it again.
+      change({ warehouseIds: [...draft.warehouseIds, added.id] });
+      setOptions((current) => (current ? { ...current, warehouses: [...current.warehouses, added] } : current));
+      storageChanged();
+      created = true;
+      adopt(await loadOptions());
+    });
+    return created;
+  };
+
+  const addFiles = (files: File[]) => {
+    if (readOnly) return;
+    // Uploading needs the edit permission, also for a center that is being created.
+    if (!canEdit) {
+      setMessage('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.');
+      return;
+    }
+    if (busy) {
+      setMessage('تا پایان ذخیره صبر کنید و دوباره فایل را اضافه کنید.');
+      return;
+    }
+    if (files.some((file) => file.size > maxAttachmentBytes || file.size === 0)) {
+      setMessage('اندازهٔ هر پیوست حداکثر ۵ مگابایت است و فایل خالی پذیرفته نمی‌شود.');
+    }
+    const accepted = files
+      .filter((file) => file.size > 0 && file.size <= maxAttachmentBytes)
+      // The id stays with the file, so sending it again after a lost answer stores it once.
+      .map((file) => ({ id: newUploadId(), file }));
+    if (savedAttachments.length + pending.length + accepted.length > maxAttachments) {
+      setMessage(`هر مرکز حداکثر ${fa(maxAttachments)} پیوست دارد.`);
+      return;
+    }
+    setPending((current) => [...current, ...accepted]);
+  };
+  const removeFile = (id: string) => {
+    if (pending.some((item) => item.id === id)) setPending((current) => current.filter((item) => item.id !== id));
+    else setRemoved((current) => [...current, id]);
+  };
+
+  const setTafsili = (value: boolean) => {
+    setTafsiliOn(value);
+    change(
+      value
+        ? { tafsiliTitle: draft.tafsiliTitle || draft.name }
+        : { tafsiliCode: '', tafsiliTitle: '', tafsiliSecondTitle: '', tafsiliClassification: '', tafsiliParentCode: '', tafsiliCurrency: '' },
+    );
+  };
+
+  const canSave = !readOnly && !busy && (centerId === null || dirty);
+  const savedStatus = detail?.status ?? 'active';
+  const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
+  const region = regionTree(options.regions).find((item) => item.id === draft.regionId);
+  const historyCount = history.entries?.reduce((sum, entry) => sum + entry.changes.length, 0) ?? 0;
+  const last = history.entries?.[0];
+  const hasDependents =
+    detail !== null &&
+    (detail.warehouseIds.length > 0 || detail.docks.length > 0 || detail.tafsiliCode !== '' || detail.tafsiliTitle !== '' ||
+      detail.notes.length > 0 || detail.messages.length > 0 || detail.attachments.length > 0);
+
+  const askDelete = () => {
+    setErrors([]);
+    if (hasDependents) {
+      const parts = [
+        detail.warehouseIds.length > 0 && 'انبارِ متصل',
+        detail.docks.length > 0 && 'جایگاه',
+        (detail.tafsiliCode || detail.tafsiliTitle) && 'تفصیلی',
+        (detail.notes.length || detail.messages.length || detail.attachments.length) > 0 && 'سابقه (یادداشت، گفتگو یا پیوست)',
+      ].filter(Boolean);
+      setMessage(`حذف نمی‌شود، چون این مرکز این وابسته‌ها را دارد: ${parts.join('، ')}.`);
+      return;
+    }
+    setDialog('delete');
+  };
+
+  const keys = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      if (canSave) void save('stay');
+    }
+  };
+
+  const tabItems: { id: TabId; label: string; count?: number }[] = [
+    { id: 'main', label: 'اطلاعات اصلی' },
+    { id: 'log', label: 'تاریخچهٔ وضعیت' },
+    { id: 'audit', label: 'سوابق تغییرات', ...(historyCount ? { count: historyCount } : {}) },
+    { id: 'chat', label: 'مکالمات', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
+    { id: 'notes', label: 'یادداشت‌ها', ...(draft.notes.length ? { count: draft.notes.length } : {}) },
+    { id: 'files', label: 'پیوست‌ها', ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
+    { id: 'proc', label: 'فرآیندهای مرتبط' },
+    { id: 'taf', label: 'اطلاعات تفصیلی' },
+    { id: 'links', label: 'تفصیلی‌های مرتبط' },
+  ];
+  const newRecordHistory: HistoryState = centerId ? history : { entries: [], error: null };
+
+  return (
+    <div className="sc" onKeyDown={keys}>
+      <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی</span>
+
+      {!allowsWrites ? (
+        <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
+          دورهٔ مالی بسته است. این مرکز فقط خواندنی است.
+        </div>
+      ) : null}
+      {stale === 'changed' ? (
+        <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>بارگذاری نسخهٔ تازه</Button>}>
+          این مرکز بعد از باز شدن این تب، در جای دیگری تغییر کرده است و تغییر شما ذخیره نشد.
+        </Alert>
+      ) : null}
+      {stale === 'gone' ? (
+        <Alert tone="error" action={<Button type="button" variant="outline" onClick={() => { guard.markClean(); setBaseline(draft); setPending([]); setRemoved([]); closeThisTab(); }}>بستن تب</Button>}>
+          این مرکز حذف شده است.
+        </Alert>
+      ) : null}
+      {errors.length > 0 && dialog === null ? (
+        <Alert tone="error">
+          {errors.map((text) => (
+            <span key={text} className="block">
+              {text}
+            </span>
+          ))}
+        </Alert>
+      ) : null}
+
+      <div className="panel">
+        <div className="hd">
+          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e8f3f4] text-[var(--sc-teal)]">
+            <Icon name="warehouse" size={22} />
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-[19px] font-bold">{draft.name || 'مرکز نگهداری جدید'}</h1>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#6b7c8d]">
+              <span>کد {draft.code ? fa(draft.code) : '—'}</span>
+              <span>{region ? region.path.replaceAll(' / ', ' ‹ ') : 'بدون بخش'}</span>
+              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
+                <Icon name={status.icon} size={14} stroke={2} />
+                {statusLabel[status.value]}
+              </span>
+            </div>
+          </div>
+          <div className="flex-1" />
+          {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
+          <button type="button" className="btn" onClick={() => navigate(centersRoute)}>
+            بازگشت به فهرست
+          </button>
+        </div>
+        <div className="bar" role="toolbar" aria-label="عملیات فرم">
+          <ToolButton icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${centersRoute}/new`)} />
+          <ToolButton icon="open" label="باز کردن" onClick={() => navigate(centersRoute)} />
+          <span className="sep" />
+          <ToolButton icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
+          <ToolButton icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
+          <ToolButton icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
+          <span className="sep" />
+          <ToolButton icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ ids: null, layoutId: 'card', centerId }); navigate(`${centersRoute}/print`); }} />
+          <span className="flex-1" />
+          <ToolButton icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
+          <span className="sep" />
+          <ToolButton icon="bell" label="اعلان‌ها" iconOnly onClick={() => setMessage('اعلان جدیدی نیست.')} />
+          <ToolButton icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره می‌کند.')} />
+        </div>
+      </div>
+
+      <div className="layout">
+        <section className="panel min-h-[640px] min-w-0 flex-1">
+          <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
+          <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
+            <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
+              {tab === 'main' ? (
+                <MainTab
+                  draft={draft}
+                  options={options}
+                  centerId={centerId}
+                  savedStatus={savedStatus}
+                  codeLocked={codeLocked}
+                  usedWarehouseIds={usedWarehouseIds}
+                  canDeactivate={canDeactivate}
+                  canCreate={canCreate && !readOnly}
+                  change={change}
+                  notify={setMessage}
+                  createWarehouse={createWarehouse}
+                />
+              ) : null}
+              {tab === 'log' ? <StatusLogTab history={newRecordHistory} /> : null}
+              {tab === 'audit' ? <AuditTab history={newRecordHistory} /> : null}
+              {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
+              <div key={`chat:${centerId}:${generation}`} hidden={tab !== 'chat'}>
+                <ChatTab draft={draft} change={change} />
+              </div>
+              <div key={`notes:${centerId}:${generation}`} hidden={tab !== 'notes'}>
+                <NotesTab draft={draft} change={change} notify={setMessage} />
+              </div>
+              {tab === 'files' ? <FilesTab canUpload={canEdit} centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
+              {tab === 'proc' ? <ProcessTab /> : null}
+              {tab === 'taf' ? (
+                <TafsiliTab
+                  draft={draft}
+                  change={change}
+                  enabled={tafsiliOn}
+                  setEnabled={setTafsili}
+                  parents={options.centers.filter((item) => item.id !== centerId && item.tafsiliCode !== '')}
+                />
+              ) : null}
+              {tab === 'links' ? <LinksTab /> : null}
+            </fieldset>
+          </div>
+        </section>
+
+        <aside className="panel rail" aria-label="خلاصهٔ مرکز">
+          <div>
+            {missing.length === 0 ? (
+              <span className="flex items-center gap-2 font-bold text-[var(--sc-ok)]">
+                <Icon name="tick" stroke={2} />
+                اطلاعات ضروری کامل است
+              </span>
+            ) : (
+              <>
+                <b>
+                  {fa(requiredTotal - missing.length)} از {fa(requiredTotal)} مورد از موارد ضروری
+                </b>
+                <progress className="progress" max={requiredTotal} value={requiredTotal - missing.length} aria-label="تکمیل موارد ضروری" />
+                {missing.map((label) => (
+                  <span key={label} className="text-xs text-[var(--sc-warn)]">
+                    {label} وارد نشده
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+          <div>
+            <small>موجودی کالا</small>
+            <b>{usedWarehouseIds.length > 0 ? 'دارای موجودی یا سند' : 'بدون موجودی'}</b>
+          </div>
+          <div>
+            <small>آخرین تغییر</small>
+            <span className="text-xs">{last ? `تغییر ${last.changes[0]?.field ?? ''}` : centerId ? 'تغییری ثبت نشده' : 'هنوز ذخیره نشده'}</span>
+            {last ? (
+              <small>
+                {last.userName}، {formatDateTime(last.occurredAtUtc)}
+              </small>
+            ) : null}
+          </div>
+          <div>
+            <b className="text-xs">طول کد مرکز نگهداری</b>
+            <div className="rounded-lg bg-[var(--sc-soft)] px-2.5 py-1.5">
+              {options.codeLengthLocked ? '🔒 ' : ''}
+              {fa(options.codeLength)} رقم
+              <div className="text-[11px] text-[var(--sc-muted)]">
+                {options.codeLengthLocked ? 'قفل است، چون مرکز نگهداری تعریف شده.' : 'بعد از ذخیرهٔ اولین مرکز دیگر تغییر نمی‌کند.'}{' '}
+                {fa(options.centers.length)} از {fa(10 ** options.codeLength - 1)} کد استفاده شده.
+              </div>
+              {options.codeLengthLocked ? null : (
+                <button type="button" className="tb text-[var(--sc-teal)]" onClick={() => navigate('/inventory/settings')}>
+                  تغییر در تنظیمات انبار
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <p role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : message ? 'text-[var(--sc-danger)]' : 'sr-only'}>
+        {saved ? 'ذخیره شد.' : message}
+      </p>
+
+      <ConfirmDialog
+        open={dialog === 'delete'}
+        tone="danger"
+        title={`حذف مرکز «${detail?.name ?? ''}»`}
+        description="این مرکز برای همیشه حذف می‌شود."
+        confirmLabel="حذف"
+        busy={busy}
+        onConfirm={confirmDelete}
+        onCancel={() => setDialog(null)}
+      >
+        {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
+      </ConfirmDialog>
+    </div>
+  );
+}

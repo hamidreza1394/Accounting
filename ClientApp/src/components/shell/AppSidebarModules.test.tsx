@@ -47,7 +47,7 @@ describe('AppSidebar module availability', () => {
     setup(access(['finance', 'TRADE_IMPORT']));
     expect(group('بازرگانی خارجی')).toBeInTheDocument();
     // finance is enabled but its group has only a placeholder leaf: removed entirely.
-    for (const hidden of ['حسابداری', 'فروش', 'انبار', 'خزانه‌داری', 'حقوق و دستمزد', 'دارایی ثابت']) expect(group(hidden)).not.toBeInTheDocument();
+    for (const hidden of ['حسابداری', 'فروش', 'انبار و حسابداری انبار', 'خزانه‌داری', 'حقوق و دستمزد', 'دارایی ثابت']) expect(group(hidden)).not.toBeInTheDocument();
   });
 
   it('keeps the non-module entries that have a real permitted leaf (dashboard, system administration, support); the placeholder-only general group is gone', () => {
@@ -71,7 +71,7 @@ describe('AppSidebar module availability', () => {
   it('an old server response without modules (null or absent) fails closed for every module-backed group', () => {
     for (const enabled of [null, undefined]) {
       const { unmount } = setup(access(enabled));
-      for (const name of ['حسابداری', 'انبار', 'فروش', 'خزانه‌داری', 'بازرگانی خارجی']) expect(group(name)).not.toBeInTheDocument();
+      for (const name of ['حسابداری', 'انبار و حسابداری انبار', 'فروش', 'خزانه‌داری', 'بازرگانی خارجی']) expect(group(name)).not.toBeInTheDocument();
       expect(group('مدیریت سیستم')).toBeInTheDocument();
       unmount();
     }
