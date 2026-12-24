@@ -591,4 +591,23 @@ describe('exporting a long filtered list', () => {
     await waitFor(() => expect(addresses).toEqual([`${base}/export?except=w0&except=w1`]));
     clicked.mockRestore();
   });
+
+  it('names the rows of a short list even when none is left out', async () => {
+    stubApi({
+      ...antiforgeryRoute,
+      [`GET ${base}`]: { status: 200, body: list },
+      [`GET ${base}/options`]: { status: 200, body: options },
+    });
+    const addresses: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      addresses.push(this.getAttribute('href') ?? '');
+    });
+    inRouter(<WarehousesPage {...rights} />);
+    await screen.findByRole('table');
+
+    press('KeyX', { altKey: true });
+
+    await waitFor(() => expect(addresses).toEqual([`${base}/export?id=w1&id=w2`]));
+    clicked.mockRestore();
+  });
 });

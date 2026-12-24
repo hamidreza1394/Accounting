@@ -24,6 +24,7 @@ import {
   warehousesRoute,
   type WarehouseDetail,
   type WarehouseRow,
+  itemName,
 } from './api';
 import { BulkAddDialog } from './BulkAddDialog';
 import { requestFormTab } from './formTab';
@@ -101,7 +102,7 @@ function QuickView({ row, onClose, onEdit }: { row: ListRow; onClose: () => void
           {detail.items.slice(0, 8).map((item) => (
             <div key={item.productId} className="note row-gap">
               <span className="tag">{fa(item.code)}</span>
-              <span>{item.name}</span>
+              <span>{itemName(item)}</span>
             </div>
           ))}
           <h3>یادداشت‌ها</h3>
@@ -187,8 +188,9 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
         // The ids go in the address, which is short: a long list names what it leaves out instead, and is never widened.
         const chosen = new Set(rows.map((row) => row.id));
         const left = all.filter((row) => !chosen.has(row.id)).map((row) => row.id);
-        if (left.length === 0) download(exportUrl([]));
-        else if (rows.length <= 100) download(exportUrl([...chosen]));
+        // A short list is always named, so a warehouse created meanwhile by someone else is not added to it.
+        if (rows.length <= 100) download(exportUrl([...chosen]));
+        else if (left.length === 0) download(exportUrl([]));
         else if (left.length <= 100) download(exportUrl([], left));
         else return 'برای خروجی، حداکثر ۱۰۰ انبار را انتخاب کنید یا فیلتر را بردارید.';
         return `خروجی Excel ${fa(rows.length)} انبار دریافت می‌شود.`;
