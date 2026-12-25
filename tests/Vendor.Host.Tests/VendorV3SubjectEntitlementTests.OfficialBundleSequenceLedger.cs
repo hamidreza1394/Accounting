@@ -30,15 +30,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
             throw new InvalidOperationException("Simulated revocation signer outage.");
     }
 
-    /// <summary>Seeds a legitimately signed but stale stored snapshot (issued well before the license).</summary>
+    /// <summary>Seeds a legitimately signed but stale stored snapshot: issued well before the fixed license
+    /// issue time (<see cref="VendorV3SubjectEntitlementTests.IssuedAt"/>), beyond the customer clock skew.</summary>
     private static async Task SeedStaleStoredSnapshotAsync(
         VendorWorld world, long sequence, CancellationToken ct)
     {
-        var staleMoment = DateTimeOffset.UtcNow.AddHours(-2);
+        var staleMoment = IssuedAt.AddHours(-2);
         var stale = await new VendorOfflineRevocationSnapshotFactory(
                 new RevocationSigner(world.Keys.Revocation),
                 new LedgerTestClock(staleMoment))
-            .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(30), ct);
+            .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(3650), ct);
         Assert.True(stale.Succeeded, stale.ErrorCode);
         await AddSnapshotRowAsync(world, stale.Envelope!, sequence, world.License.Id);
     }
