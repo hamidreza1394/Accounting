@@ -98,6 +98,8 @@ describe('License activation page', { timeout: 20000 }, () => {
 
 		expect(await screen.findByRole('heading', { level: 2, name: 'در حال دریافت وضعیت مجوز...' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { level: 2, name: 'مجوز فعال نیست' })).toBeNull();
+		// The page renders before its effects run; release only after the status request has installed the resolver.
+		await waitFor(() => expect(release).toBeDefined());
 		release?.(response(activeStatus));
 		expect(await screen.findByRole('heading', { level: 2, name: 'مجوز با موفقیت فعال شد' })).toBeTruthy();
 	});
