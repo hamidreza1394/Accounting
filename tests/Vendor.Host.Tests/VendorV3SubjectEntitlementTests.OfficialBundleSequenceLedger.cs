@@ -252,18 +252,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 new NamedRevocationSigner(retiredKey, retiredKeyId), LedgerClockTime)
             .CreateAsync(4, Array.Empty<string>(), TimeSpan.FromDays(30), ct);
         Assert.True(retiredEnvelope.Succeeded, retiredEnvelope.ErrorCode);
-        world.Db.OfflineRevocationLedgers.Add(new VendorOfflineRevocationLedger
-        {
-            Id = VendorOfflineRevocationLedger.SingletonId,
-            LastIssuedSequence = 4,
-            LastEnvelopeJson = JsonSerializer.Serialize(retiredEnvelope.Envelope, VendorOfflineRevocationSequence.EnvelopeJsonOptions),
-            LastEnvelopeKeyId = retiredKeyId,
-            LastEnvelopeAlgorithm = LicenseAlgorithms.EcdsaP256Sha256,
-            LastEnvelopePayloadSha256 = VendorOfflineRevocationSequence.Sha256Hex(retiredEnvelope.Envelope!.PayloadJson),
-            LastEnvelopeIssuedAtUtc = LedgerClock,
-            CreatedAtUtc = LedgerClock,
-            UpdatedAtUtc = LedgerClock,
-        });
+        // The migrated database already carries the seeded singleton ledger row: update it instead
+        // of inserting a second one (the primary key is the singleton id).
+        var ledgerRow = await world.Db.OfflineRevocationLedgers.SingleAsync(ct);
+        ledgerRow.LastIssuedSequence = 4;
+        ledgerRow.LastEnvelopeJson = JsonSerializer.Serialize(retiredEnvelope.Envelope, VendorOfflineRevocationSequence.EnvelopeJsonOptions);
+        ledgerRow.LastEnvelopeKeyId = retiredKeyId;
+        ledgerRow.LastEnvelopeAlgorithm = LicenseAlgorithms.EcdsaP256Sha256;
+        ledgerRow.LastEnvelopePayloadSha256 = VendorOfflineRevocationSequence.Sha256Hex(retiredEnvelope.Envelope!.PayloadJson);
+        ledgerRow.LastEnvelopeIssuedAtUtc = LedgerClock;
+        ledgerRow.UpdatedAtUtc = LedgerClock;
         await world.Db.SaveChangesAsync(ct);
         world.Db.ChangeTracker.Clear();
 
