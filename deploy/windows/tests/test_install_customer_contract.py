@@ -291,6 +291,11 @@ class CustomerInstallerPreflightTests(unittest.TestCase):
         ]
         if os.name == "nt":
             cases.append(("\\\\server\\share\\", "root of a drive or network share"))
+        # On Windows the temporary install folder lies inside the real user profile, so the installer
+        # reports that first; both reasons refuse the directory before anything changes.
+        cases = [(directory, "application directory is inside it"
+                  if reason == "shared system folder" and pathlib.Path(directory) in self.install.parents else reason)
+                 for directory, reason in cases]
         for directory, reason in cases:
             with self.subTest(directory=directory, source="DataPath"):
                 self.assert_refused(self.run_installer(data_path=directory), reason)
