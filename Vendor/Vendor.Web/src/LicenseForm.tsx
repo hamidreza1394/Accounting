@@ -179,6 +179,7 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'invalid_plan') return 'پلن لایسنس انتخاب‌شده معتبر نیست؛ با مدیر سامانه تماس بگیرید.';
   if (status === 400 && code === 'limit_above_plan_ceiling') return 'سقف شرکت بیشتر از مجاز پلن است؛ مقدار را کم کنید یا پلن مجوز را ارتقا دهید.';
   if (status === 400 && code === 'limit_change_reason_required') return 'برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.';
+  if (status === 400 && code === 'invalid_v3_scope_allocation') return 'تخصیص سقف کاربران با زیرسیستم‌های انتخاب‌شده هم‌خوان نیست؛ برای زیرسیستم‌های غیر از بازرگانی، شرکت و سقف کاربران آن را تعریف کنید.';
   if (status === 400 && code === 'trade_requires_company_scope') return TRADE_COMPANY_SCOPE_MESSAGE;
   if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'installation_license_exists') return 'برای این نصب قبلاً لایسنس تعریف شده است؛ لایسنس فقط در وضعیت پیش‌نویس قابل ویرایش است — در غیر این صورت نصب دیگری انتخاب کنید.';

@@ -85,6 +85,41 @@ describe('record forms on their own page', () => {
     await waitFor(() => expect(lists).toBeGreaterThan(before));
   });
 
+  it('does not navigate when a save answers after its form was left', async () => {
+    let answer: (response: Response) => void = () => {};
+    let posted = false;
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
+      if (String(input) === '/api/auth/antiforgery') return Promise.resolve(json({ requestToken: 't' }));
+      if (init?.method === 'POST') { posted = true; return new Promise<Response>(resolve => { answer = resolve; }); }
+      return Promise.resolve(page([]));
+    }));
+    const onFormRoute = vi.fn();
+    const view = render(<BusinessLists section="customers" permissions={['vendor.customers.read', 'vendor.customers.manage']}
+      routeForm={{ mode: 'new' }} onFormRoute={onFormRoute} />);
+    fireEvent.change(await screen.findByLabelText('نام حقوقی'), { target: { value: 'شرکت دیر' } });
+    fireEvent.click(screen.getByRole('radio', { name: /حقوقی/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری' }));
+    await waitFor(() => expect(posted).toBe(true));
+    view.unmount();
+    answer(json({ id: 'c1' }, 201));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(onFormRoute).not.toHaveBeenCalled();
+  });
+
+  it('ignores a customer lookup that answers after the page is gone', async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn((input: string) => String(input) === '/api/vendor/customers/c9'
+      ? new Promise<Response>(resolve => { answer = resolve; })
+      : Promise.resolve(page([]))));
+    const onFormRoute = vi.fn();
+    const view = render(<BusinessLists section="customers" permissions={['vendor.customers.read', 'vendor.customers.manage']}
+      routeForm={{ mode: 'edit', recordId: 'c9' }} onFormRoute={onFormRoute} />);
+    view.unmount();
+    answer(json({ id: 'c9', rowVersion: 'r', legalName: 'شرکت ژرف', displayName: 'ژرف', customerNumber: 'CUS-9', customerType: 'Legal' }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(onFormRoute).not.toHaveBeenCalled();
+  });
+
   it('never reopens an earlier record when the address changes to a new form', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input) === '/api/vendor/customers/c9'
       ? json({ id: 'c9', rowVersion: 'r', legalName: 'شرکت ژرف', displayName: 'ژرف', customerNumber: 'CUS-9', customerType: 'Legal' })

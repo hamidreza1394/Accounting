@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown } from 'lucide-react';
 import { FEATURE_CATALOG } from '@/components/license/ModuleSelectionPanel';
 import { Button } from '@/components/ui/button';
@@ -36,6 +36,9 @@ const nextYear = () => {
   return date.toISOString().slice(0, 10);
 };
 
+// Mirrors LicenseInputLimits.MaxFeatureCount; the server is authoritative.
+const MAX_FEATURE_COUNT = 1_000_000;
+
 export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const [form, setForm] = useState<QuickInstallInput>(() => ({
     customerType: 'Legal', name: '', nationalNumber: '', mobile: '', subsystems: ['finance'],
@@ -53,6 +56,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     return () => { active = false; };
   }, [readinessCheck]);
   const [progress, setProgress] = useState<QuickInstallProgress>({});
+  // Only a Dedicated run that passed readiness may resume without it; records saved for Cloud grant nothing.
+  const dedicatedApproved = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
   const started = Boolean(progress.customerId || progress.uncertain);
@@ -80,10 +85,11 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (blocked && !started) return setError({ step: 'آمادگی سرور', message: readiness === 'checking'
-      ? 'آمادگی سرور هنوز بررسی می‌شود؛ چند لحظه بعد دوباره دکمه را بزنید. چیزی ثبت نشد.'
-      : 'تا وقتی آمادگی سرور تأیید نشود نصب تازه شروع نمی‌شود؛ پیام بالای صفحه را ببینید. چیزی ثبت نشد.' });
-    if (dedicated && features.some(feature => form.subsystems.includes(feature.code.split('.')[0]!) && feature.type === 'max_count' && !(Number.isInteger(feature.maxCount) && feature.maxCount! >= 1))) return setError({ step: 'بررسی فرم', message: 'سقف هر قابلیت باید عددی از ۱ به بالا باشد.' });
+    const nothingSaved = started ? 'مرحلهٔ تازه‌ای ثبت نشد.' : 'چیزی ثبت نشد.';
+    if (blocked && !dedicatedApproved.current) return setError({ step: 'آمادگی سرور', message: readiness === 'checking'
+      ? `آمادگی سرور هنوز بررسی می‌شود؛ چند لحظه بعد دوباره دکمه را بزنید. ${nothingSaved}`
+      : `تا وقتی آمادگی سرور تأیید نشود نصب تازه شروع نمی‌شود؛ پیام بالای صفحه را ببینید. ${nothingSaved}` });
+    if (dedicated && features.some(feature => form.subsystems.includes(feature.code.split('.')[0]!) && feature.type === 'max_count' && !(Number.isInteger(feature.maxCount) && feature.maxCount! >= 1 && feature.maxCount! <= MAX_FEATURE_COUNT))) return setError({ step: 'بررسی فرم', message: `سقف هر قابلیت باید عددی از ۱ تا ${MAX_FEATURE_COUNT.toLocaleString('fa-IR')} باشد.` });
     if (!form.name.trim()) return setError({ step: 'بررسی فرم', message: 'نام مشتری را وارد کنید.' });
     if (form.subsystems.length === 0) return setError({ step: 'بررسی فرم', message: 'حداقل یک زیرسیستم انتخاب کنید.' });
     // Without one of these no company can be set up, and the customer would get only half of the install.
@@ -97,6 +103,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
       setMoreOpen(true);
       return setError({ step: 'بررسی فرم', message: dateError });
     }
+    if (dedicated && ready) dedicatedApproved.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -268,7 +275,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
                             {feature.type === 'max_count' && chosen && (
                               <label className="flex items-center gap-2 text-xs text-muted-foreground">سقف
                                 <input type="number" min={1} dir="ltr" aria-label={`سقف ${feature.label}`} className="h-9 w-20 rounded-md border border-input bg-background px-2 text-center"
-                                  value={Number.isNaN(chosen.maxCount) ? '' : chosen.maxCount}
+                                  max={MAX_FEATURE_COUNT} value={Number.isNaN(chosen.maxCount) ? '' : chosen.maxCount}
                                   onChange={e => setFeature(feature.code, 'max_count', true, e.target.valueAsNumber)} />
                               </label>
                             )}

@@ -57,4 +57,27 @@ describe('QuickInstall readiness (fail closed)', () => {
     await screen.findByRole('alert');
     expect(writes).toContain('/api/vendor/customers/');
   });
+
+  it('does not let records saved for Cloud start a Dedicated install without readiness', async () => {
+    const writes: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/vendor/quick-install/readiness') return json({ ready: false, temporary: false, problems: ['کلید امضا در دسترس نیست.'] });
+      if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
+      if (init?.method !== 'POST') return json({}, 404);
+      writes.push(url);
+      return url === '/api/vendor/customers/' ? json({ id: 'c1' }, 201) : json({ error: 'refused' }, 400);
+    }));
+    render(<QuickInstall />);
+    await screen.findByText(/کلید امضا در دسترس نیست/);
+    const type = screen.getByLabelText('نوع نسخه');
+    fireEvent.change(type, { target: { value: 'Cloud' } });
+    submit();
+    await screen.findByRole('alert');
+    const afterCloud = writes.length;
+    fireEvent.change(type, { target: { value: 'Dedicated' } });
+    fireEvent.click(screen.getByRole('button', { name: /ساخت قفل|ادامه|تلاش/ }));
+    expect(await screen.findByText(/مرحلهٔ تازه‌ای ثبت نشد/)).toBeInTheDocument();
+    expect(writes).toHaveLength(afterCloud);
+  });
 });

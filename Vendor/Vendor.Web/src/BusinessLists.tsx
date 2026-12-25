@@ -1,6 +1,6 @@
 import { exportActivationBundle } from '@/lib/quickInstall';
 import { buildVendorHash } from '@/lib/vendorRoutes';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { issueLicense } from '@/lib/quickInstall';
 import { commonStatusMessage, getJson } from '@/lib/vendorApi';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket, ArrowRight, Download, ExternalLink } from 'lucide-react';
@@ -259,6 +259,16 @@ type BusinessListsProps = {
 
 export type FormRoute = { mode: 'new' | 'edit'; recordId?: string };
 
+// Tells a form's late callbacks whether that same form is still on screen.
+function FormScope({ children }: { children: (isCurrent: () => boolean) => ReactNode }) {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  return <>{children(() => alive.current)}</>;
+}
+
 export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onOpenApprovals, onStartSetup, routeForm, onFormRoute, guardLeave }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
@@ -427,10 +437,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingCustomer(null);
   }
 
-  function customerSaved() {
-    onFormRoute?.(null);
-    setShowCustomerForm(false);
-    setEditingCustomer(null);
+  function customerSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowCustomerForm(false);
+      setEditingCustomer(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingCustomer ? 'اطلاعات مشتری به‌روزرسانی شد.' : 'مشتری تجاری ثبت شد.');
     setPage(1);
     setData(null);
@@ -477,10 +490,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingInstallation(null);
   }
 
-  function installationSaved() {
-    onFormRoute?.(null);
-    setShowInstallationForm(false);
-    setEditingInstallation(null);
+  function installationSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowInstallationForm(false);
+      setEditingInstallation(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingInstallation ? 'اطلاعات نصب به‌روزرسانی شد.' : 'نصب جدید ثبت شد.');
     setPage(1);
     setData(null);
@@ -530,10 +546,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingContract(null);
   }
 
-  function contractSaved() {
-    onFormRoute?.(null);
-    setShowContractForm(false);
-    setEditingContract(null);
+  function contractSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowContractForm(false);
+      setEditingContract(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingContract ? 'قرارداد پیش‌نویس به‌روزرسانی شد.' : 'قرارداد پیش‌نویس ثبت شد.');
     setPage(1);
     setData(null);
@@ -623,6 +642,11 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
 
   // The address drives the form page: a deep link or new tab opens it, Back closes it.
   const addressedFormRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // Every address-driven change starts clean, so a record edited earlier never reappears as a «new» form.
   function resetRecordForms() {
     setShowCustomerForm(false);
@@ -666,8 +690,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       return;
     }
     void getJson<Row>(`/api/vendor/customers/${encodeURIComponent(routeForm.recordId)}`, status => commonStatusMessage(status) ?? 'دریافت مشتری ناموفق بود.')
-      .then(row => { if (addressedFormRef.current === key) openEditCustomer(row); })
-      .catch(reason => setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.'));
+      .then(row => { if (mountedRef.current && addressedFormRef.current === key) openEditCustomer(row); })
+      .catch(reason => { if (mountedRef.current && addressedFormRef.current === key) setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.'); });
   }, [section, routeForm?.mode, routeForm?.recordId]);
 
   async function autoIssue(licenseId: string) {
@@ -699,7 +723,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
 
   async function downloadBundle(row: Row) {
     const licenseId = String(row.id);
-    const fail = (message: string) => setIssueErrors(current => ({ ...current, [licenseId]: message }));
+    // The answer may arrive after the operator left; the error belongs to the license list only.
+    const fail = (message: string) => { if (previousSectionRef.current === 'licenses') setIssueErrors(current => ({ ...current, [licenseId]: message })); };
     fail('');
     setIssuing(current => [...current, licenseId]);
     try {
@@ -715,10 +740,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     }
   }
 
-  function licenseSaved(saved?: { id?: string }) {
-    onFormRoute?.(null);
-    setShowLicenseForm(false);
-    setEditingLicense(null);
+  function licenseSaved(isCurrent: boolean, saved?: { id?: string }) {
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowLicenseForm(false);
+      setEditingLicense(null);
+    }
+    // The license is saved even if the operator has moved on, so it is still issued below.
     setNotice(editingLicense ? 'اطلاعات لایسنس پیش‌نویس به‌روزرسانی شد.' : 'لایسنس پیش‌نویس ثبت شد.');
     // A new license is issued right away; the server still records the request and its approval.
     // The issue permission is enough for one's own request (D-109).
@@ -1008,16 +1036,16 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     {Object.entries(issueErrors).filter(([, message]) => message).map(([id, message]) =>
       <p key={id} role="alert" className="text-sm leading-7 text-destructive">{message}</p>)}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
-      {showCustomerForm && canManageCustomers && <CustomerForm key={editingCustomer?.id ?? 'new'} {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
+      {showCustomerForm && canManageCustomers && <FormScope key={editingCustomer?.id ?? 'new'}>{isCurrent => <CustomerForm key={editingCustomer?.id ?? 'new'} {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={() => customerSaved(isCurrent())} />}</FormScope>}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
         <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} defaultCompanyName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
-      {showInstallationForm && canManageInstallations && <InstallationForm key={editingInstallation?.id ?? 'new'} {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
-      {showContractForm && canManageContracts && <ContractForm key={editingContract?.id ?? 'new'} {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
+      {showInstallationForm && canManageInstallations && <FormScope key={editingInstallation?.id ?? 'new'}>{isCurrent => <InstallationForm key={editingInstallation?.id ?? 'new'} {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={() => installationSaved(isCurrent())} />}</FormScope>}
+      {showContractForm && canManageContracts && <FormScope key={editingContract?.id ?? 'new'}>{isCurrent => <ContractForm key={editingContract?.id ?? 'new'} {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={() => contractSaved(isCurrent())} />}</FormScope>}
       {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
         onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
-      {showLicenseForm && canManageLicenses && <LicenseForm key={editingLicense?.id ?? 'new'} {...(editingLicense ? { initial: editingLicense } : {})}
+      {showLicenseForm && canManageLicenses && <FormScope key={editingLicense?.id ?? 'new'}>{isCurrent => <LicenseForm key={editingLicense?.id ?? 'new'} {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
-        onCancel={closeLicenseForm} onSaved={licenseSaved} />}
+        onCancel={closeLicenseForm} onSaved={saved => licenseSaved(isCurrent(), saved)} />}</FormScope>}
     </Suspense>
 
     {!openForm && <Card>
