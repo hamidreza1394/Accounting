@@ -353,3 +353,17 @@ describe('QuickInstall', () => {
     expect(posts).toContain('/api/vendor/licenses/l1/activation-bundle/export');
   });
 });
+
+describe('QuickInstall administrator user name', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('refuses a name the customer software cannot sign in, before creating anything', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<QuickInstall />);
+    fireEvent.change(screen.getByLabelText('نام کاربری مدیر برنامهٔ مشتری'), { target: { value: 'مدیر سیستم' } });
+    fillAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('لاتین');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

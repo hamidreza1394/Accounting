@@ -51,6 +51,9 @@ export type QuickInstallProgress = {
 export const LICENSE_STEP = 'ثبت لایسنس';
 export const COMPANY_STEP = 'تعریف خودکار شرکت';
 
+/** Same rule as the customer software (Constants.RegularExpression.Username). */
+const ADMIN_USER_NAME = /^[a-zA-Z0-9._@+-]{3,20}$/;
+
 type Saved = { id: string; notes?: string | null };
 
 /** Subsystems the first-run package can carry; the others are licensed but not set up by it. */
@@ -267,6 +270,11 @@ export async function runQuickInstall(
     onProgress({ ...progress });
   };
   const name = input.name.trim();
+  // The customer software only signs in Latin user names; refuse before anything is created.
+  if (!progress.customerId && !ADMIN_USER_NAME.test(input.adminUserName.trim())) {
+    throw new QuickInstallError('مدیر برنامهٔ مشتری',
+      'نام کاربری مدیر باید ۳ تا ۲۰ نویسهٔ لاتین باشد (حروف انگلیسی، عدد و . _ - @ +)، مثلاً admin1.');
+  }
   const createOnce = (label: string, find: () => Promise<string | undefined>, url: string, payload: unknown,
     onCreated?: (value: unknown) => void) =>
     step(label, async () => {
