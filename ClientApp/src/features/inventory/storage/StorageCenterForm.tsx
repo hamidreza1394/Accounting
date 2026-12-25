@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
 import { formatDateTime } from '@/lib/format';
-import { useDocumentTitle, useNavigate } from '@/lib/router';
+import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import {
   addWarehouse,
   contextChangedMessage,
@@ -27,7 +27,8 @@ import {
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
 import { blankDraft, draftOf, fa, incompleteLists, missingFields, requiredTotal, statusChoices } from './formModel';
-import { TabList, ToolButton } from './formParts';
+import { TabList } from './formParts';
+import { Toolbar } from './Toolbar';
 import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
 import { Icon } from './icons';
 import { MainTab } from './MainTab';
@@ -61,6 +62,10 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
+  const location = useLocation();
+  /** Set by the list's delete command: the record opens here and asks before it is removed. */
+  const deleteAsked = new URLSearchParams(location.search).has('delete');
+  const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
 
@@ -213,6 +218,13 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     setLeaving(null);
     closeThisTab();
   }, [leaving, busy, activeKey, tabKey, tabs, closeThisTab]);
+
+  const loaded = detail !== null;
+  useEffect(() => {
+    if (!deleteAsked || !loaded || !askDeleteRef.current) return;
+    askDeleteRef.current();
+    navigate(location.pathname, { replace: true });
+  }, [deleteAsked, loaded, location.pathname, navigate]);
 
   if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (centerId && !detail)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;
@@ -431,6 +443,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     setDialog('delete');
   };
 
+  askDeleteRef.current = canDelete && allowsWrites ? askDelete : null;
+
   const tabItems: { id: TabId; label: string; count?: number }[] = [
     { id: 'main', label: 'اطلاعات اصلی' },
     { id: 'log', label: 'تاریخچهٔ وضعیت' },
@@ -491,24 +505,25 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           </div>
           <div className="flex-1" />
           {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
-          <button type="button" className="btn" onClick={() => navigate(centersRoute)}>
-            بازگشت به فهرست
-          </button>
         </div>
-        <div className="bar" role="toolbar" aria-label="عملیات فرم">
-          <ToolButton shortcut="new" icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${centersRoute}/new`)} />
-          <ToolButton shortcut="open" icon="open" label="باز کردن" onClick={() => navigate(centersRoute)} />
-          <span className="sep" />
-          <ToolButton shortcut="save" icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
-          <ToolButton shortcut="saveNew" icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
-          <ToolButton shortcut="saveClose" icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
-          <span className="sep" />
-          <ToolButton shortcut="print" icon="print" label="چاپ" disabled={!centerId} onClick={() => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }} />
-          <span className="flex-1" />
-          <ToolButton shortcut="delete" icon="trash" label="حذف" tone="danger" iconOnly disabled={!centerId || !canDelete || !allowsWrites || busy || stale !== null} onClick={askDelete} />
-          <span className="sep" />
-          <ToolButton shortcut="changes" icon="bell" label="اعلان‌ها" iconOnly onClick={() => setMessage('اعلان جدیدی نیست.')} />
-          <ToolButton shortcut="help" icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.')} />
+        <div className="bar">
+          <Toolbar
+            kind="form"
+            label="عملیات فرم"
+            actions={{
+              new: { run: () => navigate(`${centersRoute}/new`), disabled: centerId === null || !canCreate || !allowsWrites },
+              save: { run: () => void save('stay'), disabled: !canSave },
+              delete: { run: askDelete, disabled: !centerId || !canDelete || !allowsWrites || busy || stale !== null },
+              print: { run: () => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }, disabled: !centerId },
+              // Reading the record again would drop unsaved work, so it waits for a clean form.
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !centerId || dirty || busy },
+              changes: { run: () => setMessage('اعلان جدیدی نیست.') },
+              saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
+              saveClose: { run: () => void save('close'), disabled: !canSave },
+              back: { run: () => navigate(centersRoute) },
+              help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
+            }}
+          />
         </div>
       </div>
 

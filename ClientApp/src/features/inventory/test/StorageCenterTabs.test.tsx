@@ -96,6 +96,19 @@ describe('storage center tabs', () => {
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
   });
 
+  it('opens the delete question on the record tab and keeps the address clean', async () => {
+    api();
+    window.history.pushState(null, '', '/app/inventory/storage-centers/c1?delete');
+    render(
+      <AppShell session={session} context={context} access={access} routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn()}>
+        <main />
+      </AppShell>,
+    );
+
+    expect(await screen.findByRole('alertdialog', { name: /حذف مرکز/ })).toBeTruthy();
+    await waitFor(() => expect(window.location.search).toBe(''));
+  });
+
   it('does not close a tab while a list row is incomplete', async () => {
     api();
     window.history.pushState(null, '', '/app/inventory/storage-centers/c1');

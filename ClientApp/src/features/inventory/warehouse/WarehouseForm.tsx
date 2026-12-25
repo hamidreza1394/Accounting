@@ -7,11 +7,12 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
 import { formatDateTime } from '@/lib/format';
-import { useDocumentTitle, useNavigate } from '@/lib/router';
+import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, statusChoices } from '../storage/formModel';
-import { GridTable, TabList, ToolButton } from '../storage/formParts';
+import { GridTable, TabList } from '../storage/formParts';
+import { Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { Icon, type IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
@@ -98,6 +99,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
+  const location = useLocation();
+  /** Set by the list's delete command: the record opens here and asks before it is removed. */
+  const deleteAsked = new URLSearchParams(location.search).has('delete');
+  const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
 
@@ -251,6 +256,13 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     setLeaving(null);
     closeThisTab();
   }, [leaving, busy, activeKey, tabKey, tabs, closeThisTab]);
+
+  const loaded = detail !== null;
+  useEffect(() => {
+    if (!deleteAsked || !loaded || !askDeleteRef.current) return;
+    askDeleteRef.current();
+    navigate(location.pathname, { replace: true });
+  }, [deleteAsked, loaded, location.pathname, navigate]);
 
   if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (warehouseId && !detail)) return <LoadingState label="در حال دریافت انبار…" />;
@@ -470,6 +482,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   };
 
   const canSave = !readOnly && !busy && (warehouseId === null || dirty);
+  askDeleteRef.current = canDelete && allowsWrites ? () => { setErrors([]); setConfirming(true); } : null;
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
   const center = options.centers.find((item) => item.id === draft.storageCenterId);
   const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
@@ -554,24 +567,28 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             </div>
           ))}
         </div>
-        <div className="bar" role="toolbar" aria-label="عملیات فرم">
-          <ToolButton shortcut="new" icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${warehousesRoute}/new`)} />
-          <ToolButton shortcut="open" icon="open" label="باز کردن" onClick={() => navigate(warehousesRoute)} />
-          <span className="sep" />
-          <ToolButton shortcut="save" icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
-          <ToolButton shortcut="saveNew" icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
-          <ToolButton shortcut="saveClose" icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
-          <span className="sep" />
-          <ToolButton shortcut="print" icon="print" label="چاپ" disabled={!warehouseId} onClick={print} />
-          <ToolButton shortcut="copy" icon="copy" label="رونوشت" disabled={!warehouseId || !canCreate || !allowsWrites || dirty || busy} onClick={() => void copy()} />
-          <span className="flex-1" />
+        <div className="bar">
+          <Toolbar
+            kind="form"
+            label="عملیات فرم"
+            actions={{
+              new: { run: () => navigate(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
+              save: { run: () => void save('stay'), disabled: !canSave },
+              delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null },
+              copy: { run: () => void copy(), disabled: !warehouseId || !canCreate || !allowsWrites || dirty || busy },
+              print: { run: print, disabled: !warehouseId },
+              // Reading the record again would drop unsaved work, so it waits for a clean form.
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !warehouseId || dirty || busy },
+              changes: { run: checkChanges },
+              saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
+              saveClose: { run: () => void save('close'), disabled: !canSave },
+              back: { run: () => navigate(warehousesRoute) },
+              help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
+            }}
+          />
           <span role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : 'text-[var(--sc-danger)]'}>
             {saved ? 'ذخیره شد.' : message}
           </span>
-          <ToolButton shortcut="delete" icon="trash" label="حذف" tone="danger" iconOnly disabled={!warehouseId || !canDelete || !allowsWrites || busy || stale !== null} onClick={() => { setErrors([]); setConfirming(true); }} />
-          <span className="sep" />
-          <ToolButton shortcut="changes" icon="bell" label="اطلاع از تغییرات" iconOnly onClick={checkChanges} />
-          <ToolButton shortcut="help" icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.')} />
         </div>
       </div>
 

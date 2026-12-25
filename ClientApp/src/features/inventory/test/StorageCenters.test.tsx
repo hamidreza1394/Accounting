@@ -129,9 +129,10 @@ describe('StorageCentersPage', () => {
     await page();
     expect(rowNames()).toEqual(['مرکز شیراز', 'مرکز تهران']);
     expect(screen.getByText('تعطیلی مرکز')).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: /^غیرفعال/ }));
+    const segments = () => within(screen.getByRole('group', { name: 'وضعیت' }));
+    await userEvent.click(segments().getByRole('button', { name: /^غیرفعال/ }));
     expect(rowNames()).toEqual(['مرکز شیراز']);
-    await userEvent.click(screen.getByRole('button', { name: /^همه/ }));
+    await userEvent.click(segments().getByRole('button', { name: /^همه/ }));
     await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
     expect(rowNames()).toEqual(['مرکز تهران']);
     await userEvent.clear(screen.getByLabelText('جستجوی سریع'));
@@ -163,10 +164,25 @@ describe('StorageCentersPage', () => {
   it('confirms a deletion and reports the refusal of the server instead of removing the row', async () => {
     await page();
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
-    await userEvent.click(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByRole('button', { name: 'حذف' }));
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز تهران'));
+    await userEvent.click(within(screen.getByRole('toolbar', { name: 'ابزار فهرست' })).getByRole('button', { name: 'حذف' }));
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'حذف' }));
     expect(await screen.findByText(/مرکز شیراز: مرکز دارای انبار/)).toBeTruthy();
     expect(rowNames()).toContain('مرکز شیراز');
+  });
+
+  it('keeps every command in its place and sends a single delete to the record tab', async () => {
+    await page({ canEdit: true });
+    const toolbar = screen.getByRole('toolbar', { name: 'ابزار فهرست' });
+    const names = () => within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    const before = names();
+    expect(before.slice(0, 7)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'چاپ', 'بارگذاری مجدد', 'اعلان تغییرات']);
+    expect((within(toolbar).getByRole('button', { name: 'ویرایش' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
+    expect(names()).toEqual(before);
+    await userEvent.click(within(toolbar).getByRole('button', { name: 'حذف' }));
+    expect(window.location.href).toMatch(/storage-centers\/c2\?delete$/);
   });
 
   it('acts only on the checked rows that a filter leaves visible', async () => {
@@ -174,7 +190,7 @@ describe('StorageCentersPage', () => {
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
     await userEvent.click(screen.getByLabelText('انتخاب مرکز تهران'));
     await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
-    expect(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByText('۱ انتخاب‌شده')).toBeTruthy();
+    expect(screen.getByText('۱ انتخاب‌شده')).toBeTruthy();
   });
 
   it('offers no write in a closed period and hides status and delete without permission', async () => {

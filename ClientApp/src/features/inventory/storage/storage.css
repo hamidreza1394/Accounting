@@ -31,6 +31,14 @@
 .sc .th { text-align: start; font-weight: 700; font-size: 12px; color: #4a6075; padding: 7px 10px; border-bottom: 1px solid var(--sc-line); background: #f8fafb; }
 .sc .td { padding: 7px 10px; border-bottom: 1px solid var(--sc-soft); min-width: 0; }
 .sc .table { border: 1px solid var(--sc-line); border-radius: 10px; overflow: hidden; }
+.sc .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border: 1px solid #cfd8e3; border-radius: 10px; background: linear-gradient(#fbfcfd, #e9eef4); flex: 1; min-width: 0; }
+.sc .tbx { position: relative; width: 42px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #c9d3df; border-radius: 8px; background: linear-gradient(#fff, #f0f3f7); padding: 0; }
+.sc .tbx:hover:not(:disabled) { border-color: #e8a93a; background: linear-gradient(#fffdf6, #ffefc9); }
+.sc .tbx[aria-pressed="true"] { border-color: #e8a93a; background: #ffefc9; }
+.sc .tbx:disabled { filter: grayscale(1); opacity: .4; }
+.sc .tsep { width: 1px; height: 30px; background: #c5ceda; margin: 0 6px; }
+/* While Alt or Ctrl is held, every command shows its keys. */
+.sc.keyhints [data-hint]::after { content: attr(data-hint); position: absolute; bottom: -17px; left: 50%; translate: -50% 0; z-index: 5; direction: ltr; white-space: pre; text-align: center; background: #142f47; color: #ffd978; border-radius: 5px; padding: 1px 4px; font-size: 9px; line-height: 11px; pointer-events: none; }
 .sc .empty { text-align: center; color: var(--sc-muted); padding: 18px; }
 /* In-form grid: the selected row is hatched amber, the footer adds, removes and searches. */
 .sc .eg { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -118,11 +126,9 @@
 .sc .quick { position: relative; width: 280px; max-width: 100%; }
 .sc .quick .in { padding-inline-start: 34px; min-height: 32px; }
 .sc .quick svg { position: absolute; inset-inline-start: 10px; top: 8px; color: #5f7080; pointer-events: none; }
-.sc .tools { min-height: 50px; display: flex; align-items: center; padding: 0 10px; }
-.sc .tools .plain, .sc .tools .selection { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-.sc .tools .selection { background: #eef6f7; border: 1px solid #cfe5e7; border-radius: 10px; padding: 2px 6px; }
-.sc .selection b { color: var(--sc-teal); padding: 0 8px; }
-.sc .tools .ib[aria-pressed="true"] { background: #e3f0f1; color: var(--sc-teal); }
+.sc .tools { display: flex; align-items: center; padding: 8px 10px 0; }
+.sc .selection-line { min-height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+.sc .selection-line b { color: var(--sc-teal); }
 .sc .hint { font-size: 12px; color: #5f7080; padding: 0 8px; }
 .sc .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; align-items: center; }
 .sc .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #bfe0e2; background: #eaf5f6; border-radius: 8px; padding: 2px 10px; font-size: 12px; color: var(--sc-ink); }
@@ -145,8 +151,7 @@
 .sc .ops-menu { top: 34px; inset-inline-end: 0; width: 170px; max-height: 300px; overflow: auto; font-weight: 400; font-size: 13px; }
 .sc .line { display: grid; align-items: center; border-bottom: 1px solid var(--sc-soft); transition: background .12s; }
 .sc .line > div:first-child { padding-block: 0; }
-.sc .line.marked { background: #f5fafb; }
-.sc .line[aria-selected="true"] { background: #eef7f8; box-shadow: inset -4px 0 0 var(--sc-teal); }
+.sc .line.marked, .sc .line[aria-selected="true"] { background: repeating-linear-gradient(135deg, #ffdf9e 0 3px, #ffe9bb 3px 6px); border-block: 1px solid #e8a93a; font-weight: 600; }
 .sc .line:focus-visible { outline: 3px solid var(--sc-teal); outline-offset: -3px; }
 .sc .cell { padding: 0 10px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #46596c; }
 .sc .row-name { border: 0; background: none; padding: 0; font-weight: 600; color: var(--sc-head); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
