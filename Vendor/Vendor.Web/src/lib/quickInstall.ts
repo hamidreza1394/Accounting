@@ -15,6 +15,8 @@ export type QuickInstallInput = {
   mobile: string;
   subsystems: string[];
   deploymentType: 'Dedicated' | 'Cloud';
+  /** Company capabilities of a Dedicated license; only those of a selected subsystem are sent. */
+  features?: { code: string; type: 'enabled' | 'max_count'; enabled?: boolean; maxCount?: number }[];
   /** User ceiling of the company on a Dedicated license. */
   maxUsers: number;
   validFrom: string;
@@ -355,7 +357,8 @@ export async function runQuickInstall(
         maxCompanies: 1,
         // Dedicated: company-scoped, the only shape the single-file activation accepts.
         ...(input.deploymentType === 'Dedicated'
-          ? { subsystems: [], companies: [{ descriptor: name, modules: input.subsystems, maxUsers: input.maxUsers, features: [] }] }
+          ? { subsystems: [], companies: [{ descriptor: name, modules: input.subsystems, maxUsers: input.maxUsers,
+              features: (input.features ?? []).filter(feature => input.subsystems.includes(feature.code.split('.')[0]!)) }] }
           : { subsystems: input.subsystems }),
         validFromUtc: isoDateToUtcInstant(input.validFrom),
         validUntilUtc: input.validUntil ? isoDateToUtcInstant(input.validUntil) : null,
@@ -389,10 +392,34 @@ export async function runQuickInstall(
 }
 
 /** The one file the Customer activation page accepts: license, revocation list and company setup. */
-export async function exportActivationBundle(licenseId: string, provisioningId: string): Promise<string> {
+export async function exportActivationBundle(licenseId: string, ...provisioningIds: string[]): Promise<string> {
   const bundle = await sendJson<{ licenseEnvelopeJson?: string }>(
     `/api/vendor/licenses/${licenseId}/activation-bundle/export`, 'POST',
-    { provisioningRequestIds: [provisioningId] }, (status, code) => quickInstallMessage(status, code));
+    { provisioningRequestIds: provisioningIds }, (status, code) => quickInstallMessage(status, code));
   if (!bundle.licenseEnvelopeJson) throw new Error('فایل راه‌اندازی کامل ناقص دریافت شد؛ دوباره تلاش کنید.');
   return JSON.stringify(bundle);
+}
+
+export type QuickInstallReadiness = { ready: boolean; problems: string[] };
+
+/** What this Vendor server still lacks for the single activation file; null when it cannot be asked. */
+export async function fetchQuickInstallReadiness(): Promise<QuickInstallReadiness | null> {
+  try {
+    const response = await fetch('/api/vendor/quick-install/readiness', { credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) return null;
+    const body = await response.json() as Partial<QuickInstallReadiness>;
+    return Array.isArray(body.problems) ? { ready: body.problems.length === 0, problems: body.problems } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Signed company packages of one installation, newest first: one per company of the license. */
+export async function readyProvisioningIds(customerId: string, installationId: string, companies: number): Promise<string[]> {
+  const page = await getJson<{ items?: { id: string; installationId: string; status: string }[] }>(
+    `/api/vendor/provisioning-requests?customerId=${encodeURIComponent(customerId)}&pageSize=100`, fail);
+  return (page.items ?? [])
+    .filter(item => item.installationId === installationId && (item.status === 'PendingDelivery' || item.status === 'Delivered'))
+    .slice(0, Math.max(companies, 1))
+    .map(item => item.id);
 }

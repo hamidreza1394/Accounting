@@ -1,4 +1,5 @@
 using System.Text;
+using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Faranou.Vendor.Host.Authorization;
 
@@ -91,6 +93,30 @@ public static class VendorActivationBundleEndpoints
             context.Response.Headers.Expires = "0";
             context.Response.Headers.ContentDisposition = "attachment; filename=\"activation-bundle.json\"";
             return Results.Text(result.BundleJson!, "application/json", Encoding.UTF8);
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
+
+        // Read-only pre-check of the quick install: what this server still lacks to produce the activation file, so the
+        // operator learns it before the first record is created. Yes/no configuration facts only; it signs nothing.
+        endpoints.MapGet("/api/vendor/quick-install/readiness", (
+            HttpContext context,
+            IServiceProvider services,
+            VendorProvisioningCompanyReferenceGate companyReferenceGate,
+            IOptions<VendorOfflineRevocationOptions> revocationOptions) =>
+        {
+            var problems = new List<string>();
+            if (services.GetRequiredService<ILicenseSigningProvider>() is UnavailableLicenseSigningProvider)
+                problems.Add("کلید امضای لایسنس تنظیم نشده است.");
+            if (services.GetRequiredService<IProvisioningSigningProvider>() is UnavailableProvisioningSigningProvider)
+                problems.Add("کلید امضای فایل راه‌اندازی شرکت تنظیم نشده است.");
+            if (services.GetRequiredService<IOfflineRevocationSigningProvider>() is UnavailableOfflineRevocationSigningProvider)
+                problems.Add("کلید امضای فهرست ابطال تنظیم نشده است (برای آزمایش بدون سخت‌افزار: پروفایل Vendor.Host.SoftHsmSigning).");
+            if (revocationOptions.Value.SnapshotValidityDays is < 1 or > OfflineRevocationListValidator.MaxValidityDays)
+                problems.Add("مقدار OfflineRevocation:SnapshotValidityDays (۱ تا ۳۶۵ روز) تنظیم نشده است.");
+            if (!companyReferenceGate.IsEnabled)
+                problems.Add("صدور بستهٔ شرکت خاموش است (Provisioning:CompanyReferenceIssuance:Enabled).");
+
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new { problems });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
 
         return endpoints;

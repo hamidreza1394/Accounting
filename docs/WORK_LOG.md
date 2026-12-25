@@ -5804,3 +5804,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 - وضعیت: `Implemented`؛ Migration و وابستگی تازه ندارد. اجرای سرتاسری در مرورگر و روی Windows انجام نشده است.
 - جزئیات، آزمون‌ها و کارهای باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-vendor-activation-bundle.md`.
+
+## 2026-12-25 — بازطراحی فرم‌های پنل Vendor
+- صفحهٔ مستقل فرم‌ها، «نصب سریع» کارتی با قابلیت‌ها و بررسی آمادگی سرور، و دکمهٔ «فایل کامل» در فهرست لایسنس (شاخهٔ `claude/vendor-forms-redesign`).
+- Vendor.Web: ۷۲۲/۷۲۲ تست موفق. مرحله‌بندی فرم‌های لایسنس و راه‌اندازی نصب انجام نشده است.

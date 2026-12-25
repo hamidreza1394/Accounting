@@ -204,6 +204,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var (issuerClient, issuerToken) = await SignInBundleOperatorAsync(factory, issuer, ct);
             using (issuerClient)
             {
+                // The readiness pre-check names what this host still lacks (no signing keys, gate off) and only that.
+                using (var readiness = await issuerClient.GetAsync("/api/vendor/quick-install/readiness", ct))
+                {
+                    Assert.Equal(HttpStatusCode.OK, readiness.StatusCode);
+                    var text = await readiness.Content.ReadAsStringAsync(ct);
+                    using var json = JsonDocument.Parse(text);
+                    Assert.NotEmpty(json.RootElement.GetProperty("problems").EnumerateArray());
+                    Assert.Contains("Provisioning:CompanyReferenceIssuance:Enabled", text, StringComparison.Ordinal);
+                }
+
                 // Anti-forgery is mandatory, an empty package list is a bad request, an unknown package is not found.
                 using (var noToken = await VendorPostAsync(issuerClient, path, body, null, ct))
                     Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
