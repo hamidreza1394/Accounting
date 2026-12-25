@@ -687,10 +687,10 @@ public sealed class CustomerActivationService
         var signerError = await _provisioningApply.CheckAcknowledgementSignerAsync(cancellationToken);
         if (signerError is not null)
         {
+            // The error code itself is recorded by the rejection audit below.
             if (adopting)
                 _logger.LogWarning(
-                    "First activation stopped at the acknowledgement signer check ({ErrorCode}); the provisional installation binding and local keys stay for the next attempt.",
-                    signerError);
+                    "First activation stopped at the acknowledgement signer check; the provisional installation binding and local keys stay for the next attempt.");
             return await RejectAsync(signerError, phase, remoteIpAddress, cancellationToken);
         }
 
