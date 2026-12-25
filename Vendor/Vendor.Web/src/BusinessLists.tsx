@@ -605,6 +605,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       closeContractForm();
       closeLicenseForm();
       closeProvisioningForm();
+      // The panel cannot report its outcome here, so reload the list in case it saved.
+      if (subsystemsLicense) setReloadKey(current => current + 1);
       setSubsystemsLicense(null);
     };
     if (guardLeave) guardLeave(leave); else leave();

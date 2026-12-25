@@ -70,6 +70,21 @@ describe('record forms on their own page', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
+  it('reloads the license list after leaving the subsystem panel by the header button', async () => {
+    const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', formatVersion: 1, rowVersion: 'r', subsystems: ['accounting'] };
+    let lists = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (String(input).includes('/licenses')) lists += 1;
+      return page([license]);
+    }));
+    render(<BusinessLists section="licenses" permissions={['vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'زیرسیستم‌های لایسنس LIC-1' }));
+    const before = lists;
+    expect(before).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به فهرست' }));
+    await waitFor(() => expect(lists).toBeGreaterThan(before));
+  });
+
   it('never reopens an earlier record when the address changes to a new form', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input) === '/api/vendor/customers/c9'
       ? json({ id: 'c9', rowVersion: 'r', legalName: 'شرکت ژرف', displayName: 'ژرف', customerNumber: 'CUS-9', customerType: 'Legal' })
