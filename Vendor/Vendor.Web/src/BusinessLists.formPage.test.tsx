@@ -55,4 +55,19 @@ describe('record forms on their own page', () => {
     await waitFor(() => expect(clicked).toHaveBeenCalled());
     expect(sent).toEqual([{ provisioningRequestIds: ['p-new'] }]);
   });
+
+  it('does not build a file that would leave a company of the license without its package', async () => {
+    const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', customerId: 'c1', installationId: 'i1', formatVersion: 2, subsystems: [], companies: [{ descriptor: 'یک', modules: ['finance'] }, { descriptor: 'دو', modules: ['finance'] }] };
+    const posted: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') posted.push(url);
+      if (url.startsWith('/api/vendor/provisioning-requests?')) return json({ items: [{ id: 'p1', installationId: 'i1', status: 'PendingDelivery' }] });
+      return page([license]);
+    }));
+    render(<BusinessLists section="licenses" permissions={['vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'فایل راه‌اندازی کامل لایسنس LIC-1' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('بستهٔ امضاشدهٔ همهٔ شرکت‌ها');
+    expect(posted).toEqual([]);
+  });
 });

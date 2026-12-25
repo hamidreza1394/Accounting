@@ -683,8 +683,10 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     fail('');
     setIssuing(current => [...current, licenseId]);
     try {
-      const ids = await readyProvisioningIds(String(row.customerId), String(row.installationId), (row.companies as unknown[]).length);
-      if (ids.length === 0) throw new Error('بستهٔ امضاشدهٔ شرکت برای این نصب پیدا نشد؛ ابتدا از صفحهٔ مشتریان «تنظیم راه‌اندازی نصب» را کامل کنید.');
+      const companies = (row.companies as unknown[]).length;
+      const ids = await readyProvisioningIds(String(row.customerId), String(row.installationId), companies);
+      // The server accepts a bundle with fewer packages; a «full» file must not leave a company out.
+      if (ids.length < companies) throw new Error('بستهٔ امضاشدهٔ همهٔ شرکت‌ها برای این نصب پیدا نشد؛ ابتدا از صفحهٔ مشتریان «تنظیم راه‌اندازی نصب» را کامل کنید.');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([await exportActivationBundle(licenseId, ...ids)], { type: 'application/json' }));
       link.download = `faranou-activation-${String(row.licenseNumber ?? licenseId)}.json`;
