@@ -69,8 +69,9 @@ class ActivationBrokerContractTests(unittest.TestCase):
         self.assertIn("MaximumRequestBytes + sizeof(int)", BROKER)
         activation = (ROOT / "Server/Infrastructure/Licensing/CustomerActivationService.cs").read_text(encoding="utf-8")
         self.assertIn("SemaphoreSlim ProcessGate", activation)
-        self.assertIn("sp_getapplock", activation)
-        self.assertIn("TryAcquireSqlLockAsync", activation)
+        lock = (ROOT / "Server/Infrastructure/Licensing/ActivationSqlLock.cs").read_text(encoding="utf-8")
+        self.assertIn("sp_getapplock", lock)
+        self.assertIn("ActivationSqlLock.TryAcquireAsync", activation)
 
     def test_operator_client_uses_named_pipe_and_never_http_or_browser_storage(self):
         self.assertIn("NamedPipeClientStream", CLIENT)

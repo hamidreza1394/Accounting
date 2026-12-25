@@ -21,9 +21,12 @@ public static class WindowsCngCustomerAcknowledgementKeyCommand
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        if (args.Length != 2 || !string.Equals(args[1], "create", StringComparison.OrdinalIgnoreCase))
+        var consented = args.Length == 3 &&
+            string.Equals(args[2], "--confirm-software-provider-risk", StringComparison.Ordinal);
+        if (args.Length is < 2 or > 3 || !string.Equals(args[1], "create", StringComparison.OrdinalIgnoreCase) ||
+            args.Length == 3 && !consented)
         {
-            Console.Error.WriteLine("Usage: Server --provisioning-ack-key create");
+            Console.Error.WriteLine("Usage: Server --provisioning-ack-key create [--confirm-software-provider-risk]");
             return 2;
         }
 
@@ -43,6 +46,10 @@ public static class WindowsCngCustomerAcknowledgementKeyCommand
                 .GetSection(CustomerProvisioningSettings.SectionName)
                 .Get<CustomerProvisioningSettings>()
                 ?? new CustomerProvisioningSettings();
+
+            if (Licensing.WindowsCngLicenseInstallationKeyCommand.RefusesSoftwareProvider(
+                    signingOptions.ProviderName, consented, Console.Error))
+                return 3;
 
             // Key creation is an explicit console operation and is intentionally independent
             // from Enabled: the public key must be registered in both trust stores before Sign is enabled.

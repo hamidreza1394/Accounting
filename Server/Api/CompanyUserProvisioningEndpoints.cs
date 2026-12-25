@@ -231,6 +231,11 @@ public static class CompanyUserProvisioningEndpoints
         Infrastructure.Licensing.CompanySeatReservation? seatReservation,
         CancellationToken cancellationToken)
     {
+        await using var activationHold = await Infrastructure.Licensing.ActivationSqlLock.TryHoldOffActivationAsync(
+            database, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
+        if (activationHold is null)
+            return TypedResults.Conflict(new { error = Infrastructure.Licensing.ActivationSqlLock.BusyMessage });
+
         var duplicate = await database.Users.AsNoTracking().AnyAsync(user =>
             (email != null && user.EmailAddress != null && user.EmailAddress.ToLower() == email.ToLower()) ||
             (user.TenantId == companyTenantId && user.Username != null && user.Username.ToLower() == username.ToLower()) ||

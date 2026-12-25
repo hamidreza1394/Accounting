@@ -66,3 +66,10 @@
 - Branch: `claude/single-file-activation` (مبنا `232113d2`)
 - Commit: ندارد
 - Pull Request: ندارد
+
+## پیگیری بازبینی PR #1049 (2026-12-24)
+
+- **انجام شد:** هر ۱۶ ترد باز بررسی و اصلاح شد (تصمیم‌ها: پیوست دوم D-164 در `docs/DECISIONS.md`).
+- **تغییر رفتار برای اپراتور:** `--provisioning-ack-key create` با Software KSP پرچم `--confirm-software-provider-risk` می‌خواهد؛ نصاب `Licensing:DataDirectory` نسبی را رد می‌کند؛ ساخت کاربر هنگام فعال‌سازی چند لحظه رد می‌شود.
+- **آزمون محلی:** نتیجهٔ دقیق در توضیح PR و CI همان SHA. Windows PowerShell 5.1 و رفتار CNG/TPM محلی اجرا نشده‌اند.
+- **وابستگی:** PR #1047 هنوز باز است؛ ادغام #1049 پیش از آن مجاز نیست.

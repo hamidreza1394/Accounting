@@ -122,6 +122,35 @@ public sealed class CustomerInstallationIdentityEnrollmentServiceTests
             item.EventType == "InstallationIdentityEnrollmentRejected");
     }
 
+    /// <summary>Automatic selection that ends in the software provider reaches the service as this refusal.</summary>
+    [Fact]
+    public async Task EnrollAsync_WhenTheSelectionNeedsConsent_ReportsIt_AndEnrollsNothing()
+    {
+        await using var database = CreateDatabase();
+        var service = new CustomerInstallationIdentityEnrollmentService(
+            database,
+            Options.Create(new WindowsCngLicenseInstallationKeyOptions()),
+            Options.Create(new CustomerProvisioningSettings { InstallationId = "install-123" }),
+            new ConsentNeededProvider(),
+            new FixedProofVerifier(InstallationIdentityProofStatus.Valid),
+            TimeProvider.System);
+
+        var result = await service.EnrollAsync(Guid.NewGuid(), confirmSoftwareProviderRisk: false);
+
+        Assert.False(result.Success);
+        Assert.Equal("software_provider_explicit_consent_required", result.ErrorCode);
+        Assert.Empty(database.InstallationIdentities);
+    }
+
+    private sealed class ConsentNeededProvider : ILocalInstallationKeyMetadataProvider
+    {
+        public Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
+            string installationId, bool softwareProviderRiskConsentRecorded,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<WindowsCngLicenseInstallationKeyProvisioningResult>(
+                new SoftwareKeyConsentRequiredException());
+    }
+
     private static Data.DatabaseContext CreateDatabase() =>
         new(new DbContextOptionsBuilder<Data.DatabaseContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
@@ -159,9 +188,10 @@ public sealed class CustomerInstallationIdentityEnrollmentServiceTests
         WindowsCngLicenseInstallationKeyProvisioningResult metadata)
         : ILocalInstallationKeyMetadataProvider
     {
-        public WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(
+        public Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
             string installationId,
-            bool softwareProviderRiskConsentRecorded) => metadata;
+            bool softwareProviderRiskConsentRecorded,
+            CancellationToken cancellationToken = default) => Task.FromResult(metadata);
     }
 
     private sealed class FixedProofVerifier(InstallationIdentityProofStatus status)

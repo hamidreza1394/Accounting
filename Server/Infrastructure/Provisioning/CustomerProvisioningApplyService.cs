@@ -141,6 +141,26 @@ public sealed class CustomerProvisioningApplyService
     }
 
     /// <summary>
+    /// Write-free preview of the administrator conflict rule the apply step enforces inside its transaction, for a
+    /// locally typed first administrator (schema v6): the user corrects a taken name or e-mail BEFORE anything of the
+    /// activation is persisted. Same scope as that check: the name within the package's tenant, the e-mail across the
+    /// server. Returns <see cref="AdministratorConflict"/> or null.
+    /// </summary>
+    public async Task<string?> CheckAdministratorAvailableAsync(
+        string userName, string email, string customerReference, CancellationToken cancellationToken)
+    {
+        var normalizedUserName = (userName ?? string.Empty).Trim().ToLowerInvariant();
+        var normalizedEmail = (email ?? string.Empty).Trim().ToLowerInvariant();
+        var tenantId = (await _database.Tenants.AsNoTracking()
+            .SingleOrDefaultAsync(tenant => tenant.CustomerReference == customerReference, cancellationToken))?.Id;
+        var taken = await _database.Users.AsNoTracking().AnyAsync(user =>
+                (user.TenantId == tenantId && user.Username != null && user.Username.ToLower() == normalizedUserName) ||
+                user.EmailAddress.ToLower() == normalizedEmail,
+            cancellationToken);
+        return taken ? AdministratorConflict : null;
+    }
+
+    /// <summary>
     /// Proves, without writing anything, that the acknowledgement signer works and that its key is trusted, so a
     /// caller can stop before it changes state that an unsignable apply would leave half done. The signed bytes
     /// are not acknowledgement JSON and can never be accepted as one.
@@ -232,6 +252,13 @@ public sealed class CustomerProvisioningApplyService
         if (runtimeEvaluation is { IsUsable: false })
             _logger.LogWarning(
                 "Provisioning licence evaluation was not usable: {ErrorCode}.", runtimeEvaluation.ErrorCode);
+
+        // An apply claims a user name and e-mail, so it stays apart from a running activation (inside an activation
+        // this is the same session and is granted).
+        await using var activationHold = await Licensing.ActivationSqlLock.TryHoldOffActivationAsync(
+            _database, _logger, cancellationToken);
+        if (activationHold is null)
+            return Failure("provisioning_apply_busy");
 
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);

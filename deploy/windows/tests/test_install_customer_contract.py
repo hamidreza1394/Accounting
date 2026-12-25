@@ -1,4 +1,7 @@
 import pathlib
+import os
+import shutil
+import subprocess
 import unittest
 
 
@@ -59,6 +62,42 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("differs from the identity this server adopted", SCRIPT)
         self.assertEqual(SCRIPT.count("-not $identityFromBinding -and"), 2)
 
+    def test_reads_the_binding_where_the_service_will_read_it(self):
+        # The service resolves Licensing:DataDirectory, else ProgramData. The installer follows the same rule
+        # for the directory the service will use after this run: a configured directory is authoritative,
+        # otherwise DataPath (not the ProgramData default) is where the binding is looked up.
+        self.assertIn("$bindingDirectory = $dataFull", SCRIPT)
+        self.assertNotIn("$bindingDirectory = $defaultDataPath", SCRIPT)
+        self.assertIn("$configuredDataDirectory = Get-DataDirectoryValue $existingConfig", SCRIPT)
+        self.assertIn("$dataFull = $configuredDataFull", SCRIPT)
+        self.assertLess(SCRIPT.index("$dataFull = $configuredDataFull"),
+                        SCRIPT.index("DataPath must be separate from and outside"))
+        # An explicit DataPath that differs from the configured data directory is refused before anything changes.
+        self.assertIn("$PSBoundParameters.ContainsKey('DataPath')", SCRIPT)
+        self.assertIn("the requested DataPath differs", SCRIPT)
+        self.assertLess(SCRIPT.index("the requested DataPath differs"),
+                        SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
+        # A different -InstallationId can never override an adopted identity, wherever the binding lives.
+        self.assertLess(SCRIPT.index("Get-BoundInstallationId $bindingDirectory"),
+                        SCRIPT.index("differs from the identity this server adopted"))
+
+    def test_carries_the_binding_when_the_update_moves_the_data_directory(self):
+        # A configuration without Licensing:DataDirectory read its binding in ProgramData; when DataPath moves
+        # the directory, the binding is copied there before the configuration records the new directory.
+        self.assertIn("$previousBindingDirectory = $defaultDataPath", SCRIPT)
+        self.assertIn("Get-BoundInstallationId $previousBindingDirectory", SCRIPT)
+        self.assertIn("$bindingToCarry = $previousBindingDirectory", SCRIPT)
+        self.assertIn("with different identities; refusing to choose one", SCRIPT)
+        self.assertIn("Copy-Item -LiteralPath $bindingSource -Destination (Join-Path $dataFull $bindingFile)", SCRIPT)
+        self.assertLess(SCRIPT.index("Copy-Item -LiteralPath $bindingSource"),
+                        SCRIPT.index("Set-Blank (Get-Section $configuration 'Licensing') 'DataDirectory' $dataFull"))
+        self.assertLess(SCRIPT.index("Copy-Item -LiteralPath $bindingSource"),
+                        SCRIPT.index("Move-Item -LiteralPath $installFull -Destination $installBackup"))
+        self.assertIn("(Get-BoundInstallationId $dataFull) -cne $boundInstallationId", SCRIPT)
+        # The originals are never deleted: a rolled-back update still finds them.
+        self.assertNotIn("Remove-Item -LiteralPath $bindingSource", SCRIPT)
+        self.assertNotIn("Move-Item -LiteralPath $bindingSource", SCRIPT)
+
     def test_never_invents_an_installation_identity(self):
         self.assertNotIn("$InstallationId = [Guid]", SCRIPT)
 
@@ -115,6 +154,27 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("$previousConfig = Join-Path $installBackup 'appsettings.Production.json'", SCRIPT)
         self.assertIn("Copy-Item -LiteralPath $previousConfig -Destination $configPath -Force", SCRIPT)
 
+    def test_refuses_a_packaged_trust_file_the_server_would_refuse_before_anything_changes(self):
+        # The same strict rules as VendorTrustFile.Parse, checked in the preflight: before the preserved-keys
+        # check, before the service is stopped and before anything is copied.
+        self.assertIn("Assert-VendorTrustFileValid (Join-Path $resolvedPackage 'vendor-trust.json')", SCRIPT)
+        self.assertLess(
+            SCRIPT.index("Assert-VendorTrustFileValid (Join-Path $resolvedPackage"),
+            SCRIPT.index("Assert-VendorTrustPreserved (Join-Path"))
+        self.assertLess(
+            SCRIPT.index("Assert-VendorTrustFileValid (Join-Path $resolvedPackage"),
+            SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
+        self.assertIn("if ($file.Length -gt 65536)", SCRIPT)
+        self.assertIn("if ($text -match '(?i)PRIVATE')", SCRIPT)
+        self.assertIn("$versionToken -cne '1'", SCRIPT)
+        self.assertIn("$purposes = 'licenseKeys', 'provisioningKeys', 'revocationKeys'", SCRIPT)
+        self.assertIn("$key.Name -cnotmatch '^[A-Za-z0-9_-]{1,128}$'", SCRIPT)
+        self.assertIn("'3059301306072a8648ce3d020106082a8648ce3d03010703420004'", SCRIPT)
+        self.assertIn("$ecdsa.ImportParameters($parameters)", SCRIPT)
+        self.assertIn("catch { return $false }", SCRIPT)
+        self.assertNotIn("catch { return $true }", SCRIPT)
+        self.assertIn("is not an ECDSA P-256 public key. Nothing was changed.", SCRIPT)
+
     def test_rejects_unsafe_paths_and_identifiers(self):
         self.assertIn("DataPath must be separate from and outside", SCRIPT)
         self.assertIn(r"$installationIdPattern = '\A[A-Za-z0-9._-]{8,64}\z'", SCRIPT)
@@ -122,6 +182,20 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertNotIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
 
+    def test_a_relative_data_directory_is_refused_and_a_full_one_is_kept(self):
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            self.skipTest("PowerShell is not available")
+        start = SCRIPT.index("function Get-DataDirectoryValue")
+        function = SCRIPT[start:SCRIPT.index("\nAssert-Elevated", start)]
+        full = "C:\\Data\\Faranou" if os.name == "nt" else "/srv/faranou"
+        for value, accepted in (("data", False), (".\\data", False), ("C:data", False), ("", True), (full, True)):
+            with self.subTest(value=value):
+                script = (function + "\n$c = [pscustomobject]@{ Licensing = [pscustomobject]@{ DataDirectory = '"
+                          + value + "' } }\ntry { $null = Get-DataDirectoryValue $c; 'accepted' } catch { 'refused' }\n")
+                output = subprocess.run([shell, "-NoProfile", "-Command", script],
+                                        capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual("accepted" if accepted else "refused", output)
 
 if __name__ == "__main__":
     unittest.main()

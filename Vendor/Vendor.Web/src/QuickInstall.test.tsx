@@ -91,8 +91,9 @@ describe('QuickInstall', () => {
       .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
     const license = JSON.parse(String(sent[1]!.body)) as { licenseKind: string; validFromUtc: string; validUntilUtc: string };
     expect(license.licenseKind).toBe('term');
-    const days = (Date.parse(license.validUntilUtc) - Date.parse(license.validFromUtc)) / 86400000;
-    expect(Math.round(days)).toBe(365);
+    const expectedExpiry = new Date(`${license.validFromUtc.slice(0, 10)}T00:00:00.000Z`);
+    expectedExpiry.setUTCFullYear(expectedExpiry.getUTCFullYear() + 1);
+    expect(license.validUntilUtc.slice(0, 10)).toBe(expectedExpiry.toISOString().slice(0, 10));
   });
 
   it('opens the folded settings when a date in them is wrong', async () => {

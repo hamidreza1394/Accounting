@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,7 +6,6 @@ using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Provisioning;
 using Infrastructure.Settings;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,15 +70,18 @@ public sealed record CustomerActivationResult(
 /// </summary>
 public sealed class CustomerActivationService
 {
-    private const string LockResource = "faranou:licensing:first-activation";
-    private const int SqlLockTimeoutMilliseconds = 5_000;
     private static readonly TimeSpan SnapshotClockSkew = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
 
-    // One activation at a time per process; the SQL application lock extends this across processes.
     private static readonly System.Text.RegularExpressions.Regex AdoptableInstallationId =
         new(@"\A[A-Za-z0-9._-]{8,64}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    private static readonly SemaphoreSlim ProcessGate = new(1, 1);
+
+    /// <summary>
+    /// One activation at a time per process; the SQL application lock extends this across processes. The
+    /// background identity recovery (<see cref="InstallationIdentityRecoveryService"/>) writes the same binding
+    /// and therefore takes the same gate for its check-and-save.
+    /// </summary>
+    internal static readonly SemaphoreSlim ProcessGate = new(1, 1);
 
     private readonly Data.DatabaseContext _database;
     private readonly IOptions<CustomerProvisioningSettings> _settings;
@@ -100,6 +101,7 @@ public sealed class CustomerActivationService
     private readonly IActivationKeyProvisioner _keys;
     private readonly IOptions<WindowsCngCustomerAcknowledgementSigningOptions> _signing;
     private readonly IConfiguration _configuration;
+    private readonly IOptions<KeyProtection.KeyProtectionOptions> _keyProtection;
 
     public CustomerActivationService(
         Data.DatabaseContext database,
@@ -119,8 +121,10 @@ public sealed class CustomerActivationService
         InstallationBindingStore binding,
         IActivationKeyProvisioner keys,
         IOptions<WindowsCngCustomerAcknowledgementSigningOptions> signing,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IOptions<KeyProtection.KeyProtectionOptions> keyProtection)
     {
+        _keyProtection = keyProtection;
         _binding = binding;
         _keys = keys;
         _signing = signing;
@@ -160,10 +164,9 @@ public sealed class CustomerActivationService
             phase,
             _gate.Value.NormalisedDeploymentMode.ToLowerInvariant(),
             configured,
-            string.Equals(
-                _keyOptions.Value.ProviderName,
-                WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
-                StringComparison.Ordinal),
+            WindowsCngActivationKeyProvisioner.ConfiguredSoftwareKeyNeedsConsent(
+                _keyProtection.Value is { Enabled: true, AutoSelectProvider: true },
+                _keyOptions.Value.ProviderName, _signing.Value.ProviderName),
             IsCloud);
     }
 
@@ -278,10 +281,13 @@ public sealed class CustomerActivationService
                 // before the connection returns to the pool; pooling's sp_reset_connection is only a backstop.
                 await _database.Database.OpenConnectionAsync(cancellationToken);
                 connectionOpened = true;
-                sqlLockHeld = await TryAcquireSqlLockAsync(cancellationToken);
+                sqlLockHeld = await ActivationSqlLock.TryAcquireAsync(_database, cancellationToken);
                 if (!sqlLockHeld)
                     return CustomerActivationResult.Failure("activation_busy");
             }
+
+            // Another process may have saved a binding before this one got the lock.
+            _binding.Reload();
 
             return await ActivateLockedAsync(
                 bundle!, administrator, confirmSoftwareProviderRisk, remoteIpAddress, cancellationToken);
@@ -289,18 +295,23 @@ public sealed class CustomerActivationService
         finally
         {
             if (sqlLockHeld)
-                await ReleaseSqlLockQuietlyAsync();
+                await ActivationSqlLock.ReleaseQuietlyAsync(_database, _logger);
             if (connectionOpened)
                 await _database.Database.CloseConnectionAsync();
             ProcessGate.Release();
         }
     }
 
+    /// <param name="ExpiredSnapshotAccepted">
+    /// The file's revocation snapshot has already expired and is accepted only because the license tolerates it
+    /// (D-163): reported in the log and the activation audit, never silently.
+    /// </param>
     private sealed record CheckedBundle(
         LicensePayload License,
         LicenseStatus LicenseStatus,
         IReadOnlyList<(CustomerProvisioningPackage Package, CustomerProvisioningPayload Payload)> Packages,
-        CustomerProvisioningSettings Identity)
+        CustomerProvisioningSettings Identity,
+        bool ExpiredSnapshotAccepted)
     {
         public bool RequiresAdministrator => Packages.Any(item =>
             item.Payload.SchemaVersion == CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion);
@@ -329,18 +340,35 @@ public sealed class CustomerActivationService
 
     /// <summary>
     /// Once an identity row or an accepted revocation state exists, the local keys and anchors belong to that
-    /// installation ID; another file must not move them.
+    /// installation ID; another file must not move them. Returns the refusal code, or null when the signed
+    /// identity may be adopted.
     /// </summary>
-    private async Task<bool> IsPinnedToAnotherIdentityAsync(string installationId, CancellationToken cancellationToken)
+    private async Task<string?> FindIdentityPinAsync(string installationId, CancellationToken cancellationToken)
     {
-        if (await _database.InstallationIdentities.AsNoTracking()
-                .AnyAsync(item => item.InstallationId != installationId, cancellationToken))
-            return true;
+        // An identity row of any state names the installation its enrolled key belongs to.
+        // Compared here, ordinally: the column's collation would treat IDs differing only in letter case as equal.
+        var enrolled = await _database.InstallationIdentities.AsNoTracking()
+            .Select(item => item.InstallationId)
+            .ToListAsync(cancellationToken);
+        if (enrolled.Any(item => !string.Equals(item, installationId, StringComparison.Ordinal)))
+            return "provisioning_installation_mismatch";
 
-        return _binding.Current is { } bound &&
-               !string.Equals(bound.InstallationId, installationId, StringComparison.Ordinal) &&
-               (await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken) ||
-                await _database.CustomerOfflineRevocationStates.AsNoTracking().AnyAsync(cancellationToken));
+        var bound = _binding.Current;
+        var boundToThis = bound is not null &&
+                          string.Equals(bound.InstallationId, installationId, StringComparison.Ordinal);
+
+        // A revocation state (ledger and rollback anchor) was accepted under the installation ID of the binding
+        // saved before it; the anchor is protected with that ID. Only a binding naming this very ID proves the
+        // state belongs to this file's installation: another binding pins the identity, and without any binding
+        // (a lost data directory) nothing may be adopted — the binding is restored from the data-directory
+        // backup, or the identity is configured explicitly.
+        if (await _database.CustomerOfflineRevocationStates.AsNoTracking().AnyAsync(cancellationToken) && !boundToThis)
+            return bound is null ? "installation_binding_missing" : "provisioning_installation_mismatch";
+
+        return bound is not null && !boundToThis &&
+               await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken)
+            ? "provisioning_installation_mismatch"
+            : null;
     }
 
     /// <summary>The identity every signed package of the file agrees on; configured fields still win.</summary>
@@ -393,7 +421,8 @@ public sealed class CustomerActivationService
     {
         // With an identity row nothing is created, but the existing acknowledgement public half is read back.
         var createMissing = !await _database.InstallationIdentities.AsNoTracking().AnyAsync(cancellationToken);
-        var keys = _keys.Ensure(identity.InstallationId, confirmSoftwareProviderRisk, createMissing);
+        var keys = await _keys.EnsureAsync(
+            identity.InstallationId, confirmSoftwareProviderRisk, createMissing, cancellationToken);
         if (!keys.Success)
             return keys.ErrorCode ?? "installation_identity_key_unavailable";
 
@@ -414,7 +443,11 @@ public sealed class CustomerActivationService
             keys.AcknowledgementProviderName ?? previous?.AcknowledgementProviderName);
         try
         {
-            _binding.Save(binding);
+            _binding.Save(binding, saved =>
+            {
+                InstallationBindingOptionsSetup.Apply(_settings.Value, saved);
+                InstallationBindingOptionsSetup.Apply(_signing.Value, saved, _configuration);
+            });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -423,8 +456,6 @@ public sealed class CustomerActivationService
             return "installation_binding_unavailable";
         }
 
-        InstallationBindingOptionsSetup.Apply(_settings.Value, binding);
-        InstallationBindingOptionsSetup.Apply(_signing.Value, binding, _configuration);
         return null;
     }
 
@@ -463,8 +494,8 @@ public sealed class CustomerActivationService
             var (identityError, signed) = ReadSignedIdentity(bundle);
             if (signed is null)
                 return (identityError, null);
-            if (await IsPinnedToAnotherIdentityAsync(signed.InstallationId, cancellationToken))
-                return ("provisioning_installation_mismatch", null);
+            if (await FindIdentityPinAsync(signed.InstallationId, cancellationToken) is { } pinError)
+                return (pinError, null);
             identity = signed;
         }
 
@@ -520,7 +551,7 @@ public sealed class CustomerActivationService
         if (CustomerCompanyEntitlementResolver.GetMaxCompanies(license) is { } maxCompanies && verified.Count > maxCompanies)
             return ("provisioning_company_capacity_exceeded", null);
 
-        if (!TryReadSnapshotIssuedAt(bundle.RevocationSnapshot!, out var snapshotIssuedAt))
+        if (!TryReadSnapshotInstant(bundle.RevocationSnapshot!, "issuedAtUtc", out var snapshotIssuedAt))
             return ("activation_bundle_invalid", null);
         if (snapshotIssuedAt < license.IssuedAtUtc - SnapshotClockSkew)
             return ("activation_snapshot_older_than_license", null);
@@ -535,6 +566,10 @@ public sealed class CustomerActivationService
         // Read only after the signature check above. Applying it would leave a revocation state and no license.
         if (SnapshotRevokes(bundle.RevocationSnapshot!, license.LicenseId))
             return ("license_revoked", null);
+        // Only the tolerance (D-163) lets an expired snapshot through the check above; that acceptance is reported.
+        var expiredSnapshotAccepted = tolerateExpired &&
+            TryReadSnapshotInstant(bundle.RevocationSnapshot!, "expiresAtUtc", out var snapshotExpiresAt) &&
+            snapshotExpiresAt <= _timeProvider.GetUtcNow();
 
         // A pending installation accepts only the very same license: the anonymous path never replaces one.
         if (phase == ActivationPhase.BootstrapPending)
@@ -548,7 +583,7 @@ public sealed class CustomerActivationService
                 return ("activation_closed", null);
         }
 
-        return (null, new CheckedBundle(license, preValidation.Status, verified, identity));
+        return (null, new CheckedBundle(license, preValidation.Status, verified, identity, expiredSnapshotAccepted));
     }
 
     private async Task<ActivationRevocationStepResult> RunRevocationStepAsync(
@@ -612,7 +647,7 @@ public sealed class CustomerActivationService
         var (checkError, checkedBundle) = await PreValidateAsync(bundle, adopting, phase, cancellationToken);
         if (checkedBundle is null)
             return await RejectAsync(checkError!, phase, remoteIpAddress, cancellationToken);
-        var (license, licenseStatus, verified, identity) = checkedBundle;
+        var (license, licenseStatus, verified, identity, _) = checkedBundle;
         installationId = identity.InstallationId;
 
         // An administrator refusal is the typing user's to correct: it writes nothing at all.
@@ -625,6 +660,17 @@ public sealed class CustomerActivationService
             return CustomerActivationResult.Failure(administratorError);
         }
 
+        // A taken name or e-mail is also the typing user's to correct, so it is refused here, before any key,
+        // binding, revocation state or license exists; the apply step repeats the check inside its transaction.
+        if (checkedBundle.RequiresAdministrator &&
+            await _provisioningApply.CheckAdministratorAvailableAsync(
+                administrator!.UserName, administrator.Email, verified[0].Payload.CustomerReference,
+                cancellationToken) is not null)
+        {
+            _logger.LogWarning("First activation refused: {ErrorCode}.", "activation_administrator_invalid");
+            return CustomerActivationResult.Failure("activation_administrator_invalid");
+        }
+
         var prepareError = await PrepareInstallationAsync(identity, adopting, confirmSoftwareProviderRisk, cancellationToken);
         // The operator's to answer: nothing is written, the same file is sent again with the consent.
         if (prepareError == WindowsCngActivationKeyProvisioner.ConsentRequired)
@@ -632,12 +678,28 @@ public sealed class CustomerActivationService
         if (prepareError is not null)
             return await RejectAsync(prepareError, phase, remoteIpAddress, cancellationToken);
 
-        // Without a working acknowledgement signer the apply step cannot finish, so stop before the first write.
+        // Without a working acknowledgement signer the apply step cannot finish, so stop before the first database
+        // write. The probe signs with this installation's acknowledgement key and verifies against the public half
+        // the binding publishes, so it can only run once that key and binding exist (the key provisioner has
+        // already proven the key signs). What a refusal here leaves behind is the provisional, secret-free binding
+        // and the local keys: both are reused unchanged by the next attempt with the same file, and until a
+        // license row exists another genuine file may still replace the binding (D-164).
         var signerError = await _provisioningApply.CheckAcknowledgementSignerAsync(cancellationToken);
         if (signerError is not null)
+        {
+            if (adopting)
+                _logger.LogWarning(
+                    "First activation stopped at the acknowledgement signer check ({ErrorCode}); the provisional installation binding and local keys stay for the next attempt.",
+                    signerError);
             return await RejectAsync(signerError, phase, remoteIpAddress, cancellationToken);
+        }
 
         // ---- ordered, idempotent steps (D-142 decision 3) ----
+        if (checkedBundle.ExpiredSnapshotAccepted)
+            _logger.LogWarning(
+                "First activation accepts an EXPIRED offline revocation snapshot because the license is perpetual and Dedicated (D-163). " +
+                "Revocations issued after that snapshot take effect only when a newer snapshot is imported. LicenseSequence={LicenseSequence}.",
+                license.Sequence);
         var revocation = await RunRevocationStepAsync(
             () => checkedBundle.ToleratesExpiredSnapshot
                 ? _revocationStep.ApplyAllowingExpiredAsync(bundle.RevocationSnapshot!, cancellationToken)
@@ -687,10 +749,16 @@ public sealed class CustomerActivationService
                 payload.InitialAdminUserName ?? administrator!.UserName.Trim(), applied.EnrollmentToken));
         }
 
-        if (anyNew)
+        // A newly accepted revocation state is a change of its own, even when the license and packages were replays.
+        if (anyNew || revocation.Changed)
             await WriteAuditQuietlyAsync(
                 "InstallationActivationApplied", phase, null, remoteIpAddress,
-                new { companies = companies.Count, licenseSequence = license.Sequence }, cancellationToken);
+                new
+                {
+                    companies = companies.Count,
+                    licenseSequence = license.Sequence,
+                    expiredSnapshotAccepted = checkedBundle.ExpiredSnapshotAccepted
+                }, cancellationToken);
 
         return new CustomerActivationResult(
             true, null, !anyNew, licenseStatus.ToString(), companies);
@@ -710,9 +778,10 @@ public sealed class CustomerActivationService
                 string.Equals(subject.SubjectKind, LicenseSubjectKinds.Individual, StringComparison.Ordinal));
     }
 
-    private static bool TryReadSnapshotIssuedAt(OfflineRevocationListEnvelope snapshot, out DateTimeOffset issuedAt)
+    /// <summary>Reads one instant (<c>issuedAtUtc</c>, <c>expiresAtUtc</c>) of the snapshot list, before or after its signature check.</summary>
+    private static bool TryReadSnapshotInstant(OfflineRevocationListEnvelope snapshot, string propertyName, out DateTimeOffset instant)
     {
-        issuedAt = default;
+        instant = default;
         if (string.IsNullOrWhiteSpace(snapshot.PayloadJson) ||
             snapshot.PayloadJson.Length > OfflineRevocationListValidator.MaxPayloadJsonChars)
             return false;
@@ -721,11 +790,11 @@ public sealed class CustomerActivationService
             using var document = JsonDocument.Parse(snapshot.PayloadJson);
             foreach (var property in document.RootElement.EnumerateObject())
             {
-                if (string.Equals(property.Name, "issuedAtUtc", StringComparison.OrdinalIgnoreCase) &&
+                if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase) &&
                     property.Value.ValueKind == JsonValueKind.String &&
                     DateTimeOffset.TryParse(
                         property.Value.GetString(), CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal, out issuedAt))
+                        DateTimeStyles.AssumeUniversal, out instant))
                     return true;
             }
         }
@@ -791,37 +860,6 @@ public sealed class CustomerActivationService
         {
             _logger.LogError("Could not persist activation audit event. ExceptionType={ExceptionType}.", exception.GetType().FullName);
             _database.ChangeTracker.Clear();
-        }
-    }
-
-    private async Task<bool> TryAcquireSqlLockAsync(CancellationToken cancellationToken)
-    {
-        var result = new SqlParameter("@result", SqlDbType.Int) { Direction = ParameterDirection.Output };
-        await _database.Database.ExecuteSqlRawAsync(
-            "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
-            "@LockOwner = 'Session', @LockTimeout = @timeout;",
-            new object[]
-            {
-                result,
-                new SqlParameter("@resource", LockResource),
-                new SqlParameter("@timeout", SqlLockTimeoutMilliseconds)
-            },
-            cancellationToken);
-        return result.Value is int code && code >= 0;
-    }
-
-    private async Task ReleaseSqlLockQuietlyAsync()
-    {
-        try
-        {
-            await _database.Database.ExecuteSqlRawAsync(
-                "EXEC sp_releaseapplock @Resource = @resource, @LockOwner = 'Session';",
-                new SqlParameter("@resource", LockResource));
-        }
-        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException or SqlException)
-        {
-            // The lock dies with the connection when it is closed right after; never mask the result.
-            _logger.LogWarning("Could not release the activation lock explicitly. ExceptionType={ExceptionType}.", exception.GetType().FullName);
         }
     }
 }

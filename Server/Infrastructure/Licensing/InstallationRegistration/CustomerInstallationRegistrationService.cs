@@ -80,7 +80,8 @@ public sealed class CustomerInstallationRegistrationService(
         var nowUtc = _timeProvider.GetUtcNow().ToUniversalTime();
         var softwareConsent = currentIdentity.SoftwareProviderRiskAcceptedAtUtc is not null;
 
-        var keyResolution = ResolveEnrolledKey(currentIdentity, softwareConsent, out var keyMetadata, out var signingOptions);
+        var (keyResolution, keyMetadata, signingOptions) =
+            await ResolveEnrolledKeyAsync(currentIdentity, softwareConsent, cancellationToken);
         if (keyResolution is not null)
             return await RecordFailureAsync(
                 keyResolution, installationId, currentIdentity.KeyId, cancellationToken);
@@ -435,14 +436,11 @@ public sealed class CustomerInstallationRegistrationService(
     /// provider. The provider is never guessed and never falls back during signing: a metadata or
     /// identity mismatch fails closed before any signature is produced.
     /// </summary>
-    private string? ResolveEnrolledKey(
+    private async Task<EnrolledKey> ResolveEnrolledKeyAsync(
         Domain.InstallationIdentity identity,
         bool softwareConsent,
-        out WindowsCngLicenseInstallationKeyProvisioningResult? keyMetadata,
-        out WindowsCngLicenseInstallationKeyOptions? signingOptions)
+        CancellationToken cancellationToken)
     {
-        keyMetadata = null;
-        signingOptions = null;
 
         var expectedAssurance = identity.ProviderName switch
         {
@@ -457,19 +455,21 @@ public sealed class CustomerInstallationRegistrationService(
             _logger.LogError(
                 "The enrolled installation identity key metadata is inconsistent. KeyId={KeyId}.",
                 identity.KeyId);
-            return "installation_identity_key_mismatch";
+            return new("installation_identity_key_mismatch", null, null);
         }
 
+        WindowsCngLicenseInstallationKeyProvisioningResult keyMetadata;
         try
         {
-            keyMetadata = _keyMetadataProvider.ReadExisting(identity.InstallationId, softwareConsent);
+            keyMetadata = await _keyMetadataProvider.ReadExistingAsync(
+                identity.InstallationId, softwareConsent, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _logger.LogError(
                 "The enrolled installation identity key is unavailable for registration. KeyId={KeyId} ExceptionType={ExceptionType}.",
                 identity.KeyId, exception.GetType().Name);
-            return "installation_identity_key_unavailable";
+            return new("installation_identity_key_unavailable", null, null);
         }
 
         if (!string.Equals(keyMetadata.KeyId, identity.KeyId, StringComparison.Ordinal) ||
@@ -479,19 +479,24 @@ public sealed class CustomerInstallationRegistrationService(
             _logger.LogError(
                 "The enrolled installation identity key does not match the recorded provider or key id. KeyId={KeyId}.",
                 identity.KeyId);
-            return "installation_identity_key_provider_mismatch";
+            return new("installation_identity_key_provider_mismatch", null, null);
         }
 
         // Build the signing options from the verified provider metadata, keeping the approved key
         // version and machine scope and never upgrading SoftwareProtected to HardwareTpm.
-        signingOptions = new WindowsCngLicenseInstallationKeyOptions
+        var signingOptions = new WindowsCngLicenseInstallationKeyOptions
         {
             ProviderName = keyMetadata.ProviderName,
             KeyVersion = identity.KeyVersion,
             MachineKey = _keyOptions.MachineKey
         };
-        return null;
+        return new(null, keyMetadata, signingOptions);
     }
+
+    private sealed record EnrolledKey(
+        string? ErrorCode,
+        WindowsCngLicenseInstallationKeyProvisioningResult? Metadata,
+        WindowsCngLicenseInstallationKeyOptions? SigningOptions);
 
     private bool TryGetExchangeDirectory(out string exchangeDirectory, out string? errorCode)
     {

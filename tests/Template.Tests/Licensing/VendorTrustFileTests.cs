@@ -66,6 +66,36 @@ public sealed class VendorTrustFileTests
         Assert.Throws<InvalidOperationException>(() => VendorTrustFile.Parse(json));
     }
 
+    [Theory]
+    [InlineData("\"license-1\":", "\"license\\u002d1\":\"x\",\"license-1\":")]
+    [InlineData("\"license-1\":", "\"LICENSE-1\":\"x\",\"license-1\":")]
+    [InlineData("\"formatVersion\":1", "\"formatVersion\":1,\"formatVersion\":1.0")]
+    [InlineData("\"formatVersion\":1", "\"formatVersion\":1,\"format\\u0056ersion\":1")]
+    [InlineData("\"formatVersion\":1", "\"formatVersion\":1.0")]
+    [InlineData("\"licenseKeys\":", "\"licenseKeys\":{},\"licenseKeys\":")]
+    public void DuplicateNamesAndOtherVersionForms_AreRefused(string find, string replacement)
+    {
+        var json = JsonSerializer.Serialize(Valid());
+        Assert.Contains(find, json);
+
+        Assert.Throws<InvalidOperationException>(() => VendorTrustFile.Parse(json.Replace(find, replacement)));
+    }
+
+    [Fact]
+    public void APointOffTheCurve_AndAnotherCurve_AreRefused()
+    {
+        var offCurve = Convert.FromBase64String(NewPublicKey());
+        offCurve[^1] ^= 1;
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        foreach (var key in new[] { offCurve, other.ExportSubjectPublicKeyInfo() })
+        {
+            var file = Valid();
+            file["licenseKeys"] = new Dictionary<string, string> { ["license-1"] = Convert.ToBase64String(key) };
+
+            Assert.Throws<InvalidOperationException>(() => VendorTrustFile.Parse(JsonSerializer.Serialize(file)));
+        }
+    }
+
     [Fact]
     public void AConfiguredPathThatDoesNotExist_Fails()
     {

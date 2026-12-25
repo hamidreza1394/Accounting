@@ -52,9 +52,10 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(
+    public async Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
         string installationId,
-        bool softwareProviderRiskConsentRecorded)
+        bool softwareProviderRiskConsentRecorded,
+        CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -85,7 +86,7 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
         }
 
         // 2) Fresh installation: the central selection ladder decides the provider.
-        var selection = SelectAutomatically(installationId);
+        var selection = await SelectAutomaticallyAsync(installationId, cancellationToken);
         if (selection is null || !selection.IsUsable)
         {
             _logger.LogError(
@@ -101,13 +102,13 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
             selection.Cng.ToString(), selection.ServiceAccount.ToString());
 
         var selectedOptions = BuildOptionsForProvider(selection.ProviderName!, _baseOptions);
+        // Automatic selection is never the operator's consent: a software provider needs the consent of this
+        // request (no identity row has recorded one yet on this path).
+        RequireSoftwareConsent(selectedOptions.ProviderName, softwareProviderRiskConsentRecorded);
         try
         {
-            // The automatic decision is the recorded consent for software protection; the reason
-            // code above and the enrollment audit row keep the decision traceable.
             return WindowsCngLicenseInstallationKeyProvisioner.ReadExisting(
-                selectedOptions, installationId,
-                selectedOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName);
+                selectedOptions, installationId, softwareProviderRiskConsentRecorded);
         }
         catch (Exception exception) when (exception is CryptographicException or
             UnauthorizedAccessException or InvalidOperationException or ArgumentException or
@@ -142,11 +143,19 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
         }
     }
 
-    private Infrastructure.Licensing.KeyProtection.KeyProtectionSelection SelectAutomatically(string installationId)
+    /// <summary>Refuses a software provider without consent (pure, testable).</summary>
+    public static void RequireSoftwareConsent(string providerName, bool consented)
+    {
+        if (providerName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented)
+            throw new SoftwareKeyConsentRequiredException();
+    }
+
+    private async Task<Infrastructure.Licensing.KeyProtection.KeyProtectionSelection> SelectAutomaticallyAsync(
+        string installationId, CancellationToken cancellationToken)
     {
         var providers = KeyProtectionProviderCatalog.CreateProviders(_prober, installationId, _storageDirectory);
         var (tpm, dpapi, cng, serviceAccount) =
-            KeyProtectionProviderCatalog.ProbeAllAsync(providers).GetAwaiter().GetResult();
+            await KeyProtectionProviderCatalog.ProbeAllAsync(providers, cancellationToken);
 
         return _selector.Select(tpm, dpapi, cng, serviceAccount,
             allowVirtualTpm: _keyProtectionOptions.AllowVirtualTpm,

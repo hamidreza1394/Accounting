@@ -141,7 +141,12 @@ public sealed class KeyProtectionWindowsRuntimeTests
                 Options.Create(new KeyProtectionOptions()),
                 NullLogger<AutoSelectingInstallationKeyMetadataProvider>.Instance);
 
-            var metadata = provider.ReadExisting(InstallationId, softwareProviderRiskConsentRecorded: false);
+            var software = providerName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName;
+            // Automatic selection is never the consent: a software key is refused without it.
+            if (software)
+                await Assert.ThrowsAsync<SoftwareKeyConsentRequiredException>(
+                    () => provider.ReadExistingAsync(InstallationId, softwareProviderRiskConsentRecorded: false));
+            var metadata = await provider.ReadExistingAsync(InstallationId, software);
 
             // The automatic provider must find the exact key the ceremony created.
             Assert.Equal(created.KeyId, metadata.KeyId);
@@ -193,7 +198,7 @@ public sealed class KeyProtectionWindowsRuntimeTests
         // No ceremony ever created a key for this installation: the automatic provider must fail
         // closed with its reason code instead of silently creating or repairing a key.
         var exception = await Assert.ThrowsAsync<CryptographicException>(
-            () => Task.Run(() => provider.ReadExisting("e2e-install-missing-key", false)));
+            () => provider.ReadExistingAsync("e2e-install-missing-key", true));
 
         Assert.StartsWith("key_protection_", exception.Message, StringComparison.Ordinal);
     }

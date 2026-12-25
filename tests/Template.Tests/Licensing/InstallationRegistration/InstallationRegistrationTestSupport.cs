@@ -144,12 +144,13 @@ public static class InstallationRegistrationTestSupport
             _throw = @throw;
         }
 
-        public WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(
-            string installationId, bool softwareProviderRiskConsentRecorded)
+        public Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
+            string installationId, bool softwareProviderRiskConsentRecorded,
+            CancellationToken cancellationToken = default)
         {
             if (_throw || _key is null)
                 throw new CryptographicException("simulated unavailable key");
-            return _key.Metadata;
+            return Task.FromResult(_key.Metadata);
         }
     }
 
@@ -157,8 +158,9 @@ public static class InstallationRegistrationTestSupport
     public sealed class MismatchedProviderMetadataProvider(
         WindowsCngLicenseInstallationKeyProvisioningResult metadata) : ILocalInstallationKeyMetadataProvider
     {
-        public WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(
-            string installationId, bool softwareProviderRiskConsentRecorded) => metadata;
+        public Task<WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(
+            string installationId, bool softwareProviderRiskConsentRecorded,
+            CancellationToken cancellationToken = default) => Task.FromResult(metadata);
     }
 
     /// <summary>Stands in for the real Windows inventory collector.</summary>

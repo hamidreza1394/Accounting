@@ -346,6 +346,11 @@ public static class UserAdministrationEndpoints
                 out var cellPhone, out var password) is { } validationError)
             return TypedResults.BadRequest(new { error = validationError });
 
+        await using var activationHold = await Infrastructure.Licensing.ActivationSqlLock.TryHoldOffActivationAsync(
+            database, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
+        if (activationHold is null)
+            return TypedResults.Conflict(new { error = Infrastructure.Licensing.ActivationSqlLock.BusyMessage });
+
         // Optional e-mail contract (D-078): the e-mail is compared only when this request
         // has one; accounts without an e-mail are never duplicates of each other. The same
         // shape as the company-scoped provisioning endpoint, so the two flows cannot drift.
@@ -425,6 +430,12 @@ public static class UserAdministrationEndpoints
 
         if (userId == Guid.Empty)
             return TypedResults.NotFound();
+
+        // Acquired before the guard transaction: an update can claim a name or e-mail too.
+        await using var activationHold = await Infrastructure.Licensing.ActivationSqlLock.TryHoldOffActivationAsync(
+            database, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
+        if (activationHold is null)
+            return TypedResults.Conflict(new { error = Infrastructure.Licensing.ActivationSqlLock.BusyMessage });
 
         var user = await database.Users.FirstOrDefaultAsync(candidate => candidate.Id == userId, cancellationToken);
         if (user is null)

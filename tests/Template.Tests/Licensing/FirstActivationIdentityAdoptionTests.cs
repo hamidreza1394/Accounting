@@ -57,14 +57,16 @@ internal sealed class UnboundActivationFactory : ActivationFactory
         public List<bool> CreateMissing { get; } = [];
         public bool TpmUnusable { get; set; }
 
-        public ActivationKeyResult Ensure(string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true)
+        public Task<ActivationKeyResult> EnsureAsync(
+            string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
+            CancellationToken cancellationToken = default)
         {
             Calls.Add(installationId);
             CreateMissing.Add(createMissing);
             if (TpmUnusable && !confirmSoftwareProviderRisk)
-                return new ActivationKeyResult(false, WindowsCngActivationKeyProvisioner.ConsentRequired);
-            return new ActivationKeyResult(true, null, "customer-ack-test-key",
-                Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+                return Task.FromResult(new ActivationKeyResult(false, WindowsCngActivationKeyProvisioner.ConsentRequired));
+            return Task.FromResult(new ActivationKeyResult(true, null, "customer-ack-test-key",
+                Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())));
         }
     }
 }
@@ -219,6 +221,45 @@ public sealed class FirstActivationIdentityAdoptionTests
     }
 
     [Fact]
+    public async Task ARevocationStateWithoutAnyBinding_PinsTheIdentity_UntilTheBindingIsRestored()
+    {
+        // The data directory of an installation that accepted a revocation state is lost: no file proves which
+        // installation the state (and its rollback anchor) belongs to, so no file may adopt the identity.
+        using var factory = await PristineAsync();
+        var client = factory.CreateLocalBrowser();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+            database.CustomerOfflineRevocationStates.Add(new Domain.CustomerOfflineRevocationState());
+            await database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var genuine = await ActivateAsync(factory, client, Bundle(factory));
+        var other = await ActivateAsync(factory, client, Bundle(factory, "installation-other-0002"));
+
+        Assert.Equal(HttpStatusCode.Conflict, genuine.Status);
+        Assert.Contains("installation_binding_missing", genuine.Body);
+        Assert.Contains("installation_binding_missing", other.Body);
+        Assert.False(File.Exists(factory.BindingFile));
+        Assert.Empty(factory.Keys.Calls);
+        Assert.Empty(Settings(factory).InstallationId);
+        Assert.Equal((0, 0, 0, 0, 0), await factory.CountsAsync());
+
+        // The binding restored from the data-directory backup names the installation the state belongs to.
+        new InstallationBindingStore(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                    { [InstallationBindingStore.DirectoryKey] = factory.DataDirectory })
+                .Build())
+            .Save(new InstallationBinding(1, ActivationHttp.InstallationId, ActivationHttp.CustomerReference, Guid.NewGuid()));
+        using var restored = new UnboundActivationFactory(factory.DataDirectory, factory.Material);
+        await restored.InitializeAsync();
+
+        var activated = await ActivateAsync(restored, restored.CreateLocalBrowser(), Bundle(restored));
+
+        Assert.True(activated.Status == HttpStatusCode.OK, activated.Body);
+    }
+
+    [Fact]
     public async Task ASnapshotThatRevokesItsOwnLicense_IsRefusedBeforeAnyWrite()
     {
         using var factory = await PristineAsync();
@@ -291,5 +332,42 @@ public sealed class FirstActivationIdentityAdoptionTests
         Assert.Equal("installation-bound-0001", partly.InstallationId);
         Assert.Equal("configured-customer", partly.CustomerReference);
         Assert.False(partly.CustomerReferenceFromBinding);
+    }
+}
+
+[Collection(ActivationHttp.CollectionName)]
+public sealed class FirstActivationIdentityCasePinTests
+{
+    [Fact]
+    public async Task AnEnrolledIdDifferingOnlyInLetterCase_IsAnotherInstallation_OnSqlServer()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
+        using var factory = new UnboundActivationFactory();
+        await factory.InitializeAsync();
+        await factory.ResetAsync();
+        await factory.WithDatabaseAsync(async db =>
+        {
+            db.InstallationIdentities.Add(new Domain.InstallationIdentity
+            {
+                InstallationId = ActivationHttp.InstallationId.ToUpperInvariant(),
+                KeyId = "license-install-1",
+                KeyVersion = 1,
+                ProviderName = WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+                OsInstallationMarkerDigest = new string('a', 64),
+                PublicKeyFingerprint = new string('b', 64),
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String([1, 2, 3]),
+                State = Domain.InstallationIdentity.StateCurrent
+            });
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        var response = await factory.PostActivationAsync(factory.CreateLocalBrowser(), factory.Material.Bundle());
+
+        Assert.Equal("provisioning_installation_mismatch", await ActivationFactory.ErrorCodeAsync(response));
+        Assert.Equal((0, 1, 0, 0, 0), await factory.CountsAsync());
+        Assert.False(File.Exists(factory.BindingFile));
+        Assert.Empty(factory.Keys.Calls);
     }
 }

@@ -203,9 +203,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
     private sealed class StandInKeyMetadata : CLic.ILocalInstallationKeyMetadataProvider
     {
-        public CLic.WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(string installationId, bool softwareProviderRiskConsentRecorded) =>
-            new("key-name", "identity-key-1", CLic.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
-                CLic.LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false);
+        public Task<CLic.WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(string installationId,
+            bool softwareProviderRiskConsentRecorded, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CLic.WindowsCngLicenseInstallationKeyProvisioningResult>(new("key-name", "identity-key-1", CLic.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CLic.LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false));
     }
 
     private sealed class AckSigner(ECDsa key) : CProv.ICustomerProvisioningAcknowledgementSigningProvider
