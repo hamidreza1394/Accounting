@@ -42,6 +42,8 @@ dotnet run --project Server/Server.csproj
 
 ## کنترل مجوز تجاری در محیط Development (بدون Bypass)
 
+> **استثنای موقت (D-169):** تا تکمیل قفل Vendor، کلید `Licensing:RuntimeGate:DevelopmentTestBypass` در `Server/Properties/launchSettings.json` روشن است و قفل سمت مشتری فقط در `Development` باز است. برای تست قفل آن را `false` کنید. متن زیر رفتار با کلید خاموش را توضیح می‌دهد.
+
 هیچ Bypass لایسنسی برای محیط Development باقی نمانده است: پیکربندی قدیمی `DevelopmentLicenseBypass:EnableTrade`، سرویس و اعتبارسنج آن، شاخهٔ مربوط در `LicenseRuntimeGateMiddleware`، فیلد `developmentBypass` در `GET /api/v1/trade/capabilities` و بنر «حالت توسعه» در صفحات بازرگانی حذف شده‌اند. در **همهٔ** محیط‌ها از جمله Development:
 
 - `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و باید `true` باشد؛ مقدار `false` در شروع باعث توقف host می‌شود. اگر مجوزی نصب نباشد، همهٔ مسیرها به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، صفحهٔ فعال‌سازی و **ورود بازیابی اپراتور** (`GET/POST /Account/Login?ReturnUrl=/licensing/activation`) با `503 license_required` بسته می‌شوند؛ همان صفحه هم تا نصب مجوز فقط حساب Infrastructure را می‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند.
