@@ -85,4 +85,47 @@ describe('UnitForm', () => {
     const put = api.mock.calls.find(([, init]) => init?.method === 'PUT');
     expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ name: 'کیلوگرم صنعتی', rowVersion: 'v1' });
   });
+
+  const openExisting = async (extra: Parameters<typeof stubApi>[0] = {}) => {
+    stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'GET /api/v1/inventory/units/u1': { status: 200, body: detail },
+      'GET /api/v1/inventory/units/u1/history': { status: 200, body: [] },
+      ...extra,
+    });
+    inRouter(<UnitForm unitId="u1" {...rights} />);
+    const name = await screen.findByLabelText(/^عنوان \*/);
+    await waitFor(() => expect(name).toHaveValue('کیلوگرم'));
+    return name;
+  };
+
+  it('does not count spaces around the title as a change', async () => {
+    const name = await openExisting();
+
+    await userEvent.type(name, '  ');
+
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
+  });
+
+  it('does not adopt another period after «ذخیره و جدید»', async () => {
+    let reads = 0;
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': () => {
+        reads += 1;
+        return { status: 200, body: reads === 1 ? options : { ...options, periodId: 'p2' } };
+      },
+      'POST /api/v1/inventory/units': { status: 201, body: detail },
+    });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('دوره');
+    expect(screen.getByLabelText(/^عنوان \*/)).toHaveValue('کیلوگرم');
+    expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
 });

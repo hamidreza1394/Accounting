@@ -60,6 +60,10 @@ const draftOf = (detail: UnitDetail): UnitDraft => ({
   messages: detail.messages,
 });
 
+/** What the server would store, so spaces alone are not a change. */
+const comparable = (draft: UnitDraft) =>
+  JSON.stringify({ ...draft, name: draft.name.trim(), shortName: draft.shortName.trim(), statusReason: draft.statusReason.trim() });
+
 export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: UnitFormProps) {
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
@@ -94,7 +98,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
+  const dirty = comparable(draft) !== comparable(baseline) || pending.length > 0 || removed.length > 0;
   const title = unitId ? `واحد سنجش ${detail?.name ?? ''}`.trim() : 'واحد سنجش جدید';
   useDocumentTitle(title);
   const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
@@ -108,6 +112,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   stored.current = detail?.id ?? null;
   /** The period this form was opened in; writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(null);
+  /** The latest draft, so a late refresh can tell that the user typed in the meantime. */
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
 
   /** Takes over what the server stored; files still waiting to be uploaded or removed are kept. */
   const rebase = useCallback((next: UnitDetail) => {
@@ -129,6 +136,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
     setErrors([]);
     setFailure(null);
     const recordId = unitId ?? stored.current;
+    const draftAtStart = latestDraft.current;
     loadUnitOptions(controller.signal)
       .then(async (next) => {
         if (controller.signal.aborted) return;
@@ -140,7 +148,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         const record = recordId ? await loadUnit(recordId, controller.signal) : null;
         if (controller.signal.aborted) return;
         setOptions(next);
-        if (record) rebase(record);
+        if (!record) return;
+        if (latestDraft.current !== draftAtStart) setMessage('هنگام تازه‌سازی تغییری دادید؛ نسخهٔ تازه جایگزین نشد.');
+        else rebase(record);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
@@ -288,6 +298,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       if (after === 'new') {
         const next = await loadUnitOptions();
+        // The unit is stored; only the empty form is withheld from another period.
+        if (next.periodId !== openedPeriod.current) {
+          setSaved(true);
+          setErrors([contextChangedMessage]);
+          return;
+        }
         const value = blankDraft();
         setOptions(next);
         setDetail(null);
