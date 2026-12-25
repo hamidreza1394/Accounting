@@ -31,7 +31,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
     }
 
     /// <summary>Seeds a legitimately signed but stale stored snapshot: issued well before the fixed license
-    /// issue time (<see cref="VendorV3SubjectEntitlementTests.IssuedAt"/>), beyond the customer clock skew.</summary>
+    /// issue time (<see cref="VendorV3SubjectEntitlementTests.IssuedAt"/>), beyond the customer clock skew.
+    /// The triggering license is a DEDICATED row, not <c>world.License</c>: the immutable snapshot table
+    /// keeps one row per triggering license, so a later real revocation of the bundle's license must stay
+    /// possible in the same database.</summary>
     private static async Task SeedStaleStoredSnapshotAsync(
         VendorWorld world, long sequence, CancellationToken ct)
     {
@@ -41,14 +44,14 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 new LedgerTestClock(staleMoment))
             .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(OfflineRevocationListValidator.MaxValidityDays), ct);
         Assert.True(stale.Succeeded, stale.ErrorCode);
-        // Triggered by another license: one license triggers at most one stored snapshot (unique index), and
-        // a test may revoke the world's license afterwards.
         var otherLicenseId = Guid.NewGuid();
         world.Db.Licenses.Add(new VendorLicense
         {
-            Id = otherLicenseId, CustomerId = world.Customer.Id, InstallationId = null, LicenseNumber = "L-" + Guid.NewGuid().ToString("N")[..12],
-            ProductCode = "faranou-accounting", Status = "Issued", LicenseKind = LicensePayload.KindPerpetual, MaxCompanies = 1,
-            ValidFromUtc = DateTimeOffset.UtcNow.AddDays(-1), CreatedAtUtc = DateTimeOffset.UtcNow
+            Id = otherLicenseId, CustomerId = world.Customer.Id, InstallationId = null,
+            LicenseNumber = "L-" + Guid.NewGuid().ToString("N")[..12], ProductCode = "faranou-accounting",
+            Status = "Issued", LicenseKind = LicensePayload.KindPerpetual, MaxCompanies = 1,
+            LastIssuedSequence = 1, ValidFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+            CreatedAtUtc = DateTimeOffset.UtcNow
         });
         await world.Db.SaveChangesAsync(ct);
         await AddSnapshotRowAsync(world, stale.Envelope!, sequence, otherLicenseId);
