@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown } from 'lucide-react';
 import { FEATURE_CATALOG } from '@/components/license/ModuleSelectionPanel';
 import { Button } from '@/components/ui/button';
@@ -56,6 +56,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     return () => { active = false; };
   }, [readinessCheck]);
   const [progress, setProgress] = useState<QuickInstallProgress>({});
+  // A Dedicated run that passed readiness may resume without it; records saved for Cloud grant nothing.
+  const dedicatedApproved = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
   const started = Boolean(progress.customerId || progress.uncertain);
@@ -84,9 +86,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     event.preventDefault();
     if (busy) return;
     const nothingSaved = started ? 'مرحلهٔ تازه‌ای ثبت نشد.' : 'چیزی ثبت نشد.';
-    // No exemption for a resumed run: the check is repeated only while it fails, so a passed one stays passed,
-    // and records saved for Cloud must not start a Dedicated install.
-    if (blocked) return setError({ step: 'آمادگی سرور', message: readiness === 'checking'
+    const resuming = started && dedicatedApproved.current;
+    if (blocked && !resuming) return setError({ step: 'آمادگی سرور', message: readiness === 'checking'
       ? `آمادگی سرور هنوز بررسی می‌شود؛ چند لحظه بعد دوباره دکمه را بزنید. ${nothingSaved}`
       : `تا وقتی آمادگی سرور تأیید نشود نصب تازه شروع نمی‌شود؛ پیام بالای صفحه را ببینید. ${nothingSaved}` });
     if (dedicated && features.some(feature => form.subsystems.includes(feature.code.split('.')[0]!) && feature.type === 'max_count' && !(Number.isInteger(feature.maxCount) && feature.maxCount! >= 1 && feature.maxCount! <= MAX_FEATURE_COUNT))) return setError({ step: 'بررسی فرم', message: `سقف هر قابلیت باید عددی از ۱ تا ${MAX_FEATURE_COUNT.toLocaleString('fa-IR')} باشد.` });
@@ -106,6 +107,17 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     setBusy(true);
     setError(null);
     try {
+      if (dedicated && !resuming) {
+        // The shown answer can be old (a certificate may have expired meanwhile): ask again before the first write.
+        const fresh = await fetchQuickInstallReadiness();
+        setReadiness(fresh);
+        if (!fresh?.ready) {
+          setError({ step: 'آمادگی سرور', message: `تا وقتی آمادگی سرور تأیید نشود نصب تازه شروع نمی‌شود؛ پیام بالای صفحه را ببینید. ${nothingSaved}` });
+          return;
+        }
+      }
+      if (dedicated) dedicatedApproved.current = true;
+      else if (!started) dedicatedApproved.current = false;
       await runQuickInstall(form, { ...progress }, setProgress);
     } catch (reason) {
       if (reason instanceof QuickInstallError && reason.step === 'ثبت قرارداد پشتیبانی') setMoreOpen(true);

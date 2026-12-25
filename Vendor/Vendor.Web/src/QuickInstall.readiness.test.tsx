@@ -80,4 +80,17 @@ describe('QuickInstall readiness (fail closed)', () => {
     expect(await screen.findByText(/مرحلهٔ تازه‌ای ثبت نشد/)).toBeInTheDocument();
     expect(writes).toHaveLength(afterCloud);
   });
+
+  it('asks again right before the first record and creates nothing when the answer has changed', async () => {
+    let answers = 0;
+    const writes = server(() => (answers++ === 0
+      ? json({ ready: true, temporary: false, problems: [] })
+      : json({ ready: false, temporary: false, problems: ['گواهی امضا منقضی شده است.'] })));
+    render(<QuickInstall />);
+    await screen.findByText(/آماده است/);
+    submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('چیزی ثبت نشد');
+    expect(screen.getByText(/گواهی امضا منقضی شده است/)).toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
 });

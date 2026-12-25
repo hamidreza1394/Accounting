@@ -597,6 +597,8 @@ Trust را Customer مستقل ثبت می‌کند؛ بنابراین کلید 
 - **بستهٔ Provisioning:** `Provisioning:TrustedVendorKeys:<KeyId>` = مقدار Base64 همان `publicKeySubjectPublicKeyInfoBase64` بخش provisioning. نوع داده: رشتهٔ Base64 حاوی SubjectPublicKeyInfo یک کلید ECDSA P-256 (حداکثر ۱۰۲۴ بایت) — ساختار از `CustomerProvisioningTrustStore.cs` (`ConfigurationCustomerProvisioningTrustStore`) خوانده می‌شود. `KeyId` داخل پکیج فقط Hint جستجوست و هیچ مادهٔ کلیدی از پکیج پذیرفته نمی‌شود. بدون این ثبت، بسته با خطای `provisioning_trusted_key_unknown` قبل از Apply رد می‌شود.
 - **مجوز:** `Licensing:TrustedLicenseKeys:<kid>` = همان SPKI بخش license (از `ConfigurationLicenseTrustStore`). **هشدار بازنشستگی:** `Licensing:RetiredLicenseKeys:<kid>=true` یک توقف فوری است — اعتبارسنجی همان کلید با خطای `kid_retired` رد می‌شود و نصاب Customer در اعتبارسنجی بعدی، پاکت‌های نصب‌شده با آن کلید را نیز رد می‌کند؛ تا زمانی که مجوزهای تاریخی باید معتبر بمانند این پرچم را unset یا `false` بگذارید و فقط پس از خروج کامل از چرخه (بخش ۱۶) فعالش کنید.
 
+- **فهرست ابطال:** `Licensing:OfflineRevocation:TrustedKeys:<KeyId>` = مقدار Base64 کلید عمومی بخش offline-revocation، با انتقال احراز اصالت‌شده. بدون این ثبت، فایل فعال‌سازی با `offline_revocation_key_unknown` رد می‌شود.
+
 هر دو مسیر Trust مستقل‌اند: ثبت در Vendor هیچ‌کدام را در Customer فعال نمی‌کند و Customer بدون Trust معتبر، Apply یا تأیید مجوز انجام نمی‌دهد.
 
 ### ۸) ثبت Customer Trust فرمان OperationalCommand
