@@ -17,3 +17,5 @@
 - `dotnet build Template.sln -c Release`: بدون خطا.
 - `tests/Template.Tests` روی SQL Server 2022 آزمایشی: اجرا ۳۲۱۲، موفق ۳۱۸۲، ناموفق ۰، اجرانشده ۳۰.
 - اجرا نشده: سایر پروژه‌های تست، تست‌های ClientApp و اجرای دستی روی Windows.
+
+`Start-TradeDevelopment.ps1` فایل `launchSettings.json` را نمی‌خواند و متغیر محیطی پنجرهٔ جاری را ارث می‌برد. اگر آن را تنظیم کرده‌اید، پیش از تست قفل `$env:Licensing__RuntimeGate__DevelopmentTestBypass = "false"` را اجرا و برنامه را دوباره راه‌اندازی کنید.
