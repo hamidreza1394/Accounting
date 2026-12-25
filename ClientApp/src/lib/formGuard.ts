@@ -61,7 +61,7 @@ export type FormGuardEntry = {
   /** Persian message shown by the dialogs (unsaved-changes note or the failure message). */
   message: string | null;
   /** While set, the tab cannot be closed at all, not even by giving up the changes. */
-  blockedMessage: string | null;
+  blockedMessage?: string;
   /** Identifies the running save attempt, so a late answer cannot resolve a newer one. */
   saveToken: string | null;
 };
@@ -220,8 +220,8 @@ export function useFormGuard(input: FormGuardInput): FormGuard {
     }
     const token = status === 'saving' ? `save-${(saveCounter += 1).toString(36)}` : registry.get(id)?.saveToken ?? null;
     const previous = registry.get(id);
-    if (!(previous && previous.status === status && previous.message === message && previous.title === title && previous.tabKey === tabKey && previous.blockedMessage === blockedMessage)) {
-      registry.set(id, { id, tabKey, title, status, message, blockedMessage, saveToken: token });
+    if (!(previous && previous.status === status && previous.message === message && previous.title === title && previous.tabKey === tabKey && (previous.blockedMessage ?? null) === blockedMessage)) {
+      registry.set(id, { id, tabKey, title, status, message, saveToken: token, ...(blockedMessage ? { blockedMessage } : {}) });
       emit();
     }
     // Unmount (and Strict Mode's unmount/remount cycle) removes exactly this form's record;

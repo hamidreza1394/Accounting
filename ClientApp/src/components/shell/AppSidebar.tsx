@@ -116,7 +116,7 @@ export const navigation: NavEntry[] = [
         { label: 'مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers', ...inventoryLists },
         { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
         { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', ...inventoryLists },
-        { label: 'واحد سنجش', icon: Ruler, ...inventoryLists },
+        { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
         { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
         { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
@@ -126,7 +126,7 @@ export const navigation: NavEntry[] = [
         { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', ...inventoryBase },
         { label: 'معرفی انبار', icon: Boxes, to: '/inventory/warehouses/new', ...inventoryBase },
-        { label: 'معرفی واحد سنجش', icon: Ruler, ...inventoryBase },
+        { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
@@ -339,6 +339,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/units/new':
+          return canAccess('inventory.units.create');
+        case '/inventory/units':
+          return canAccess('inventory.units.view');
         case '/inventory/warehouses/new':
           return canAccess('inventory.warehouses.create');
         case '/inventory/warehouses':
