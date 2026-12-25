@@ -137,7 +137,7 @@ public static class VendorActivationBundleEndpoints
                 logger.LogWarning("Quick install is not ready. Purpose={Purpose} Outcome={Outcome}.", purpose, outcome);
                 problems.Add(outcome switch
                 {
-                    VendorSigningProbeOutcome.NotTrusted => $"کلید امضای {label} در فهرست کلیدهای مورد اعتماد ثبت نشده یا با آن هم‌خوان نیست.",
+                    VendorSigningProbeOutcome.SignatureRejected => $"کلید امضای {label} در فهرست کلیدهای مورد اعتماد ثبت نشده یا با آن هم‌خوان نیست.",
                     VendorSigningProbeOutcome.TemporaryFailure => $"سرویس امضای {label} پاسخ نداد؛ کمی بعد دوباره بررسی کنید.",
                     _ => $"کلید امضای {label} تنظیم نشده یا در دسترس نیست."
                 });

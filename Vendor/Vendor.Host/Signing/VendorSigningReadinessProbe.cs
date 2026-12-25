@@ -27,7 +27,7 @@ public enum VendorSigningProbeOutcome
     /// <summary>No signing key is configured, or the configured key cannot be used.</summary>
     KeyUnavailable,
     /// <summary>The key signs, but its public key is not the one registered in the trust store.</summary>
-    NotTrusted,
+    SignatureRejected,
     /// <summary>The signer did not answer or failed unexpectedly; a later retry may succeed.</summary>
     TemporaryFailure
 }
@@ -62,14 +62,14 @@ public static class VendorSigningReadinessProbe
                 : sign(payload, cancellationToken);
             var result = await signing.AsTask().WaitAsync(limit ?? Limit, cancellationToken);
             if (!result.Succeeded) return VendorSigningProbeOutcome.KeyUnavailable;
-            if (!trust(result.KeyId, out var publicKey)) return VendorSigningProbeOutcome.NotTrusted;
+            if (!trust(result.KeyId, out var publicKey)) return VendorSigningProbeOutcome.SignatureRejected;
 
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(publicKey.Span, out _);
             return key.VerifyData(payload, result.Signature.Span, HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
                 ? VendorSigningProbeOutcome.Ready
-                : VendorSigningProbeOutcome.NotTrusted;
+                : VendorSigningProbeOutcome.SignatureRejected;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

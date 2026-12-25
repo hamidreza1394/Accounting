@@ -57,7 +57,7 @@ public sealed class VendorSigningReadinessProbeTests
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Assert.Equal(VendorSigningProbeOutcome.NotTrusted,
+        Assert.Equal(VendorSigningProbeOutcome.SignatureRejected,
             await ProbeAsync(Software(key), Trust(unregistered ? null : other)));
     }
 
