@@ -36,6 +36,8 @@ export type EditGridProps<T> = {
   removeRefusal?: (row: T) => string | null;
   /** Names a row, so the selection stays with it when other rows leave the grid. */
   rowKey?: (row: T) => string;
+  /** The grid is shown but nothing in it changes: no editor opens, and nothing is added or removed. */
+  readOnly?: boolean;
 };
 
 const unfinishedRow = <T,>(columns: EditColumn<T>[], row: T) => columns.some((column) => column.problem?.(row));
@@ -54,7 +56,7 @@ export function matchesFind<T>(columns: EditColumn<T>[], row: T, find: GridFind)
  * The in-form list: rows are added, edited, searched and removed inside the grid. The rows belong
  * to the form's draft, so an unfinished one survives a tab switch and blocks save and close.
  */
-export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, rowKey, ...search }: EditGridProps<T>) {
+export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, rowKey, readOnly = false, ...search }: EditGridProps<T>) {
   const [selected, setSelected] = useState<number | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** `null` while the search box is closed. */
@@ -105,7 +107,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           </thead>
           <tbody ref={body}>
             {shown.map(({ row, index }) => {
-              const open = isSelected({ row, index }) || unfinished(row);
+              // A row that is open is being edited; a read-only grid shows the same values as text.
+              const open = !readOnly && (isSelected({ row, index }) || unfinished(row));
               return (
                 <tr
                   key={index}
@@ -164,8 +167,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           type="button"
           className="tb eg-add"
           aria-label={`افزودن ${noun}`}
-          title={addRefusal ?? (pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)}
-          disabled={pending || addRefusal !== null}
+          title={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)}
+          disabled={pending || addRefusal !== null || readOnly}
           onClick={() => {
             focusNew.current = true;
             setFind(null);
@@ -181,8 +184,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           type="button"
           className="tb eg-del"
           aria-label="حذف ردیف انتخاب‌شده"
-          title={refusal ?? 'حذف ردیف انتخاب‌شده'}
-          disabled={!current || refusal !== null}
+          title={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')}
+          disabled={!current || refusal !== null || readOnly}
           onClick={() => {
             if (!current) return;
             onRemove(current.row);

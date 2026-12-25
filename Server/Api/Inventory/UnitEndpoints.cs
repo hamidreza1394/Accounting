@@ -34,7 +34,9 @@ public static partial class StorageCenterEndpoints
 	{
 		var units = api.MapGroup("/inventory/units");
 		Read(units.MapGet("", UnitListAsync));
-		Read(units.MapGet("/options", UnitOptionsAsync));
+		// The form needs the next code and the dimensions before it can create anything, so creating is enough here.
+		// The answer carries form metadata only: no unit, note, message or file is read for it.
+		Read(units.MapGet("/options", UnitOptionsAsync), UnitCreatePermission);
 		Read(units.MapGet("/{unitId:guid}", UnitGetAsync));
 		Read(units.MapGet("/{unitId:guid}/history", UnitHistoryAsync));
 		Read(units.MapGet("/export", UnitExportAsync));
@@ -50,8 +52,9 @@ public static partial class StorageCenterEndpoints
 		Write(units.MapPost("/{unitId:guid}/attachments/{attachmentId:guid}/delete", DeleteUnitAttachmentAsync), UnitEditPermission);
 
 		// Reading takes the view permission and nothing else: being allowed to change units does not show them.
-		static void Read(RouteHandlerBuilder route) => route
-			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read)
+		static void Read(RouteHandlerBuilder route, params string[] alternatives) => route
+			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read,
+				alternativeReadPermissions: alternatives.Length == 0 ? null : (IReadOnlyList<string>)alternatives)
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
 		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
@@ -109,9 +112,12 @@ public static partial class StorageCenterEndpoints
 	/// <summary>
 	/// Gives the period its own copy of the inherited units, once, as part of its first write: the request has then passed
 	/// the permission, antiforgery and licence checks of a write. Notes, messages and files stay where they were written.
+	/// The rows join the transaction of that write and are committed with it, so a request that is refused afterwards
+	/// leaves neither a copy nor an initialized period behind.
 	/// </summary>
 	private static async Task CarryUnitsForwardAsync(
-		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now,
+		Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, CancellationToken cancellationToken)
 	{
 		if (await InheritedFromAsync(database, scope, cancellationToken) is null)
 		{
@@ -120,12 +126,11 @@ public static partial class StorageCenterEndpoints
 
 		// First writes of a period take turns, so it gets one copy of one source even if the source changes meanwhile.
 		// The lock ends with the transaction; reading again under it shows what the request before this one copied.
-		await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-		if (database.Database.IsSqlServer())
+		if (transaction is not null && database.Database.IsSqlServer())
 		{
 			var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
 			await database.Database.ExecuteSqlAsync(
-				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r < 0 THROW 51000, 'The unit copy of this period is busy.', 1;",
+				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r < 0 THROW 51401, 'The unit copy of this period is busy.', 1;",
 				cancellationToken);
 		}
 
@@ -134,8 +139,10 @@ public static partial class StorageCenterEndpoints
 			return;
 		}
 
+		// The whole definition set of the source, removed versions included: a source that only holds removed units still
+		// leaves the period with rows of its own, which is what marks it as initialized from that source for good.
 		var carried = await database.UnitOfMeasureVersions.AsNoTracking()
-			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source && !x.IsRemoved)
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source)
 			.ToListAsync(cancellationToken);
 		foreach (var version in carried)
 		{
@@ -152,22 +159,35 @@ public static partial class StorageCenterEndpoints
 				Dimension = version.Dimension,
 				Status = version.Status,
 				StatusReason = version.StatusReason,
+				IsRemoved = version.IsRemoved,
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
 			database.UnitOfMeasureVersions.Add(copy);
+			if (version.IsRemoved)
+			{
+				// A unit that is gone in the source is not carried in as a new definition, so it is not announced either.
+				continue;
+			}
+
 			AddHistory(database, httpContext, scope, UnitEntity, copy.Id, "UnitCarriedForward", now,
 				[new FieldChange("واحد سنجش", string.Empty, $"{Fa(copy.Code)} - {copy.Name}")]);
 		}
 
 		await database.SaveChangesAsync(cancellationToken);
-		await transaction.CommitAsync(cancellationToken);
 	}
 
 	private static IResult UnitInvalid(IReadOnlyList<string> errors) =>
 		TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["unit"] = errors.ToArray() });
+
+	/// <summary>
+	/// An upload id that is already taken, whether by this company or by another owner: one answer for both cases, so a
+	/// caller can never learn from it that an id belongs to somebody else. The user sends the file again for a new id.
+	/// </summary>
+	private static IResult UploadIdTaken() =>
+		Problem(StatusCodes.Status409Conflict, "storage_upload_taken", "این شناسهٔ بارگذاری پیش‌تر استفاده شده است؛ فایل را دوباره بفرستید.");
 
 	private static string UnitStatusName(UnitOfMeasureStatus status) => status switch
 	{
@@ -252,9 +272,9 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var rows = await RowsScopeAsync(database, scope, cancellationToken);
-		// Only what will be carried counts while the period has no rows of its own.
-		var codes = rows == scope ? UnitVersions(database, scope) : Units(database, rows);
-		var last = await codes.MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		// The whole definition set of the period counted here, removed rows included: they are carried in as well, so
+		// their codes stay taken and the number offered is the one the create will really use.
+		var last = await UnitVersions(database, rows).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
 		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
 	}
@@ -353,11 +373,13 @@ public static partial class StorageCenterEndpoints
 			return Problem(StatusCodes.Status403Forbidden, "unit_view_required", "برای تغییر واحد سنجش مجوز مشاهدهٔ آن لازم است.");
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		// The copy of the inherited units is part of this write: it is committed with it, or rolled back with it.
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
-		if (createId is { } repeated
-			&& await database.UnitsOfMeasure.AnyAsync(x => x.Id == repeated, cancellationToken))
+		// Scoped to this company: whether an id is in use elsewhere is not this company's business and is not disclosed.
+		if (createId is { } repeated && await database.UnitsOfMeasure
+			.AnyAsync(x => x.Id == repeated && x.TenantId == scope.TenantId && x.CompanyId == scope.CompanyId, cancellationToken))
 		{
 			// The same create sent again after its answer was lost: nothing is added. The client reads the record by
 			// this id and saves what differs with its row version.
@@ -588,7 +610,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -626,7 +649,17 @@ public static partial class StorageCenterEndpoints
 		unit.StatusReason = reason;
 		unit.UpdatedAtUtc = now;
 		unit.UpdatedByUserId = scope.UserId;
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 
 	// Nothing refers to a unit yet; the first table that does must add its blocker here.
@@ -650,8 +683,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -806,8 +839,8 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
 		if (names.Count + sheet.Count > MaxUnits)
 		{
@@ -954,8 +987,8 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
@@ -963,13 +996,19 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : Guid.NewGuid();
-		// Across every owner on purpose: an id that was used once is never used for another file.
-		var receipt = await database.UnitOfMeasureUploads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == uploadId, cancellationToken);
+		// This company's receipt answers the question; an id that some other owner already took gets the same generic
+		// answer as one taken inside this company, so nothing about another tenant can be inferred from it.
+		var receipt = await UnitUploads(database, scope).AsNoTracking()
+			.SingleOrDefaultAsync(x => x.Id == uploadId && x.UnitOfMeasureVersionId == version.Id, cancellationToken);
 		if (receipt is not null)
 		{
-			return receipt.UnitOfMeasureVersionId == version.Id && receipt.CompanyId == scope.CompanyId
-				? TypedResults.NoContent()
-				: Conflict();
+			return TypedResults.NoContent();
+		}
+
+		if (await database.UnitOfMeasureUploads.AnyAsync(x => x.Id == uploadId, cancellationToken)
+			|| await database.UnitOfMeasureAttachments.AnyAsync(x => x.Id == uploadId, cancellationToken))
+		{
+			return UploadIdTaken();
 		}
 
 		if (await UnitFiles(database, scope).CountAsync(x => x.UnitOfMeasureVersionId == version.Id, cancellationToken) >= MaxAttachments)
@@ -1035,7 +1074,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
@@ -1056,7 +1096,17 @@ public static partial class StorageCenterEndpoints
 		database.UnitOfMeasureAttachments.Remove(file);
 		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 }
 
