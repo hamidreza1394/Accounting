@@ -496,6 +496,32 @@ describe('WarehouseForm items', () => {
     expect(warnings()).toHaveLength(1);
   });
 
+  it('does not move the selection to another blank row when the selected one leaves the place', async () => {
+    const { user } = show([item({ location: 'الف' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    const places = () => screen.getAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
+    // One blank row without a place, then one of place «ب»: both are listed under «ب».
+    await place(/^الف\s*[۰-۹]/);
+    await add();
+    await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
+    await user.type(screen.getByLabelText('نام محل'), 'ب{Enter}');
+    await add();
+    await place(/^الف\s*[۰-۹]/);
+    await user.clear(places()[0]!);
+    await user.tab();
+    await place(/^ب\s*[۰-۹]/);
+    expect(places().map((input) => input.value)).toEqual(['', 'ب']);
+
+    await user.type(places()[0]!, 'ج');
+    await user.tab();
+
+    // The first row now belongs to «ج»; the delete command must not fall on the other one.
+    expect(places().map((input) => input.value)).toEqual(['ب']);
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+  });
+
   it('selects and clears only the rows the search shows', async () => {
     const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
     await openItems(user);

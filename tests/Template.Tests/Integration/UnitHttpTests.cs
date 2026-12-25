@@ -366,6 +366,29 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     }
 
     [Fact]
+    public async Task AnInheritedVersionIsAcceptedOnlyForTheDefinitionThatWasCopied()
+    {
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        var unit = Id(await CreateAsync(client, first, "کیلوگرم"));
+
+        var second = await LaterPeriodAsync(first);
+        var third = await LaterPeriodAsync(second);
+        using var last = await SignInAsync(third);
+        var stale = Version(await ReadAsync(await last.GetAsync($"{Url}/{unit}", Token)));
+
+        // Someone else then gives the period in between its own definition.
+        using var middle = await SignInAsync(second);
+        var inherited = await ReadAsync(await middle.GetAsync($"{Url}/{unit}", Token));
+        await ReadAsync(await TradeHttp.SendAsync(middle, HttpMethod.Put, $"{Url}/{unit}",
+            new { periodId = second.PeriodId, rowVersion = Version(inherited), name = "کیلو", shortName = "k", dimension = "weight" }));
+
+        await RefusedAsync(await TradeHttp.SendAsync(last, HttpMethod.Put, $"{Url}/{unit}",
+            new { periodId = third.PeriodId, rowVersion = stale, name = "کیلوگرم", shortName = "kg", dimension = "weight" }),
+            HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task ARepeatedCreateAddsNothing()
     {
         var setup = await SeedAsync();

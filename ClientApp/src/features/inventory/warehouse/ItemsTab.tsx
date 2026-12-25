@@ -17,6 +17,9 @@ export type ItemsTabProps = {
   canChooseProducts: boolean;
 };
 
+/** Numbers the rows added in the grid. */
+let addedRows = 0;
+
 const gridLocked = 'اکنون ردیف‌ها تغییر نمی‌کنند.';
 
 const extraColumns = [
@@ -67,7 +70,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     if (product) patch(row, { productId: product.id, code: product.code, name: product.name, group: product.group });
   };
   const addRow = () =>
-    change([...items, { productId: '', code: '', name: '', group: '', location: place ?? '', minQuantity: '', maxQuantity: '', otherWarehouses: [] }]);
+    change([...items, { key: `new-${++addedRows}`, productId: '', code: '', name: '', group: '', location: place ?? '', minQuantity: '', maxQuantity: '', otherWarehouses: [] }]);
   const quantity = (item: WarehouseItem, key: 'minQuantity' | 'maxQuantity') => (
     <input
       key={key}
@@ -347,7 +350,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               empty={items.length === 0 ? 'هنوز کالایی در این انبار نیست.' : 'کالایی در این محل نیست.'}
               columns={columns}
               rows={inPlace}
-              rowKey={(item) => item.productId}
+              rowKey={(item) => item.key ?? item.productId}
               find={find}
               onFind={setFind}
               addRefusal={readOnly ? gridLocked : canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
