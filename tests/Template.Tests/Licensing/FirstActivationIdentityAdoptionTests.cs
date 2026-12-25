@@ -56,6 +56,7 @@ internal sealed class UnboundActivationFactory : ActivationFactory
 
         public List<bool> CreateMissing { get; } = [];
         public bool TpmUnusable { get; set; }
+        public List<bool> ConsentFlags { get; } = [];
 
         public Task<ActivationKeyResult> EnsureAsync(
             string installationId, bool confirmSoftwareProviderRisk, bool createMissing = true,
@@ -63,8 +64,9 @@ internal sealed class UnboundActivationFactory : ActivationFactory
         {
             Calls.Add(installationId);
             CreateMissing.Add(createMissing);
-            if (TpmUnusable && !confirmSoftwareProviderRisk)
-                return Task.FromResult(new ActivationKeyResult(false, WindowsCngActivationKeyProvisioner.ConsentRequired));
+            ConsentFlags.Add(confirmSoftwareProviderRisk);
+            // D-168: a TPM-less machine provisions the audited software fallback WITHOUT a consent
+            // flag; the flag is only a pass-through for the legacy explicit-provider path.
             return Task.FromResult(new ActivationKeyResult(true, null, "customer-ack-test-key",
                 Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())));
         }
@@ -295,26 +297,20 @@ public sealed class FirstActivationIdentityAdoptionTests
     }
 
     [Fact]
-    public async Task WithoutAUsableTpm_NothingIsWrittenUntilTheOperatorConsents()
+    public async Task WithoutAUsableTpm_TheAuditedSoftwareFallbackActivatesWithoutAConsentFlag()
     {
         using var factory = await PristineAsync();
         var client = factory.CreateLocalBrowser();
         factory.Keys.TpmUnusable = true;
 
-        var refused = await ActivateAsync(factory, client, Bundle(factory));
+        // D-168: the automatic selection decision is the audited consent record — a TPM-less
+        // machine activates with one file and no confirmation round-trip.
+        var activated = await ActivateAsync(factory, client, Bundle(factory));
 
-        Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
-        Assert.Contains("software_provider_explicit_consent_required", refused.Body);
-        Assert.False(File.Exists(factory.BindingFile));
-        Assert.Equal((0, 0, 0, 0, 0), await factory.CountsAsync());
-
-        var activated = await PostAsync(factory, client, "/api/v1/licensing/activation", new
-        {
-            bundleJson = Bundle(factory),
-            confirmSoftwareProviderRisk = true,
-            administrator = new { userName = UserName, email = "local.admin@example.test", password = Password }
-        });
         Assert.True(activated.Status == HttpStatusCode.OK, activated.Body);
+        Assert.All(factory.Keys.ConsentFlags, flag => Assert.False(flag));
+        Assert.True(File.Exists(factory.BindingFile));
+        Assert.Equal((1, 1, 1, 1, 1), await factory.CountsAsync());
     }
 
     [Fact]

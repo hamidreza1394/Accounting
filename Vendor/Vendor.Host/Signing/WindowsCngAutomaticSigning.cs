@@ -6,8 +6,9 @@ namespace Faranou.Vendor.Host.Signing;
 /// <summary>
 /// Opt-in (<c>Signing:Automatic:Enabled</c>) wiring of the D-107 Windows CNG signer with no manual key
 /// ceremony: at startup the idempotent <see cref="WindowsCngSigningCertificateCreation"/> creates or
-/// reuses one non-exportable key per purpose, and only thumbprints and public keys are published into
-/// configuration. An explicitly configured provider always wins. Offline-revocation signing is not covered.
+/// reuses one non-exportable key per purpose (license, provisioning, operational command and the
+/// D-168 offline-revocation purpose), and only thumbprints and public keys are published into
+/// configuration. An explicitly configured provider always wins.
 /// Development only: Production keeps the explicit D-107 key ceremony. Every public key ever used is
 /// remembered in a local pin file, so a lost key is refused instead of silently replaced under the same
 /// KeyId, and earlier keys stay trusted after a KeyId change.
@@ -37,7 +38,8 @@ public static class WindowsCngAutomaticSigning
             "CurrentUser",
             ValidDays,
             TextWriter.Null,
-            section["OperationalCommandKeyId"] ?? "vendor-operational-v1");
+            section["OperationalCommandKeyId"] ?? "vendor-operational-v1",
+            section["OfflineRevocationKeyId"] ?? "vendor-revocation-v1");
         if (outcome.ExitCode != 0 || outcome.ResultJson is null)
             return new Result(null, outcome.ErrorMessage);
 
@@ -103,6 +105,7 @@ public static class WindowsCngAutomaticSigning
                 "license" => "LicenseKey",
                 "provisioning" => "ProvisioningKey",
                 "operational-command" => "OperationalCommandKey",
+                "offline-revocation" => "OfflineRevocationKey",
                 _ => throw new InvalidOperationException("Unknown signing purpose in the provisioning report."),
             };
             settings[$"Signing:CertificateStore:{signerSection}:KeyId"] = pin.KeyId;
@@ -137,6 +140,7 @@ public static class WindowsCngAutomaticSigning
     {
         "provisioning" => "ProvisioningSigningTrust:Keys",
         "operational-command" => "OperationalCommandSigningTrust:Keys",
+        "offline-revocation" => "OfflineRevocationSigningTrust:Keys",
         _ => null,
     };
 

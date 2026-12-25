@@ -5,9 +5,11 @@ namespace Faranou.Vendor.Host.Signing;
 
 /// <summary>
 /// Configuration for the D-107 SoftwareProtected Vendor signer backed by the Windows Certificate
-/// Store and CNG. The first version deliberately supports only the central License and
-/// Provisioning/Amendment purposes; offline-revocation snapshot signing stays on a real
-/// Production HSM per D-055 and is intentionally absent from this configuration.
+/// Store and CNG. License and Provisioning/Amendment are the core purposes; the offline-revocation
+/// purpose is optional but when configured signs with its own certificate (D-168 software-backed
+/// default; the D-055 HSM-only policy was amended after documenting the trade-off, the trust set
+/// stays independent). Omitting it keeps the pre-D-168 behaviour: revocation signing stays
+/// unavailable and fails closed.
 /// </summary>
 public sealed class WindowsCngSigningOptions
 {
@@ -26,7 +28,8 @@ public sealed class WindowsCngSigningOptions
     /// True when every field required to use the certificate-store signer is present. An
     /// incomplete configuration is a normal fail-closed state (certificates not provisioned yet):
     /// the provider then reports Unavailable instead of throwing, so signing problems never
-    /// crash the host or block the Vendor panel.
+    /// crash the host or block the Vendor panel. The optional offline-revocation key does not
+    /// affect readiness of the core purposes.
     /// </summary>
     public bool IsConfigured() =>
         !string.IsNullOrWhiteSpace(AssuranceLevel) &&
@@ -44,6 +47,13 @@ public sealed class WindowsCngSigningOptions
     public WindowsCngSigningKeyOptions LicenseKey { get; set; } = new();
     public WindowsCngSigningKeyOptions ProvisioningKey { get; set; } = new();
     public WindowsCngSigningKeyOptions? OperationalCommandKey { get; set; }
+
+    /// <summary>
+    /// Optional dedicated offline-revocation signing certificate (D-168). When absent, revocation
+    /// signing stays unavailable (fail closed); when present it must be distinct from every other
+    /// purpose so revocation trust can never be confused with license or package trust.
+    /// </summary>
+    public WindowsCngSigningKeyOptions? OfflineRevocationKey { get; set; }
 
     /// <summary>
     /// Validates non-secret configuration without exposing certificate material in exceptions or logs.
@@ -110,6 +120,24 @@ public sealed class WindowsCngSigningOptions
                 string.Equals(OperationalCommandKey.Thumbprint, ProvisioningKey.Thumbprint, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Operational command signing key must use a distinct certificate.");
+            }
+        }
+
+        if (OfflineRevocationKey is not null)
+        {
+            ValidateKey(OfflineRevocationKey);
+            var configured = new[] { LicenseKey, ProvisioningKey, OperationalCommandKey }
+                .Where(item => item is not null)
+                .ToArray();
+            if (configured.Any(item => string.Equals(item!.KeyId, OfflineRevocationKey.KeyId, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException("Offline revocation signing key must have a distinct versioned KeyId.");
+            }
+
+            if (configured.Any(item => string.Equals(
+                    item!.Thumbprint, OfflineRevocationKey.Thumbprint, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("Offline revocation signing key must use a distinct certificate.");
             }
         }
     }

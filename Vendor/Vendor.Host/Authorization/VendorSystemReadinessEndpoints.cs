@@ -80,18 +80,21 @@ public static class VendorSystemReadinessEndpoints
                 new
                 {
                     code = "offline_revocation_signing",
-                    title = "امضای ابطال آفلاین مجوز (#214 / D-055)",
+                    title = "امضای ابطال آفلاین مجوز (#214 / D-055؛ نرم‌افزاری طبق D-168)",
                     status = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "Ready"
-                        : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
+                        : (revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()) ||
+                          (revocationSignerMode == "WindowsCngSoftwareProtected" && signingHealthy)
                             ? "SoftwareProtectedReady"
                             : "OperationalPending",
                     mode = revocationSignerMode,
                     summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
                         : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
-                            ? "کلید مستقل ابطال آفلاین روی Token نرم‌افزاری Development فعال است (فقط توسعه؛ Production طبق D-055 نیازمند HSM واقعی است)."
-                            : "طبق سیاست D-055، امضای ابطال آفلاین نیازمند کلید مستقل روی HSM واقعی است و در غیاب آن Fail-Closed باقی می‌ماند (OperationalPending)."
+                            ? "کلید مستقل ابطال آفلاین روی Token نرم‌افزاری Development فعال است (فقط توسعه؛ برای HSM واقعی Provider مربوطه را پیکربندی کنید)."
+                            : revocationSignerMode == "WindowsCngSoftwareProtected" && signingHealthy
+                                ? "امضای ابطال آفلاین با کلید مستقل Windows CNG Software KSP فعال است (D-168؛ Trust مستقل OfflineRevocationSigningTrust؛ HSM همچنان گزینهٔ قوی‌تر اختیاری است)."
+                                : "امضای ابطال آفلاین در دسترس نیست (Fail-Closed): کلید اختصاصی OfflineRevocationKey یا Provider PKCS#11 پیکربندی نشده است؛ طبق D-168 گواهی نسخه‌دار را بسازید و OfflineRevocationSigningTrust:Keys را ثبت کنید."
                 },
                 new
                 {

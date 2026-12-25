@@ -71,6 +71,11 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         if (actorUserId == Guid.Empty || string.IsNullOrWhiteSpace(_installationId))
             return Failure("installation_identity_configuration_invalid");
 
+        // The pre-check covers only the legacy explicit (non-automatic) provider configuration: an
+        // operator who deliberately configured the software provider must still confirm it. With the
+        // automatic selection (D-168) the central ladder decides — TPM when usable, otherwise the
+        // audited software fallback — and its decision is the consent record, so the normal
+        // TPM-less installation is never blocked on an extra confirmation.
         if (_keyOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&
             !confirmSoftwareProviderRisk)
             return await RecordFailureAsync(

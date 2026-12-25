@@ -45,7 +45,7 @@ public sealed class KeyProtectionSourceContractTests
     }
 
     [Fact]
-    public void TheInstallationKeyCeremony_TriesTheTpmFirst_AndCreatesASoftwareKeyOnlyWithTheExplicitConsentFlag()
+    public void TheInstallationKeyCeremony_TriesTheTpmFirst_AndFallsBackToTheAuditedSoftwareProvider()
     {
         var command = Read("Server", "Infrastructure", "Licensing", "WindowsCngLicenseInstallationKeyCommand.cs");
 
@@ -53,17 +53,19 @@ public sealed class KeyProtectionSourceContractTests
         Assert.Contains("Tpm2FailureClassification.ClassifyFailure", command);
         Assert.Contains("KeyProtectionReasonCodes.TpmOperational", command);
         Assert.Contains("selectionReason", command);
-        // The explicit consent path is preserved for the pre-existing behaviour.
+        // The explicit consent flag stays available for the legacy explicit-provider path (D-166 §software).
         Assert.Contains("--confirm-software-provider-risk", command);
-        // An unusable TPM without the flag fails closed and names the flag (D-166); the automatic
-        // decision is never passed to the provisioner as the operator's consent.
-        Assert.Contains("software_provider_explicit_consent_required", command);
-        Assert.Contains("if (!explicitSoftwareConsent)", command);
-        Assert.DoesNotContain("automaticSoftwareSelection", command);
+        Assert.Contains("RefusesSoftwareProvider", command);
+        // D-168: an unusable TPM falls back to the software provider automatically, and the automatic
+        // decision is recorded (reason code + output metadata + enrollment row) — never a silent reset.
+        Assert.Contains("(D-168)", command);
+        Assert.Contains(
+            "creationOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&",
+            command);
         var singleSpaced = System.Text.RegularExpressions.Regex.Replace(command, @"\s+", " ");
         Assert.Contains(
             "confirmSoftwareProviderRisk: creationOptions.ProviderName == " +
-            "WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && explicitSoftwareConsent);",
+            "WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && (explicitSoftwareConsent || tpmFirst));",
             singleSpaced);
     }
 

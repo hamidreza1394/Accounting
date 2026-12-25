@@ -78,11 +78,12 @@ public static class WindowsCngLicenseInstallationKeyCommand
 
             // Automatic key-protection selection (Licensing:KeyProtection): when the TPM provider is
             // the configured one and auto-selection is on, the TPM is attempted first. When the machine
-            // has no usable TPM 2.0 the automatic decision alone never creates a software key: without
-            // the explicit consent flag the command stops, reports the reason code and names the flag;
-            // with the flag the software provider is selected and the consent is recorded (the same
-            // rule as the first activation, D-166). An explicitly configured software provider keeps
-            // the pre-existing explicit-consent contract and is never created without the flag.
+            // has no usable TPM 2.0, the automatic decision falls back to the software provider WITHOUT
+            // a confirmation flag (D-168): the selection reason code, this command's output metadata and
+            // the later enrollment row record the decision, so an ordinary TPM-less installation is never
+            // an operator-facing obstacle. The flag stays meaningful as the explicit override, and an
+            // explicitly configured software provider (auto-selection off) keeps the pre-D-168
+            // explicit-consent contract and is never created without the flag.
             var keyProtectionOptions = configuration
                 .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
                 .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>()
@@ -124,20 +125,9 @@ public static class WindowsCngLicenseInstallationKeyCommand
                     var tpmReasonCode = Infrastructure.Licensing.KeyProtection.KeyProtectionProviderSelector.TpmReasonCode(
                         new Infrastructure.Licensing.KeyProtection.Tpm2ProbeReport(
                             tpmState, null, null, false, null, null), allowVirtualTpm: false);
-                    if (!explicitSoftwareConsent)
-                    {
-                        // Fail closed: an automatic decision is not the operator's consent to the software-key risk.
-                        Console.Error.WriteLine(
-                            "License installation key provisioning failed closed (software_provider_explicit_consent_required): " +
-                            "the TPM 2.0 provider is not usable ({0}). ReasonCode={1}. No key was created. " +
-                            "If the TPM cannot be enabled, read the software-key risk in docs/KEY_PROTECTION_AUTO_SELECTION.md and run again with {2}.",
-                            tpmState, tpmReasonCode, SoftwareConsentFlag);
-                        return 3;
-                    }
-
                     Console.Error.WriteLine(
-                        "The TPM 2.0 provider is not usable ({0}); the software provider is selected with the operator's explicit consent ({1}). ReasonCode={2}. No private key was exported.",
-                        tpmState, SoftwareConsentFlag, tpmReasonCode);
+                        "The TPM 2.0 provider is not usable ({0}); the automatic selection falls back to the software provider (D-168). ReasonCode={1}. The decision is recorded in this output and in the enrollment audit; no private key was exported.",
+                        tpmState, tpmReasonCode);
                     creationOptions = new WindowsCngLicenseInstallationKeyOptions
                     {
                         ProviderName = WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
@@ -154,7 +144,7 @@ public static class WindowsCngLicenseInstallationKeyCommand
                     : "key_protection_configured_provider";
             }
 
-            // Only the explicit flag carries the software consent.
+            // The explicit flag is still required when automatic selection is off (explicit provider choice).
             if (RefusesSoftwareProvider(creationOptions.ProviderName, explicitSoftwareConsent, Console.Error))
                 return 3;
             var created = WindowsCngLicenseInstallationKeyProvisioner.Create(
@@ -162,7 +152,7 @@ public static class WindowsCngLicenseInstallationKeyCommand
                 provisioning.InstallationId,
                 confirmSoftwareProviderRisk:
                     creationOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&
-                    explicitSoftwareConsent);
+                    (explicitSoftwareConsent || tpmFirst));
 
             Console.Out.WriteLine(JsonSerializer.Serialize(new
             {
