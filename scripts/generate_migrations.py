@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "AddStorageCenters"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261224071244"
-CURRENT_MIGRATION_NAME = "AddWarehouses"
-CURRENT_MIGRATION_CLASS = "AddWarehouses"
+CURRENT_MIGRATION_ID = "20261225080542"
+CURRENT_MIGRATION_NAME = "AddUnitsOfMeasure"
+CURRENT_MIGRATION_CLASS = "AddUnitsOfMeasure"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,18 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    "20261225080542": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000001', 'inventory.units.view', N'مشاهده واحدهای سنجش', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel واحدهای سنجش.', 30014, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000002', 'inventory.units.create', N'تعریف واحد سنجش', N'اجازه تعریف واحد سنجش و دریافت آن از Excel.', 30015, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000003', 'inventory.units.edit', N'ویرایش واحد سنجش', N'اجازه ویرایش واحد سنجش و پیوست‌ها.', 30016, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000004', 'inventory.units.deactivate', N'تغییر وضعیت واحد سنجش', N'اجازه فعال، معلق یا غیرفعال کردن واحد سنجش.', 30017, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000005', 'inventory.units.delete', N'حذف واحد سنجش', N'اجازه حذف واحد سنجش استفاده‌نشده.', 30018, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1225-4d00-8000-000000000001', 'f47a2026-1225-4d00-8000-000000000002', 'f47a2026-1225-4d00-8000-000000000003', 'f47a2026-1225-4d00-8000-000000000004', 'f47a2026-1225-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
     "20261224071244": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.warehouses.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1224-4d00-8000-000000000001', 'inventory.warehouses.view', N'مشاهده انبارها', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel انبارها.', 30009, SYSDATETIME());",

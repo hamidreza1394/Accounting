@@ -83,6 +83,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseNote> WarehouseNotes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseMessage> WarehouseMessages { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseAttachment> WarehouseAttachments { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasure> UnitsOfMeasure { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureNote> UnitOfMeasureNotes { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureMessage> UnitOfMeasureMessages { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureAttachment> UnitOfMeasureAttachments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployee> CompanyEmployees { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeeAssignment> CompanyEmployeeAssignments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }
