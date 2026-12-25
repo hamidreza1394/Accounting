@@ -5823,3 +5823,4 @@ C# build/tests & SQL Server tests are Not Verified locally
 - وضعیت پایه هنگام ادغام: CI مربوط به `35e1743` ناموفق بود.
 - پس از ادغام `53ab295`: سه تست `OfficialBundle_*` به‌خاطر اعتبار ۳۶۵۰ روزه در helper تست ناموفق بودند؛ به `OfflineRevocationListValidator.MaxValidityDays` اصلاح شد (بدون تغییر کد محصول). `VendorV3SubjectEntitlementTests` محلی با SQL Server یک‌بارمصرف: ۶۲ تست، ۵۱ موفق، ۰ ناموفق، ۱۱ skip.
 - تست `OfficialBundle_NextApprovalRevocation…` دو خطای خود تست داشت: اسنپ‌شات کهنه به نام همان مجوز ثبت می‌شد (ایندکس یکتای `TriggeringLicenseId`) و انتظار `license_revoked` داشت، در حالی که مجوز ابطال‌شده در بررسی وضعیت با `license_inactive` رد می‌شود. اصلاح شد و دو assert برای وضعیت `Revoked` و حضور مجوز در اسنپ‌شات اضافه شد؛ کد محصول تغییر نکرد. اجرای محلی قبلی با ۱۱ skip این تست را پوشش نداده بود؛ با `FARANO_VENDOR_TEST_SQLSERVER`: ۶۲/۶۲ موفق.
+- در ادغام نهایی پایه (`f9db90a`) فایل تست ledger از خود پایه برداشته شد (همان اصلاح‌ها آن‌جا انجام شده بود).

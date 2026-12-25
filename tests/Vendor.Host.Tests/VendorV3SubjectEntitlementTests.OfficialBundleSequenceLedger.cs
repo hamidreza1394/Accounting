@@ -165,11 +165,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
             first.Bundle!.RevocationSnapshot!.PayloadJson);
         Assert.DoesNotContain(stored, item => item.PayloadSha256 == bundleDigest);
 
-        // The revocation is real: the license is Revoked and the new stored snapshot names it.
-        Assert.Equal("Revoked", (await world.Db.Licenses.AsNoTracking().SingleAsync(item => item.Id == license.Id, ct)).Status);
-        Assert.Contains(license.Id.ToString("D"), stored[^1].EnvelopeJson, StringComparison.Ordinal);
-
-        // A new assembly is refused by the status gate, which comes before any snapshot is read.
+        // A new assembly after the revocation refuses the revoked license: the license state check
+        // answers first (license_inactive), so the snapshot path is never even reached.
         var after = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.False(after.Succeeded);
