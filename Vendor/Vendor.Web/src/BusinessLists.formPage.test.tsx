@@ -126,6 +126,20 @@ describe('record forms on their own page', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('reads the customer of an edit address again when the operator retries', async () => {
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (String(input) !== '/api/vendor/customers/c9') return page([]);
+      reads += 1;
+      return reads === 1 ? json({}, 500)
+        : json({ id: 'c9', rowVersion: 'r', legalName: 'شرکت ژرف', displayName: 'ژرف', customerNumber: 'CUS-9', customerType: 'Legal' });
+    }));
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read', 'vendor.customers.manage']}
+      routeForm={{ mode: 'edit', recordId: 'c9' }} onFormRoute={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /تلاش دوباره/ }));
+    expect(await screen.findByDisplayValue('شرکت ژرف')).toBeInTheDocument();
+  });
+
   it('ignores a customer lookup that answers after the page is gone', async () => {
     let answer: (response: Response) => void = () => {};
     vi.stubGlobal('fetch', vi.fn((input: string) => String(input) === '/api/vendor/customers/c9'

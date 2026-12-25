@@ -694,8 +694,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     }
     void getJson<Row>(`/api/vendor/customers/${encodeURIComponent(routeForm.recordId)}`, status => commonStatusMessage(status) ?? 'دریافت مشتری ناموفق بود.')
       .then(row => { if (mountedRef.current && lookupRef.current === lookup) openEditCustomer(row); })
-      .catch(reason => { if (mountedRef.current && lookupRef.current === lookup) setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.'); });
-  }, [section, routeForm?.mode, routeForm?.recordId]);
+      .catch(reason => {
+        if (!mountedRef.current || lookupRef.current !== lookup) return;
+        // Forget the address so that «تلاش دوباره» (which changes reloadKey) reads this customer again.
+        addressedFormRef.current = null;
+        setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.');
+      });
+  }, [section, routeForm?.mode, routeForm?.recordId, reloadKey]);
 
   async function autoIssue(licenseId: string) {
     // The answer may arrive after the operator moved to another section; it belongs only to this one.

@@ -70,5 +70,5 @@
 |---|---|---|---|---|
 | `Template.sln` (`b2684cb`) | ۳۷۰۰ | ۳۶۷۰ | ۰ | ۳۰ |
 | `Vendor.Host.Tests` (`8ed7ccc`) | ۱۷۳۶ | ۱۶۷۲ | ۰ | ۶۴ |
-| Vendor.Web (آخرین commit) | ۷۴۳ | ۷۴۳ | ۰ | ۰ |
+| Vendor.Web (آخرین commit) | ۷۴۵ | ۷۴۵ | ۰ | ۰ |
 | `tests/vendor-ui` (`495076d`) | ۶۶ | ۶۶ | ۰ | ۰ |
