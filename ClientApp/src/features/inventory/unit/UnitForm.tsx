@@ -63,6 +63,9 @@ const draftOf = (detail: UnitDetail): UnitDraft => ({
   messages: detail.messages,
 });
 
+/** A title as the server stores it, so what was sent is recognised in what came back. */
+const cleaned = (text: string) => text.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/\s+/g, ' ').trim();
+
 /**
  * A create that was stored but never answered: the stored record, with only what was typed since that attempt laid
  * over it. What someone else changed meanwhile is kept, never overwritten or removed.
@@ -75,7 +78,7 @@ function reconcile(draft: UnitDraft, sent: UnitDraft, stored: UnitDetail): UnitD
   const unmatched = [...base.notes];
   const twin = new Map<string, Note>();
   for (const note of sent.notes) {
-    const at = unmatched.findIndex((other) => other.title === note.title.trim() && other.text === note.text.trim());
+    const at = unmatched.findIndex((other) => cleaned(other.title) === cleaned(note.title) && cleaned(other.text) === cleaned(note.text));
     if (at >= 0) twin.set(note.key, unmatched.splice(at, 1)[0]!);
   }
   const notes: Note[] = [...base.notes];
@@ -87,8 +90,10 @@ function reconcile(draft: UnitDraft, sent: UnitDraft, stored: UnitDetail): UnitD
     const before = sent.notes.find((other) => other.key === note.key);
     const match = twin.get(note.key);
     if (!before) notes.push(note);
-    else if (match && (note.title !== before.title || note.text !== before.text || note.isPinned !== before.isPinned)) {
-      notes[notes.indexOf(match)] = { ...match, title: note.title, text: note.text, isPinned: note.isPinned };
+    else if (note.title !== before.title || note.text !== before.text || note.isPinned !== before.isPinned) {
+      // Changed since the attempt: it goes onto its stored copy, or is kept as a note of its own.
+      if (match) notes[notes.indexOf(match)] = { ...match, title: note.title, text: note.text, isPinned: note.isPinned };
+      else notes.push(note);
     }
   }
   const later = draft.messages.filter((message) => !sent.messages.some((other) => other.key === message.key));
@@ -323,42 +328,52 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
       const known = unitId ?? detail?.id ?? null;
-      let result: UnitDetail | null = null;
-      if (!known && createSent.current) {
-        const earlier = await loadUnit(createId.current).catch((error: unknown) => {
+      const findCreated = () =>
+        loadUnit(createId.current).catch((error: unknown) => {
           if (error instanceof ApiError && error.problemCode === 'storage_not_found') return null;
           throw error;
         });
+      /** Takes over the record an unanswered create stored; null when the rest of the save must wait. */
+      const recover = (earlier: UnitDetail): UnitDetail | null => {
+        // The record is read in the period shared by all tabs; another period's row is not this one.
+        if (earlier.periodId !== periodId) {
+          setErrors([contextChangedMessage]);
+          return null;
+        }
+        const merged = reconcile(draft, sentDraft.current ?? draft, earlier);
+        rebase(earlier);
+        storageChanged();
+        // Anything typed since that attempt stays on screen and is saved only when asked again.
+        if (comparable(merged) !== comparable(draftOf(earlier))) {
+          setDraft(merged);
+          setMessage(unitText.storedEarlier);
+          return null;
+        }
+        return earlier;
+      };
+      let result: UnitDetail | null = null;
+      if (!known && createSent.current) {
+        const earlier = await findCreated();
         if (earlier) {
-          // The record is read in the period shared by all tabs; another period's row is not this one.
-          if (earlier.periodId !== periodId) {
-            setErrors([contextChangedMessage]);
-            return;
-          }
-          const merged = reconcile(draft, sentDraft.current ?? draft, earlier);
-          rebase(earlier);
-          storageChanged();
-          // Anything typed since that attempt stays on screen and is saved only when asked again.
-          if (comparable(merged) !== comparable(draftOf(earlier))) {
-            setDraft(merged);
-            setMessage(unitText.storedEarlier);
-            return;
-          }
-          result = earlier;
+          result = recover(earlier);
+          if (!result) return;
         }
       }
       if (!result) {
         createSent.current = !known;
-        if (!known) sentDraft.current = draft;
+        if (!known) sentDraft.current ??= draft;
         try {
           result = await saveUnit(known, periodId, detail?.rowVersion ?? null, draft, known ? undefined : createId.current);
         } catch (error) {
-          // Stored once and not to be found: it was removed since. There is nothing left to finish.
-          if (!known && error instanceof ApiError && error.problemCode === 'inventory_unit_already_created') {
+          if (known || !(error instanceof ApiError && error.problemCode === 'inventory_unit_already_created')) throw error;
+          // The first attempt was stored after all; if it is not to be found, it was removed since.
+          const earlier = await findCreated();
+          if (!earlier) {
             setStale('gone');
             return;
           }
-          throw error;
+          result = recover(earlier);
+          if (!result) return;
         }
       }
       storageChanged();
@@ -410,6 +425,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         }
         createId.current = newUploadId();
         createSent.current = false;
+        sentDraft.current = null;
         const value = blankDraft();
         setOptions(next);
         setDetail(null);

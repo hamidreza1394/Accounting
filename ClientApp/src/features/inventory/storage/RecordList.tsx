@@ -564,8 +564,8 @@ export function RecordList<R extends RecordRow>({
     selectAll: { run: () => setChecked(new Set(shown.map((row) => row.id))) },
     count: { run: () => setToast(`${fa(shown.length)} رکورد در ${fa(pages)} صفحه (از ${fa(all.length)} رکورد).`) },
     import: when(writes && canCreate && config.importFile, () => fileInput.current?.click()),
-    // A selection exports exactly itself; without one, everything listed.
-    export: { run: () => exportRows(targets.length > 0 ? targets : shown) },
+    // Ticked rows export exactly themselves; a row that only has the focus does not narrow the export.
+    export: { run: () => exportRows(checkedRows.length > 0 ? checkedRows : shown) },
     design: { run: () => toPrint(null, null) },
     help: {
       run: () => setToast('دوبار کلیک: ویرایش. با نگه داشتن Alt یا Ctrl کلید هر دکمه نمایش داده می‌شود.'),

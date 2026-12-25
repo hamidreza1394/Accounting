@@ -400,6 +400,12 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         setTab('main');
         return;
       }
+      // Moving to the record's own page would drop the unsent text, so the form stays where it is.
+      if (after === 'stay' && (unsentChat || unsentNote)) {
+        setSaved(true);
+        setMessage('');
+        return;
+      }
       if (after === 'stay') navigate(`${warehousesRoute}/${stored.id}`);
       // Without tabs the record page simply replaces this one.
       if (after === 'stay' && !tabs) return;

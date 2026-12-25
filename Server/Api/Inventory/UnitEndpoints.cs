@@ -84,13 +84,15 @@ public static partial class StorageCenterEndpoints
 	/// written to. Null once it has its own, and always for a closed period.
 	/// </summary>
 	private static async Task<Guid?> InheritedFromAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		!scope.AllowsWrites || await UnitVersions(database, scope).AnyAsync(cancellationToken)
+			? null
+			: await LatestEarlierAsync(database, scope, cancellationToken);
+
+	/// <summary>The latest period before this one that has units.</summary>
+	private static async Task<Guid?> LatestEarlierAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
 	{
-		if (!scope.AllowsWrites || await UnitVersions(database, scope).AnyAsync(cancellationToken))
-		{
-			return null;
-		}
-
 		var start = await database.FiscalPeriods.Where(x => x.Id == scope.PeriodId && x.CompanyId == scope.CompanyId)
 			.Select(x => x.StartDate).SingleAsync(cancellationToken);
 		return await database.FiscalPeriods
@@ -195,16 +197,18 @@ public static partial class StorageCenterEndpoints
 			return true;
 		}
 
-		if (unit.UpdatedAtUtc != unit.CreatedAtUtc)
+		if (unit.UpdatedAtUtc != unit.CreatedAtUtc
+			|| await LatestEarlierAsync(database, scope, cancellationToken) is not { } source)
 		{
 			return false;
 		}
 
-		var sources = await database.UnitOfMeasureVersions.AsNoTracking()
+		// Only the row the copy was taken from: another period's version of the unit is a different definition.
+		var copied = await database.UnitOfMeasureVersions.AsNoTracking()
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
-				&& x.UnitOfMeasureId == unit.UnitOfMeasureId && x.FiscalPeriodId != scope.PeriodId)
-			.Select(x => x.RowVersion).ToListAsync(cancellationToken);
-		return sources.Any(version.SequenceEqual);
+				&& x.UnitOfMeasureId == unit.UnitOfMeasureId && x.FiscalPeriodId == source)
+			.Select(x => x.RowVersion).SingleOrDefaultAsync(cancellationToken);
+		return copied is not null && version.SequenceEqual(copied);
 	}
 
 	private static async Task<List<UnitListRow>> UnitRowsAsync(
@@ -682,7 +686,7 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static async Task<IResult> UnitExportAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromQuery] Guid periodId, [FromQuery] string? codes, CancellationToken cancellationToken)
+		[FromQuery] Guid periodId, [FromQuery] string? codes, [FromQuery] string? check, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -700,7 +704,8 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var rows = (await UnitRowsAsync(database, await RowsScopeAsync(database, scope, cancellationToken), cancellationToken)).Where(x => chosen.Contains(x.Code)).ToList();
-		if (rows.Count != chosen.Count)
+		// A code names a row only within what was read; the check names the units themselves.
+		if (rows.Count != chosen.Count || IdentityCheck(rows.Select(x => x.Id)) != check)
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_unit_selection_changed",
 				"برخی از واحدهای انتخاب‌شده دیگر وجود ندارند؛ فهرست را تازه کنید.");
@@ -711,6 +716,18 @@ public static partial class StorageCenterEndpoints
 			rows.Select(x => (IReadOnlyList<string>)
 				[Fa(x.Code), x.Name, x.DimensionTitle, x.ShortName, UnitStatusTitle(ParseUnitStatus(x.Status)!.Value), x.StatusReason]));
 		return TypedResults.File(content, WarehouseWorkbook.ContentType, "units.xlsx");
+	}
+
+	/// <summary>FNV-1a of the unit ids in code order, as eight hex digits; the client computes the same.</summary>
+	private static string IdentityCheck(IEnumerable<Guid> ids)
+	{
+		var hash = 2166136261u;
+		foreach (var c in string.Join(',', ids))
+		{
+			hash = unchecked((hash ^ c) * 16777619u);
+		}
+
+		return hash.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
 	}
 
 	private static HashSet<int>? ParseCodes(string? value)

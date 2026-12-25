@@ -159,11 +159,11 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     {
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
-        await CreateAsync(client, setup, "کیلوگرم");
+        var kilo = Check(Id(await CreateAsync(client, setup, "کیلوگرم")));
 
         foreach (var response in new[]
         {
-            await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}", Token),
+            await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}&check={kilo}", Token),
             await client.GetAsync($"{Url}/import-template", Token),
         })
         {
@@ -173,11 +173,14 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         // Only what was selected, even when more has been added since.
         await CreateAsync(client, setup, "گرم");
-        var one = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}", Token));
+        var one = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}&check={kilo}", Token));
         Assert.Contains("کیلوگرم", one, StringComparison.Ordinal);
         Assert.DoesNotContain(">گرم<", one, StringComparison.Ordinal);
-        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={Guid.NewGuid()}&codes={Bits(1)}", Token), HttpStatusCode.Conflict);
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={Guid.NewGuid()}&codes={Bits(1)}&check={kilo}", Token), HttpStatusCode.Conflict);
         await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1, 2, 3)}", Token),
+            HttpStatusCode.Conflict, "inventory_unit_selection_changed");
+        // The same code naming another unit than the one read is refused, not exported in its place.
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}&check={Check(Guid.NewGuid().ToString())}", Token),
             HttpStatusCode.Conflict, "inventory_unit_selection_changed");
         foreach (var bad in new[] { "", "1", "0.AQ", "1.", "1.!!", "1.AA" })
         {
@@ -294,6 +297,10 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         return $"{first}.{Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')}";
     }
+
+    /// <summary>The client's FNV-1a of the unit ids in code order.</summary>
+    private static string Check(params string[] ids) => string.Join(',', ids)
+        .Aggregate(2166136261u, (hash, c) => unchecked((hash ^ c) * 16777619u)).ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
 
     private static async Task<List<(string Id, int Code, string Name)>> ListAsync(HttpClient client) =>
         (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").EnumerateArray()
@@ -456,6 +463,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     {
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
+        var ids = new List<string>();
         await factory.WithDatabaseAsync(async db =>
         {
             var now = DateTime.UtcNow;
@@ -463,6 +471,11 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             {
                 var unit = new UnitOfMeasure { TenantId = TradeHttp.DeploymentTenantId, CompanyId = setup.Company.Id, CreatedAtUtc = now };
                 db.UnitsOfMeasure.Add(unit);
+                if (code % 2 == 1)
+                {
+                    ids.Add(unit.Id.ToString());
+                }
+
                 db.UnitOfMeasureVersions.Add(new UnitOfMeasureVersion
                 {
                     TenantId = TradeHttp.DeploymentTenantId,
@@ -482,7 +495,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         // 130 chosen, 130 left out.
         var codes = Bits(Enumerable.Range(0, 130).Select(i => i * 2 + 1).ToArray());
-        var text = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={codes}", Token));
+        var text = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={codes}&check={Check(ids.ToArray())}", Token));
 
         var written = Enumerable.Range(1, 260).Where(code => text.Contains($"واحد-{code}-پایان", StringComparison.Ordinal)).ToList();
         Assert.Equal(Enumerable.Range(0, 130).Select(i => i * 2 + 1), written);

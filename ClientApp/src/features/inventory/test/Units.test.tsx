@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
-import { codeBitmap, unitExportUrl } from '../unit/api';
+import { codeBitmap, identityCheck, unitExportUrl } from '../unit/api';
 import { UnitForm } from '../unit/UnitForm';
 import { UnitsPage } from '../unit/UnitsPage';
 
@@ -149,7 +149,12 @@ describe('unit export', () => {
     // Every other code of 4,000: as spread as a selection gets, and still a short address.
     const sparse = Array.from({ length: 2000 }, (_, i) => i * 2 + 1);
     expect(codeBitmap(sparse).length).toBeLessThan(700);
-    expect(unitExportUrl('p1', [1, 2, 3])).toMatch(/units\/export\?periodId=p1&codes=1\.Bw$/);
+    const rows = [{ id: 'b', code: 2 }, { id: 'a', code: 1 }];
+    expect(unitExportUrl('p1', rows)).toMatch(/units\/export\?periodId=p1&codes=1\.Aw&check=[0-9a-f]{8}$/);
+    // The server computes this over the ids in code order; another unit under the same code gives another value.
+    expect(identityCheck(rows)).toBe(identityCheck([...rows].reverse()));
+    expect(identityCheck([{ id: 'c', code: 1 }])).not.toBe(identityCheck([{ id: 'a', code: 1 }]));
+    expect(identityCheck([{ id: 'a', code: 1 }])).toBe('e40c292c');
   });
 });
 

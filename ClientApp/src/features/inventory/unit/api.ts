@@ -226,9 +226,18 @@ export function codeBitmap(codes: readonly number[]): string {
   return `${first}.${text}`;
 }
 
+/** FNV-1a of the unit ids in code order: the server refuses when the codes no longer name these units. */
+export function identityCheck(rows: readonly { id: string; code: number }[]): string {
+  let hash = 0x811c9dc5;
+  for (const character of [...rows].sort((a, b) => a.code - b.code).map((row) => row.id).join(',')) {
+    hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
 /** The period travels with the request: a list read in another period is refused, never exported from this one. */
-export const unitExportUrl = (periodId: string, codes: readonly number[]) =>
-  apiUrl(`${unitsPath}/export?periodId=${encodeURIComponent(periodId)}&codes=${codeBitmap(codes)}`);
+export const unitExportUrl = (periodId: string, rows: readonly { id: string; code: number }[]) =>
+  apiUrl(`${unitsPath}/export?periodId=${encodeURIComponent(periodId)}&codes=${codeBitmap(rows.map((row) => row.code))}&check=${identityCheck(rows)}`);
 export const unitTemplateUrl = () => apiUrl(`${unitsPath}/import-template`);
 
 const byCode: Record<string, string> = {

@@ -144,9 +144,10 @@ const config: RecordListConfig<ListRow> = {
   },
   exportRows(rows, _visible, _all, periodId) {
     if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
-    const codes = rows.map((row) => row.source.code);
-    if (codeBitmap(codes).length > maxCodeText) return 'گسترهٔ کدهای انتخاب‌شده بزرگ است؛ در چند نوبت خروجی بگیرید.';
-    download(unitExportUrl(periodId, codes));
+    const chosen = rows.map((row) => row.source);
+    // The server limits the bitmap part of «first.bits».
+    if (codeBitmap(chosen.map((row) => row.code)).split('.')[1]!.length > maxCodeText) return 'گسترهٔ کدهای انتخاب‌شده بزرگ است؛ در چند نوبت خروجی بگیرید.';
+    download(unitExportUrl(periodId, chosen));
     return `خروجی Excel ${fa(rows.length)} واحد دریافت می‌شود.`;
   },
   async importFile(file, periodId) {
