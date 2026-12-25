@@ -41,7 +41,17 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 new LedgerTestClock(staleMoment))
             .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(OfflineRevocationListValidator.MaxValidityDays), ct);
         Assert.True(stale.Succeeded, stale.ErrorCode);
-        await AddSnapshotRowAsync(world, stale.Envelope!, sequence, world.License.Id);
+        // Triggered by another license: one license triggers at most one stored snapshot (unique index), and
+        // a test may revoke the world's license afterwards.
+        var otherLicenseId = Guid.NewGuid();
+        world.Db.Licenses.Add(new VendorLicense
+        {
+            Id = otherLicenseId, CustomerId = world.Customer.Id, InstallationId = null, LicenseNumber = "L-" + Guid.NewGuid().ToString("N")[..12],
+            ProductCode = "faranou-accounting", Status = "Issued", LicenseKind = LicensePayload.KindPerpetual, MaxCompanies = 1,
+            ValidFromUtc = DateTimeOffset.UtcNow.AddDays(-1), CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        await world.Db.SaveChangesAsync(ct);
+        await AddSnapshotRowAsync(world, stale.Envelope!, sequence, otherLicenseId);
     }
 
     private sealed class LedgerTestClock(DateTimeOffset utcNow) : TimeProvider
@@ -152,11 +162,15 @@ public sealed partial class VendorV3SubjectEntitlementTests
             first.Bundle!.RevocationSnapshot!.PayloadJson);
         Assert.DoesNotContain(stored, item => item.PayloadSha256 == bundleDigest);
 
-        // A new assembly after the revocation reuses the fresh stored snapshot and refuses the revoked license.
+        // The revocation is real: the license is Revoked and the new stored snapshot names it.
+        Assert.Equal("Revoked", (await world.Db.Licenses.AsNoTracking().SingleAsync(item => item.Id == license.Id, ct)).Status);
+        Assert.Contains(license.Id.ToString("D"), stored[^1].EnvelopeJson, StringComparison.Ordinal);
+
+        // A new assembly is refused by the status gate, which comes before any snapshot is read.
         var after = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.False(after.Succeeded);
-        Assert.Equal("activation_bundle_license_revoked", after.ErrorCode);
+        Assert.Equal("activation_bundle_license_inactive", after.ErrorCode);
     }
 
     [Fact]
