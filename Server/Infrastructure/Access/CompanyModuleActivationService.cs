@@ -787,7 +787,7 @@ public sealed class CompanyModuleActivationService
             scope,
             _testBypass || entitlement.Allowed,
             _testBypass ? null : entitlement.DenyCode,
-            _testBypass || isActivatedInCompany,
+            isActivatedInCompany,
             _testBypass || isEffectivelyEnabled,
             validRow?.Source,
             validRow is null ? null : DateTime.SpecifyKind(validRow.UpdatedAtUtc, DateTimeKind.Utc),

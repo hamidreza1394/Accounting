@@ -111,8 +111,12 @@ public interface ICompanySeatEnforcementService
 public sealed class CompanySeatEnforcementService(
     Data.DatabaseContext database,
     ILicenseRuntimeStateService licenseState,
-    IOptions<CompanySeatEnforcementOptions> options) : ICompanySeatEnforcementService
+    IOptions<CompanySeatEnforcementOptions> options,
+    IOptions<LicenseRuntimeGateOptions>? gateOptions = null) : ICompanySeatEnforcementService
 {
+    // TEMPORARY (D-169): the Development test bypass has no signed payload, so seats cannot be enforced.
+    private bool IsEnforced => options.Value.Enabled && gateOptions?.Value.DevelopmentTestBypass != true;
+
     public const string DenyLicenseNotActive = "seat_license_not_active";
     public const string DenyCompanyNotProvisioned = "seat_company_not_provisioned";
     public const string DenyEntitlementMissing = "seat_entitlement_missing";
@@ -124,7 +128,7 @@ public sealed class CompanySeatEnforcementService(
     public async Task<CompanySeatDecision> EvaluateAsync(
         Guid companyId, CancellationToken cancellationToken = default)
     {
-        if (!options.Value.Enabled)
+        if (!IsEnforced)
             return CompanySeatDecision.Bypassed();
 
         return await EvaluateCoreAsync(companyId, cancellationToken);
@@ -133,7 +137,7 @@ public sealed class CompanySeatEnforcementService(
     public async Task<CompanySeatReservation> ReserveAsync(
         Guid companyId, CancellationToken cancellationToken = default)
     {
-        if (!options.Value.Enabled)
+        if (!IsEnforced)
             return new CompanySeatReservation(CompanySeatDecision.Bypassed(), null);
 
         var transaction = await BeginOwnTransactionAsync(cancellationToken);
@@ -150,7 +154,7 @@ public sealed class CompanySeatEnforcementService(
         string installationId,
         CancellationToken cancellationToken = default)
     {
-        if (!options.Value.Enabled)
+        if (!IsEnforced)
             return new CompanySeatReservation(CompanySeatDecision.Bypassed(), null);
 
         var transaction = await BeginOwnTransactionAsync(cancellationToken);

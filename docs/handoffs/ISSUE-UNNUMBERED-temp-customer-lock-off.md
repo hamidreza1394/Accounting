@@ -11,7 +11,7 @@
 - کلید در `Server/Properties/launchSettings.json` روشن شده است.
 
 ## روشن کردن دوبارهٔ قفل
-مقدار `Licensing__RuntimeGate__DevelopmentTestBypass` را در `launchSettings.json` به `false` تغییر دهید یا به `main` برگردید. برای تست نصب قفل روی سمت مشتری هم کلید باید خاموش باشد.
+مقدار `Licensing__RuntimeGate__DevelopmentTestBypass` را در `launchSettings.json` در هر دو profile به `false` تغییر دهید (برگشتن به `main` کافی نیست، چون کلید آنجا هم روشن است). برای تست نصب قفل روی سمت مشتری هم کلید باید خاموش باشد.
 
 ## تست
 - `dotnet build Template.sln -c Release`: بدون خطا.

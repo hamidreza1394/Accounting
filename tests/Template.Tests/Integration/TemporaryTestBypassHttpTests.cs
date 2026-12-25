@@ -11,6 +11,7 @@ using Xunit;
 namespace Template.Tests.Integration;
 
 /// <summary>TEMPORARY (branch-only): the Development test bypass with no license installed at all.</summary>
+[Collection(TradeHttp.CollectionName)]
 public sealed class TemporaryTestBypassHttpTests(ModuleProbeApplicationFactory factory)
     : IClassFixture<ModuleProbeApplicationFactory>
 {
