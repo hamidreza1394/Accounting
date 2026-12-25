@@ -192,6 +192,11 @@
     },
     {
      "assembly": "Vendor.Host.Tests",
+     "name": "Faranou.Vendor.Host.Tests.WindowsCngOfflineRevocationRealModuleTests.RealCngModule_RefusesRevocationSigningWhenTheCertificateSharesAnotherPurposesUnderlyingKey",
+     "reason": "Requires the real Windows CNG Software KSP with a locally created certificate (Vendor CI Windows job)."
+    },
+    {
+     "assembly": "Vendor.Host.Tests",
      "name": "Faranou.Vendor.Host.Tests.WindowsCngOfflineRevocationRealModuleTests.RealCngModule_SignsTheRevocationPurpose_VerifiesAgainstItsOwnTrustKey_AndProbesItIndependently",
      "reason": "Requires the real Windows CNG Software KSP with a locally created certificate (Vendor CI Windows job)."
     },

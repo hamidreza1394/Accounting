@@ -48,7 +48,10 @@ public static class WindowsCngSigningCertificateCommand
 
         try
         {
-            configured.Validate(isProduction: false, isWindowsHost: OperatingSystem.IsWindows());
+            // Core scope: export-public enrols only the license/provisioning/operational trust
+            // stores, so an unusable OPTIONAL revocation entry must not block the export of the
+            // core certificates (CodeRabbit round 2 configuration isolation).
+            configured.ValidateCoreKeys(isProduction: false, isWindowsHost: OperatingSystem.IsWindows());
         }
         catch (InvalidOperationException exception)
         {

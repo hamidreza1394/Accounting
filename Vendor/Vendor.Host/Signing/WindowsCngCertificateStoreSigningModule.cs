@@ -138,7 +138,8 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
         try
         {
-            _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
+            // Scoped validation: see ValidateOptionsForRequestedKey.
+            ValidateOptionsForRequestedKey(key, _environment.IsProduction(), OperatingSystem.IsWindows());
         }
         catch (InvalidOperationException)
         {
@@ -155,19 +156,46 @@ public sealed class WindowsCngCertificateStoreSigningModule(
             WindowsCngCertificatePolicy.ValidatePrivateKey(certificate, requireMachineKey: _environment.IsProduction()) is not null)
             return false;
 
-        // Purpose separation is part of usability: the key must be distinct from every other
-        // configured purpose (the revocation purpose is optional and checked only when configured).
+        // Purpose separation is part of usability (actual public keys, not just thumbprints).
+        return !PublicKeySharedWithAnotherPurpose(certificate, key);
+    }
+
+    /// <summary>
+    /// Scoped options validation for ONE requested purpose: the optional offline-revocation entry
+    /// validates (and fails closed) only in its own scope, while a malformed revocation entry
+    /// cannot disable the core purposes (CodeRabbit round 2 — the configuration isolation matches
+    /// the advertised purpose isolation).
+    /// </summary>
+    private void ValidateOptionsForRequestedKey(
+        WindowsCngSigningKeyOptions key, bool isProduction, bool isWindowsHost)
+    {
+        if (_options.OfflineRevocationKey is not null &&
+            string.Equals(key.KeyId, _options.OfflineRevocationKey.KeyId, StringComparison.Ordinal))
+        {
+            _options.ValidateRevocationKey(isProduction, isWindowsHost);
+            return;
+        }
+
+        _options.ValidateCoreKeys(isProduction, isWindowsHost);
+    }
+
+    /// <summary>
+    /// True when the certificate's public key equals another configured purpose's public key (SPKI
+    /// comparison only; actual key separation, not just distinct thumbprints or KeyIds).
+    /// </summary>
+    private bool PublicKeySharedWithAnotherPurpose(X509Certificate2 certificate, WindowsCngSigningKeyOptions key)
+    {
         foreach (var other in new[] { _options.LicenseKey, _options.ProvisioningKey, _options.OperationalCommandKey, _options.OfflineRevocationKey })
         {
-            if (other is null || ReferenceEquals(other, key) || string.Equals(other.KeyId, key.KeyId, StringComparison.Ordinal))
+            if (other is null || string.Equals(other.KeyId, key.KeyId, StringComparison.Ordinal))
                 continue;
             using var otherCertificate = FindConfiguredCertificate(other);
             if (otherCertificate is not null &&
                 WindowsCngCertificatePolicy.HaveSamePublicKey(certificate, otherCertificate))
-                return false;
+                return true;
         }
 
-        return true;
+        return false;
     }
 
     private bool IsConfiguredPairUsable()
@@ -177,7 +205,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
             return false;
         }
 
-        _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
+        // Core scope only: the optional revocation entry is validated (and fails closed) on its own
+        // purpose path, so a broken optional entry can never flip core signing health (CodeRabbit
+        // round 2). The revocation purpose itself ran its full scope via
+        // ValidateOptionsForRequestedKey before reaching here.
+        _options.ValidateCoreKeys(_environment.IsProduction(), OperatingSystem.IsWindows());
 
         using var licenseCertificate = FindConfiguredCertificate(_options.LicenseKey);
         using var provisioningCertificate = FindConfiguredCertificate(_options.ProvisioningKey);
@@ -221,8 +253,10 @@ public sealed class WindowsCngCertificateStoreSigningModule(
             return LicenseSigningResult.Unavailable();
         }
 
-        _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
         ValidateRequestedKey(key);
+        // Scoped validation: the optional revocation purpose enforces its own entry (and fails
+        // closed on it), while a malformed revocation entry can never disable the core purposes.
+        ValidateOptionsForRequestedKey(key, _environment.IsProduction(), OperatingSystem.IsWindows());
         if (!IsConfiguredPairUsable())
         {
             return LicenseSigningResult.Unavailable();
@@ -254,6 +288,17 @@ public sealed class WindowsCngCertificateStoreSigningModule(
                     "Windows CNG signing private key is not acceptable. KeyId={KeyId} Reason={Reason}.",
                     key.KeyId,
                     keyError);
+                return LicenseSigningResult.Unavailable();
+            }
+
+            // Actual key separation at SIGNING time (not only in readiness): two store entries built
+            // over the same underlying key with different thumbprints and KeyIds must never make a
+            // purpose sign with another purpose's key (CodeRabbit round 2, D-168 independence).
+            if (PublicKeySharedWithAnotherPurpose(certificate, key))
+            {
+                _logger.LogWarning(
+                    "Windows CNG signing certificate shares its public key with another configured purpose; signing refused. PurposeKeyConfigured={Configured}.",
+                    key.KeyId is not null);
                 return LicenseSigningResult.Unavailable();
             }
 

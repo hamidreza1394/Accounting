@@ -130,6 +130,34 @@ public sealed class WindowsCngOfflineRevocationSigningTests
         Assert.Throws<InvalidOperationException>(() => withOperational.Validate(isProduction: false, isWindowsHost: true));
     }
 
+    /// <summary>CodeRabbit round 2 (configuration isolation): an unusable OPTIONAL revocation entry
+    /// must fail closed only for the revocation purpose — the core purposes keep validating, signing
+    /// and reporting health while the revocation entry stays broken.</summary>
+    [Fact]
+    public void ConfigurationPolicy_MalformedOptionalRevocationEntry_IsScopedToTheRevocationPurpose()
+    {
+        static WindowsCngSigningOptions BaseOptions() => new()
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1", Thumbprint = new string('a', 40) },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1", Thumbprint = new string('b', 40) }
+        };
+
+        // Malformed KeyId on the optional entry.
+        var malformed = BaseOptions();
+        malformed.OfflineRevocationKey = new WindowsCngSigningKeyOptions { KeyId = "NotAVersionedId", Thumbprint = new string('c', 40) };
+        Assert.Throws<InvalidOperationException>(() => malformed.Validate(isProduction: false, isWindowsHost: true));
+        Assert.Throws<InvalidOperationException>(() => malformed.ValidateRevocationKey(isProduction: false, isWindowsHost: true));
+        malformed.ValidateCoreKeys(isProduction: false, isWindowsHost: true);
+
+        // A colliding (same certificate as provisioning) optional entry is likewise scoped.
+        var colliding = BaseOptions();
+        colliding.OfflineRevocationKey = new WindowsCngSigningKeyOptions { KeyId = KeyId, Thumbprint = new string('b', 40) };
+        Assert.Throws<InvalidOperationException>(() => colliding.Validate(isProduction: false, isWindowsHost: true));
+        Assert.Throws<InvalidOperationException>(() => colliding.ValidateRevocationKey(isProduction: false, isWindowsHost: true));
+        colliding.ValidateCoreKeys(isProduction: false, isWindowsHost: true);
+    }
+
     private static WindowsCngOfflineRevocationSigningProvider CreateProvider(
         ECDsa key, IVendorAuditWriter? audit = null) => new(
         new FixedKeySigningModule(key),

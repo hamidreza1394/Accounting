@@ -202,6 +202,97 @@ public sealed class WindowsCngOfflineRevocationRealModuleTests
         await Task.CompletedTask;
     }
 
+    [Fact]
+    public async Task RealCngModule_RefusesRevocationSigningWhenTheCertificateSharesAnotherPurposesUnderlyingKey()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "Windows CNG is available only on Windows; the Vendor CI Windows job executes it.");
+
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            // Provision the two core purpose keys for real.
+            using var output = new StringWriter();
+            var creation = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, output);
+            Assert.True(creation.ExitCode == 0, $"create-self-signed failed: {creation.ErrorMessage} {output}");
+            var certificates = ParseCertificates(output.ToString());
+            var licenseThumbprint = certificates.Single(entry => entry["purpose"] == "license")["thumbprint"];
+
+            // Build a SECOND certificate over the SAME underlying license CNG key: different subject
+            // (different thumbprint) and a distinct KeyId, so every configuration-level check passes —
+            // only the actual public-key separation can catch this reuse (CodeRabbit round 2).
+            // Signed manually with the same CopyWithPrivateKey pattern the provisioning helper uses,
+            // so the non-exportable key is never exported.
+            using var licenseCngKey = CngKey.Open(
+                WindowsCngSigningCertificateCreation.LicenseKeyNamePrefix + LicenseKeyId,
+                CngProvider.MicrosoftSoftwareKeyStorageProvider,
+                CngKeyOpenOptions.MachineKey);
+            using var licenseEcdsa = new ECDsaCng(licenseCngKey);
+            const string duplicateSubject = "CN=Faranou Vendor Revocation Duplicate Underlying Key";
+            var duplicateRequest = new CertificateRequest(duplicateSubject, licenseEcdsa, HashAlgorithmName.SHA256);
+            duplicateRequest.CertificateExtensions.Add(
+                new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+            var serial = RandomNumberGenerator.GetBytes(16);
+            serial[0] &= 0x7F; // keep the serial number positive
+            using var generated = duplicateRequest.Create(
+                new X500DistinguishedName(duplicateSubject),
+                X509SignatureGenerator.CreateForECDsa(licenseEcdsa),
+                DateTimeOffset.UtcNow.AddMinutes(-5),
+                DateTimeOffset.UtcNow.AddDays(365),
+                serial);
+            using var duplicateCertificate = generated.CopyWithPrivateKey(licenseEcdsa);
+            Assert.NotEqual(licenseThumbprint, duplicateCertificate.Thumbprint, StringComparer.OrdinalIgnoreCase);
+
+            using (var store = new X509Store(StoreName.My, storeLocation))
+            {
+                store.Open(OpenFlags.ReadWrite);
+                store.Add(duplicateCertificate);
+            }
+
+            var options = new WindowsCngSigningOptions
+            {
+                AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+                StoreLocation = storeLocation.ToString(),
+                StoreName = "My",
+                LicenseKey = new WindowsCngSigningKeyOptions { KeyId = LicenseKeyId, Thumbprint = licenseThumbprint },
+                ProvisioningKey = new WindowsCngSigningKeyOptions
+                {
+                    KeyId = ProvisioningKeyId,
+                    Thumbprint = certificates.Single(entry => entry["purpose"] == "provisioning")["thumbprint"]
+                },
+                OfflineRevocationKey = new WindowsCngSigningKeyOptions { KeyId = OfflineRevocationKeyId, Thumbprint = duplicateCertificate.Thumbprint },
+            };
+            options.Validate(isProduction: false, isWindowsHost: true);
+            var module = new WindowsCngCertificateStoreSigningModule(
+                Options.Create(options),
+                new TestHostEnvironment(Environments.Development),
+                NullLogger<WindowsCngCertificateStoreSigningModule>.Instance);
+
+            // The purpose probe and the real signing path both refuse the shared underlying key.
+            Assert.False(await module.IsKeyAvailableAsync(options.OfflineRevocationKey!));
+            var signer = new WindowsCngOfflineRevocationSigningProvider(
+                module,
+                Options.Create(options),
+                new RecordingAuditWriter(),
+                NullLogger<WindowsCngOfflineRevocationSigningProvider>.Instance);
+            var signed = await signer.SignAsync(new byte[] { 1, 2, 3, 4 });
+            Assert.False(signed.Succeeded);
+            Assert.Equal("signing_provider_unavailable", signed.ErrorCode);
+            Assert.Empty(signed.Signature.ToArray());
+
+            // Both purposes refuse: a shared underlying key contaminates BOTH directions, and the
+            // deliberate fail-closed answer for the reuse configuration is refusal everywhere until
+            // the operator replaces the duplicate certificate (never a silent acceptance).
+            Assert.False(await module.IsKeyAvailableAsync(options.LicenseKey));
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
     private static List<Dictionary<string, string>> ParseCertificates(string json)
     {
         using var document = JsonDocument.Parse(json);
