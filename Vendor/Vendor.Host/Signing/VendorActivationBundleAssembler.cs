@@ -6,6 +6,7 @@ using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Faranou.Vendor.Host.Signing;
 
@@ -24,7 +25,9 @@ public sealed class VendorActivationBundleAssembler(
     ProvisioningPackageSigningTrustStore provisioningTrustStore,
     OfflineRevocationSigningTrustStore revocationTrustStore,
     IVendorAuditWriter audit,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    VendorOfflineRevocationSnapshotFactory snapshotFactory,
+    IOptions<VendorOfflineRevocationOptions> revocationOptions)
 {
     /// <summary>Same tolerance the Customer applies between snapshot and license issue time.</summary>
     public static readonly TimeSpan SnapshotClockSkew = TimeSpan.FromMinutes(5);
@@ -165,40 +168,26 @@ public sealed class VendorActivationBundleAssembler(
         if (payload.Limits.MaxCompanies is int maxCompanies && packages.Count > maxCompanies)
             return VendorActivationBundleResult.Failure("activation_bundle_company_capacity_exceeded");
 
-        // ---- latest signed revocation snapshot ----
+        // ---- signed revocation snapshot: the latest stored one, else a baseline signed now ----
         var snapshotRow = await db.SignedRevocationSnapshots.AsNoTracking()
             .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
-        if (snapshotRow is null)
-            return VendorActivationBundleResult.Failure("activation_bundle_revocation_snapshot_missing");
-
-        OfflineRevocationListEnvelope? snapshot;
-        try
+        var (snapshot, revocationList, snapshotError) = ReadStoredSnapshot(snapshotRow, payload, now);
+        if (snapshotError is "activation_bundle_revocation_snapshot_missing" or "activation_bundle_revocation_snapshot_stale")
         {
-            snapshot = JsonSerializer.Deserialize<OfflineRevocationListEnvelope>(snapshotRow.EnvelopeJson, EnvelopeJson);
-        }
-        catch (JsonException)
-        {
-            snapshot = null;
+            var baseline = await SignBaselineSnapshotAsync(snapshotRow?.Sequence ?? BaselineSequence, now, cancellationToken);
+            if (baseline is not null)
+                (snapshot, revocationList, snapshotError) = (baseline.Value.Envelope, baseline.Value.List, null);
         }
 
-        if (snapshot is null ||
-            !string.Equals(snapshot.KeyId, snapshotRow.KeyId, StringComparison.Ordinal) ||
-            !string.Equals(Sha256Hex(snapshot.PayloadJson), snapshotRow.PayloadSha256, StringComparison.Ordinal))
-            return VendorActivationBundleResult.Failure("activation_bundle_revocation_snapshot_invalid");
-        if (!revocationTrustStore.TryGetTrustedPublicKey(snapshot.KeyId, out var revocationKey))
-            return VendorActivationBundleResult.Failure("activation_bundle_revocation_key_untrusted");
-        if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                snapshot, revocationKey.Span, now, 0, out var revocationList, out _) || revocationList is null)
-            return VendorActivationBundleResult.Failure("activation_bundle_revocation_snapshot_invalid");
-        if (revocationList.RevokedLicenseIds.Contains(payload.LicenseId, StringComparer.Ordinal))
+        if (snapshotError is not null)
+            return VendorActivationBundleResult.Failure(snapshotError);
+        if (revocationList!.RevokedLicenseIds.Contains(payload.LicenseId, StringComparer.Ordinal))
             return VendorActivationBundleResult.Failure("activation_bundle_license_revoked");
-        if (revocationList.IssuedAtUtc < payload.IssuedAtUtc - SnapshotClockSkew)
-            return VendorActivationBundleResult.Failure("activation_bundle_revocation_snapshot_stale");
 
         var bundle = new CustomerActivationBundle(
             CustomerActivationBundle.CurrentFormatVersion,
             stored.EnvelopeJson,
-            snapshot,
+            snapshot!,
             packages);
         var json = JsonSerializer.Serialize(bundle, JsonSerializerOptions.Web);
         if (json.Length > CustomerActivationBundle.MaximumBundleChars)
@@ -209,6 +198,66 @@ public sealed class VendorActivationBundleAssembler(
             actorUserId, "vendor.activation-bundle.assembled", nameof(VendorLicense),
             licenseId.ToString("D"), correlationId), cancellationToken);
         return VendorActivationBundleResult.Success(bundle, json);
+    }
+
+    /// <summary>
+    /// Sequence of the list signed before any revocation exists. Stored revocation snapshots start above it, so a
+    /// Customer that installed the baseline still accepts the first real revocation.
+    /// </summary>
+    public const long BaselineSequence = 1;
+
+    private (OfflineRevocationListEnvelope? Envelope, OfflineRevocationList? List, string? Error) ReadStoredSnapshot(
+        VendorSignedRevocationSnapshot? row, LicensePayload license, DateTimeOffset now)
+    {
+        if (row is null)
+            return (null, null, "activation_bundle_revocation_snapshot_missing");
+
+        OfflineRevocationListEnvelope? snapshot;
+        try
+        {
+            snapshot = JsonSerializer.Deserialize<OfflineRevocationListEnvelope>(row.EnvelopeJson, EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            snapshot = null;
+        }
+
+        if (snapshot is null ||
+            !string.Equals(snapshot.KeyId, row.KeyId, StringComparison.Ordinal) ||
+            !string.Equals(Sha256Hex(snapshot.PayloadJson), row.PayloadSha256, StringComparison.Ordinal))
+            return (null, null, "activation_bundle_revocation_snapshot_invalid");
+        if (!revocationTrustStore.TryGetTrustedPublicKey(snapshot.KeyId, out var key))
+            return (null, null, "activation_bundle_revocation_key_untrusted");
+        if (!OfflineRevocationListValidator.TryValidateAndVerify(snapshot, key.Span, now, 0, out var list, out _) || list is null)
+            return (null, null, "activation_bundle_revocation_snapshot_invalid");
+        return list.IssuedAtUtc < license.IssuedAtUtc - SnapshotClockSkew
+            ? (null, null, "activation_bundle_revocation_snapshot_stale")
+            : (snapshot, list, null);
+    }
+
+    /// <summary>
+    /// A list of every license revoked so far, signed for this bundle only and never stored: the stored table records
+    /// approved revocations. Returns null when signing is not available, so the caller refuses as before.
+    /// </summary>
+    private async Task<(OfflineRevocationListEnvelope Envelope, OfflineRevocationList List)?> SignBaselineSnapshotAsync(
+        long sequence, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var validityDays = revocationOptions.Value.SnapshotValidityDays;
+        if (validityDays is < 1 or > OfflineRevocationListValidator.MaxValidityDays)
+            return null;
+
+        var revoked = await db.Licenses.AsNoTracking().Where(item => item.Status == "Revoked")
+            .Select(item => item.Id).ToListAsync(cancellationToken);
+        var creation = await snapshotFactory.CreateAsync(
+            sequence, revoked.Select(item => item.ToString("D")).Order(StringComparer.Ordinal).ToArray(),
+            TimeSpan.FromDays(validityDays), cancellationToken);
+        if (!creation.Succeeded || creation.Envelope is null ||
+            !revocationTrustStore.TryGetTrustedPublicKey(creation.Envelope.KeyId, out var key) ||
+            !OfflineRevocationListValidator.TryValidateAndVerify(
+                creation.Envelope, key.Span, timeProvider.GetUtcNow().ToUniversalTime(), 0, out var list, out _) ||
+            list is null)
+            return null;
+        return (creation.Envelope, list);
     }
 
     private static string Sha256Hex(string value) =>

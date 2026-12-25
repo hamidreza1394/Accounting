@@ -40,7 +40,8 @@ function api(licenseFails: () => boolean, signingFails: () => boolean = () => fa
     if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
     if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
     if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
-    if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r' });
+    if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r', companies: [{ companyReference: 'company-ref-1' }] });
+    if (url === '/api/vendor/licenses/l1/activation-bundle/export') return json({ formatVersion: 1, licenseEnvelopeJson: '{}' });
     if (url === '/api/vendor/approvals/pending/license/l1') return json({ status: 'None' });
     if (url.endsWith('/approval-request')) return json({ id: 'a1', rowVersion: 'r2' }, 202);
     if (url === '/api/vendor/approvals/a1/decision') return json({});
@@ -317,5 +318,19 @@ describe('QuickInstall', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('به‌تنهایی قابل راه‌اندازی نیست');
     expect(posts).toHaveLength(0);
+  });
+
+  it('sells a Dedicated install company-scoped and downloads the one activation file', async () => {
+    const posts = api(() => false);
+    const create = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    render(<QuickInstall />);
+    fillAndSubmit();
+    fireEvent.click(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی کامل' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(posts.licenses[0]).toMatchObject({ subsystems: [], companies: [{ descriptor: 'شرکت آزمون', modules: ['finance'], maxUsers: 10 }] });
+    expect(posts.companies[0]).toMatchObject({ companyReference: 'company-ref-1' });
+    expect(posts).toContain('/api/vendor/licenses/l1/activation-bundle/export');
   });
 });

@@ -184,7 +184,7 @@ public sealed class VendorOfflineRevocationIssuanceService(
 
         var previousSequence = await db.SignedRevocationSnapshots.AsNoTracking()
             .Select(item => (long?)item.Sequence)
-            .MaxAsync(cancellationToken) ?? 0L;
+            .MaxAsync(cancellationToken) ?? VendorActivationBundleAssembler.BaselineSequence;
         if (previousSequence == long.MaxValue)
             return VendorOfflineRevocationIssuanceResult.Unavailable("offline_revocation_sequence_exhausted");
 

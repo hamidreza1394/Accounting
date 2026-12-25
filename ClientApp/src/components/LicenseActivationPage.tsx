@@ -50,6 +50,7 @@ const operatorSignInHref = '/Account/Login?ReturnUrl=%2Flicensing%2Factivation';
 
 const pageTitle = 'فعال‌سازی مجوز فرانو';
 const pageSubtitle = 'برای استفاده کامل از امکانات نرم‌افزار، ابتدا مجوز خود را فعال کنید.';
+const anonymousClosedNote = 'فعال‌سازی بدون ورود روی این سرور باز نیست (خاموش است یا مهلت آن تمام شده). از نصب‌کننده بخواهید آن را باز کند.';
 const cardIntro = 'فایل مجوز صادرشده از طرف شرکت فرانو را انتخاب کنید یا محتوای آن را در کادر زیر وارد نمایید.';
 
 /**
@@ -59,12 +60,16 @@ const cardIntro = 'فایل مجوز صادرشده از طرف شرکت فرا�
  */
 export function LicenseActivationPage() {
 	const [first, setFirst] = useState<ActivationState | null | undefined>(undefined);
+	const [anonymousClosed, setAnonymousClosed] = useState(false);
 	useEffect(() => {
 		let cancelled = false;
 		apiGetRaw('/licensing/activation/state').then((result) => {
 			if (cancelled) return;
 			const body = (result.body ?? {}) as ActivationState;
-			setFirst(result.ok && (body.phase === 'unlicensed' || body.phase === 'bootstrap_pending') ? body : null);
+			// A non-local browser gets only { localClient: false }: tell it to use the server itself, never the operator form.
+			const offered = body.localClient === false || body.phase === 'unlicensed' || body.phase === 'bootstrap_pending';
+			setAnonymousClosed(result.status === 404);
+			setFirst(result.ok && offered ? body : null);
 		}).catch(() => { if (!cancelled) setFirst(null); });
 		return () => { cancelled = true; };
 	}, []);
@@ -78,7 +83,7 @@ export function LicenseActivationPage() {
 		);
 	}
 	if (first) return <FirstActivationFlow state={first} />;
-	return <InfrastructureLicenseActivation />;
+	return <InfrastructureLicenseActivation anonymousClosed={anonymousClosed} />;
 }
 
 /** The third fact of the summary strip: the expiry of an active license, otherwise the reason of the state. */
@@ -111,7 +116,7 @@ function detailsNoteOf(status: LicensingStatus | null): string | undefined {
 }
 
 /** نمایش وضعیت مجوز و فعال‌سازی با فایل امضاشده (Issue #396؛ D-060/D-098). The server stays the authority on every check. */
-function InfrastructureLicenseActivation() {
+function InfrastructureLicenseActivation({ anonymousClosed }: { anonymousClosed: boolean }) {
 	const [status, setStatus] = useState<LicensingStatus | null>(null);
 	const [statusLoaded, setStatusLoaded] = useState(false);
 	const [statusError, setStatusError] = useState('');
@@ -358,9 +363,12 @@ function InfrastructureLicenseActivation() {
 						formError={formError}
 						reference={reference}
 						extra={(
-							<p className="text-xs leading-6 text-sub">
-								فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛ در صورت نیاز از پیوند ورود بالای صفحه استفاده کنید.
-							</p>
+							<div className="flex flex-col gap-2 text-xs leading-6 text-sub">
+								{anonymousClosed && statusLoaded && status?.state !== 'active' && (
+									<p role="note" className="font-semibold text-title">{anonymousClosedNote}</p>
+								)}
+								<p>فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛ در صورت نیاز از پیوند ورود بالای صفحه استفاده کنید.</p>
+							</div>
 						)}
 						success={result ? (result.alreadyInstalled ? activationStatusMessages.alreadyInstalled : activationStatusMessages.activated) : undefined}
 					/>

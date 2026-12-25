@@ -12,6 +12,7 @@ using Faranou.Vendor.Persistence.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 using CDomain = global::Domain;
 
@@ -39,7 +40,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
         public VendorDbContext Db => Fixture.Db;
 
         public VendorActivationBundleAssembler Assembler(
-            ECDsa? licenseKeyOverride = null, string? provisioningKid = null, string? revocationKid = null) => new(
+            ECDsa? licenseKeyOverride = null, string? provisioningKid = null, string? revocationKid = null,
+            IOfflineRevocationSigningProvider? revocationSigner = null) => new(
             Db,
             new LicenseSigningTrustStore(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -57,7 +59,11 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(Keys.Revocation.ExportSubjectPublicKeyInfo())
             }]),
             Fixture.Scope.ServiceProvider.GetRequiredService<IVendorAuditWriter>(),
-            TimeProvider.System);
+            TimeProvider.System,
+            new VendorOfflineRevocationSnapshotFactory(
+                revocationSigner ?? new UnavailableOfflineRevocationSigningProvider(), TimeProvider.System),
+            // A baseline list needs the same explicit validity policy as a real revocation (no default).
+            Options.Create(new VendorOfflineRevocationOptions { SnapshotValidityDays = revocationSigner is null ? 0 : 30 }));
 
         public async Task<int> AuditCountAsync(CancellationToken ct) =>
             await Db.Set<VendorAuditEvent>().CountAsync(item => item.ActionCode == "vendor.activation-bundle.assembled", ct);
@@ -354,5 +360,24 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.Equal("activation_bundle_revocation_snapshot_missing", result.ErrorCode);
         Assert.Null(result.BundleJson);
         Assert.Equal(0, await world.AuditCountAsync(ct));
+    }
+
+    [Fact]
+    public async Task OfficialBundle_Assembler_SignsABaselineList_WhenNoRevocationWasEverRecorded()
+    {
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false);
+        if (world is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
+
+        var result = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+            .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
+
+        Assert.True(result.Succeeded, result.ErrorCode);
+        using var payload = JsonDocument.Parse(result.Bundle!.RevocationSnapshot!.PayloadJson);
+        Assert.Equal(VendorActivationBundleAssembler.BaselineSequence, payload.RootElement.GetProperty("sequence").GetInt64());
+        Assert.Empty(payload.RootElement.GetProperty("revokedLicenseIds").EnumerateArray());
+        // The baseline belongs to the file only; the table keeps recording approved revocations.
+        Assert.Empty(await world.Db.SignedRevocationSnapshots.ToListAsync(ct));
     }
 }

@@ -597,3 +597,29 @@ describe('License activation page', { timeout: 20000 }, () => {
 		expect(await screen.findByText('این مجوز از قبل روی این نصب فعال است و تغییری لازم نبود.')).toBeTruthy();
 	});
 });
+
+describe('activation without operator sign-in', () => {
+	it('tells a non-local browser to use the server instead of showing the operator form', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => response({ localClient: false })));
+		render(<LicenseActivationPage />);
+
+		expect(await screen.findByText('فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'فعال‌سازی مجوز' })).toBeNull();
+	});
+
+	it('says that anonymous activation is closed when the surface answers 404 on an unlicensed install', async () => {
+		mockFetch();
+		render(<LicenseActivationPage />);
+
+		expect(await screen.findByRole('note')).toBeTruthy();
+	});
+
+	it('keeps that note away from an already active install', async () => {
+		mockFetch({ status: () => response(activeStatus) });
+		render(<LicenseActivationPage />);
+
+		await screen.findByRole('button', { name: 'فعال‌سازی مجوز' });
+		await screen.findByText('تعداد زیرسیستم‌های مجاز');
+		expect(screen.queryByRole('note')).toBeNull();
+	});
+});

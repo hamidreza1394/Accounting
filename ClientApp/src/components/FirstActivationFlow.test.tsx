@@ -290,3 +290,22 @@ describe('First activation flow (anonymous)', () => {
 		expect(await screen.findByText(/جزئیات مجوز فقط برای حساب زیرساخت/)).toBeTruthy();
 	});
 });
+
+describe('a Vendor file that is only a part of the activation', () => {
+	it.each([
+		['lock', { kid: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 's' }, /«فایل قفل»/],
+		['company setup', { keyId: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 's' }, /«فایل راه‌اندازی شرکت»/],
+	])('names the %s file and sends nothing', async (_name, content, expected) => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+		});
+		const { container } = render(<LicenseActivationPage />);
+		await screen.findByRole('heading', { level: 2, name: 'فعال‌سازی مجوز' });
+		const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+		fireEvent.change(input, { target: { files: [new File([JSON.stringify(content)], 'file.json', { type: 'application/json' })] } });
+
+		expect(await screen.findByText(expected)).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation/inspect');
+	});
+});

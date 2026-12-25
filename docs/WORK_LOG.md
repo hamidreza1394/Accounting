@@ -5799,3 +5799,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 - دو ایراد نصاب ویندوز رفع شد: جداکنندهٔ پایانی مسیر داده، و بازنویسی مجوزها روی پوشهٔ مشترک. محدودیت‌ها در `docs/DEPLOYMENT.md`.
 - آزمون: قرارداد نصاب روی Linux با PowerShell 7؛ نتیجهٔ عددی و CI در PR. Windows PowerShell 5.1 و نصب واقعی روی Windows اجرا نشد.
 - باز مانده (Low): سنجش سخت‌گیرانهٔ `vendor-trust.json` نصب‌شده، قفل فعال‌سازی در صفحهٔ Razor ویرایش کاربر، اختلاف احتمالی `DataDirectory` بسته با `DataPath` در نصب تازه.
+
+## 2026-12-25 — فعال‌سازی تک‌فایلی سمت Vendor و رفع ایرادهای صفحهٔ فعال‌سازی مشتری (`UNNUMBERED`، D-167)
+
+- وضعیت: `Implemented`؛ Migration و وابستگی تازه ندارد. اجرای سرتاسری در مرورگر و روی Windows انجام نشده است.
+- جزئیات، آزمون‌ها و کارهای باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-vendor-activation-bundle.md`.
