@@ -270,9 +270,12 @@ jobs:
           FARANO_REQUIRE_PKCS11: '1'
           FARANO_REQUIRE_VENDOR_SQLSERVER: '1'
           FARANOU_REQUIRE_SQLSERVER: '1'
-          # Measured on a real Linux run: 27 skipped test cases. The count ceiling remains as a
-          # secondary guard; the TRX identity gate in the runner rejects any unreviewed new skip.
-          FARANO_VENDOR_MAX_SKIPPED_TESTS: '27'
+          # Measured on a real Linux run: 27 skipped test cases; 29 since PR #1050 added the two
+          # real Windows CNG offline-revocation tests (WindowsCngOfflineRevocationRealModuleTests),
+          # which by design run only in the Windows CI job (both names are in the TRX identity
+          # baseline with that reason). The count ceiling remains a secondary guard; the TRX
+          # identity gate in the runner rejects any other unreviewed new skip.
+          FARANO_VENDOR_MAX_SKIPPED_TESTS: '29'
         run: bash .github/scripts/run-vendor-ci-database-checks.sh test
       - name: Verify individual Vendor TRX report was produced
         if: success()

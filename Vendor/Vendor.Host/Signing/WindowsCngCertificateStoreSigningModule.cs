@@ -121,9 +121,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
         {
+            // Metadata-only diagnostics: the probe outcome and the failure type, never the KeyId or
+            // any key-derived identifier (CodeQL: a key identifier must not be persisted in a log).
             _logger.LogWarning(
-                "Windows CNG signing purpose probe failed. KeyId={KeyId} FailureType={FailureType}.",
-                key.KeyId ?? "unknown",
+                "Windows CNG signing purpose probe failed. PurposeKeyConfigured={Configured} FailureType={FailureType}.",
+                key.KeyId is not null,
                 exception.GetType().Name);
             return false;
         }
