@@ -8,6 +8,8 @@ namespace Faranou.Licensing.Contracts;
 /// Versioned, signed customer-side provisioning payload. It intentionally contains no password,
 /// password hash, reusable bootstrap secret, connection string, or customer accounting data.
 /// Schemas v1-v3 remain byte-for-byte compatible; v2 adds the initial fiscal period, v3 adds the initial administrator email, and v4 binds one signed license ID and sequence, and v5 adds the Vendor-issued per-Company reference.
+/// v6 is v5 without the initial administrator: the customer defines it locally at activation, so
+/// <c>initialAdminUserName</c> and <c>initialAdminEmail</c> are absent from the canonical JSON and must be null.
 /// </summary>
 public sealed record CustomerProvisioningPayload(
     int SchemaVersion,
@@ -16,7 +18,7 @@ public sealed record CustomerProvisioningPayload(
     string InstallationId,
     string CompanyName,
     string CompanyType,
-    string InitialAdminUserName,
+    string? InitialAdminUserName,
     IReadOnlyList<string> Subsystems,
     DateTimeOffset IssuedAtUtc,
     DateTimeOffset ExpiresAtUtc,
@@ -57,7 +59,10 @@ public static class CustomerProvisioningCanonicalJson
             writer.WriteString("installationId", payload.InstallationId);
             writer.WriteString("companyName", payload.CompanyName);
             writer.WriteString("companyType", payload.CompanyType);
-            writer.WriteString("initialAdminUserName", payload.InitialAdminUserName);
+            var carriesAdministrator =
+                payload.SchemaVersion != CustomerProvisioningPackageValidator.LocalAdministratorPayloadSchemaVersion;
+            if (carriesAdministrator)
+                writer.WriteString("initialAdminUserName", payload.InitialAdminUserName);
             writer.WritePropertyName("subsystems");
             writer.WriteStartArray();
             foreach (var subsystem in (payload.Subsystems ?? Array.Empty<string>()).Order(StringComparer.Ordinal))
@@ -79,7 +84,7 @@ public static class CustomerProvisioningCanonicalJson
             }
 
             // v1/v2 canonical JSON is immutable for already-issued packages.
-            if (payload.SchemaVersion >= 3)
+            if (payload.SchemaVersion >= 3 && carriesAdministrator)
             {
                 writer.WriteString("initialAdminEmail", payload.InitialAdminEmail);
             }

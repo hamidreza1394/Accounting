@@ -126,7 +126,7 @@ public sealed class AutoSelectingInstallationKeyMetadataProviderTests
         var provider = CreateProvider(database);
 
         var exception = await Assert.ThrowsAsync<PlatformNotSupportedException>(
-            () => Task.Run(() => provider.ReadExisting(InstallationId, false)));
+            () => provider.ReadExistingAsync(InstallationId, false));
 
         Assert.Contains("Windows CNG", exception.Message, StringComparison.Ordinal);
     }

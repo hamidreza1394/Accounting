@@ -73,6 +73,44 @@ public static class OfflineRevocationListValidator
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
+    /// <summary>
+    /// <see cref="TryValidateAndVerify"/> without the "snapshot has expired" refusal; every other check is the same.
+    /// Only for licenses that <see cref="ExpiredRevocationSnapshotTolerance"/> accepts.
+    /// </summary>
+    public static bool TryValidateAndVerifyAllowingExpired(
+        OfflineRevocationListEnvelope? envelope,
+        ReadOnlySpan<byte> trustedPublicKeySubjectPublicKeyInfo,
+        DateTimeOffset nowUtc,
+        long minimumSequenceExclusive,
+        out OfflineRevocationList? revocationList,
+        out string errorCode)
+    {
+        var validationTime = nowUtc;
+        if (!string.IsNullOrEmpty(envelope?.PayloadJson) && envelope.PayloadJson.Length <= MaxPayloadJsonChars)
+        {
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(envelope.PayloadJson);
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty("expiresAtUtc", out var property) &&
+                    property.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    property.TryGetDateTimeOffset(out var expiresAt) &&
+                    expiresAt <= nowUtc && expiresAt > DateTimeOffset.MinValue.AddTicks(1))
+                {
+                    validationTime = expiresAt.AddTicks(-1);
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // The full validation below reports the malformed payload.
+            }
+        }
+
+        return TryValidateAndVerify(
+            envelope, trustedPublicKeySubjectPublicKeyInfo, validationTime, minimumSequenceExclusive,
+            out revocationList, out errorCode);
+    }
+
     public static bool TryValidateAndVerify(
         OfflineRevocationListEnvelope? envelope,
         ReadOnlySpan<byte> trustedPublicKeySubjectPublicKeyInfo,

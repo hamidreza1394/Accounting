@@ -157,8 +157,10 @@ ${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
 
 ```powershell
 dotnet Server.dll --license-installation-key create
-# در صورت نبود TPM قابل‌استفاده و فعال بودن AutoSelectProvider، Software KSP
-# طبق سیاست مستندشده به‌صورت خودکار انتخاب می‌شود.
+# TPM اول امتحان می‌شود. اگر TPM قابل‌استفاده نباشد، فرمان با کد
+# software_provider_explicit_consent_required و ReasonCode متوقف می‌شود و هیچ کلیدی نمی‌سازد (D-166).
+# کلید نرم‌افزاری هرگز خودکار ساخته نمی‌شود؛ فقط با رضایت صریح (مسیر B، یا همین فرمان با
+# پرچم --confirm-software-provider-risk که پس از شکست TPM، Software KSP را با ثبت رضایت می‌سازد).
 ```
 
    **مسیر B — انتخاب صریح Software KSP** (برای میزبان vTPM با `AllowVirtualTpm=false` یا انتخاب آگاهانهٔ اپراتور):

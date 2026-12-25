@@ -73,6 +73,12 @@ public sealed class LicenseEnvelopeValidator
 				StringComparison.Ordinal))
 			return LicenseValidationResult.Fail("payload_not_canonical");
 
+		// Same rule as v3: a signed deployment model must agree with the host it runs on.
+		var host = _subjectPolicy.ExpectedDeploymentModel ?? _subjectPolicy.HostDeploymentModel;
+		if (payload.DeploymentModel is not null && host is not null &&
+			!string.Equals(host.Trim(), payload.DeploymentModel, StringComparison.OrdinalIgnoreCase))
+			return LicenseValidationResult.Fail(LicensePayloadV3ErrorCodes.DeploymentModelMismatch);
+
 		var status = _evaluator.Evaluate(payload, localInstallationId);
 		if (status == LicenseStatus.Invalid)
 			return LicenseValidationResult.Fail("evaluation_invalid", LicenseStatus.Invalid);

@@ -14,6 +14,11 @@ public sealed class CustomerProvisioningSettings
     public string InstallationId { get; set; } = string.Empty;
     public Guid CustomerBoundaryId { get; set; }
 
+    // Set only when the value came from installation-binding.json rather than configuration (never bound).
+    public bool InstallationIdFromBinding { get; internal set; }
+    public bool CustomerReferenceFromBinding { get; internal set; }
+    public bool CustomerBoundaryIdFromBinding { get; internal set; }
+
     /// <summary>
     /// When <c>true</c> (Shared multi-tenant installation), signed packages for any registered
     /// <see cref="Domain.Tenant.CustomerReference" /> bound to this <see cref="InstallationId" />

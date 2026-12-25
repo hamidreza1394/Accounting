@@ -29,7 +29,7 @@ public sealed class RevocationAwareLicenseEnvelopeValidator : ICustomerLicenseEn
         }
 
         var revocation = await _revocationConsumer.CheckAsync(
-            licenseResult.Payload.LicenseId,
+            licenseResult.Payload,
             cancellationToken);
         return revocation.Status switch
         {

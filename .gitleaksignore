@@ -79,3 +79,8 @@
 
 # Issue #1026 (PR #1028): رشتهٔ canary ساختگی تست واحد برای اطمینان از نشت نکردن پیام خطای SQL به پاسخ‌ها (test fixture؛ راز واقعی نیست).
 6f8fcbc35f1785e47a12f9fdcdc27ae45f5aad30:tests/Vendor.Host.Tests/DatabaseRecoveryUnitTests.cs:generic-api-key:26
+
+# PR #1047: شناسهٔ کلید عمومی «revocation-key-1» (نام کلید پیکربندی، نه مقدار) در fixture تست؛ مقدار کلید در زمان اجرا
+# با ECDsa.Create ساخته می‌شود. در کامیت بعدی همان PR به ثابت DurableTrust.RevocationKeyId تبدیل شد؛ چون Gitleaks کل
+# بازهٔ کامیت‌های PR را می‌خواند، تغییر فایل فعلی به‌تنهایی این تطبیق تاریخی را پاک نمی‌کند.
+f3a772df3124491d1f78d5c2e1a3076442c08b91:tests/Template.Tests/Licensing/FirstActivationExpiredSnapshotTests.cs:generic-api-key:57

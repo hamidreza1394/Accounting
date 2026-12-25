@@ -155,6 +155,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
     private sealed class ConsumerRevocationStep(
         OfflineRevocationConsumer consumer, IOfflineRevocationKeyResolver keyResolver, DurableRevocationState state, Func<bool> fail) : CLic.IActivationRevocationStep
     {
+        public async Task<CLic.ActivationRevocationStepResult> VerifyAsync(
+            OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
+        {
+            var verified = await new OfflineRevocationConsumer(
+                keyResolver, new DurableRevocationState(), TimeProvider.System).ApplyAsync(snapshot, cancellationToken);
+            return verified.Success
+                ? CLic.ActivationRevocationStepResult.Applied()
+                : CLic.ActivationRevocationStepResult.Failed(verified.ErrorCode ?? "offline_revocation_unavailable");
+        }
+
         public async Task<CLic.ActivationRevocationStepResult> ApplyAsync(
             OfflineRevocationListEnvelope snapshot, CancellationToken cancellationToken)
         {
@@ -193,9 +203,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
     private sealed class StandInKeyMetadata : CLic.ILocalInstallationKeyMetadataProvider
     {
-        public CLic.WindowsCngLicenseInstallationKeyProvisioningResult ReadExisting(string installationId, bool softwareProviderRiskConsentRecorded) =>
-            new("key-name", "identity-key-1", CLic.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
-                CLic.LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false);
+        public Task<CLic.WindowsCngLicenseInstallationKeyProvisioningResult> ReadExistingAsync(string installationId,
+            bool softwareProviderRiskConsentRecorded, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CLic.WindowsCngLicenseInstallationKeyProvisioningResult>(new("key-name", "identity-key-1", CLic.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CLic.LicenseInstallationKeyAssurance.HardwareTpm, new byte[] { 1, 2, 3 }, new string('b', 64), new string('a', 64), false));
     }
 
     private sealed class AckSigner(ECDsa key) : CProv.ICustomerProvisioningAcknowledgementSigningProvider

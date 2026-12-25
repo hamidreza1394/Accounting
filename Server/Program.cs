@@ -203,6 +203,11 @@ builder.Services
 // sending it as a form field. Both are validated by the same antiforgery service.
 builder.Services.AddAntiforgery(options => options.HeaderName = Server.Api.ApiEndpoints.AntiforgeryHeaderName);
 
+// Public trust anchors packaged beside the application. Only keys that no configuration source defines yet are
+// added, so configured trust keys win (VendorTrustFile).
+var packagedTrustKeys = Infrastructure.Licensing.VendorTrustFile.Add(
+    builder.Configuration, builder.Configuration, AppContext.BaseDirectory);
+
 // Standard configuration (User Secrets/environment/appsettings) always wins.
 // Only use the protected local settings file when no connection string was configured.
 var connectionString = builder.Configuration.GetConnectionString("ConnectionString");
@@ -253,6 +258,12 @@ var setupRequired = string.IsNullOrWhiteSpace(connectionString);
 // able to read the persisted installation identity even when no database services are registered.
 builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
     builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
+// An identity adopted from the first activation file fills only what configuration leaves empty.
+builder.Services.AddSingleton<Infrastructure.Licensing.InstallationBindingStore>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>,
+    Infrastructure.Licensing.InstallationBindingOptionsSetup>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions>,
+    Infrastructure.Licensing.InstallationBindingOptionsSetup>();
 if (setupRequired)
 {
     if (!settingsLoad!.IsBlocked && !settingsStore!.TryEnsureSetupToken())
@@ -342,18 +353,11 @@ if (!setupRequired)
         if (keyProtectionAnchorOptions.Enabled && keyProtectionAnchorOptions.AllowAutomaticRevocationAnchorFallback)
         {
             builder.Services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor>(serviceProvider =>
-            {
-                var dpapiAnchor = Infrastructure.Licensing.KeyProtection.DpapiProtectedRollbackAnchor.TryCreate(
-                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>>().Value.InstallationId ?? string.Empty,
-                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>>().Value,
-                    defaultStorageDirectory: null);
-                if (dpapiAnchor is not null)
-                {
-                    return dpapiAnchor;
-                }
-
-                return new Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor();
-            });
+                new Infrastructure.Licensing.KeyProtection.DeferredDpapiRollbackAnchor(() =>
+                    Infrastructure.Licensing.KeyProtection.DpapiProtectedRollbackAnchor.TryCreate(
+                        serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>>().Value.InstallationId ?? string.Empty,
+                        serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>>().Value,
+                        defaultStorageDirectory: null)));
         }
         else
         {
@@ -458,7 +462,10 @@ if (!setupRequired)
     Infrastructure.Licensing.CustomerOfflineRevocationApplierServiceCollectionExtensions.AddCustomerOfflineRevocationApplier(builder.Services);
     builder.Services.AddScoped<Infrastructure.Licensing.IActivationRevocationStep,
         Infrastructure.Licensing.ApplierActivationRevocationStep>();
+    builder.Services.AddSingleton<Infrastructure.Licensing.IActivationKeyProvisioner,
+        Infrastructure.Licensing.WindowsCngActivationKeyProvisioner>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
+    builder.Services.AddHostedService<Infrastructure.Licensing.InstallationIdentityRecoveryService>();
     builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningTrustStore,
         Infrastructure.Provisioning.ConfigurationCustomerProvisioningTrustStore>();
@@ -488,9 +495,8 @@ if (!setupRequired)
             Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions.SectionName));
     // The Windows CNG signer is opt-in and uses only the explicitly configured KSP. A missing
     // TPM/OS key never falls back to another provider; non-Windows hosts keep the unavailable signer.
-    if (OperatingSystem.IsWindows() &&
-        builder.Configuration.GetValue<bool>(
-            Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions.SectionName + ":Enabled"))
+    // The signer itself refuses while its Enabled option is false.
+    if (OperatingSystem.IsWindows())
     {
         builder.Services.AddSingleton<
             Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
@@ -722,11 +728,26 @@ foreach (var warning in Infrastructure.Hosting.DeploymentConfigurationChecks.Get
         .Select(static entry => entry.Key)
         .Where(static key => !string.IsNullOrWhiteSpace(key))
         .ToArray();
+    // The effective identity (configuration, or the one adopted from the activation file).
+    var installationIdConfigured = false;
+    try
+    {
+        installationIdConfigured = !string.IsNullOrWhiteSpace(app.Services
+            .GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>>()
+            .Value.InstallationId);
+    }
+    catch (Infrastructure.Licensing.InstallationBindingUnavailableException)
+    {
+        app.Logger.LogCritical("The installation identity file cannot be read; licensing stays unavailable until it is restored.");
+    }
+
+    if (packagedTrustKeys.Count > 0)
+        app.Logger.LogInformation("Packaged vendor trust file key ids=[{PackagedKeyIds}].", string.Join(", ", packagedTrustKeys));
     app.Logger.LogInformation(
         "Licensing trust configuration at startup: trusted license key ids=[{TrustedLicenseKeyIds}], offline revocation key ids=[{OfflineRevocationKeyIds}], installation id configured={InstallationIdConfigured}, TPM NV anchor configured={TpmAnchorConfigured}.",
         string.Join(", ", trustedLicenseKeyIds),
         string.Join(", ", offlineRevocationKeyIds),
-        !string.IsNullOrWhiteSpace(app.Configuration["Provisioning:InstallationId"]),
+        installationIdConfigured,
         app.Configuration.GetSection("Licensing:OfflineRevocation:Tpm").Exists());
 }
 

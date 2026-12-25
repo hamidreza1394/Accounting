@@ -256,11 +256,26 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
     }
 
-    public async Task<bool> TryApplyAsync(
+    public Task<bool> TryApplyAsync(
         OfflineRevocationList list,
         OfflineRevocationListEnvelope envelope,
         string snapshotDigest,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        TryApplyCoreAsync(list, envelope, snapshotDigest, allowExpired: false, cancellationToken);
+
+    public Task<bool> TryApplyAllowingExpiredAsync(
+        OfflineRevocationList list,
+        OfflineRevocationListEnvelope envelope,
+        string snapshotDigest,
+        CancellationToken cancellationToken = default) =>
+        TryApplyCoreAsync(list, envelope, snapshotDigest, allowExpired: true, cancellationToken);
+
+    private async Task<bool> TryApplyCoreAsync(
+        OfflineRevocationList list,
+        OfflineRevocationListEnvelope envelope,
+        string snapshotDigest,
+        bool allowExpired,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(envelope);
@@ -340,7 +355,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 if (list.Sequence <= currentSequence ||
                     !TryVerifyEnvelope(envelope, currentSequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
                     verifiedList is null ||
-                    verifiedList.ExpiresAtUtc <= _timeProvider.GetUtcNow() ||
+                    !allowExpired && verifiedList.ExpiresAtUtc <= _timeProvider.GetUtcNow() ||
                     verifiedList.Sequence != list.Sequence ||
                     !string.Equals(verifiedDigest, snapshotDigest, StringComparison.Ordinal) ||
                     !string.Equals(OfflineRevocationListValidator.Serialize(verifiedList),

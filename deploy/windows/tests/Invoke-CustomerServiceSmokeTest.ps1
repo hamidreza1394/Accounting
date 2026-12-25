@@ -167,7 +167,7 @@ try {
     }
     $diagnostics = Join-Path $data 'startup-diagnostics.log'
     $eventSourceExistedBeforeInstall = [System.Diagnostics.EventLog]::SourceExists('FaranouCustomerServer')
-    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
+    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -InstallationId ([Guid]::NewGuid().ToString('D')) -StartupDiagnosticsPath $diagnostics
     $eventSourceCreatedBySmoke = -not $eventSourceExistedBeforeInstall
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Newly installed service is not running.' }
@@ -213,6 +213,19 @@ try {
     if ($serviceInfoAfter.StartName -ne "NT SERVICE\$name") { throw 'Upgrade changed the service identity away from its virtual account.' }
     $identityAfter = (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).Provisioning.InstallationId
     if ($identityAfter -cne $identityBefore) { throw 'Upgrade changed the InstallationId.' }
+
+    # An installation made without an InstallationId must accept a second run, with or without one.
+    $stage = 'install-without-identity'
+    $configurationBeforeBlank = Get-Content -LiteralPath $configPath -Raw
+    $blank = $configurationBeforeBlank | ConvertFrom-Json
+    $blank.PSObject.Properties.Remove('Provisioning')
+    [IO.File]::WriteAllText($configPath, ($blank | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
+    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
+    if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The installation without an InstallationId could not be run again.' }
+    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -InstallationId $identityBefore -StartupDiagnosticsPath $diagnostics
+    if ((Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).Provisioning.InstallationId -cne $identityBefore) {
+        throw 'A blank InstallationId was not set from -InstallationId.'
+    }
 
     # A failed upgrade must roll back to the exact previous application directory and leave the
     # service running the prior version. This package passes preflight with a fake Server.exe, then

@@ -1,15 +1,29 @@
 # PowerShell (Windows and PowerShell 7 on Linux/macOS) equivalent of scripts/publish.sh: same order and checks.
-# Usage: pwsh scripts/publish.ps1 [-Output <directory>] [-PrepareOutputOnly]
+# Usage: pwsh scripts/publish.ps1 [-Output <directory>] [-VendorTrustFile <public-keys.json>] [-PrepareOutputOnly]
+# -VendorTrustFile packages the public trust anchors as vendor-trust.json beside Server.exe.
 # The output directory is validated before anything is built or deleted
 # (scripts/lib/PublishOutput.ps1). -PrepareOutputOnly stops after that step (tests).
 param(
     [string]$Output = (Join-Path (Join-Path $PSScriptRoot '..') 'artifacts/publish'),
+    [string]$VendorTrustFile,
     [switch]$PrepareOutputOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 . (Join-Path $PSScriptRoot 'lib/PublishOutput.ps1')
+. (Join-Path $PSScriptRoot 'lib/VendorTrustFile.ps1')
+
+if ($VendorTrustFile) {
+    # The same strict rules Server.exe applies at start (VendorTrustFile.Parse): a file that would stop the
+    # installed service is refused before anything is built.
+    $VendorTrustFile = (Resolve-Path -LiteralPath $VendorTrustFile).ProviderPath
+    Assert-FaranouVendorTrustFile $VendorTrustFile
+}
+
+if (-not $VendorTrustFile) {
+    Write-Warning 'No -VendorTrustFile: the package carries no vendor trust anchors, so a fresh installation cannot be activated unless trust keys are configured by hand.'
+}
 
 $Output = Resolve-FaranouPublishOutput -Requested $Output -RepoRoot $repoRoot
 Initialize-FaranouPublishOutput -Output $Output
@@ -42,6 +56,10 @@ if (-not (Get-ChildItem (Join-Path $app 'assets') -Filter *.js)) { throw 'no Jav
 if (-not (Get-ChildItem (Join-Path $app 'assets') -Filter *.css)) { throw 'no stylesheet in wwwroot\app\assets' }
 Invoke-Step 'Publish output: offline check' {
     node (Join-Path $repoRoot 'ClientApp/scripts/check-offline-build.mjs') --wwwroot (Join-Path $Output 'wwwroot')
+}
+
+if ($VendorTrustFile) {
+    Copy-Item -LiteralPath $VendorTrustFile -Destination (Join-Path $Output 'vendor-trust.json')
 }
 
 Write-Host '==> Publish output: G2 content guard (D-041 allow-list; no Vendor assemblies / private keys)'

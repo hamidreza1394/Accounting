@@ -18,6 +18,19 @@ public static class WindowsCngLicenseInstallationKeyCommand
     public static bool IsCommand(string[] args) =>
         args.Length > 0 && string.Equals(args[0], CommandName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The documented refusal of a software provider without consent; exit status 3.</summary>
+    public static bool RefusesSoftwareProvider(string providerName, bool consented, TextWriter error)
+    {
+        if (providerName != WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName || consented)
+            return false;
+
+        error.WriteLine(
+            "Key provisioning failed closed (software_provider_explicit_consent_required): no key was created. " +
+            "Read the software-key risk in docs/KEY_PROTECTION_AUTO_SELECTION.md and run again with " +
+            SoftwareConsentFlag + ".");
+        return true;
+    }
+
     public static int RunOnConsole(string[] args, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -63,88 +76,93 @@ public static class WindowsCngLicenseInstallationKeyCommand
                 return 2;
             }
 
-            // Automatic key-protection selection (Licensing:KeyProtection): without the explicit
-            // software consent flag the TPM provider is attempted first; when the machine has no
-            // usable TPM 2.0, the approved software provider is selected automatically and the
-            // decision (reason code) is reported. The explicit flag keeps the old behaviour.
+            // Automatic key-protection selection (Licensing:KeyProtection): when the TPM provider is
+            // the configured one and auto-selection is on, the TPM is attempted first. When the machine
+            // has no usable TPM 2.0 the automatic decision alone never creates a software key: without
+            // the explicit consent flag the command stops, reports the reason code and names the flag;
+            // with the flag the software provider is selected and the consent is recorded (the same
+            // rule as the first activation, D-166). An explicitly configured software provider keeps
+            // the pre-existing explicit-consent contract and is never created without the flag.
+            var keyProtectionOptions = configuration
+                .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
+                .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>()
+                ?? new Infrastructure.Licensing.KeyProtection.KeyProtectionOptions();
+            var tpmFirst = keyProtectionOptions.Enabled && keyProtectionOptions.AutoSelectProvider &&
+                options.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName;
             string selectionReason;
-            var automaticSoftwareSelection = false;
             var creationOptions = options;
-            if (explicitSoftwareConsent)
+            if (tpmFirst)
             {
-                selectionReason = "key_protection_explicit_software_consent";
+                try
+                {
+                    var tpmCreated = WindowsCngLicenseInstallationKeyProvisioner.Create(
+                        options, provisioning.InstallationId, confirmSoftwareProviderRisk: false);
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        purpose = "license-installation-identity",
+                        algorithm = "ECDSA-P256-SHA256",
+                        installationId = provisioning.InstallationId,
+                        keyId = tpmCreated.KeyId,
+                        keyVersion = options.KeyVersion,
+                        provider = tpmCreated.ProviderName,
+                        assurance = tpmCreated.Assurance.ToString(),
+                        softwareProviderRiskAccepted = tpmCreated.SoftwareProviderRiskAccepted,
+                        publicKeyFingerprintSha256 = tpmCreated.PublicKeyFingerprint,
+                        osInstallationMarkerSha256 = tpmCreated.OsInstallationMarkerDigest,
+                        publicKeySubjectPublicKeyInfoBase64 = System.Convert.ToBase64String(
+                            tpmCreated.PublicKeySubjectPublicKeyInfo),
+                        selectionReason = Infrastructure.Licensing.KeyProtection.KeyProtectionReasonCodes.TpmOperational,
+                        createdAtUtc = DateTimeOffset.UtcNow,
+                    }, new JsonSerializerOptions { WriteIndented = true }));
+                    return 0;
+                }
+                catch (Exception exception) when (exception is CryptographicException or
+                    UnauthorizedAccessException or InvalidOperationException or
+                    System.ComponentModel.Win32Exception)
+                {
+                    var tpmState = Infrastructure.Licensing.KeyProtection.Tpm2FailureClassification.ClassifyFailure(exception);
+                    var tpmReasonCode = Infrastructure.Licensing.KeyProtection.KeyProtectionProviderSelector.TpmReasonCode(
+                        new Infrastructure.Licensing.KeyProtection.Tpm2ProbeReport(
+                            tpmState, null, null, false, null, null), allowVirtualTpm: false);
+                    if (!explicitSoftwareConsent)
+                    {
+                        // Fail closed: an automatic decision is not the operator's consent to the software-key risk.
+                        Console.Error.WriteLine(
+                            "License installation key provisioning failed closed (software_provider_explicit_consent_required): " +
+                            "the TPM 2.0 provider is not usable ({0}). ReasonCode={1}. No key was created. " +
+                            "If the TPM cannot be enabled, read the software-key risk in docs/KEY_PROTECTION_AUTO_SELECTION.md and run again with {2}.",
+                            tpmState, tpmReasonCode, SoftwareConsentFlag);
+                        return 3;
+                    }
+
+                    Console.Error.WriteLine(
+                        "The TPM 2.0 provider is not usable ({0}); the software provider is selected with the operator's explicit consent ({1}). ReasonCode={2}. No private key was exported.",
+                        tpmState, SoftwareConsentFlag, tpmReasonCode);
+                    creationOptions = new WindowsCngLicenseInstallationKeyOptions
+                    {
+                        ProviderName = WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+                        KeyVersion = options.KeyVersion,
+                        MachineKey = options.MachineKey,
+                    };
+                    selectionReason = tpmReasonCode;
+                }
             }
             else
             {
-                var keyProtectionOptions = configuration
-                    .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
-                    .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>()
-                    ?? new Infrastructure.Licensing.KeyProtection.KeyProtectionOptions();
-                // The TPM-first attempt only applies when the TPM provider is the configured one.
-                // An explicitly configured software provider keeps the pre-existing explicit-consent
-                // contract below and is never silently created without it.
-                if (keyProtectionOptions.Enabled && keyProtectionOptions.AutoSelectProvider &&
-                    options.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName)
-                {
-                    try
-                    {
-                        var tpmCreated = WindowsCngLicenseInstallationKeyProvisioner.Create(
-                            options, provisioning.InstallationId, confirmSoftwareProviderRisk: false);
-                        Console.Out.WriteLine(JsonSerializer.Serialize(new
-                        {
-                            purpose = "license-installation-identity",
-                            algorithm = "ECDSA-P256-SHA256",
-                            installationId = provisioning.InstallationId,
-                            keyId = tpmCreated.KeyId,
-                            keyVersion = options.KeyVersion,
-                            provider = tpmCreated.ProviderName,
-                            assurance = tpmCreated.Assurance.ToString(),
-                            softwareProviderRiskAccepted = tpmCreated.SoftwareProviderRiskAccepted,
-                            publicKeyFingerprintSha256 = tpmCreated.PublicKeyFingerprint,
-                            osInstallationMarkerSha256 = tpmCreated.OsInstallationMarkerDigest,
-                            publicKeySubjectPublicKeyInfoBase64 = System.Convert.ToBase64String(
-                                tpmCreated.PublicKeySubjectPublicKeyInfo),
-                            selectionReason = Infrastructure.Licensing.KeyProtection.KeyProtectionReasonCodes.TpmOperational,
-                            createdAtUtc = DateTimeOffset.UtcNow,
-                        }, new JsonSerializerOptions { WriteIndented = true }));
-                        return 0;
-                    }
-                    catch (Exception exception) when (exception is CryptographicException or
-                        UnauthorizedAccessException or InvalidOperationException or
-                        System.ComponentModel.Win32Exception)
-                    {
-                        var tpmState = Infrastructure.Licensing.KeyProtection.Tpm2FailureClassification.ClassifyFailure(exception);
-                        var tpmReasonCode = Infrastructure.Licensing.KeyProtection.KeyProtectionProviderSelector.TpmReasonCode(
-                            new Infrastructure.Licensing.KeyProtection.Tpm2ProbeReport(
-                                tpmState, null, null, false, null, null), allowVirtualTpm: false);
-                        Console.Error.WriteLine(
-                            "The TPM 2.0 provider is not usable ({0}); selecting the software provider automatically. ReasonCode={1}. No private key was exported.",
-                            tpmState, tpmReasonCode);
-                        creationOptions = new WindowsCngLicenseInstallationKeyOptions
-                        {
-                            ProviderName = WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
-                            KeyVersion = options.KeyVersion,
-                            MachineKey = options.MachineKey,
-                        };
-                        selectionReason = tpmReasonCode;
-                        automaticSoftwareSelection = true;
-                    }
-                }
-                else
-                {
-                    selectionReason = "key_protection_configured_provider";
-                }
+                selectionReason = explicitSoftwareConsent
+                    ? "key_protection_explicit_software_consent"
+                    : "key_protection_configured_provider";
             }
 
-            // The automatic selection decision carries the software consent (it is reported in
-            // selectionReason and audited by the enrollment row); the explicit flag keeps the old
-            // configured-provider contract unchanged.
+            // Only the explicit flag carries the software consent.
+            if (RefusesSoftwareProvider(creationOptions.ProviderName, explicitSoftwareConsent, Console.Error))
+                return 3;
             var created = WindowsCngLicenseInstallationKeyProvisioner.Create(
                 creationOptions,
                 provisioning.InstallationId,
                 confirmSoftwareProviderRisk:
                     creationOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&
-                    (automaticSoftwareSelection || explicitSoftwareConsent));
+                    explicitSoftwareConsent);
 
             Console.Out.WriteLine(JsonSerializer.Serialize(new
             {

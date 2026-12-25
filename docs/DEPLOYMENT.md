@@ -10,6 +10,7 @@ scripts/smoke-published-app.sh /srv/faranou/release-2026-10-20   # اختیار�
 ```powershell
 pwsh scripts/publish.ps1 -Output D:\Deploy\Faranou\release-2026-10-20   # Windows
 ```
+- **بستهٔ مشتری (D-166):** کلیدهای عمومی فروشنده را با `--vendor-trust-file <public-keys.json>` (در PowerShell: `-VendorTrustFile`) همراه بسته کنید؛ بدون آن نصب تازه فقط با پیکربندی دستی کلیدها فعال می‌شود. هر بستهٔ ارتقا باید همهٔ kidهای قبلی را با همان مقدار داشته باشد.
 - ترتیب ثابت: `npm ci` ← typecheck و تست کلاینت ← `npm run build` ← بررسی آفلاین ← `dotnet publish` (net10.0، Release) ← بررسی خروجی (`wwwroot/app/index.html`، JS، CSS، فونت و تصاویر).
 - **محافظ پوشه خروجی:** مسیر پیش از هر حذف به مسیر مطلق و canonical تبدیل می‌شود. اسکریپت این مسیرها را رد می‌کند و چیزی حذف نمی‌کند: ریشه فایل‌سیستم/درایو، ریشه مخزن، پوشه خانه، پوشه جاری یا هر والد آن‌ها، هر مسیر داخل مخزن به‌جز `artifacts/<name>`، پیوند نمادین (یا مسیری زیر آن)، فایل، و پوشه غیرخالی که نشانگر `.faranou-publish-output` انتشار قبلی را ندارد. پیش‌فرض (`artifacts/publish`) همچنان کار می‌کند. Bash و PowerShell قواعد یکسان دارند و هر دو در CI تست می‌شوند (PowerShell روی Windows واقعی و روی Linux).
 
@@ -214,3 +215,11 @@ The Vendor host verifies license envelopes before using their entitlements for p
 - **هیچ جزئیات استثنایی در پاسخ:** بدنهٔ error همیشه پیام فارسی از کاتالوگ + فیلدهای پایدار است (`title`/`detail`/`errorCode`/`category`/`severity`/`userMessage`/`suggestedAction`/`correlationId`/`isRetryable`/`timestamp`/`source`)؛ نه exception، stack trace، connection string، SQL text، token یا secret. فایل‌های runtime/check در لاگ؛ جزئیات فقط در خطای لاگ (correlation id + Method + exception type + بدون متن exception).
 - **حساب runtime غیر Setup/Migration:** Runtime identity هیچ‌وقت db_owner / db_ddladmin / CREATE DATABASE ندارد و به آن ارتقا نمی‌یابد. ساخت/تکمیل دیتابیس فقط با حساب مستقل Setup/Migration (`VendorMigrationDb`) انجام می‌شود. راهنمای 503 `ddl_permission_denied` فقط این تمایز را یادآوری می‌کند.
 - **Frontend:** فرم‌ها فقط پیام curated server (userMessage) نمایش می‌دهند؛ correlationId پس از اعتبارسنجی و برای 4xx/5xx نشان داده می‌شود.
+
+### محدودیت‌های `DataPath` در نصاب ویندوز
+
+نصاب مالکیت و مجوزهای کل درخت داده را بازنویسی می‌کند (`icacls /T`)، پس این مسیرها را پیش از هر تغییری رد می‌کند: ریشهٔ درایو یا share، مسیر device، پوشه‌ای که برنامه داخل آن است، خود پوشه‌های مشترک (`Windows`، `Program Files`، `ProgramData`، `Users`، `Public`، پروفایل کاربر) و هر مسیر داخل `Windows`. پوشهٔ اختصاصی زیر آن‌ها (مثل `ProgramData\Faranou\Customer`) مجاز است.
+
+اگر نصبِ موجود از قبل یکی از این چیدمان‌ها را داشته باشد، به‌روزرسانی متوقف می‌شود و چیزی تغییر نمی‌کند. در این حالت دادن `-DataPath` دیگر کافی نیست؛ داده باید با یک رویهٔ جداگانه و بازبینی‌شده منتقل و `Licensing:DataDirectory` اصلاح شود.
+
+محدودیت‌های شناخته‌شده: پوشه‌های مشترک سطح پایین‌تر، اشتراک مدیریتی (`\\host\C$`) و junction در پوشهٔ والد تشخیص داده نمی‌شوند.

@@ -65,11 +65,13 @@ Server/Infrastructure/Licensing/KeyProtection/
 
 انتخاب قطعی است: ورودی یکسان → خروجی یکسان (تست «Restart سرویس» این را تثبیت می‌کند).
 
+پله‌های ۲ و ۳ کلید **نرم‌افزاری** می‌سازند؛ نردبان فقط روش را انتخاب و ReasonCode را گزارش می‌کند و **ساختن** کلید در این دو پله به رضایت صریح نیاز دارد (بند ۵). بدون رضایت، نتیجهٔ نردبان فقط در Diagnostics و پیام خطا ظاهر می‌شود و کلیدی ساخته نمی‌شود.
+
 ## ۵) حفاظت در حالت بدون TPM
 
 - کلید Installation Identity در «Microsoft Software Key Storage Provider» با `ExportPolicy=None`، `MachineKey` ساخته/خوانده می‌شود (همان قرارداد کلید موجود).
 - حالت Anchor و جدران داده با DPAPI (`ProtectedData.CurrentUser`) و entropy وابسته به Installation Identity حفاظت می‌شوند؛ یعنی Blob فقط در همان حساب سرویس و همان Installation باز می‌شود.
-- رضایت Software Provider از «تصمیم خودکار ثبت‌شده» می‌آید (ReasonCode در Log + ردیف Audit Enrollment)؛ نیازی به تنظیم دستی مشتری نیست. مسیر رضایت صریح قبلی (`--confirm-software-provider-risk`) حفظ شده است.
+- **رضایت Software Provider هرگز خودکار نیست** (D-166): انتخاب خودکار فقط بین «TPM» و «توقف» تصمیم می‌گیرد. وقتی TPM قابل استفاده نیست، کِریمونی `--license-installation-key create` با کد `software_provider_explicit_consent_required` و ReasonCode متوقف می‌شود، هیچ کلیدی نمی‌سازد و پرچم `--confirm-software-provider-risk` را نام می‌برد؛ فقط با همان پرچم کلید نرم‌افزاری ساخته و رضایت ثبت می‌شود. در فعال‌سازی نخست نیز همین قاعده برقرار است: نبود TPM بدون تیک رضایت کاربر همان کد را برمی‌گرداند و چیزی نوشته نمی‌شود؛ رضایت (پرچم یا تیک) در ردیف Audit Enrollment و Log (ReasonCode) ثبت می‌شود. حالت `Enabled=false` یا `AutoSelectProvider=false` قرارداد قبلی «Provider پیکربندی‌شده + رضایت صریح» را بی‌تغییر نگه می‌دارد.
 - کلید خصوصی Vendor هرگز در Customer قرار نمی‌گیرد و اعتبارسنجی امضای لایسنس در هر دو مسیر (TPM و جایگزین) **اجباری و بدون تغییر** است (`RevocationAwareLicenseEnvelopeValidator`).
 
 ## ۶) مهاجرت و Recovery

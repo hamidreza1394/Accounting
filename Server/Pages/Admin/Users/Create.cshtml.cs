@@ -79,6 +79,14 @@ public class CreateModel : Infrastructure.BasePageModelWithDatabaseContext
 				return Page();
 			}
 
+			await using var activationHold = await Infrastructure.Licensing.ActivationSqlLock.TryHoldOffActivationAsync(
+				DatabaseContext, Logger, HttpContext.RequestAborted);
+			if (activationHold is null)
+			{
+				AddToastError(message: Infrastructure.Licensing.ActivationSqlLock.BusyMessage);
+				return Page();
+			}
+
 			// **************************************************
 			var fixedEmailAddress =
 				Dtat.Utility.FixText

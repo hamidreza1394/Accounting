@@ -14,6 +14,7 @@ const allowed = new Set([
 	'/api/v1/licensing/activation/state',
 	'/api/v1/provisioning/enrollment/antiforgery',
 	'/api/v1/licensing/activation',
+	'/api/v1/licensing/activation/inspect',
 	'/api/v1/provisioning/enrollment/complete',
 ]);
 
@@ -21,7 +22,9 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown, calls:
 	vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
 		calls.push(url);
-		const result = handler(url, init);
+		// Unless a test says otherwise the file is an older one, which needs no administrator.
+		const result = handler(url, init) ??
+			(url === '/api/v1/licensing/activation/inspect' ? response({ companyName: 'شرکت نمونه', requiresAdministrator: false }) : undefined);
 		if (result === undefined) throw new Error(`Unexpected request: ${url}`);
 		return result;
 	}));
@@ -66,13 +69,102 @@ describe('First activation flow (anonymous)', () => {
 
 		// Built at run time so no credential-shaped literal is committed.
 		const password = ['Aa1', '!', Math.random().toString(36).slice(2, 12), 'zQ'].join('');
-		fireEvent.change(screen.getByLabelText(/گذرواژه جدید/), { target: { value: password } });
-		fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^گذرواژه جدید/), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: password } });
 		fireEvent.click(screen.getByRole('button', { name: 'تعیین گذرواژه مدیر' }));
 
 		const login = await screen.findByText('رفتن به صفحه ورود');
 		expect(login.getAttribute('href')).toBe('/Account/Login');
 		expect(posted.complete).toEqual({ username: 'admin.one', enrollmentToken: 'T'.repeat(43), newPassword: password });
+	});
+
+	it('asks for the administrator of a new file and activates without any token step', async () => {
+		let posted: { administrator?: unknown } = {};
+		const calls = stubFetch((url, init) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+			if (url === '/api/v1/licensing/activation/inspect') return response({ companyName: 'شرکت آزمایشی', requiresAdministrator: true });
+			if (url === '/api/v1/licensing/activation' && init?.method === 'POST') {
+				posted = JSON.parse(String(init.body));
+				return response({ alreadyActivated: false, companies: [{ companyReference: 'c1', companyName: 'شرکت آزمایشی', initialAdminUserName: 'local.admin' }] });
+			}
+		});
+		const { container } = render(<LicenseActivationPage />);
+		await screen.findByLabelText('محتوای بسته مجوز');
+		const input = container.querySelector('input[type=file]') as HTMLInputElement;
+		fireEvent.change(input, { target: { files: [new File(['{"a":1}'], 'activation.json', { type: 'application/json' })] } });
+		expect(await screen.findByText('شرکت آزمایشی')).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+
+		const password = ['Aa1', '!', Math.random().toString(36).slice(2, 12), 'zQ'].join('');
+		fireEvent.change(screen.getByLabelText(/^نام کاربری/), { target: { value: 'local.admin' } });
+		fireEvent.change(screen.getByLabelText(/^ایمیل/), { target: { value: 'local.admin@example.test' } });
+		fireEvent.change(screen.getByLabelText(/^گذرواژه/), { target: { value: password } });
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: `${password}x` } });
+		const button = screen.getByRole('button', { name: 'فعال‌سازی مجوز' });
+		fireEvent.click(button);
+		expect(await screen.findByText(/تکرار گذرواژه با گذرواژه یکسان نیست/)).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+
+		fireEvent.change(screen.getByLabelText(/^تکرار گذرواژه/), { target: { value: password } });
+		await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(button);
+
+		const login = await screen.findByText('رفتن به صفحه ورود');
+		expect(login.getAttribute('href')).toBe('/Account/Login');
+		expect(posted.administrator).toEqual({ userName: 'local.admin', email: 'local.admin@example.test', password });
+		expect(screen.queryByRole('button', { name: 'تعیین گذرواژه مدیر' })).toBeNull();
+		expect(calls).not.toContain('/api/v1/provisioning/enrollment/complete');
+	});
+
+	it.each([
+		['provisioning_package_expired', /مهلت استفاده از این فایل گذشته است/],
+		['provisioning_package_not_yet_valid', /ساعت سرور از زمان صدور فایل عقب‌تر است/],
+		['provisioning_installation_mismatch', /برای نصب دیگری صادر شده است/],
+		['provisioning_trusted_key_unknown', /به آن اعتماد ندارد/],
+		['provisioning_signature_invalid', /دست‌کاری شده است/],
+	])('explains an inspection refusal %s and sends no activation', async (code, message) => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+			if (url === '/api/v1/licensing/activation/inspect') return response({ detail: code }, 400);
+		});
+		render(<LicenseActivationPage />);
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
+		fireEvent.change(paste, { target: { value: '{"a":1}' } });
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+	});
+
+	it('shows the software-key risk only when the server asks, and resubmits with the consent', async () => {
+		const posted: { confirmSoftwareProviderRisk?: boolean }[] = [];
+		stubFetch((url, init) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+			if (url === '/api/v1/licensing/activation/inspect') return response({ companyName: 'شرکت آزمایشی', requiresAdministrator: false });
+			if (url === '/api/v1/licensing/activation' && init?.method === 'POST') {
+				posted.push(JSON.parse(String(init.body)));
+				return posted.length === 1
+					? response({ detail: 'software_provider_explicit_consent_required' }, 400)
+					: response({ alreadyActivated: false, companies: [] });
+			}
+		});
+		render(<LicenseActivationPage />);
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
+		fireEvent.change(paste, { target: { value: '{"a":1}' } });
+		expect(screen.queryByRole('checkbox')).toBeNull();
+		const button = screen.getByRole('button', { name: 'فعال‌سازی مجوز' });
+		fireEvent.click(button);
+
+		const checkbox = await screen.findByRole('checkbox');
+		expect(screen.getByText(/کلید سخت‌افزاری داخل تراشهٔ امنیتی می‌ماند/)).toBeTruthy();
+		fireEvent.click(checkbox);
+		await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(button);
+
+		expect(await screen.findByText('رفتن به صفحه ورود')).toBeTruthy();
+		expect(posted.map((body) => body.confirmSoftwareProviderRisk)).toEqual([false, true]);
 	});
 
 	it('maps a server error code to Persian guidance without echoing details', async () => {

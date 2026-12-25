@@ -610,7 +610,7 @@ public sealed class CustomerProvisioningPackageValidatorTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(6)]
+    [InlineData(7)]
     [InlineData(99)]
     public void UnknownSchemaVersion_IsRejectedEvenWhenOptedIn(int version)
     {

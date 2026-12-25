@@ -9,5 +9,11 @@ namespace Faranou.Licensing.Contracts;
 /// </summary>
 public sealed record SubjectEntitlementEnforcementPolicy(bool Enabled, string? ExpectedDeploymentModel)
 {
+	/// <summary>
+	/// The mode this host actually runs in, including the implicit default. Used only for a v2 payload that carries
+	/// <c>deploymentModel</c>; null outside a host (tools and contract checks), where nothing is compared.
+	/// </summary>
+	public string? HostDeploymentModel { get; init; }
+
 	public static SubjectEntitlementEnforcementPolicy Disabled { get; } = new(false, null);
 }

@@ -634,8 +634,9 @@ public sealed class PayloadV3ContractTests
 		Assert.True(CanonicalJson.TryParsePayload(v2, out _, out var error), error);
 		Assert.False(CanonicalJson.TryParsePayload(withSubject, out _, out var subjectError));
 		Assert.Equal("payload_json_invalid", subjectError);
-		Assert.False(CanonicalJson.TryParsePayload(withDeployment, out _, out var deploymentError));
-		Assert.Equal("payload_json_invalid", deploymentError);
+		// deploymentModel is an optional v2 member; out of its canonical position it still fails the canonical check.
+		Assert.True(CanonicalJson.TryParsePayload(withDeployment, out var parsed, out var deploymentError), deploymentError);
+		Assert.NotEqual(withDeployment, CanonicalJson.SerializePayload(parsed!));
 	}
 
 	[Fact]

@@ -136,6 +136,8 @@ public static class ModuleEnforcementRegistry
         new(typeof(DatabaseTopologyStartupSnapshot), "Reads database topology configuration only."),
         new(typeof(Infrastructure.Licensing.KeyProtection.KeyProtectionDiagnosticsHostedService),
             "Writes the secret-free key-protection selection report only; reads no module-owned data."),
+        new(typeof(Infrastructure.Licensing.InstallationIdentityRecoveryService),
+            "Restores a lost installation ID from the installed license; reads no module-owned data."),
     ];
 
     private static ModuleDirectOperation Trade(Type serviceType) =>
