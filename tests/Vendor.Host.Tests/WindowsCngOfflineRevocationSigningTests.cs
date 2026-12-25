@@ -23,8 +23,13 @@ public sealed class WindowsCngOfflineRevocationSigningTests
     public async Task SignsExactCanonicalBytesAndVerifiesAgainstTheIndependentRevocationTrustStore()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var payload = System.Text.Encoding.UTF8.GetBytes(
-            """{"formatVersion":1,"listId":"abc","sequence":1,"revokedLicenseIds":[]}""");
+        // The payload is built by the REAL canonical serializer so the signature test exercises the
+        // same bytes a real snapshot production would hand to the signer.
+        var now = DateTimeOffset.UtcNow;
+        var payloadJson = OfflineRevocationListValidator.Serialize(new OfflineRevocationList(
+            OfflineRevocationListValidator.CurrentSchemaVersion,
+            Guid.NewGuid().ToString("N"), 1, now, now.AddDays(1), Array.Empty<string>()));
+        var payload = System.Text.Encoding.UTF8.GetBytes(payloadJson);
         var provider = CreateProvider(key);
 
         var result = await provider.SignAsync(payload);
@@ -39,7 +44,7 @@ public sealed class WindowsCngOfflineRevocationSigningTests
             OfflineRevocationListValidator.CurrentSchemaVersion,
             result.KeyId!,
             result.Algorithm!,
-            System.Text.Encoding.UTF8.GetString(payload),
+            payloadJson,
             Convert.ToBase64String(result.Signature.Span));
         var trustStore = new OfflineRevocationSigningTrustStore(
         [
