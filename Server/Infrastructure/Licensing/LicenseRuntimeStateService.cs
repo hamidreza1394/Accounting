@@ -40,6 +40,12 @@ public sealed class LicenseRuntimeStateService(
     public async Task<LicenseRuntimeStateSnapshot> ResolveAsync(CancellationToken cancellationToken = default)
     {
         var deploymentMode = options.Value.NormalisedDeploymentMode;
+        if (options.Value.DevelopmentTestBypass)
+        {
+            return new LicenseRuntimeStateSnapshot(
+                LicenseRuntimeState.Active, deploymentMode, null, null, null, DateTimeOffset.UtcNow);
+        }
+
         var installationId = settings.Value.InstallationId;
         var result = string.IsNullOrWhiteSpace(installationId)
             ? CustomerLicenseRuntimeResult.Rejected("license_missing")

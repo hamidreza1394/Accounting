@@ -24,6 +24,12 @@ public sealed class LicenseRuntimeGateOptions
 
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// TEMPORARY (branch-only, do not merge): treats the installation as licensed so the customer host can be
+    /// tested while Vendor-side licensing is unfinished. Startup rejects it outside Development.
+    /// </summary>
+    public bool DevelopmentTestBypass { get; set; }
+
     /// <summary>Deployment mode from <see cref="LicenseDeploymentModes"/>; decides expiry behaviour.</summary>
     public string DeploymentMode { get; set; } = LicenseDeploymentModes.Dedicated;
 

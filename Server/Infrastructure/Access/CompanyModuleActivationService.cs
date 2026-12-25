@@ -123,6 +123,8 @@ public sealed class CompanyModuleActivationService
     private readonly TimeProvider _timeProvider;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
     private readonly string _deploymentMode;
+    // TEMPORARY (branch-only): see LicenseRuntimeGateOptions.DevelopmentTestBypass.
+    private readonly bool _testBypass;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
@@ -139,6 +141,7 @@ public sealed class CompanyModuleActivationService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
         _deploymentMode = runtimeGateOptions?.Value?.DeploymentMode ?? LicenseDeploymentModes.Dedicated;
+        _testBypass = runtimeGateOptions?.Value?.DevelopmentTestBypass == true;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -170,7 +173,7 @@ public sealed class CompanyModuleActivationService
             companyScope.CompanyId,
             companyScope.TenantId,
             licenseContext.BoundCompanyReference,
-            licenseContext.RuntimeResult.IsUsable,
+            _testBypass || licenseContext.RuntimeResult.IsUsable,
             licenseContext.RuntimeResult.Status?.ToString(),
             licenseContext.RuntimeResult.ErrorCode,
             items);
@@ -197,6 +200,9 @@ public sealed class CompanyModuleActivationService
         var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        if (_testBypass)
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
 
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
@@ -258,6 +264,9 @@ public sealed class CompanyModuleActivationService
         var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        if (_testBypass)
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
 
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
@@ -776,10 +785,10 @@ public sealed class CompanyModuleActivationService
             subsystemCode,
             title,
             scope,
-            entitlement.Allowed,
-            entitlement.DenyCode,
-            isActivatedInCompany,
-            isEffectivelyEnabled,
+            _testBypass || entitlement.Allowed,
+            _testBypass ? null : entitlement.DenyCode,
+            _testBypass || isActivatedInCompany,
+            _testBypass || isEffectivelyEnabled,
             validRow?.Source,
             validRow is null ? null : DateTime.SpecifyKind(validRow.UpdatedAtUtc, DateTimeKind.Utc),
             validRow?.UpdatedByUserId,

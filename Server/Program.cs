@@ -552,7 +552,8 @@ if (!setupRequired)
 // runtime gate allow-lists only /DatabaseSetup, and customer APIs are not mapped until setup ends.
 Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
     builder.Services,
-    builder.Configuration);
+    builder.Configuration,
+    builder.Environment.IsDevelopment());
 
 // Anonymous first activation (D-142): default OFF; never implied by the environment.
 if (OperatingSystem.IsWindows())

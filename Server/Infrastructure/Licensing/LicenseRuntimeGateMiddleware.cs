@@ -509,7 +509,8 @@ public static class LicenseRuntimeGateServiceCollectionExtensions
 {
     public static IServiceCollection AddLicenseRuntimeGate(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        bool isDevelopment = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
@@ -530,6 +531,9 @@ public static class LicenseRuntimeGateServiceCollectionExtensions
                 gate => string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Dedicated, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase),
                 "Licensing:DeploymentMode must be either Dedicated or Cloud.")
+            .Validate(
+                gate => !gate.DevelopmentTestBypass || isDevelopment,
+                "Licensing:RuntimeGate:DevelopmentTestBypass is allowed only in the Development environment.")
             .ValidateOnStart();
 
         services.AddScoped<ILicenseRuntimeStateService, LicenseRuntimeStateService>();
