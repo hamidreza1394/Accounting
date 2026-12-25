@@ -84,6 +84,9 @@ function QuickView({ row, onClose, onEdit }: { row: ListRow; onClose: () => void
   );
 }
 
+/** As `MaxUnitName` on the server. */
+const maxNameLength = 100;
+
 const config: RecordListConfig<ListRow> = {
   route: unitsRoute,
   crumb: 'انبار ‹ اطلاعات پایه ‹ فهرست‌ها',
@@ -121,8 +124,10 @@ const config: RecordListConfig<ListRow> = {
   async copy(row, periodId, all) {
     const detail = await loadUnit(row.id);
     const taken = new Set(all.map((other) => normalizedName(other.name)));
-    let name = `${detail.name} (رونوشت)`;
-    for (let n = 2; taken.has(normalizedName(name)); n += 1) name = `${detail.name} (رونوشت ${fa(n)})`;
+    /** The original title gives way to the suffix, within the server's length limit. */
+    const copyName = (suffix: string) => `${detail.name.slice(0, maxNameLength - suffix.length).trimEnd()}${suffix}`;
+    let name = copyName(' (رونوشت)');
+    for (let n = 2; taken.has(normalizedName(name)); n += 1) name = copyName(` (رونوشت ${fa(n)})`);
     // Notes and messages belong to the original.
     await saveUnit(null, periodId, null, {
       name,
