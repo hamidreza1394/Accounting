@@ -474,6 +474,44 @@ describe('WarehouseForm items', () => {
     expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
   });
 
+  it('keeps the blank rows of two places apart', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
+    await place(/^الف\s*[۰-۹]/);
+    await add();
+    await place(/^ب\s*[۰-۹]/);
+    await add();
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(2);
+
+    // Removing one blank row (the selected one) must leave the other.
+    await place(/^ب\s*[۰-۹]/);
+    await user.click(screen.getByRole('textbox', { name: 'محل ردیف جدید' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('selects and clears only the rows the search shows', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'مهره' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+    const all = screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }) as HTMLInputElement;
+
+    await user.click(all);
+    expect(all.checked).toBe(true);
+    await user.click(all);
+    expect(all.checked).toBe(false);
+
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+    expect((screen.getByRole('checkbox', { name: 'مهره' }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it('locks an open place editor while the warehouse is being saved', async () => {
     const { user } = show([item()]);
     await openItems(user);

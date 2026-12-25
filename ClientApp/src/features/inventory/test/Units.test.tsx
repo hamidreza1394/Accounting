@@ -53,8 +53,19 @@ describe('UnitForm', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('عنوان، بعد سنجش');
   });
 
+  it('names the missing reason of a unit that is not active before sending it', async () => {
+    stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await screen.findByLabelText(/^عنوان \*/);
+
+    await userEvent.click(screen.getByRole('button', { name: /غیرفعال/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('دلیل تغییر وضعیت');
+  });
+
   it('saves a change with the version it read and shows the refusal of the server', async () => {
-    stubApi({
+    const api = stubApi({
       ...antiforgeryRoute,
       'GET /api/v1/inventory/units/options': { status: 200, body: options },
       'GET /api/v1/inventory/units/u1': { status: 200, body: detail },
@@ -71,5 +82,7 @@ describe('UnitForm', () => {
 
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(name).toHaveValue('کیلوگرم صنعتی');
+    const put = api.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ name: 'کیلوگرم صنعتی', rowVersion: 'v1' });
   });
 });

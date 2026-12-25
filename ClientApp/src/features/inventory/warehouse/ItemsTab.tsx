@@ -50,17 +50,18 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   const inPlace = items.filter((item) => place === null || !useLocations || item.location === place);
   const chosen = items.filter((item) => picked.has(item.productId));
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
-  const patch = (productId: string, next: Partial<WarehouseItem>) =>
-    change(items.map((item) => (item.productId === productId ? { ...item, ...next } : item)));
+  /** Matched by identity: blank rows all have an empty product id. */
+  const patch = (row: WarehouseItem, next: Partial<WarehouseItem>) =>
+    change(items.map((item) => (item === row ? { ...item, ...next } : item)));
 
   const loadProducts = async (query: string) => {
     const found = (await loadCatalog(query)).items.filter((product) => !items.some((item) => item.productId === product.id));
     for (const product of found) offered.current.set(product.id, product);
     return found.map((product) => ({ value: product.id, code: product.code, label: product.name }));
   };
-  const pickProduct = (id: string | null) => {
+  const pickProduct = (row: WarehouseItem, id: string | null) => {
     const product = id ? offered.current.get(id) : undefined;
-    if (product) patch('', { productId: product.id, code: product.code, name: product.name, group: product.group });
+    if (product) patch(row, { productId: product.id, code: product.code, name: product.name, group: product.group });
   };
   const addRow = () =>
     change([...items, { productId: '', code: '', name: '', group: '', location: place ?? '', minQuantity: '', maxQuantity: '', otherWarehouses: [] }]);
@@ -75,7 +76,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       value={item[key]}
       onChange={(event) => {
         const value = latinDigits(event.target.value).replace('٫', '.');
-        if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item.productId, { [key]: value });
+        if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item, { [key]: value });
       }}
     />
   );
@@ -85,14 +86,6 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     {
       head: 'انتخاب',
       width: 'w-10',
-      header: (
-        <input
-          type="checkbox"
-          aria-label="انتخاب همهٔ کالاها"
-          checked={inPlace.length > 0 && inPlace.every((item) => picked.has(item.productId))}
-          onChange={(event) => setPicked(new Set(event.target.checked ? shown.map((item) => item.productId) : []))}
-        />
-      ),
       view: (item) =>
         item.productId ? (
           <input
@@ -117,7 +110,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       problem: (item) => (item.productId ? null : 'کالا الزامی است.'),
       edit: (item) =>
         item.productId ? undefined : (
-          <SearchableCombobox aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={pickProduct} />
+          <SearchableCombobox aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={(id) => pickProduct(item, id)} />
         ),
     },
     ...(show('place')
@@ -128,7 +121,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
             view: (item: WarehouseItem) => item.location || '—',
             text: (item: WarehouseItem) => item.location,
             edit: (item: WarehouseItem) => (
-              <input className="in" aria-label={`محل ${title(item) || 'ردیف جدید'}`} maxLength={100} disabled={readOnly} value={item.location} onChange={(event) => patch(item.productId, { location: event.target.value })} />
+              <input className="in" aria-label={`محل ${title(item) || 'ردیف جدید'}`} maxLength={100} disabled={readOnly} value={item.location} onChange={(event) => patch(item, { location: event.target.value })} />
             ),
           },
         ]
@@ -163,6 +156,23 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     },
   ];
   const shown = inPlace.filter((item) => matchesFind(columns, item, find));
+  const shownIds = shown.map((item) => item.productId).filter(Boolean);
+  /** Select-all needs the rows the search left, so it is added once they are known. */
+  columns[0]!.header = (
+    <input
+      type="checkbox"
+      aria-label="انتخاب همهٔ کالاها"
+      checked={shownIds.length > 0 && shownIds.every((id) => picked.has(id))}
+      onChange={(event) => {
+        const next = new Set(picked);
+        for (const id of shownIds) {
+          if (event.target.checked) next.add(id);
+          else next.delete(id);
+        }
+        setPicked(next);
+      }}
+    />
+  );
 
   const saveName = () => {
     if (!naming || readOnly) return;
@@ -332,7 +342,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               addRefusal={canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
               onAdd={addRow}
               onRemove={(item) => {
-                change(items.filter((other) => other.productId !== item.productId));
+                change(items.filter((other) => other !== item));
                 setPicked((current) => new Set([...current].filter((id) => id !== item.productId)));
               }}
             />

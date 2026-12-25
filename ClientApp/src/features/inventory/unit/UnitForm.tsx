@@ -238,7 +238,11 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
     }
   };
 
-  const missing = [!draft.name.trim() && 'عنوان', !draft.dimension && 'بعد سنجش'].filter(Boolean);
+  const missing = [
+    !draft.name.trim() && 'عنوان',
+    !draft.dimension && 'بعد سنجش',
+    draft.status !== 'active' && !draft.statusReason.trim() && 'دلیل تغییر وضعیت',
+  ].filter(Boolean);
 
   const save = (after: After) =>
     run(async () => {
