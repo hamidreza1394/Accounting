@@ -226,10 +226,15 @@ public sealed class VendorActivationBundleAssembler(
     /// </summary>
     public const string SnapshotExpiredError = "activation_bundle_revocation_snapshot_expired";
 
-    /// <summary>The snapshot errors the replacement path (ledger reuse or a fresh allocation) may recover from.</summary>
+    /// <summary>The snapshot errors the replacement path (ledger reuse or a fresh allocation) may recover from.
+    /// An untrusted KEY is a Vendor-side key-policy event (retired/removed/rotated signing key): the
+    /// replacement rebuilds from the current revoked state, keeps the sequence high-water mark and
+    /// the fresh envelope is verified against the CURRENT trust store, so a retired key is never
+    /// re-trusted (CodeRabbit round 3). Corruption, malformed payloads and bad signatures stay fail-closed.</summary>
     private static bool IsRecoverableSnapshotError(string? error) =>
         error is "activation_bundle_revocation_snapshot_missing"
             or "activation_bundle_revocation_snapshot_stale"
+            or "activation_bundle_revocation_key_untrusted"
             or SnapshotExpiredError;
 
     private (OfflineRevocationListEnvelope? Envelope, OfflineRevocationList? List, string? Error) ReadStoredSnapshot(
@@ -261,7 +266,8 @@ public sealed class VendorActivationBundleAssembler(
                 ledger.LastEnvelopeJson, ledger.LastEnvelopeKeyId, ledger.LastEnvelopePayloadSha256, license, now);
             if (error is null)
                 return (envelope!, list!);
-            // missing/stale/expired envelope content is the expected advance; a corrupt or untrusted one fails closed.
+            // missing/stale/expired envelope content is the expected advance; an untrusted key is a
+            // key-policy event the replacement path recovers from; corrupt/untrusted SIGNATURE fails closed.
             if (!IsRecoverableSnapshotError(error))
                 return null;
         }
@@ -305,8 +311,10 @@ public sealed class VendorActivationBundleAssembler(
 
             if (!IsRecoverableSnapshotError(lockedError))
             {
-                // Same fail-closed policy as the unlocked pre-check: a corrupt or untrusted ledger
-                // envelope is never replaced silently.
+                // Same fail-closed policy as the unlocked pre-check: a corrupt ledger envelope with
+                // an untrusted SIGNATURE is never replaced silently. An untrusted KEY (retired or
+                // rotated signing key) reaches the replacement below with the sequence high-water
+                // mark retained.
                 await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 return null;
             }

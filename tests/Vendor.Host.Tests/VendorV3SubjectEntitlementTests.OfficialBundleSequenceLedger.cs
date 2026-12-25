@@ -229,4 +229,63 @@ public sealed partial class VendorV3SubjectEntitlementTests
             world.Db, VendorOfflineRevocationSequence.RevocationFloor, ct);
         Assert.Equal(VendorActivationBundleAssembler.BaselineSequence + 1, nextRevocationSequence);
     }
+
+    /// <summary>CodeRabbit round 3: retiring the revocation signing key must not strand bundle
+    /// refresh. A ledger envelope signed by a key that is no longer trusted is replaced by a fresh
+    /// snapshot with a HIGHER monotonic sequence, signed by the currently trusted key and rebuilt
+    /// from the current revoked state; the retired key is never re-trusted and the old sequence
+    /// stays the high-water mark.</summary>
+    [Fact]
+    public async Task OfficialBundle_Assembler_ReplacesALedgerEnvelopeSignedByARetiredKey_WithAFreshTrustedSnapshot()
+    {
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false, packageSignedAtUtc: LedgerClock);
+        if (world is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
+
+        // Simulate an earlier ledger generation signed by a key that has since been retired: its
+        // KeyId is NOT in the assembler's trust store, the sequence advanced to 4, and the envelope
+        // itself is well-formed and unexpired (only the key policy changed).
+        using var retiredKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        const string retiredKeyId = "vendor-rev-retired-kid";
+        var retiredEnvelope = await new VendorOfflineRevocationSnapshotFactory(
+                new NamedRevocationSigner(retiredKey, retiredKeyId), LedgerClockTime)
+            .CreateAsync(4, Array.Empty<string>(), TimeSpan.FromDays(30), ct);
+        Assert.True(retiredEnvelope.Succeeded, retiredEnvelope.ErrorCode);
+        world.Db.OfflineRevocationLedgers.Add(new VendorOfflineRevocationLedger
+        {
+            Id = VendorOfflineRevocationLedger.SingletonId,
+            LastIssuedSequence = 4,
+            LastEnvelopeJson = JsonSerializer.Serialize(retiredEnvelope.Envelope, VendorOfflineRevocationSequence.EnvelopeJsonOptions),
+            LastEnvelopeKeyId = retiredKeyId,
+            LastEnvelopeAlgorithm = LicenseAlgorithms.EcdsaP256Sha256,
+            LastEnvelopePayloadSha256 = VendorOfflineRevocationSequence.Sha256Hex(retiredEnvelope.Envelope!.PayloadJson),
+            LastEnvelopeIssuedAtUtc = LedgerClock,
+            CreatedAtUtc = LedgerClock,
+            UpdatedAtUtc = LedgerClock,
+        });
+        await world.Db.SaveChangesAsync(ct);
+        world.Db.ChangeTracker.Clear();
+
+        var result = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
+            .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
+        Assert.True(result.Succeeded, result.ErrorCode);
+
+        // The replacement is signed by the CURRENTLY trusted key and continues ABOVE the retired
+        // generation's sequence (high-water mark retained, never reused).
+        using var payload = JsonDocument.Parse(result.Bundle!.RevocationSnapshot!.PayloadJson);
+        Assert.Equal(5, payload.RootElement.GetProperty("sequence").GetInt64());
+        Assert.Equal(ActivationRevocationKid, result.Bundle!.RevocationSnapshot!.KeyId);
+        var ledger = await world.Db.OfflineRevocationLedgers.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(5, ledger.LastIssuedSequence);
+        Assert.Equal(ActivationRevocationKid, ledger.LastEnvelopeKeyId);
+    }
+
+    /// <summary>Revocation signer with an explicit KeyId, for simulating a retired/rotated key generation.</summary>
+    private sealed class NamedRevocationSigner(ECDsa key, string keyId) : IOfflineRevocationSigningProvider
+    {
+        public ValueTask<LicenseSigningResult> SignAsync(ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(LicenseSigningResult.Success(keyId, LicenseAlgorithms.EcdsaP256Sha256,
+                key.SignData(canonicalPayload.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+    }
 }

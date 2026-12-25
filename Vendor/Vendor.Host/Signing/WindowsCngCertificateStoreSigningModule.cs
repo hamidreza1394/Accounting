@@ -161,16 +161,19 @@ public sealed class WindowsCngCertificateStoreSigningModule(
     }
 
     /// <summary>
-    /// Scoped options validation for ONE requested purpose: the optional offline-revocation entry
-    /// validates (and fails closed) only in its own scope, while a malformed revocation entry
-    /// cannot disable the core purposes (CodeRabbit round 2 — the configuration isolation matches
-    /// the advertised purpose isolation).
+    /// Scoped options validation for ONE requested purpose. The scope is chosen by WHICH configured
+    /// purpose instance the caller used (the providers pass the option instances), never by KeyId
+    /// equality: a revocation entry whose KeyId collides with a core purpose must not reroute that
+    /// core purpose into revocation validation (CodeRabbit round 3). The optional offline-revocation
+    /// entry validates (and fails closed) only in its own scope, while a malformed revocation entry
+    /// cannot disable the core purposes.
     /// </summary>
-    private void ValidateOptionsForRequestedKey(
+    internal void ValidateOptionsForRequestedKey(
         WindowsCngSigningKeyOptions key, bool isProduction, bool isWindowsHost)
     {
-        if (_options.OfflineRevocationKey is not null &&
-            string.Equals(key.KeyId, _options.OfflineRevocationKey.KeyId, StringComparison.Ordinal))
+        if (key is not null &&
+            ReferenceEquals(key, _options.OfflineRevocationKey) &&
+            _options.OfflineRevocationKey is not null)
         {
             _options.ValidateRevocationKey(isProduction, isWindowsHost);
             return;
@@ -181,13 +184,17 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
     /// <summary>
     /// True when the certificate's public key equals another configured purpose's public key (SPKI
-    /// comparison only; actual key separation, not just distinct thumbprints or KeyIds).
+    /// comparison only; actual key separation, not just distinct thumbprints or KeyIds). An entry
+    /// whose certificate cannot be referenced yet (blank thumbprint) is skipped locally: it is
+    /// unusable for its own purpose and must never fail another purpose's lookup (CodeRabbit round 3).
     /// </summary>
     private bool PublicKeySharedWithAnotherPurpose(X509Certificate2 certificate, WindowsCngSigningKeyOptions key)
     {
         foreach (var other in new[] { _options.LicenseKey, _options.ProvisioningKey, _options.OperationalCommandKey, _options.OfflineRevocationKey })
         {
-            if (other is null || string.Equals(other.KeyId, key.KeyId, StringComparison.Ordinal))
+            if (other is null ||
+                string.IsNullOrWhiteSpace(other.Thumbprint) ||
+                string.Equals(other.KeyId, key.KeyId, StringComparison.Ordinal))
                 continue;
             using var otherCertificate = FindConfiguredCertificate(other);
             if (otherCertificate is not null &&
@@ -231,7 +238,7 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
         if (_options.OperationalCommandKey is null)
         {
-            return true;
+            return HealthAfterOptionalRevocationCrossCheck(licenseCertificate, provisioningCertificate, null);
         }
 
         using var commandCertificate = FindConfiguredCertificate(_options.OperationalCommandKey);
@@ -240,10 +247,38 @@ public sealed class WindowsCngCertificateStoreSigningModule(
             return false;
         }
 
-        return WindowsCngCertificatePolicy.ValidateStructural(commandCertificate, now) is null &&
-               WindowsCngCertificatePolicy.ValidatePrivateKey(commandCertificate, requireMachineKey: _environment.IsProduction()) is null &&
-               !WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, commandCertificate) &&
-               !WindowsCngCertificatePolicy.HaveSamePublicKey(provisioningCertificate, commandCertificate);
+        if (WindowsCngCertificatePolicy.ValidateStructural(commandCertificate, now) is not null ||
+            WindowsCngCertificatePolicy.ValidatePrivateKey(commandCertificate, requireMachineKey: _environment.IsProduction()) is not null ||
+            WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, commandCertificate) ||
+            WindowsCngCertificatePolicy.HaveSamePublicKey(provisioningCertificate, commandCertificate))
+        {
+            return false;
+        }
+
+        return HealthAfterOptionalRevocationCrossCheck(licenseCertificate, provisioningCertificate, commandCertificate);
+    }
+
+    /// <summary>
+    /// Core health must reflect what signing actually enforces: when the optional revocation
+    /// certificate RESOLVES in the store, a shared underlying key with any core purpose means the
+    /// signing path refuses those purposes, so health reports it. An absent or unresolvable
+    /// optional certificate stays out of core health (configuration isolation, CodeRabbit round 3).
+    /// </summary>
+    private bool HealthAfterOptionalRevocationCrossCheck(
+        X509Certificate2 licenseCertificate, X509Certificate2 provisioningCertificate, X509Certificate2? commandCertificate)
+    {
+        var revocationKey = _options.OfflineRevocationKey;
+        if (revocationKey is null || string.IsNullOrWhiteSpace(revocationKey.Thumbprint))
+            return true;
+
+        using var revocationCertificate = FindConfiguredCertificate(revocationKey);
+        if (revocationCertificate is null)
+            return true;
+
+        return !WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, revocationCertificate) &&
+               !WindowsCngCertificatePolicy.HaveSamePublicKey(provisioningCertificate, revocationCertificate) &&
+               (commandCertificate is null ||
+                !WindowsCngCertificatePolicy.HaveSamePublicKey(commandCertificate, revocationCertificate));
     }
 
     private LicenseSigningResult SignCore(WindowsCngSigningKeyOptions key, byte[] canonicalPayload)

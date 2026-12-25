@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence.Auditing;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -158,6 +160,40 @@ public sealed class WindowsCngOfflineRevocationSigningTests
         colliding.ValidateCoreKeys(isProduction: false, isWindowsHost: true);
     }
 
+    /// <summary>CodeRabbit round 3 (scope selection): the validation scope follows WHICH configured
+    /// purpose instance the caller used, never KeyId equality — a revocation entry whose KeyId
+    /// collides with a core purpose must not reroute that core purpose into revocation validation,
+    /// and a blank revocation thumbprint stays scoped to the revocation purpose.</summary>
+    [Fact]
+    public void ConfigurationPolicy_ValidationScopeFollowsTheConfiguredPurposeInstance_NotTheKeyId()
+    {
+        var options = new WindowsCngSigningOptions
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1", Thumbprint = new string('a', 40) },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1", Thumbprint = new string('b', 40) },
+        };
+        var module = new WindowsCngCertificateStoreSigningModule(
+            Options.Create(options),
+            new OfflineRevocationTestHostEnvironment(),
+            NullLogger<WindowsCngCertificateStoreSigningModule>.Instance);
+
+        // Duplicate revocation KeyId (same as the license) with a valid thumbprint: the revocation
+        // entry itself is invalid, but the LICENSE purpose instance must still pass core scope.
+        options.OfflineRevocationKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1", Thumbprint = new string('c', 40) };
+        Assert.Throws<InvalidOperationException>(() =>
+            module.ValidateOptionsForRequestedKey(options.OfflineRevocationKey!, isProduction: false, isWindowsHost: true));
+        module.ValidateOptionsForRequestedKey(options.LicenseKey, isProduction: false, isWindowsHost: true);
+        module.ValidateOptionsForRequestedKey(options.ProvisioningKey, isProduction: false, isWindowsHost: true);
+
+        // A blank revocation thumbprint is unusable for the revocation purpose only; core purposes
+        // are unaffected and the key-separation lookup skips the unresolvable entry.
+        options.OfflineRevocationKey = new WindowsCngSigningKeyOptions { KeyId = KeyId, Thumbprint = "  " };
+        Assert.Throws<InvalidOperationException>(() =>
+            module.ValidateOptionsForRequestedKey(options.OfflineRevocationKey!, isProduction: false, isWindowsHost: true));
+        module.ValidateOptionsForRequestedKey(options.LicenseKey, isProduction: false, isWindowsHost: true);
+    }
+
     private static WindowsCngOfflineRevocationSigningProvider CreateProvider(
         ECDsa key, IVendorAuditWriter? audit = null) => new(
         new FixedKeySigningModule(key),
@@ -221,6 +257,14 @@ public sealed class WindowsCngOfflineRevocationSigningTests
             LastActionCode = request.ActionCode;
             return Task.FromResult(new VendorAuditWriteResult(Guid.NewGuid(), new string('a', 64), new string('b', 64)));
         }
+    }
+
+    private sealed class OfflineRevocationTestHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "Faranou.Vendor.Host.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private sealed class AlwaysFailingAuditWriter : IVendorAuditWriter
