@@ -10,7 +10,9 @@ namespace Template.Tests.Integration;
 
 /// <summary>
 /// The activation keys follow the one central provider decision (the same selector the identity enrollment
-/// uses), and a software key — selected automatically or configured — needs the operator's explicit consent.
+/// uses). D-168: with automatic selection the decision itself is the auditable software-consent record, so a
+/// TPM-less machine selects the software provider without a confirmation; a manually configured (non-automatic)
+/// software provider still needs the explicit consent.
 /// </summary>
 public sealed class ActivationKeyConsentTests
 {
@@ -47,21 +49,16 @@ public sealed class ActivationKeyConsentTests
         Assert.Equal(Tpm, Resolve(true, Select(TpmAvailabilityState.Operational), consented).Provider);
 
     [Fact]
-    public void AnUnusableTpm_WithoutConsent_SelectsNoSoftwareKey()
+    public void AnUnusableTpm_WithoutConsent_SelectsTheSoftwareKeyAutomatically()
     {
-        var (provider, error) = Resolve(true, Select(TpmAvailabilityState.Absent), consented: false);
-
-        Assert.Null(provider);
-        Assert.IsType<SoftwareKeyConsentRequiredException>(error);
-    }
-
-    [Fact]
-    public void AnUnusableTpm_WithConsent_SelectsTheSoftwareKey() =>
+        // D-168: the automatic fallback is the audited consent record — no confirmation is required.
+        Assert.Equal(Software, Resolve(true, Select(TpmAvailabilityState.Absent), consented: false).Provider);
         Assert.Equal(Software, Resolve(true, Select(TpmAvailabilityState.Absent), consented: true).Provider);
+    }
 
     /// <summary>
     /// The virtual-TPM policy of the enrollment applies to activation too: an operational vTPM is not used
-    /// (the enrollment would look for a software key), so the decision is the software provider with consent.
+    /// (the enrollment would look for a software key), so the decision is the audited software fallback (D-168).
     /// </summary>
     [Fact]
     public void AVirtualTpm_FollowsTheSelectorPolicy_NotTheConfiguredProvider()
@@ -69,7 +66,7 @@ public sealed class ActivationKeyConsentTests
         var rejected = Select(TpmAvailabilityState.Operational, virtualTpm: true);
         Assert.Equal(KeyProtectionReasonCodes.TpmVirtualRejected, rejected.ReasonCode);
 
-        Assert.IsType<SoftwareKeyConsentRequiredException>(Resolve(true, rejected, consented: false).Error);
+        Assert.Equal(Software, Resolve(true, rejected, consented: false).Provider);
         Assert.Equal(Software, Resolve(true, rejected, consented: true).Provider);
         Assert.Equal(Tpm, Resolve(true, Select(TpmAvailabilityState.Operational, virtualTpm: true, allowVirtualTpm: true), false).Provider);
     }
@@ -99,16 +96,23 @@ public sealed class ActivationKeyConsentTests
         Assert.Equal(Software, Resolve(false, null, consented: true, configured: Software).Provider);
     }
 
-    [Theory]
-    [InlineData(true, Tpm, Software)]
-    [InlineData(false, Software, Tpm)]
-    public void ASoftwareAcknowledgementKey_NeedsConsent_EvenWhenTheLicenseKeyDoesNot(
-        bool autoSelect, string configured, string selected)
+    [Fact]
+    public void TheAutomaticSoftwareAcknowledgement_FollowsTheSelectedProvider_WithoutAConsentFlag()
+    {
+        // D-168: the automatic selection decision is the recorded consent.
+        Assert.Equal(Software,
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(true, Tpm, Software, false));
+        Assert.Equal(Software,
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(true, Tpm, Software, true));
+    }
+
+    [Fact]
+    public void TheManuallyConfiguredSoftwareAcknowledgement_StillNeedsTheExplicitConsent()
     {
         Assert.Throws<SoftwareKeyConsentRequiredException>(() =>
-            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, false));
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(false, Software, Tpm, false));
         Assert.Equal(Software,
-            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, true));
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(false, Software, Tpm, true));
     }
 
     [Fact]
@@ -121,7 +125,7 @@ public sealed class ActivationKeyConsentTests
     }
 
     [Fact]
-    public async Task AsynchronousSelection_AsksForConsent_AndHonoursCancellation()
+    public async Task AsynchronousSelection_SelectsTheAuditedSoftwareFallback_AndHonoursCancellation()
     {
         var provisioner = new WindowsCngActivationKeyProvisioner(
             Options.Create(new WindowsCngLicenseInstallationKeyOptions()),
@@ -131,8 +135,8 @@ public sealed class ActivationKeyConsentTests
             NullLogger<WindowsCngActivationKeyProvisioner>.Instance);
         var token = TestContext.Current.CancellationToken;
 
-        await Assert.ThrowsAsync<SoftwareKeyConsentRequiredException>(
-            () => provisioner.SelectProviderAsync("install-0001", false, token));
+        // D-168: no usable TPM → the automatic software fallback is selected without any consent flag.
+        Assert.Equal(Software, await provisioner.SelectProviderAsync("install-0001", false, token));
         Assert.Equal(Software, await provisioner.SelectProviderAsync("install-0001", true, token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => provisioner.SelectProviderAsync("install-0001", true, new CancellationToken(canceled: true)));

@@ -22,6 +22,7 @@ public static partial class WindowsCngSigningCertificateCreation
     public const string LicenseKeyNamePrefix = "FaranouVendor.Signing.license.";
     public const string ProvisioningKeyNamePrefix = "FaranouVendor.Signing.provisioning.";
     public const string OperationalCommandKeyNamePrefix = "FaranouVendor.Signing.operational-command.";
+    public const string OfflineRevocationKeyNamePrefix = "FaranouVendor.Signing.offline-revocation.";
 
     public sealed record CreationOutcome(int ExitCode, string? ErrorMessage, string? ResultJson = null);
 
@@ -47,7 +48,8 @@ public static partial class WindowsCngSigningCertificateCreation
         string storeLocation,
         int validDays,
         TextWriter output,
-        string? operationalCommandKeyId = null)
+        string? operationalCommandKeyId = null,
+        string? offlineRevocationKeyId = null)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -57,7 +59,8 @@ public static partial class WindowsCngSigningCertificateCreation
         }
 
         if (!IsValidVersionedKeyId(licenseKeyId) || !IsValidVersionedKeyId(provisioningKeyId) ||
-            (operationalCommandKeyId is not null && !IsValidVersionedKeyId(operationalCommandKeyId)))
+            (operationalCommandKeyId is not null && !IsValidVersionedKeyId(operationalCommandKeyId)) ||
+            (offlineRevocationKeyId is not null && !IsValidVersionedKeyId(offlineRevocationKeyId)))
         {
             return new CreationOutcome(
                 2,
@@ -67,7 +70,11 @@ public static partial class WindowsCngSigningCertificateCreation
         if (string.Equals(licenseKeyId, provisioningKeyId, StringComparison.Ordinal) ||
             (!string.IsNullOrWhiteSpace(operationalCommandKeyId) &&
              (string.Equals(operationalCommandKeyId, licenseKeyId, StringComparison.Ordinal) ||
-              string.Equals(operationalCommandKeyId, provisioningKeyId, StringComparison.Ordinal))))
+              string.Equals(operationalCommandKeyId, provisioningKeyId, StringComparison.Ordinal))) ||
+            (!string.IsNullOrWhiteSpace(offlineRevocationKeyId) &&
+             (string.Equals(offlineRevocationKeyId, licenseKeyId, StringComparison.Ordinal) ||
+              string.Equals(offlineRevocationKeyId, provisioningKeyId, StringComparison.Ordinal) ||
+              string.Equals(offlineRevocationKeyId, operationalCommandKeyId, StringComparison.Ordinal))))
         {
             return new CreationOutcome(
                 2,
@@ -101,6 +108,10 @@ public static partial class WindowsCngSigningCertificateCreation
             if (!string.IsNullOrWhiteSpace(operationalCommandKeyId))
             {
                 created.Add(Provision("operational-command", operationalCommandKeyId!, OperationalCommandKeyNamePrefix, "CN=Faranou Vendor Operational Command Signing", parsedStoreLocation, validDays, now));
+            }
+            if (!string.IsNullOrWhiteSpace(offlineRevocationKeyId))
+            {
+                created.Add(Provision("offline-revocation", offlineRevocationKeyId!, OfflineRevocationKeyNamePrefix, "CN=Faranou Vendor Offline Revocation Signing", parsedStoreLocation, validDays, now));
             }
 
             try
@@ -140,7 +151,8 @@ public static partial class WindowsCngSigningCertificateCreation
                 var result = JsonSerializer.Serialize(BuildProvisioningReport(
                     parsedStoreLocation.ToString(),
                     created,
-                    operationalCommandKeyId));
+                    operationalCommandKeyId,
+                    offlineRevocationKeyId));
                 output.WriteLine(result);
                 return new CreationOutcome(0, null, result);
             }
@@ -424,12 +436,14 @@ public static partial class WindowsCngSigningCertificateCreation
     internal static object BuildProvisioningReport(
         string storeLocation,
         IReadOnlyList<ProvisionedCertificate> created,
-        string? operationalCommandKeyId)
+        string? operationalCommandKeyId,
+        string? offlineRevocationKeyId)
     {
         var certificates = created.Select(entry => ToExport(entry.Purpose, entry.KeyId, entry.Certificate)).ToList();
         var license = created.Single(entry => entry.Purpose == "license");
         var provisioning = created.Single(entry => entry.Purpose == "provisioning");
         var operational = created.FirstOrDefault(entry => entry.Purpose == "operational-command");
+        var revocation = created.FirstOrDefault(entry => entry.Purpose == "offline-revocation");
 
         var environmentVariables = new List<KeyValuePair<string, string>>
         {
@@ -446,6 +460,11 @@ public static partial class WindowsCngSigningCertificateCreation
         {
             environmentVariables.Add(new("FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__KeyId", operational.KeyId));
             environmentVariables.Add(new("FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint", operational.Certificate.Thumbprint));
+        }
+        if (revocation is not null)
+        {
+            environmentVariables.Add(new("FARANO_VENDOR_Signing__CertificateStore__OfflineRevocationKey__KeyId", revocation.KeyId));
+            environmentVariables.Add(new("FARANO_VENDOR_Signing__CertificateStore__OfflineRevocationKey__Thumbprint", revocation.Certificate.Thumbprint));
         }
 
         // The complete Signing:CertificateStore section, ready to paste into a deployment
@@ -473,6 +492,14 @@ public static partial class WindowsCngSigningCertificateCreation
             {
                 ["KeyId"] = operational.KeyId,
                 ["Thumbprint"] = operational.Certificate.Thumbprint
+            };
+        }
+        if (revocation is not null)
+        {
+            settings["OfflineRevocationKey"] = new Dictionary<string, string>
+            {
+                ["KeyId"] = revocation.KeyId,
+                ["Thumbprint"] = revocation.Certificate.Thumbprint
             };
         }
 
@@ -504,6 +531,18 @@ public static partial class WindowsCngSigningCertificateCreation
                 purpose = "operational-command",
                 keyId = operational.KeyId,
                 publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(operational.Certificate)
+            });
+        }
+        if (revocation is not null)
+        {
+            // The offline-revocation trust (D-168) is likewise independent from every other
+            // trust set; a revocation signer key is never a license or package signer key.
+            trustEntries.Add(new
+            {
+                section = "OfflineRevocationSigningTrust:Keys",
+                purpose = "offline-revocation",
+                keyId = revocation.KeyId,
+                publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(revocation.Certificate)
             });
         }
 
@@ -538,9 +577,13 @@ public static partial class WindowsCngSigningCertificateCreation
             });
         }
 
-        var purposes = operational is null
-            ? "License و Provisioning"
-            : "License و Provisioning و OperationalCommand";
+        var purposes = (operational is null, revocation is null) switch
+        {
+            (true, true) => "License و Provisioning",
+            (false, true) => "License و Provisioning و OperationalCommand",
+            (true, false) => "License و Provisioning و OfflineRevocation",
+            (false, false) => "License و Provisioning و OperationalCommand و OfflineRevocation",
+        };
         var lockUnlockStep = operational is null
             ? " فرمان Lock/Unlock در این پیکربندی در دسترس نیست: OperationalCommandKey ساخته نشده، Provider بدون کلید اختصاصی Unavailable است و کلیدهای License/Provisioning برای امضای فرمان قرض گرفته نمی‌شوند؛ برای فعال‌سازی، create-self-signed را با یک KeyId نسخه‌دار OperationalCommand اجرا و تنظیمات و Trust طرفین را کامل کنید."
             : " Lock/Unlock فقط پس از کامل شدن همهٔ این شرایط Ready است: ثبت OperationalCommandKey در تنظیمات Vendor، ثبت OperationalCommandSigningTrust:Keys در Vendor، ثبت Provisioning:TrustedVendorCommandKeys در Customer، سالم بودن /health/signing و موفقیت یک امضای واقعی فرمان که Customer آن را مستقل Verify کند — صرف وجود کلید در این گزارش یا Healthy شدن Health Check به‌تنهایی کافی نیست.";

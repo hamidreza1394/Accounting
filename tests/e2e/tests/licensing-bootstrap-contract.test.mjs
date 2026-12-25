@@ -216,6 +216,7 @@ test('the TPM job fails closed when its prerequisite is missing', () => {
 // ---------------------------------------------------------------------------
 
 const activationPage = read('ClientApp/src/components/LicenseActivationPage.tsx');
+const activationPageTexts = read('ClientApp/src/components/licensing/licenseMessages.ts');
 const gateMiddleware = read('Server/Infrastructure/Licensing/LicenseRuntimeGateMiddleware.cs');
 const apiEndpoints = read('Server/Api/ApiEndpoints.cs');
 const activationSpec = read('tests/e2e/specs/licensing-activation.spec.mjs');
@@ -235,8 +236,10 @@ test('the import fallback offers the exact gate-admitted infrastructure sign-in'
     literalAnchor || constantAnchor,
     `the fallback must render an anchor to exactly ${gateDestination}`,
   );
-  // The fallback keeps explaining that the import itself is infrastructure-only.
-  assert.match(activationPage, /فعال‌سازی مجوز فقط با حساب زیرساخت/);
+  // The fallback keeps explaining that the import itself is infrastructure-only (UI-02: the
+  // sentence lives in the colocated text module the page imports and renders).
+  assert.match(activationPageTexts, /فعال‌سازی مجوز فقط با حساب زیرساخت/);
+  assert.match(activationPage, /operatorNote/);
 });
 
 test('the gate keeps the recovery sign-in limited to the two explicit destinations', () => {

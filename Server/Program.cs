@@ -398,6 +398,12 @@ if (!setupRequired)
     builder.Services.Configure<Infrastructure.Licensing.WindowsCngLicenseInstallationKeyOptions>(
         builder.Configuration.GetSection(
             Infrastructure.Licensing.WindowsCngLicenseInstallationKeyOptions.SectionName));
+    // Bound once so every consumer (identity enrollment consent pre-check, the deferred DPAPI
+    // rollback anchor, the activation provisioner) reads the real configured values instead of
+    // an unbound default that would silently disable automatic selection (D-168).
+    builder.Services.Configure<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName));
     builder.Services.AddScoped<Infrastructure.Licensing.IInstallationIdentityProofVerifier,
         Infrastructure.Licensing.WindowsCngLicenseInstallationIdentityProofVerifier>();
     builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,

@@ -3,23 +3,16 @@ using Microsoft.Extensions.Configuration;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Gate for company-bound provisioning schema v5 issuance. v5 is prepared on the Vendor side but
-/// stays disabled: the Customer consumer does not yet verify v5 or map CompanyReference to a local
-/// Company, so a package issued now could never be applied.
-///
-/// Two independent keys must both be on: the deployment flag (default off, the same opt-in style as
-/// <c>Signing:Pkcs11:Enabled</c>) and <see cref="CustomerConsumerReady"/>, a code-level interlock that
-/// only the PR shipping Customer v5 verification and CompanyReference mapping may flip.
+/// Gate for company-bound provisioning schema v5 issuance. The Customer consumer verifies v5 and maps
+/// CompanyReference to a local Company (#392, PR #684/#686), so the code interlock is open by owner decision
+/// (2026-12-25). The deployment flag stays default off, the same opt-in style as <c>Signing:Pkcs11:Enabled</c>.
 /// </summary>
 public sealed class VendorProvisioningCompanyReferenceGate
 {
     public const string ConfigurationKey = "Provisioning:CompanyReferenceIssuance:Enabled";
 
-    /// <summary>
-    /// False until the Customer verifies schema v5 and maps its CompanyReference to a local Company
-    /// atomically with Company creation (#392). Configuration alone must never enable v5 issuance before that.
-    /// </summary>
-    public static bool CustomerConsumerReady => false;
+    /// <summary>Code-level interlock; configuration alone cannot enable v5 issuance while this is false.</summary>
+    public static bool CustomerConsumerReady => true;
 
     public static VendorProvisioningCompanyReferenceGate Disabled { get; } = new(enabled: false);
 

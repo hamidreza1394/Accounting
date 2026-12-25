@@ -145,7 +145,7 @@ public sealed class WindowsCngSigningCertificateRecoveryGuidanceTests
         };
 
         var report = ParseReport(JsonSerializer.Serialize(
-            WindowsCngSigningCertificateCreation.BuildProvisioningReport("CurrentUser", created, operationalCommandKeyId: null)));
+            WindowsCngSigningCertificateCreation.BuildProvisioningReport("CurrentUser", created, operationalCommandKeyId: null, offlineRevocationKeyId: null)));
 
         var nextSteps = string.Join("\n", report.NextSteps);
         Assert.Contains("در دسترس نیست", nextSteps, StringComparison.Ordinal);
@@ -177,7 +177,7 @@ public sealed class WindowsCngSigningCertificateRecoveryGuidanceTests
         };
 
         var report = ParseReport(JsonSerializer.Serialize(
-            WindowsCngSigningCertificateCreation.BuildProvisioningReport("LocalMachine", created, "operational-guidance-v1")));
+            WindowsCngSigningCertificateCreation.BuildProvisioningReport("LocalMachine", created, "operational-guidance-v1", offlineRevocationKeyId: null)));
 
         var nextSteps = string.Join("\n", report.NextSteps);
         Assert.Contains("Lock/Unlock فقط پس از کامل شدن همهٔ این شرایط Ready است", nextSteps, StringComparison.Ordinal);
@@ -214,7 +214,7 @@ public sealed class WindowsCngSigningCertificateRecoveryGuidanceTests
         };
 
         var report = ParseReport(JsonSerializer.Serialize(
-            WindowsCngSigningCertificateCreation.BuildProvisioningReport("CurrentUser", created, operationalCommandKeyId: null)));
+            WindowsCngSigningCertificateCreation.BuildProvisioningReport("CurrentUser", created, operationalCommandKeyId: null, offlineRevocationKeyId: null)));
 
         var trustStep = report.NextSteps.Single(step => step.StartsWith('۳'));
         Assert.Contains("provisioning_trusted_key_unknown", trustStep, StringComparison.Ordinal);

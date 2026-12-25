@@ -40,7 +40,8 @@ function api(licenseFails: () => boolean, signingFails: () => boolean = () => fa
     if (url.startsWith('/api/vendor/license-defaults')) return json({ resolvedProductCode: 'FARANOU-PRO', products: [{ code: 'FARANOU-BASE' }, { code: 'FARANOU-PRO' }] });
     if (url === '/api/vendor/licenses/') licenses.push(JSON.parse(String(init?.body)));
     if (url === '/api/vendor/licenses/') return licenseFails() ? json({ error: 'installation_license_exists' }, 409) : json({ id: 'l1' }, 201);
-    if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r' });
+    if (url === '/api/vendor/licenses/l1') return json({ status: 'Draft', rowVersion: 'r', companies: [{ companyReference: 'company-ref-1' }] });
+    if (url === '/api/vendor/licenses/l1/activation-bundle/export') return json({ formatVersion: 1, licenseEnvelopeJson: '{}' });
     if (url === '/api/vendor/approvals/pending/license/l1') return json({ status: 'None' });
     if (url.endsWith('/approval-request')) return json({ id: 'a1', rowVersion: 'r2' }, 202);
     if (url === '/api/vendor/approvals/a1/decision') return json({});
@@ -77,6 +78,25 @@ describe('QuickInstall', () => {
     expect(posts).toContain('/api/vendor/approvals/a1/decision');
     expect(screen.getByText('INS-0001')).toBeInTheDocument();
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
+  });
+
+  it('keeps the user limit editable after a definite license refusal so the retry can change it', async () => {
+    let fails = true;
+    const posts = api(() => fails);
+    render(<QuickInstall />);
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ثبت لایسنس');
+    // The customer and installation are saved; the user limit is sent only with the license create,
+    // so after that definite validation refusal the input must stay editable — otherwise every
+    // retry would resend the same rejected value.
+    const limit = screen.getByLabelText('سقف کاربران') as HTMLInputElement;
+    expect(limit).toBeEnabled();
+    fireEvent.change(limit, { target: { value: '5' } });
+    fails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect((posts.licenses.at(-1) as { companies?: { maxUsers?: number }[] }).companies?.[0]?.maxUsers).toBe(5);
   });
 
   it('defaults to one year of validity and keeps those settings folded until they are wrong', async () => {
@@ -317,5 +337,19 @@ describe('QuickInstall', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('به‌تنهایی قابل راه‌اندازی نیست');
     expect(posts).toHaveLength(0);
+  });
+
+  it('sells a Dedicated install company-scoped and downloads the one activation file', async () => {
+    const posts = api(() => false);
+    const create = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    render(<QuickInstall />);
+    fillAndSubmit();
+    fireEvent.click(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی کامل' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(posts.licenses[0]).toMatchObject({ subsystems: [], companies: [{ descriptor: 'شرکت آزمون', modules: ['finance'], maxUsers: 10 }] });
+    expect(posts.companies[0]).toMatchObject({ companyReference: 'company-ref-1' });
+    expect(posts).toContain('/api/vendor/licenses/l1/activation-bundle/export');
   });
 });

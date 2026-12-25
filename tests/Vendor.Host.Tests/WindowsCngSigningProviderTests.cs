@@ -405,6 +405,11 @@ public sealed class WindowsCngSigningProviderTests
 
         public ValueTask<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(true);
+
+        public ValueTask<bool> IsKeyAvailableAsync(
+            WindowsCngSigningKeyOptions key,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(true);
     }
 
     private sealed class TestHostEnvironment(string environmentName) : IHostEnvironment

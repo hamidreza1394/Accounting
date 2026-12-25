@@ -87,6 +87,13 @@ public sealed class OfflineRevocationSigningTrustStore
         return true;
     }
 
+    /// <summary>
+    /// Number of configured, non-revoked public keys. Readiness reporting uses it to tell an
+    /// operator that revocation VERIFICATION trust exists — a signing key without any registered
+    /// trust entry still cannot ship a usable snapshot.
+    /// </summary>
+    public int ActiveTrustedKeyCount => _keys.Values.Count(key => !key.Revoked);
+
     private static bool IsValidKeyId(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= OfflineRevocationListValidator.MaxKeyIdLength &&
         value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
@@ -182,13 +189,20 @@ public sealed class VendorOfflineRevocationIssuanceService(
         if (!sequenceLockAcquired)
             return VendorOfflineRevocationIssuanceResult.Unavailable("offline_revocation_sequence_unavailable");
 
-        var previousSequence = await db.SignedRevocationSnapshots.AsNoTracking()
-            .Select(item => (long?)item.Sequence)
-            .MaxAsync(cancellationToken) ?? 0L;
-        if (previousSequence == long.MaxValue)
+        // The shared, lock-serialized allocation: strictly above every committed sequence, whether a
+        // stored revocation snapshot or a bundle-carried snapshot recorded only in the ledger. The
+        // floor keeps the first stored revocation at sequence 2 (D-167), above the baseline bundles.
+        long sequence;
+        try
+        {
+            sequence = await VendorOfflineRevocationSequence.AllocateNextAsync(
+                db, VendorOfflineRevocationSequence.RevocationFloor, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
             return VendorOfflineRevocationIssuanceResult.Unavailable("offline_revocation_sequence_exhausted");
-
-        var sequence = previousSequence + 1;
+        }
+        var previousSequence = sequence - 1;
         var revokedLicenseIds = await db.Licenses.AsNoTracking()
             .Where(item => item.Status == "Revoked")
             .Select(item => item.Id)
@@ -273,6 +287,13 @@ public sealed class VendorOfflineRevocationIssuanceService(
         };
         db.SignedRevocationSnapshots.Add(snapshot);
 
+        // The ledger is the shared "what was already issued" record: advancing it here keeps the
+        // activation-bundle assembler (which allocates through the same ledger) from ever colliding
+        // with this revocation sequence, and its re-assembly reuses the freshest state. It commits
+        // with this approval transaction or not at all.
+        await VendorOfflineRevocationSequence.AdvanceAsync(
+            db, sequence, (envelope, snapshotIssuedAt), cancellationToken).ConfigureAwait(false);
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -300,23 +321,8 @@ public sealed class VendorOfflineRevocationIssuanceService(
         return VendorOfflineRevocationIssuanceResult.Success();
     }
 
-    private async Task<bool> TryAcquireSequenceLockAsync(CancellationToken cancellationToken)
-    {
-        var connection = db.Database.GetDbConnection();
-        await using var command = connection.CreateCommand();
-        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = """
-            DECLARE @result int;
-            EXEC @result = sys.sp_getapplock
-                @Resource = N'Faranou.Vendor.OfflineRevocationSequence.v1',
-                @LockMode = N'Exclusive',
-                @LockOwner = N'Transaction',
-                @LockTimeout = 15000;
-            SELECT @result;
-            """;
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is not null && Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture) >= 0;
-    }
+    private async Task<bool> TryAcquireSequenceLockAsync(CancellationToken cancellationToken) =>
+        await VendorOfflineRevocationSequence.TryAcquireLockAsync(db, cancellationToken).ConfigureAwait(false);
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
         exception.InnerException is SqlException { Number: 2601 or 2627 };

@@ -11,7 +11,7 @@ namespace Faranou.Vendor.Host.Tests;
 /// The Vendor provisioning resolver must understand a Vendor-signed payload v3 (Subject -> Company -> Module): the company
 /// reference and the module subset are decided from the verified signed payload, never from the operator, and the existing
 /// company-reference gate stays the only switch (it is passed in directly here; configuration can still never open it
-/// because <c>VendorProvisioningCompanyReferenceGate.CustomerConsumerReady</c> is false).
+/// because the deployment flag of <c>VendorProvisioningCompanyReferenceGate</c> is off).
 /// </summary>
 public sealed partial class VendorV3SubjectEntitlementTests
 {
@@ -64,19 +64,13 @@ public sealed partial class VendorV3SubjectEntitlementTests
         await using var world = await OpenVendorWorldAsync();
         if (world is null) return;
         var ct = TestContext.Current.CancellationToken;
-        Assert.False(VendorProvisioningCompanyReferenceGate.CustomerConsumerReady);
 
         var closed = await ProvisioningResolver(world, gateOpen: false).ResolveLatestAsync(
             world.License.Id, world.Customer, world.Installation, null, world.Material.CompanyReference, ct);
         Assert.False(closed.Succeeded);
         Assert.Equal("provisioning_company_reference_mapping_required", closed.ErrorCode);
 
-        // Configuration alone cannot open it either: the code interlock is still false.
-        var fromConfiguration = VendorProvisioningCompanyReferenceGate.FromConfiguration(
-            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [VendorProvisioningCompanyReferenceGate.ConfigurationKey] = "true"
-            }).Build());
-        Assert.False(fromConfiguration.IsEnabled);
+        // Without the deployment flag the gate stays closed.
+        Assert.False(VendorProvisioningCompanyReferenceGate.FromConfiguration(new ConfigurationBuilder().Build()).IsEnabled);
     }
 }
