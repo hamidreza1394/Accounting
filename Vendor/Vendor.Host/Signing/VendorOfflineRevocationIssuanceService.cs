@@ -87,6 +87,13 @@ public sealed class OfflineRevocationSigningTrustStore
         return true;
     }
 
+    /// <summary>
+    /// Number of configured, non-revoked public keys. Readiness reporting uses it to tell an
+    /// operator that revocation VERIFICATION trust exists — a signing key without any registered
+    /// trust entry still cannot ship a usable snapshot.
+    /// </summary>
+    public int ActiveTrustedKeyCount => _keys.Values.Count(key => !key.Revoked);
+
     private static bool IsValidKeyId(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= OfflineRevocationListValidator.MaxKeyIdLength &&
         value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');

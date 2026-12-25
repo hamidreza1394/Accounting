@@ -1,4 +1,4 @@
-import { exportActivationBundle, readyProvisioningIds } from '@/lib/quickInstall';
+import { exportActivationBundle } from '@/lib/quickInstall';
 import { buildVendorHash } from '@/lib/vendorRoutes';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { issueLicense } from '@/lib/quickInstall';
@@ -612,27 +612,45 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
 
   // The control that opened the form page is gone with the list; keep keyboard users on the page.
   const formTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const hadForm = useRef(false);
   useEffect(() => {
-    if (openForm && document.activeElement === document.body) formTitleRef.current?.focus();
+    // Opening or closing removes the control that had focus; move it to the page title.
+    if ((openForm || hadForm.current) && document.activeElement === document.body) formTitleRef.current?.focus();
+    hadForm.current = Boolean(openForm);
   }, [openForm]);
 
   // The address drives the form page: a deep link or new tab opens it, Back closes it.
   const addressedFormRef = useRef<string | null>(null);
+  // Every address-driven change starts clean, so a record edited earlier never reappears as a «new» form.
+  function resetRecordForms() {
+    setShowCustomerForm(false);
+    setEditingCustomer(null);
+    setShowInstallationForm(false);
+    setEditingInstallation(null);
+    setShowContractForm(false);
+    setEditingContract(null);
+    setShowLicenseForm(false);
+    setEditingLicense(null);
+  }
+  // True when the form already on screen is the one the address names (a click opens it, then writes the address).
+  function showsAddressedForm(target: FormRoute): boolean {
+    const [shown, editing] = section === 'customers' ? [showCustomerForm, editingCustomer]
+      : section === 'installations' ? [showInstallationForm, editingInstallation]
+        : section === 'contracts' ? [showContractForm, editingContract]
+          : [showLicenseForm, editingLicense];
+    return shown && (target.mode === 'new' ? !editing : editing?.id === target.recordId);
+  }
   useEffect(() => {
     const key = routeForm ? `${section}:${routeForm.mode}:${routeForm.recordId ?? ''}` : null;
     if (key === addressedFormRef.current) return;
     const previous = addressedFormRef.current;
     addressedFormRef.current = key;
     if (!routeForm) {
-      if (previous) {
-        setShowCustomerForm(false);
-        setShowInstallationForm(false);
-        setShowContractForm(false);
-        setShowLicenseForm(false);
-      }
+      if (previous) resetRecordForms();
       return;
     }
-    if (openForm) return;
+    if (showsAddressedForm(routeForm)) return;
+    resetRecordForms();
     if (routeForm.mode === 'new') {
       if (section === 'customers') setShowCustomerForm(true);
       else if (section === 'installations') setShowInstallationForm(true);
@@ -683,12 +701,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     fail('');
     setIssuing(current => [...current, licenseId]);
     try {
-      const companies = (row.companies as unknown[]).length;
-      const ids = await readyProvisioningIds(String(row.customerId), String(row.installationId), companies);
-      // The server accepts a bundle with fewer packages; a «full» file must not leave a company out.
-      if (ids.length < companies) throw new Error('بستهٔ امضاشدهٔ همهٔ شرکت‌ها برای این نصب پیدا نشد؛ ابتدا از صفحهٔ مشتریان «تنظیم راه‌اندازی نصب» را کامل کنید.');
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([await exportActivationBundle(licenseId, ...ids)], { type: 'application/json' }));
+      link.href = URL.createObjectURL(new Blob([await exportActivationBundle(licenseId)], { type: 'application/json' }));
       link.download = `faranou-activation-${String(row.licenseNumber ?? licenseId)}.json`;
       link.click();
       URL.revokeObjectURL(link.href);
@@ -966,13 +980,14 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <p className="text-sm font-semibold text-muted-foreground">{openForm}</p>
       </div>
       {showCustomerForm && !editingCustomer && onStartSetup && canReadCustomers && <Button type="button" variant="outline" onClick={() => onStartSetup()}><Rocket size={16} aria-hidden="true"/> راه‌اندازی گام‌به‌گام</Button>}
-      {routeForm && <a className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm text-[#0f6a73] hover:underline" target="_blank" rel="noopener noreferrer"
+      {/* Offered only when the new tab can load the same record: a new form, or a customer edit. */}
+      {routeForm && (routeForm.mode === 'new' || section === 'customers') && <a className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm text-[#0f6a73] hover:underline" target="_blank" rel="noopener noreferrer"
         href={buildVendorHash(section, { form: routeForm.mode, ...(routeForm.recordId ? { recordId: routeForm.recordId } : {}) })}>
         <ExternalLink size={16} aria-hidden="true"/> باز کردن در تب جدید</a>}
     </div> : <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <span className="eyebrow">مدیریت تجاری</span>
-        <h1 id="business-page-title" className="mt-1 text-2xl font-bold text-[#193b57]">{resource.title}</h1>
+        <h1 ref={formTitleRef} tabIndex={-1} id="business-page-title" className="mt-1 outline-none text-2xl font-bold text-[#193b57]">{resource.title}</h1>
         <p className="mt-2 text-sm leading-7 text-muted-foreground">{resource.description}</p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -991,14 +1006,14 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     {Object.entries(issueErrors).filter(([, message]) => message).map(([id, message]) =>
       <p key={id} role="alert" className="text-sm leading-7 text-destructive">{message}</p>)}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
-      {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
+      {showCustomerForm && canManageCustomers && <CustomerForm key={editingCustomer?.id ?? 'new'} {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
         <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} defaultCompanyName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
-      {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
-      {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
+      {showInstallationForm && canManageInstallations && <InstallationForm key={editingInstallation?.id ?? 'new'} {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
+      {showContractForm && canManageContracts && <ContractForm key={editingContract?.id ?? 'new'} {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
         onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
-      {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
+      {showLicenseForm && canManageLicenses && <LicenseForm key={editingLicense?.id ?? 'new'} {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
         onCancel={closeLicenseForm} onSaved={licenseSaved} />}
     </Suspense>

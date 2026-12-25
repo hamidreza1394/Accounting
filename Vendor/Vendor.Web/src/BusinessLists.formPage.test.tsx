@@ -39,10 +39,6 @@ describe('record forms on their own page', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
-      if (url.startsWith('/api/vendor/provisioning-requests?')) return json({ items: [
-        { id: 'p-new', installationId: 'i1', status: 'PendingDelivery' },
-        { id: 'p-other', installationId: 'i2', status: 'PendingDelivery' },
-      ] });
       if (url === '/api/vendor/licenses/l1/activation-bundle/export') { sent.push(JSON.parse(String(init?.body))); return json({ licenseEnvelopeJson: '{}' }); }
       return page([license]);
     }));
@@ -53,21 +49,55 @@ describe('record forms on their own page', () => {
     expect(await screen.findByText('مالی، انبار')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'فایل راه‌اندازی کامل لایسنس LIC-1' }));
     await waitFor(() => expect(clicked).toHaveBeenCalled());
-    expect(sent).toEqual([{ provisioningRequestIds: ['p-new'] }]);
+    // The server, not the page, chooses the package of every company.
+    expect(sent).toEqual([{}]);
   });
 
-  it('does not build a file that would leave a company of the license without its package', async () => {
+  it('explains in Persian when the server finds a company of the license without its package', async () => {
     const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', customerId: 'c1', installationId: 'i1', formatVersion: 2, subsystems: [], companies: [{ descriptor: 'یک', modules: ['finance'] }, { descriptor: 'دو', modules: ['finance'] }] };
-    const posted: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
       const url = String(input);
-      if (init?.method === 'POST') posted.push(url);
-      if (url.startsWith('/api/vendor/provisioning-requests?')) return json({ items: [{ id: 'p1', installationId: 'i1', status: 'PendingDelivery' }] });
+      if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
+      if (url.endsWith('/activation-bundle/export')) return json({ error: 'activation_bundle_companies_incomplete' }, 409);
       return page([license]);
     }));
+    URL.createObjectURL = vi.fn(() => 'blob:x');
     render(<BusinessLists section="licenses" permissions={['vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'فایل راه‌اندازی کامل لایسنس LIC-1' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('بستهٔ امضاشدهٔ همهٔ شرکت‌ها');
-    expect(posted).toEqual([]);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('همهٔ شرکت‌های این لایسنس');
+    expect(alert).not.toHaveTextContent('activation_bundle');
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('never reopens an earlier record when the address changes to a new form', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input) === '/api/vendor/customers/c9'
+      ? json({ id: 'c9', rowVersion: 'r', legalName: 'شرکت ژرف', displayName: 'ژرف', customerNumber: 'CUS-9', customerType: 'Legal' })
+      : page([])));
+    const permissions = ['vendor.customers.read', 'vendor.customers.manage'];
+    const view = (routeForm?: { mode: 'new' | 'edit'; recordId?: string }) =>
+      <BusinessLists section="customers" permissions={permissions} {...(routeForm ? { routeForm } : {})} onFormRoute={() => {}} />;
+    const { rerender } = render(view({ mode: 'edit', recordId: 'c9' }));
+    expect(await screen.findByDisplayValue('شرکت ژرف')).toBeInTheDocument();
+    // Directly from an open edit form, and again after closing it (Back, then «new»).
+    for (const between of [false, true]) {
+      if (between) {
+        rerender(view({ mode: 'edit', recordId: 'c9' }));
+        await screen.findByDisplayValue('شرکت ژرف');
+        rerender(view());
+      }
+      rerender(view({ mode: 'new' }));
+      expect(await screen.findByText('ثبت مشتری جدید')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('شرکت ژرف')).not.toBeInTheDocument();
+    }
+  });
+
+  it('sends an edit address that cannot be loaded back to its list', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => page([])));
+    const onFormRoute = vi.fn();
+    render(<BusinessLists section="installations" permissions={['vendor.installations.read', 'vendor.installations.manage']}
+      routeForm={{ mode: 'edit', recordId: 'i9' }} onFormRoute={onFormRoute} />);
+    await waitFor(() => expect(onFormRoute).toHaveBeenCalledWith(null));
+    expect(screen.queryByRole('link', { name: 'باز کردن در تب جدید' })).not.toBeInTheDocument();
   });
 });

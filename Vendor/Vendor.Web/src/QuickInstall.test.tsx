@@ -9,7 +9,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 const signedPackage = { formatVersion: 1, keyId: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 's' };
 
-function fillAndSubmit() {
+const serverReady = () => screen.findByText(/آماده است/);
+
+async function fillAndSubmit() {
   fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
   fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
   fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
@@ -34,6 +36,7 @@ function api(licenseFails: () => boolean, signingFails: () => boolean = () => fa
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/auth/antiforgery') return json({ requestToken: 't' });
+    if (url === '/api/vendor/quick-install/readiness') return json({ ready: true, temporary: false, problems: [] });
     if (init?.method === 'POST') posts.push(url);
     if (url === '/api/vendor/customers/') return json({ id: 'c1' }, 201);
     if (url === '/api/vendor/installations/') return json({ id: 'i1', installationCode: 'INS-0001' }, 201);
@@ -62,13 +65,15 @@ describe('QuickInstall', () => {
     let fails = true;
     const posts = api(() => fails);
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('ثبت لایسنس');
-    expect(alert).toHaveTextContent('installation_license_exists');
+    expect(alert).toHaveTextContent('لایسنس تکراری ساخته نشد');
+    expect(alert).not.toHaveTextContent('installation_license_exists');
 
     fails = false;
     fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
@@ -80,13 +85,34 @@ describe('QuickInstall', () => {
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
   });
 
+  it('keeps the user limit editable after a definite license refusal so the retry can change it', async () => {
+    let fails = true;
+    const posts = api(() => fails);
+    render(<QuickInstall />);
+    await serverReady();
+    await fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ثبت لایسنس');
+    // The customer and installation are saved; the user limit is sent only with the license create,
+    // so after that definite validation refusal the input must stay editable — otherwise every
+    // retry would resend the same rejected value.
+    const limit = screen.getByLabelText('سقف کاربران') as HTMLInputElement;
+    expect(limit).toBeEnabled();
+    fireEvent.change(limit, { target: { value: '5' } });
+    fails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect((posts.licenses.at(-1) as { companies?: { maxUsers?: number }[] }).companies?.[0]?.maxUsers).toBe(5);
+  });
+
   it('defaults to one year of validity and keeps those settings folded until they are wrong', async () => {
     api(() => false);
     render(<QuickInstall />);
+    await serverReady();
     const more = screen.getByText(/تنظیمات بیشتر/).closest('details')!;
     expect(more.open).toBe(false);
     expect(more).toContainElement(screen.getByText('قرارداد پشتیبانی دارد'));
-    fillAndSubmit();
+    await fillAndSubmit();
     expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
     const sent = (fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls
       .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
@@ -106,7 +132,8 @@ describe('QuickInstall', () => {
     try {
       api(() => false);
       render(<QuickInstall />);
-      fillAndSubmit();
+      await serverReady();
+      await fillAndSubmit();
       expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
       const sent = (fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls
         .find(([url, init]) => url === '/api/vendor/licenses/' && init?.method === 'POST')!;
@@ -119,9 +146,10 @@ describe('QuickInstall', () => {
   it('opens the folded settings when a date in them is wrong', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);
+    await serverReady();
     const more = screen.getByText(/تنظیمات بیشتر/).closest('details')!;
     fireEvent.change(screen.getByLabelText('شروع اعتبار'), { target: { value: '' } });
-    fillAndSubmit();
+    await fillAndSubmit();
     expect(await screen.findByRole('alert')).toHaveTextContent('اعتبار');
     expect(more.open).toBe(true);
     expect(posts).toHaveLength(0);
@@ -130,6 +158,7 @@ describe('QuickInstall', () => {
   it('defines the company of a natural person from their own name', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نوع شخص'), { target: { value: 'Individual' } });
     fireEvent.change(screen.getByLabelText('نام و نام خانوادگی'), { target: { value: 'سارا نمونه' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'sara@example.com' } });
@@ -162,6 +191,7 @@ describe('QuickInstall', () => {
       return answer;
     });
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
@@ -186,6 +216,7 @@ describe('QuickInstall', () => {
       return new Response('not json', { status: 201 });
     });
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
@@ -208,6 +239,7 @@ describe('QuickInstall', () => {
       String(input) === '/api/vendor/approvals/pending/license/l1'
         ? Promise.resolve(json({ status: 'PendingElsewhere' })) : served(input, init));
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
@@ -219,6 +251,7 @@ describe('QuickInstall', () => {
   it('creates nothing when the end date is not after the start date or is half typed', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     const until = screen.getByLabelText('پایان اعتبار (خالی = دائمی)');
@@ -232,6 +265,7 @@ describe('QuickInstall', () => {
   it('still hands out the lock when the company package cannot be signed', async () => {
     api(() => false, () => true);
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.change(screen.getByLabelText('نام شرکت'), { target: { value: 'شرکت آزمون' } });
     fireEvent.change(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت و ساخت قفل' }));
@@ -245,7 +279,8 @@ describe('QuickInstall', () => {
     const posts = api(() => false);
     breakOnce('/api/vendor/provisioning-requests/', () => { throw new TypeError('network'); });
     render(<QuickInstall />);
-    fillAndSubmit();
+    await serverReady();
+    await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('نتیجهٔ این مرحله معلوم نیست');
     expect(screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری')).toBeDisabled();
@@ -260,7 +295,8 @@ describe('QuickInstall', () => {
     const posts = api(() => false);
     breakOnce('/api/vendor/provisioning-requests/', () => json({ error: 'invalid_provisioning_admin_email' }, 400));
     render(<QuickInstall />);
-    fillAndSubmit();
+    await serverReady();
+    await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('ایمیل مدیر معتبر نیست');
     const email = screen.getByLabelText('ایمیل مدیر برنامهٔ مشتری');
@@ -285,7 +321,8 @@ describe('QuickInstall', () => {
       return calls === 2 ? json({ error: 'provisioning_target_inactive' }, 409) : answer;
     });
     render(<QuickInstall />);
-    fillAndSubmit();
+    await serverReady();
+    await fillAndSubmit();
     expect(await screen.findByRole('alert')).toHaveTextContent('ارتباط با سرور');
     fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
     expect(await screen.findByText(/مشتری یا نصب فعال نیست/)).toBeInTheDocument();
@@ -301,7 +338,8 @@ describe('QuickInstall', () => {
     api(() => false);
     breakOnce('/api/vendor/provisioning-requests/p1/package/export', () => new Response('{"keyId":"k"', { status: 200 }));
     render(<QuickInstall />);
-    fillAndSubmit();
+    await serverReady();
+    await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('ناقص دریافت شد');
     expect(screen.queryByRole('button', { name: 'دریافت فایل راه‌اندازی شرکت' })).not.toBeInTheDocument();
@@ -312,9 +350,10 @@ describe('QuickInstall', () => {
   it('creates nothing when no selected subsystem can set up a company', async () => {
     const posts = api(() => false);
     render(<QuickInstall />);
+    await serverReady();
     fireEvent.click(screen.getByLabelText('مالی'));
     fireEvent.click(screen.getByLabelText('حقوق و دستمزد'));
-    fillAndSubmit();
+    await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('به‌تنهایی قابل راه‌اندازی نیست');
     expect(posts).toHaveLength(0);
@@ -325,7 +364,8 @@ describe('QuickInstall', () => {
     const create = vi.fn(() => 'blob:x');
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
     render(<QuickInstall />);
-    fillAndSubmit();
+    await serverReady();
+    await fillAndSubmit();
     fireEvent.click(await screen.findByRole('button', { name: 'دریافت فایل راه‌اندازی کامل' }));
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));

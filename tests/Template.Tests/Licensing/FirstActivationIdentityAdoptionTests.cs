@@ -311,6 +311,35 @@ public sealed class FirstActivationIdentityAdoptionTests
         Assert.All(factory.Keys.ConsentFlags, flag => Assert.False(flag));
         Assert.True(File.Exists(factory.BindingFile));
         Assert.Equal((1, 1, 1, 1, 1), await factory.CountsAsync());
+
+        // The REAL decision core behind that fallback (not the RecordingKeyProvisioner stand-in):
+        // with automatic selection and a usable-TPM-absent report, the ladder's software fallback
+        // resolves without a consent flag, while the same configured provider without automatic
+        // selection still fails closed. This keeps the HTTP-level success above tied to the actual
+        // D-168 provider contract instead of only to the stand-in's unconditional success.
+        var selection = new Infrastructure.Licensing.KeyProtection.KeyProtectionSelection(
+            true, Infrastructure.Licensing.KeyProtection.KeyProtectionMethod.DpapiCng,
+            WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+            Infrastructure.Licensing.KeyProtection.KeyProtectionReasonCodes.TpmAbsent,
+            new Infrastructure.Licensing.KeyProtection.Tpm2ProbeReport(
+                Infrastructure.Licensing.KeyProtection.TpmAvailabilityState.Absent, null, null, false, null, null),
+            new Infrastructure.Licensing.KeyProtection.DpapiProbeReport(true, null, null),
+            new Infrastructure.Licensing.KeyProtection.CngSoftwareKspProbeReport(true, null, null),
+            new Infrastructure.Licensing.KeyProtection.ServiceAccountProtectionReport(true, true, null, null),
+            DateTimeOffset.UtcNow);
+        Assert.Equal(
+            WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+            WindowsCngActivationKeyProvisioner.ResolveProvider(
+                autoSelect: true,
+                configuredProvider: WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                selection: selection,
+                consented: false));
+        Assert.Throws<SoftwareKeyConsentRequiredException>(() =>
+            WindowsCngActivationKeyProvisioner.ResolveProvider(
+                autoSelect: false,
+                configuredProvider: WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+                selection: null,
+                consented: false));
     }
 
     [Fact]

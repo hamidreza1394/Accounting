@@ -42,13 +42,16 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     deploymentType: 'Dedicated', maxUsers: 10, validFrom: today(), validUntil: nextYear(), support: null,
     adminUserName: 'manager', adminEmail: '', features: [],
   }));
-  const [readiness, setReadiness] = useState<QuickInstallReadiness | null>(null);
+  // Fail closed: a new installation starts only after the server explicitly answered «ready».
+  const [readiness, setReadiness] = useState<QuickInstallReadiness | 'checking' | null>('checking');
+  const [readinessCheck, setReadinessCheck] = useState(0);
   const [activeModule, setActiveModule] = useState('finance');
   useEffect(() => {
     let active = true;
+    setReadiness('checking');
     void fetchQuickInstallReadiness().then(result => { if (active) setReadiness(result); });
     return () => { active = false; };
-  }, []);
+  }, [readinessCheck]);
   const [progress, setProgress] = useState<QuickInstallProgress>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ step: string; message: string } | null>(null);
@@ -66,7 +69,8 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   const dedicated = form.deploymentType === 'Dedicated';
   // Trade is a company entitlement (D-059), so only the company-scoped Dedicated license can carry it.
   const modules = SUBSYSTEM_CATALOG.filter(entry => dedicated || entry.code !== 'TRADE_IMPORT');
-  const blocked = dedicated && readiness !== null && !readiness.ready;
+  const ready = readiness !== null && readiness !== 'checking' && readiness.ready;
+  const blocked = dedicated && !ready;
   const features = form.features ?? [];
   const set = (patch: Partial<QuickInstallInput>) => {
     setTouched(true);
@@ -76,7 +80,9 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (blocked && !started) return setError({ step: 'آمادگی سرور', message: 'تا رفع موارد بالای صفحه، ساخت فایل کامل ممکن نیست و چیزی ثبت نشد.' });
+    if (blocked && !started) return setError({ step: 'آمادگی سرور', message: readiness === 'checking'
+      ? 'آمادگی سرور هنوز بررسی می‌شود؛ چند لحظه بعد دوباره دکمه را بزنید. چیزی ثبت نشد.'
+      : 'تا وقتی آمادگی سرور تأیید نشود نصب تازه شروع نمی‌شود؛ پیام بالای صفحه را ببینید. چیزی ثبت نشد.' });
     if (dedicated && features.some(feature => form.subsystems.includes(feature.code.split('.')[0]!) && feature.type === 'max_count' && !(Number.isInteger(feature.maxCount) && feature.maxCount! >= 1))) return setError({ step: 'بررسی فرم', message: 'سقف هر قابلیت باید عددی از ۱ به بالا باشد.' });
     if (!form.name.trim()) return setError({ step: 'بررسی فرم', message: 'نام مشتری را وارد کنید.' });
     if (form.subsystems.length === 0) return setError({ step: 'بررسی فرم', message: 'حداقل یک زیرسیستم انتخاب کنید.' });
@@ -157,11 +163,17 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
 
   return (
     <form onSubmit={submit} className="mx-auto max-w-4xl space-y-4" dir="rtl" noValidate aria-label="نصب سریع">
-      {dedicated && readiness && (readiness.ready
+      {dedicated && (ready
         ? <p role="status" className="flex items-center gap-2 rounded-xl border border-[#b7dfc3] bg-[#e6f4ea] px-4 py-3 text-sm text-[#14532d]"><CheckCircle2 size={18} aria-hidden="true" /> سرور Vendor برای ساخت فایل راه‌اندازی کامل آماده است.</p>
         : <div role="status" className="rounded-xl border border-[#e5b962] bg-[#fdf6e7] px-4 py-3 text-sm text-[#6b4e12]">
-            <p className="flex items-center gap-2 font-bold"><AlertTriangle size={18} aria-hidden="true" /> پیش از شروع، این موارد را روی سرور Vendor تنظیم کنید:</p>
-            <ul className="mt-2 list-disc space-y-1 ps-6">{readiness.problems.map(problem => <li key={problem}>{problem}</li>)}</ul>
+            {readiness === 'checking' ? <p>در حال بررسی آمادگی سرور…</p> : <>
+              <p className="flex items-center gap-2 font-bold"><AlertTriangle size={18} aria-hidden="true" />
+                {readiness === null ? 'آمادگی سرور بررسی نشد؛ ارتباط و دسترسی خود را بررسی و دوباره تلاش کنید.'
+                  : readiness.temporary ? 'بررسی آمادگی کامل نشد؛ کمی بعد دوباره تلاش کنید.'
+                    : 'پیش از شروع، این موارد را روی سرور Vendor تنظیم کنید:'}</p>
+              {readiness && <ul className="mt-2 list-disc space-y-1 ps-6">{readiness.problems.map(problem => <li key={problem}>{problem}</li>)}</ul>}
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setReadinessCheck(current => current + 1)}>بررسی دوباره</Button>
+            </>}
           </div>)}
 
       <Section step={1} title="مشخصات مشتری" hint="نوع نصب و هویت مشتری">
@@ -183,6 +195,11 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
           <label className="text-sm">موبایل (اختیاری)
             <input className={INPUT} dir="ltr" value={form.mobile} onChange={e => set({ mobile: e.target.value })} />
           </label>
+        </fieldset>
+        {/* The deployment type is consumed by the installation create: it locks once that record exists, while an
+            operation runs and while any create result is unknown, since a lost answer may already have stored it. */}
+        <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.installationId)} className="mt-4 grid gap-4 sm:grid-cols-2">
+          <legend className="sr-only">نوع نسخه</legend>
           <label className="text-sm">نوع نسخه
             <select className={INPUT} value={form.deploymentType}
               onChange={e => {
@@ -193,13 +210,19 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
               <option value="Cloud">ابری (میزبانی‌شده)</option>
             </select>
           </label>
-          {dedicated && (
-            <label className="text-sm">سقف کاربران
-              <input className={INPUT} dir="ltr" type="number" min={1} value={Number.isNaN(form.maxUsers) ? '' : form.maxUsers}
-                onChange={e => set({ maxUsers: e.target.valueAsNumber })} />
-            </label>
-          )}
         </fieldset>
+        {/* The user limit is sent only with the license create, so it stays editable after a definite refusal of
+            that create; otherwise every retry would send the same rejected value. */}
+        {dedicated && (
+          <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="mt-4 grid gap-4 sm:grid-cols-2">
+            <legend className="sr-only">محدودیت نسخهٔ اختصاصی</legend>
+            <div className="text-sm">
+              <label htmlFor="quick-max-users">سقف کاربران</label>
+              <input id="quick-max-users" className={INPUT} dir="ltr" type="number" min={1} value={Number.isNaN(form.maxUsers) ? '' : form.maxUsers}
+                onChange={e => set({ maxUsers: e.target.valueAsNumber })} />
+            </div>
+          </fieldset>
+        )}
       </Section>
 
       <Section step={2} title="زیرسیستم‌ها و قابلیت‌ها" hint="زیرسیستم را انتخاب کنید؛ قابلیت‌های آن کنارش نمایش داده می‌شود.">
@@ -218,7 +241,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
                 <li key={entry.code} className={`flex items-center gap-3 rounded-xl border px-3 py-2 transition-colors ${selected ? 'border-primary bg-accent' : 'border-border'}`}>
                   <input type="checkbox" className="h-5 w-5 accent-[#163554]" aria-label={entry.label} checked={selected}
                     onChange={e => toggleModule(entry.code, e.target.checked)} />
-                  <button type="button" className="min-h-11 flex-1 text-start" aria-pressed={activeModule === entry.code} onClick={() => setActiveModule(entry.code)}>
+                  <button type="button" className="min-h-11 flex-1 text-start" aria-expanded={activeModule === entry.code} aria-controls="quick-module-features" onClick={() => setActiveModule(entry.code)}>
                     <span className="block text-sm font-bold">{entry.label}</span>
                     <span className="block text-xs leading-5 text-muted-foreground">{entry.code === 'TRADE_IMPORT' ? 'پرونده‌های واردات؛ برای شرکت ثبت می‌شود' : entry.description.split(' (')[0]}</span>
                   </button>
@@ -227,7 +250,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
               );
             })}
           </ul>
-          <div className="rounded-xl bg-muted p-4">
+          <div id="quick-module-features" className="rounded-xl bg-muted p-4">
             <p className="mb-3 text-sm font-bold">قابلیت‌های {modules.find(entry => entry.code === activeModule)?.label}</p>
             {!dedicated ? <p className="text-xs leading-6 text-muted-foreground">انتخاب قابلیت فقط در نسخهٔ نصبی ممکن است.</p>
               : FEATURE_CATALOG.filter(feature => feature.module === activeModule).length === 0

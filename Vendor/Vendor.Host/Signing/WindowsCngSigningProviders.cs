@@ -72,8 +72,13 @@ public sealed class WindowsCngLicenseSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngLicenseSigningProvider> logger) : ILicenseSigningProvider
+    ILogger<WindowsCngLicenseSigningProvider> logger) : ILicenseSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.LicenseKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default) =>
@@ -90,8 +95,13 @@ public sealed class WindowsCngProvisioningSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngProvisioningSigningProvider> logger) : IProvisioningSigningProvider
+    ILogger<WindowsCngProvisioningSigningProvider> logger) : IProvisioningSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.ProvisioningKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default) =>
@@ -142,8 +152,13 @@ public sealed class WindowsCngOfflineRevocationSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngOfflineRevocationSigningProvider> logger) : IOfflineRevocationSigningProvider
+    ILogger<WindowsCngOfflineRevocationSigningProvider> logger) : IOfflineRevocationSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.OfflineRevocationKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default)
@@ -218,7 +233,10 @@ public sealed class WindowsCngSigningAssuranceStartupService(
 
         try
         {
-            configured.Validate(environment.IsProduction(), OperatingSystem.IsWindows());
+            // Core scope: the license/provisioning/operational purposes decide core readiness. The
+            // optional offline-revocation entry is validated separately below so a broken optional
+            // entry can never take previously working core signing down (CodeRabbit round 2).
+            configured.ValidateCoreKeys(environment.IsProduction(), OperatingSystem.IsWindows());
         }
         catch (InvalidOperationException exception)
         {
@@ -226,6 +244,20 @@ public sealed class WindowsCngSigningAssuranceStartupService(
                 "Vendor Windows CNG signing configuration is invalid; signing stays unavailable. Reason={Reason}.",
                 exception.Message);
             return;
+        }
+
+        if (configured.OfflineRevocationKey is not null)
+        {
+            try
+            {
+                configured.ValidateRevocationKey(environment.IsProduction(), OperatingSystem.IsWindows());
+            }
+            catch (InvalidOperationException exception)
+            {
+                logger.LogWarning(
+                    "The optional offline-revocation signing configuration is invalid; revocation signing stays unavailable (D-168) and core signing is unaffected. Reason={Reason}.",
+                    exception.Message);
+            }
         }
 
         logger.LogInformation(

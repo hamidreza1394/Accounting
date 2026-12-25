@@ -211,7 +211,9 @@ public sealed partial class VendorV3SubjectEntitlementTests
                     var text = await readiness.Content.ReadAsStringAsync(ct);
                     using var json = JsonDocument.Parse(text);
                     Assert.NotEmpty(json.RootElement.GetProperty("problems").EnumerateArray());
-                    Assert.Contains("Provisioning:CompanyReferenceIssuance:Enabled", text, StringComparison.Ordinal);
+                    Assert.False(json.RootElement.GetProperty("ready").GetBoolean());
+                    // Configuration names and key identifiers stay in the server log.
+                    Assert.DoesNotContain("Provisioning:", text, StringComparison.Ordinal);
                 }
 
                 // Anti-forgery is mandatory, an empty package list is a bad request, an unknown package is not found.

@@ -175,11 +175,19 @@ public sealed class VendorActivationBundleAssembler(
         if (payload.Limits.MaxCompanies is int maxCompanies && packages.Count > maxCompanies)
             return VendorActivationBundleResult.Failure("activation_bundle_company_capacity_exceeded");
 
+        // A «complete» activation file never leaves a licensed company out silently.
+        if (seenCompanies.Count != companies.Count)
+            return VendorActivationBundleResult.Failure("activation_bundle_companies_incomplete");
+
         // ---- signed revocation snapshot: latest stored one, else the persisted bundle snapshot, else a new one ----
         var snapshotRow = await db.SignedRevocationSnapshots.AsNoTracking()
             .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
         var (snapshot, revocationList, snapshotError) = ReadStoredSnapshot(snapshotRow, payload, now);
-        if (snapshotError is "activation_bundle_revocation_snapshot_missing" or "activation_bundle_revocation_snapshot_stale")
+        // A verified-expired snapshot (well-formed and correctly signed, but past its own
+        // ExpiresAtUtc) and an envelope signed by a retired/rotated key reach the same replacement
+        // path as a missing or stale one; corruption, a bad signature or a malformed payload still
+        // fail closed below.
+        if (IsRecoverableSnapshotError(snapshotError))
         {
             var bundleSnapshot = await EnsureBundleSnapshotAsync(payload, now, cancellationToken);
             if (bundleSnapshot is not null)
@@ -208,11 +216,86 @@ public sealed class VendorActivationBundleAssembler(
     }
 
     /// <summary>
+    /// The newest package of every licensed company that is signed, still valid, trusted and bound to this license, its
+    /// current sequence and this installation. Empty when any company has none; <see cref="AssembleAsync"/> verifies again.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> SelectCompanyPackagesAsync(Guid licenseId, CancellationToken cancellationToken)
+    {
+        var license = await db.Licenses.AsNoTracking().SingleOrDefaultAsync(item => item.Id == licenseId, cancellationToken);
+        if (license is null || license.InstallationId is not Guid installationId) return [];
+        var stored = await db.SignedLicenseEnvelopes.AsNoTracking()
+            .Where(item => item.LicenseId == licenseId && item.Sequence == license.LastIssuedSequence)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (stored is null) return [];
+
+        LicensePayload? payload;
+        try
+        {
+            var envelope = JsonSerializer.Deserialize<LicenseEnvelope>(stored.EnvelopeJson, EnvelopeJson);
+            payload = envelope?.PayloadJson is null ? null
+                : JsonSerializer.Deserialize<LicensePayload>(envelope.PayloadJson, JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        var companies = (payload?.CompanyEntitlements ?? [])
+            .Select(item => item?.CompanyReference)
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .ToHashSet(StringComparer.Ordinal);
+        if (companies.Count == 0) return [];
+
+        var candidates = await db.ProvisioningRequests.AsNoTracking()
+            .Where(item => item.CustomerId == license.CustomerId && item.InstallationId == installationId &&
+                           (item.Status == "PendingDelivery" || item.Status == "Delivered"))
+            .OrderByDescending(item => item.CreatedAtUtc).ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var now = timeProvider.GetUtcNow().ToUniversalTime();
+        var chosen = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var request in candidates)
+        {
+            if (request.KeyId is null || request.Algorithm is null || request.SignatureBase64 is null ||
+                !provisioningTrustStore.TryGetTrustedPublicKey(request.KeyId, out var key))
+                continue;
+            var package = new CustomerProvisioningPackage(
+                CustomerProvisioningPackageValidator.CurrentFormatVersion, request.KeyId, request.Algorithm,
+                request.PayloadJson, request.SignatureBase64);
+            if (CustomerProvisioningPackageValidator.TryValidateAndVerify(
+                    package, key.Span, now, out var verified, out _, allowCompanyReference: true) &&
+                verified?.CompanyReference is { } company && companies.Contains(company) &&
+                string.Equals(verified.LicenseId, payload!.LicenseId, StringComparison.Ordinal) &&
+                verified.Sequence == payload.Sequence)
+                chosen.TryAdd(company, request.Id);
+        }
+
+        return chosen.Count == companies.Count ? chosen.Values.ToArray() : [];
+    }
+
+    /// <summary>
     /// Sequence of the first bundle-carried snapshot. Stored revocation snapshots continue above whatever the shared
     /// ledger has already issued, so a Customer that installed an early baseline still accepts the first real
     /// revocation (<see cref="VendorOfflineRevocationSequence"/> owns the allocation).
     /// </summary>
     public const long BaselineSequence = 1;
+
+    /// <summary>
+    /// Classification of a snapshot that is well-formed, correctly signed against the trust store,
+    /// but past its own <c>ExpiresAtUtc</c>. It is recoverable (a newer valid envelope or a fresh
+    /// snapshot replaces it); it is never confused with corruption, which keeps failing closed.
+    /// </summary>
+    public const string SnapshotExpiredError = "activation_bundle_revocation_snapshot_expired";
+
+    /// <summary>The snapshot errors the replacement path (ledger reuse or a fresh allocation) may recover from.
+    /// An untrusted KEY is a Vendor-side key-policy event (retired/removed/rotated signing key): the
+    /// replacement rebuilds from the current revoked state, keeps the sequence high-water mark and
+    /// the fresh envelope is verified against the CURRENT trust store, so a retired key is never
+    /// re-trusted (CodeRabbit round 3). Corruption, malformed payloads and bad signatures stay fail-closed.</summary>
+    private static bool IsRecoverableSnapshotError(string? error) =>
+        error is "activation_bundle_revocation_snapshot_missing"
+            or "activation_bundle_revocation_snapshot_stale"
+            or "activation_bundle_revocation_key_untrusted"
+            or SnapshotExpiredError;
 
     private (OfflineRevocationListEnvelope? Envelope, OfflineRevocationList? List, string? Error) ReadStoredSnapshot(
         VendorSignedRevocationSnapshot? row, LicensePayload license, DateTimeOffset now) =>
@@ -243,8 +326,9 @@ public sealed class VendorActivationBundleAssembler(
                 ledger.LastEnvelopeJson, ledger.LastEnvelopeKeyId, ledger.LastEnvelopePayloadSha256, license, now);
             if (error is null)
                 return (envelope!, list!);
-            // missing/stale envelope content is the expected advance; a corrupt or untrusted one fails closed.
-            if (error is not ("activation_bundle_revocation_snapshot_missing" or "activation_bundle_revocation_snapshot_stale"))
+            // missing/stale/expired envelope content is the expected advance; an untrusted key is a
+            // key-policy event the replacement path recovers from; corrupt/untrusted SIGNATURE fails closed.
+            if (!IsRecoverableSnapshotError(error))
                 return null;
         }
 
@@ -269,6 +353,33 @@ public sealed class VendorActivationBundleAssembler(
             return (storedEnvelope!, storedList!);
         }
 
+        // Re-read the ledger under the same lock as well: a concurrent bundle export may have
+        // committed its envelope after the unlocked pre-check above. Reusing it keeps the promised
+        // identical result for repeated requests with unchanged revocation state instead of
+        // allocating a second sequence for the same content.
+        var lockedLedger = await VendorOfflineRevocationSequence.ReadLedgerAsync(db, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(lockedLedger.LastEnvelopeJson))
+        {
+            var (lockedEnvelope, lockedList, lockedError) = ReadSnapshotEnvelope(
+                lockedLedger.LastEnvelopeJson, lockedLedger.LastEnvelopeKeyId,
+                lockedLedger.LastEnvelopePayloadSha256, license, now);
+            if (lockedError is null)
+            {
+                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                return (lockedEnvelope!, lockedList!);
+            }
+
+            if (!IsRecoverableSnapshotError(lockedError))
+            {
+                // Same fail-closed policy as the unlocked pre-check: a corrupt ledger envelope with
+                // an untrusted SIGNATURE is never replaced silently. An untrusted KEY (retired or
+                // rotated signing key) reaches the replacement below with the sequence high-water
+                // mark retained.
+                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+        }
+
         long sequence;
         try
         {
@@ -283,9 +394,41 @@ public sealed class VendorActivationBundleAssembler(
 
         var revoked = await db.Licenses.AsNoTracking().Where(item => item.Status == "Revoked")
             .Select(item => item.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var creation = await snapshotFactory.CreateAsync(
-            sequence, revoked.Select(item => item.ToString("D")).Order(StringComparer.Ordinal).ToArray(),
-            TimeSpan.FromDays(validityDays), cancellationToken).ConfigureAwait(false);
+        VendorOfflineRevocationSnapshotCreationResult creation;
+        var signingTask = snapshotFactory.CreateAsync(
+                sequence,
+                revoked.Select(item => item.ToString("D")).Order(StringComparer.Ordinal).ToArray(),
+                TimeSpan.FromDays(validityDays), cancellationToken)
+            .AsTask();
+        // The abandoned signing operation must never fault unobserved (its audit execution is
+        // exception-safe, but a fault after this request ended would surface as an
+        // UnobservedTaskException). Late faults are observed and dropped; the caller already left
+        // with a rolled-back transaction and no committed sequence (CodeRabbit round 4: the audit
+        // isolation refactor stays deferred and documented as a known limitation).
+        _ = signingTask.ContinueWith(
+            abandoned => _ = abandoned.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+        try
+        {
+            // Bounded caller wait (the same 15-second factor the approval-backed issuance uses): a
+            // stalled signer must not hold the global sequence lock indefinitely, because every other
+            // export and revocation would then fail lock acquisition while this holder never finishes.
+            // The wait does NOT cancel an already-running native signing operation; on timeout its
+            // result is simply discarded and nothing is committed.
+            creation = await signingTask.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        catch (TimeoutException)
+        {
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
         if (!creation.Succeeded || creation.Envelope is null)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -345,7 +488,17 @@ public sealed class VendorActivationBundleAssembler(
         if (!revocationTrustStore.TryGetTrustedPublicKey(snapshot.KeyId, out var key))
             return (null, null, "activation_bundle_revocation_key_untrusted");
         if (!OfflineRevocationListValidator.TryValidateAndVerify(snapshot, key.Span, now, 0, out var list, out _) || list is null)
+        {
+            // Distinguish a verified expiry from corruption: a well-formed, correctly signed snapshot
+            // whose ExpiresAtUtc has passed may still be replaced (a newer valid envelope, or a fresh
+            // snapshot under the shared lock). Anything that also fails the expiry-tolerant
+            // verification is corrupt or untrusted and fails closed exactly as before.
+            if (OfflineRevocationListValidator.TryValidateAndVerifyAllowingExpired(
+                    snapshot, key.Span, now, 0, out var expiredList, out _) &&
+                expiredList is not null && expiredList.ExpiresAtUtc <= now)
+                return (null, null, SnapshotExpiredError);
             return (null, null, "activation_bundle_revocation_snapshot_invalid");
+        }
         return list.IssuedAtUtc < license.IssuedAtUtc - SnapshotClockSkew
             ? (null, null, "activation_bundle_revocation_snapshot_stale")
             : (snapshot, list, null);
