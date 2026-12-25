@@ -124,7 +124,9 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  useUnsent(title.trim() !== '' || text.trim() !== '', onUnsent);
+  // Opening a note for editing only copies it: that is unsent once it differs from what is saved.
+  const saved = draft.notes.find((note) => note.key === editing);
+  useUnsent(saved ? title !== saved.title || text !== saved.text : title.trim() !== '' || text.trim() !== '', onUnsent);
   const reset = () => {
     setTitle('');
     setText('');

@@ -223,10 +223,12 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const loaded = detail !== null;
   useEffect(() => {
+    // A hidden tab waits: navigating from it would take the screen back from the one in front.
+    if (tabs && tabKey !== null && activeKey !== tabKey) return;
     if (!deleteAsked || !loaded || !askDeleteRef.current) return;
     askDeleteRef.current();
     navigate(location.pathname, { replace: true });
-  }, [deleteAsked, loaded, location.pathname, navigate]);
+  }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
 
   if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (centerId && !detail)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;

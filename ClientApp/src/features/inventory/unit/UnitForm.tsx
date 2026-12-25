@@ -195,10 +195,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
   const loaded = detail !== null;
   useEffect(() => {
+    // A hidden tab waits: navigating from it would take the screen back from the one in front.
+    if (tabs && tabKey !== null && activeKey !== tabKey) return;
     if (!deleteAsked || !loaded || !askDeleteRef.current) return;
     askDeleteRef.current();
     navigate(location.pathname, { replace: true });
-  }, [deleteAsked, loaded, location.pathname, navigate]);
+  }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
 
   if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (unitId && !detail)) return <LoadingState label="در حال دریافت واحد سنجش…" />;
@@ -270,8 +272,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       rebase(result);
       const hasFiles = pending.length > 0 || removed.length > 0;
       if (hasFiles) {
+        const deleted = new Set<string>();
         try {
-          await syncAttachments(result.id, periodId, new Set<string>());
+          await syncAttachments(result.id, periodId, deleted);
         } catch (error) {
           if (failed(error)) return;
           const problems = ['واحد ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...unitErrors(error, true)];
@@ -283,7 +286,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               setPending((current) => current.filter((entry) => !uploaded.has(entry.id)));
             },
             (reloadError: unknown) => {
-              if (!failed(reloadError)) problems.push('فهرست پیوست‌ها دوباره خوانده نشد؛ صفحه را تازه کنید.');
+              if (failed(reloadError)) return;
+              rebase({ ...result, attachments: result.attachments.filter((item) => !deleted.has(item.id)) });
+              problems.push('فهرست پیوست‌ها دوباره خوانده نشد؛ صفحه را تازه کنید.');
             },
           );
           setErrors(problems);

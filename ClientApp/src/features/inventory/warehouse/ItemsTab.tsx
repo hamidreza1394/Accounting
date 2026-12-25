@@ -49,7 +49,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   const [columnsOpen, setColumnsOpen] = useState(false);
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
-  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place);
+  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location));
   const chosen = items.filter((item) => picked.has(item.productId));
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
   /** Matched by identity: blank rows all have an empty product id. */
