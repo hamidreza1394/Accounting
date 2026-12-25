@@ -10,6 +10,7 @@ import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
 
@@ -687,5 +688,16 @@ describe('exporting a long filtered list', () => {
 
     await waitFor(() => expect(addresses).toEqual([`${base}/export?id=w1&id=w2`]));
     clicked.mockRestore();
+  });
+});
+
+describe('ItemsTab on a read-only warehouse', () => {
+  it('adds, removes and picks nothing', () => {
+    const blank = { productId: '', code: '', name: '', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    render(<ItemsTab items={[blank]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+
+    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
   });
 });

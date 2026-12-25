@@ -17,6 +17,8 @@ export type ItemsTabProps = {
   canChooseProducts: boolean;
 };
 
+const gridLocked = 'اکنون ردیف‌ها تغییر نمی‌کنند.';
+
 const extraColumns = [
   ['place', 'محل'],
   ['limits', 'حداقل / حداکثر'],
@@ -109,7 +111,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       text: title,
       problem: (item) => (item.productId ? null : 'کالا الزامی است.'),
       edit: (item) =>
-        item.productId ? undefined : (
+        item.productId || readOnly ? undefined : (
           <SearchableCombobox aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={(id) => pickProduct(item, id)} />
         ),
     },
@@ -339,7 +341,8 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               rows={inPlace}
               find={find}
               onFind={setFind}
-              addRefusal={canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
+              addRefusal={readOnly ? gridLocked : canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
+              removeRefusal={() => (readOnly ? gridLocked : null)}
               onAdd={addRow}
               onRemove={(item) => {
                 change(items.filter((other) => other !== item));
