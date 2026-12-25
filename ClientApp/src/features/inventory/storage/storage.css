@@ -45,8 +45,13 @@
 .sc .eg tbody tr { cursor: pointer; }
 .sc .eg tr[data-selected] > td { background: repeating-linear-gradient(135deg, #ffdf9e 0 3px, #ffe9bb 3px 6px); border-block: 1px solid #e8a93a; font-weight: 600; }
 .sc .eg td .in { min-height: 30px; }
-/* The product picker opens a list below its cell. */
-.sc .eg .table { overflow: visible; }
+/* Narrow screens scroll the grid sideways; while the product picker is open its list is not clipped.
+   Not `.table`: the utility of that name would let the box grow with its table. */
+.sc .eg-scroll { border: 1px solid var(--sc-line); border-radius: 10px; overflow-x: auto; }
+.sc .eg-scroll:has([aria-expanded="true"]) { overflow: visible; }
+.sc .eg table { min-width: 520px; }
+/* Seven columns of fixed width: without this the title column is squeezed to nothing. */
+.sc .eg table[aria-label="کالاهای انبار"] { min-width: 820px; }
 .sc .eg-bar { display: flex; gap: 4px; border: 1px solid var(--sc-line); border-radius: 10px; background: #f8fafb; padding: 3px 6px; }
 .sc .eg-add { color: #2e8b63; }
 .sc .eg-del { color: var(--sc-danger); }

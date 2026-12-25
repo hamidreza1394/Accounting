@@ -75,7 +75,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
 
   return (
     <div className="eg">
-      <div className="table scroll-x">
+      <div className="eg-scroll">
         <table aria-label={label} className="w-full table-fixed border-collapse text-xs">
           <colgroup>
             {columns.map((column) => (
