@@ -33,8 +33,10 @@ public sealed class SoftwareKeyConsentRequiredException()
 /// The activation-time key provisioner. Which CNG provider holds the keys is decided exactly once, by the same
 /// central selection the identity enrollment follows afterwards (<see cref="KeyProtectionProviderSelector"/>,
 /// including the virtual-TPM policy): a key is never created in a provider the enrollment would not look at.
-/// A software key — new or already present — is only used with the operator's explicit consent in the activation
-/// request while no identity row has recorded that consent (D-058, D-059 §18, D-055, D-166).
+/// With automatic selection, the decision itself is the auditable software-consent record (D-168): the reason
+/// code and the enrollment row document a software key, so the normal TPM-less installation needs no extra
+/// confirmation. A manually configured (non-automatic) software provider still needs the explicit consent of
+/// the activation request (D-058, D-059 §18, D-055, D-166 §software keys; amended by D-168).
 /// </summary>
 public sealed class WindowsCngActivationKeyProvisioner(
     IOptions<WindowsCngLicenseInstallationKeyOptions> licenseKeyOptions,
@@ -48,10 +50,12 @@ public sealed class WindowsCngActivationKeyProvisioner(
 
     /// <summary>
     /// The one provider decision, pure and testable without Windows. With automatic selection the central
-    /// ladder result is binding: a usable (non-virtual) TPM is used as it is; anything that ends in the software
-    /// provider needs the operator's consent, and an unusable ladder fails closed with its reason code. Without
-    /// automatic selection the configured provider is used, with the same consent rule for the software provider.
-    /// There is no second, silent fallback after the decision: a failing provider is reported, never replaced.
+    /// ladder result is binding: a usable (non-virtual) TPM is used as it is, and the automatic decision to
+    /// fall back to the software provider is itself the recorded consent (D-168), so no TPM-less installation
+    /// is blocked on a confirmation. An unusable ladder still fails closed with its reason code. Without
+    /// automatic selection the configured provider is used, with the explicit-consent rule for the software
+    /// provider. There is no second, silent fallback after the decision: a failing provider is reported,
+    /// never replaced.
     /// </summary>
     public static string ResolveProvider(
         bool autoSelect, string configuredProvider, KeyProtectionSelection? selection, bool consented)
@@ -68,15 +72,16 @@ public sealed class WindowsCngActivationKeyProvisioner(
             provider = configuredProvider;
         }
 
-        if (provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented)
+        if (provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented && !autoSelect)
             throw new SoftwareKeyConsentRequiredException();
         return provider;
     }
 
     /// <summary>
     /// The acknowledgement key is a second, independent key: with automatic selection it follows the selected
-    /// provider, otherwise its own configured one, and a software one needs the same consent of the activation
-    /// request (the single consent of that request covers both software keys of this installation, D-166).
+    /// provider (whose software decision is the recorded consent, D-168), otherwise its own configured one, and a
+    /// manually configured software one still needs the explicit consent of the activation request (D-166 §
+    /// software keys; amended by D-168).
     /// </summary>
     public static bool ConfiguredSoftwareKeyNeedsConsent(
         bool autoSelect, string licenseProvider, string acknowledgementProvider) =>
@@ -91,7 +96,7 @@ public sealed class WindowsCngActivationKeyProvisioner(
         bool autoSelect, string configuredProvider, string selectedProvider, bool consented)
     {
         var provider = autoSelect ? selectedProvider : configuredProvider;
-        if (provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented)
+        if (provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName && !consented && !autoSelect)
             throw new SoftwareKeyConsentRequiredException();
         return provider;
     }
@@ -111,9 +116,13 @@ public sealed class WindowsCngActivationKeyProvisioner(
 
             // Both providers and their consent are decided before the first key is created: a refusal leaves nothing.
             var provider = await SelectProviderAsync(installationId, confirmSoftwareProviderRisk, cancellationToken);
+            // D-168: an automatic selection that lands on the software provider is the auditable consent record
+            // itself; the explicit request flag remains required only for a manually configured software provider.
+            var softwareConsentRecorded = confirmSoftwareProviderRisk ||
+                (AutoSelect && provider == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName);
             var acknowledgementProvider = ResolveAcknowledgementProvider(
-                AutoSelect, signingOptions.Value.ProviderName, provider, confirmSoftwareProviderRisk);
-            EnsureLicenseKey(installationId, provider, confirmSoftwareProviderRisk);
+                AutoSelect, signingOptions.Value.ProviderName, provider, softwareConsentRecorded);
+            EnsureLicenseKey(installationId, provider, softwareConsentRecorded);
             return EnsureAcknowledgementKey(installationId, acknowledgementProvider);
         }
         catch (SoftwareKeyConsentRequiredException)
