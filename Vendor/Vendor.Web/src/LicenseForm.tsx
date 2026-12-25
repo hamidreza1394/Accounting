@@ -181,7 +181,7 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'limit_change_reason_required') return 'برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.';
   if (status === 400 && code === 'trade_requires_company_scope') return TRADE_COMPANY_SCOPE_MESSAGE;
   if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
-  if (status === 409 && code === 'installation_license_exists') return 'برای این نصب قبلاً لایسنس تعریف شده است؛ همان لایسنس را ویرایش کنید یا نصب دیگری انتخاب کنید.';
+  if (status === 409 && code === 'installation_license_exists') return 'برای این نصب قبلاً لایسنس تعریف شده است؛ لایسنس فقط در وضعیت پیش‌نویس قابل ویرایش است — در غیر این صورت نصب دیگری انتخاب کنید.';
   if (status === 400 && code === 'invalid_antiforgery_token') return 'نشانهٔ امنیتی صفحه منقضی شده است؛ صفحه را تازه‌سازی کنید.';
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
   if (status === 409 && code === 'idempotency_key_mismatch') return 'درخواست تکراری با اطلاعات متفاوت دریافت شد؛ فرم را بررسی و دوباره ثبت کنید.';

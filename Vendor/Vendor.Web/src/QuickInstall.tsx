@@ -130,20 +130,37 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         <label className="text-sm">موبایل (اختیاری)
           <input className={INPUT} dir="ltr" value={form.mobile} onChange={e => set({ mobile: e.target.value })} />
         </label>
-        <label className="text-sm">نوع نسخه
+      </fieldset>
+
+      {/* The deployment type is consumed by the installation create: it locks as soon as that
+          record exists (or while an operation is in flight) and is never silently switched. */}
+      <fieldset disabled={busy || Boolean(progress.installationId)} className="grid gap-3 sm:grid-cols-2">
+        <legend className="mb-2 text-sm font-semibold">نوع نسخه</legend>
+        <label className="text-sm">محل نصب
           <select className={INPUT} value={form.deploymentType}
             onChange={e => set({ deploymentType: e.target.value as QuickInstallInput['deploymentType'] })}>
             <option value="Dedicated">نصبی / اختصاصی (روی سرور مشتری)</option>
             <option value="Cloud">ابری (میزبانی‌شده)</option>
           </select>
         </label>
-        {form.deploymentType === 'Dedicated' && (
-          <label className="text-sm">سقف کاربران
-            <input className={INPUT} dir="ltr" type="number" min={1} value={Number.isNaN(form.maxUsers) ? '' : form.maxUsers}
-              onChange={e => set({ maxUsers: e.target.valueAsNumber })} />
-          </label>
-        )}
       </fieldset>
+
+      {/* The user limit is sent only with the license create, so it stays editable after a definite
+          license-validation refusal (e.g. limit_above_plan_ceiling): the customer and installation
+          are already saved, and a permanently disabled input would make every retry send the same
+          rejected value. It locks again while busy, while the license result is unknown, and after
+          the license exists. */}
+      {form.deploymentType === 'Dedicated' && (
+        <fieldset disabled={busy || licenseUncertain || Boolean(progress.licenseId)} className="grid gap-3 sm:grid-cols-2">
+          <legend className="mb-2 text-sm font-semibold">محدودیت نسخهٔ اختصاصی</legend>
+          <div className="text-sm">
+            <label htmlFor="quick-max-users">سقف کاربران</label>
+            <input id="quick-max-users" className={INPUT} dir="ltr" type="number" min={1}
+              value={Number.isNaN(form.maxUsers) ? '' : form.maxUsers}
+              onChange={e => set({ maxUsers: e.target.valueAsNumber })} />
+          </div>
+        </fieldset>
+      )}
 
       <fieldset disabled={busy || progress.uncertain?.step === COMPANY_STEP || Boolean(progress.provisioningId)} className="grid gap-3 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-semibold">مدیر برنامهٔ مشتری</legend>

@@ -80,6 +80,25 @@ describe('QuickInstall', () => {
     expect(posts.licenses.at(-1)?.productCode).toBe('FARANOU-PRO');
   });
 
+  it('keeps the user limit editable after a definite license refusal so the retry can change it', async () => {
+    let fails = true;
+    const posts = api(() => fails);
+    render(<QuickInstall />);
+    fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ثبت لایسنس');
+    // The customer and installation are saved; the user limit is sent only with the license create,
+    // so after that definite validation refusal the input must stay editable — otherwise every
+    // retry would resend the same rejected value.
+    const limit = screen.getByLabelText('سقف کاربران') as HTMLInputElement;
+    expect(limit).toBeEnabled();
+    fireEvent.change(limit, { target: { value: '5' } });
+    fails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه از مرحلهٔ ناموفق' }));
+    expect(await screen.findByRole('button', { name: 'دریافت فایل قفل' })).toBeInTheDocument();
+    expect((posts.licenses.at(-1) as { companies?: { maxUsers?: number }[] }).companies?.[0]?.maxUsers).toBe(5);
+  });
+
   it('defaults to one year of validity and keeps those settings folded until they are wrong', async () => {
     api(() => false);
     render(<QuickInstall />);
