@@ -124,7 +124,7 @@ public sealed class WindowsCngOfflineRevocationSigningTests
     }
 
     private static WindowsCngOfflineRevocationSigningProvider CreateProvider(
-        ECDsa key, RecordingAuditWriter? audit = null) => new(
+        ECDsa key, IVendorAuditWriter? audit = null) => new(
         new FixedKeySigningModule(key),
         Options.Create(new WindowsCngSigningOptions
         {
