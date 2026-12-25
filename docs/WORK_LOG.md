@@ -5810,3 +5810,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - وضعیت: `Implemented`؛ یک Migration فقط-افزودنی (`VendorOfflineRevocationLedgers`)، بدون تغییر هیچ جدول یا ایندکس موجود.
 - تغییر: ledger توالی ابطال (`VendorOfflineRevocationSequence` + `VendorOfflineRevocationLedgers`) برای تخصیص یکنوای مشترک صدور ابطال و فایل فعال‌سازی؛ اسنپ‌شات کهنه با sequence تازهٔ ثبت‌شده در ledger امضا می‌شود (بدون بازمصرف) و درخواست تکراری همان پاکت را برمی‌گرداند؛ امضای ابطال آفلاین روی Windows CNG Software KSP با کلید اختصاصی `OfflineRevocationKey` (D-168، اصلاح D-055 برای این هدف) و Trust مستقل؛ انتخاب خودکار Software KSP خودِ رضایت ثبت‌شده است (اصلاح بند «کلیدهای محلی» D-166) — پرچم رضایت فقط برای پیکربندی دستی باقی است؛ پنل آمادگی، خروجی کِریمونی و `Signing:Automatic` به‌روزرسانی شدند.
 - آزمون‌ها و محدودیت‌ها در handoff ثبت شده است.
+
+## 2026-12-25 — نصب بدون تنظیم دستی و حذف مشتریِ دارای قفل (`UNNUMBERED`، D-169)
+
+- وضعیت: `Implemented`؛ بدون Migration و وابستگی تازه.
+- تغییر: پیش‌فرض روشن برای صدور بستهٔ شرکت و فعال‌سازی نخست؛ پیش‌فرض ۳۶۵ روز برای فهرست ابطال؛ حذف مشتری دارای قفل؛ رد نام کاربری غیرلاتین در نصب سریع.
+- آزمون‌ها و محدودیت‌ها: `docs/handoffs/ISSUE-UNNUMBERED-auto-setup-and-delete.md`.
