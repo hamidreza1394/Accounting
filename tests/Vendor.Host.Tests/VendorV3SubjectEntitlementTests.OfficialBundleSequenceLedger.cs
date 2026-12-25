@@ -39,7 +39,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var stale = await new VendorOfflineRevocationSnapshotFactory(
                 new RevocationSigner(world.Keys.Revocation),
                 new LedgerTestClock(staleMoment))
-            .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(3650), ct);
+            .CreateAsync(sequence, Array.Empty<string>(), TimeSpan.FromDays(OfflineRevocationListValidator.MaxValidityDays), ct);
         Assert.True(stale.Succeeded, stale.ErrorCode);
         await AddSnapshotRowAsync(world, stale.Envelope!, sequence, world.License.Id);
     }
