@@ -513,6 +513,20 @@ describe('WarehouseForm items', () => {
     expect((screen.getByRole('checkbox', { name: 'مهره' }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('never removes a selected row that the search hides', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+
+    await user.click(screen.getByRole('button', { name: 'برداشتن' }));
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+
+    expect(screen.queryByRole('checkbox', { name: 'پیچ' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'مهره' })).toBeTruthy();
+  });
+
   it('locks an open place editor while the warehouse is being saved', async () => {
     const { user } = show([item()]);
     await openItems(user);
@@ -629,6 +643,8 @@ describe('WarehouseForm saving', () => {
     await user.type(chat(), 'پیام نیمه‌کاره');
 
     await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+    // Nothing is sent or dropped before the user decides.
+    await user.click(await screen.findByRole('button', { name: 'دور ریختن و ادامه' }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
 

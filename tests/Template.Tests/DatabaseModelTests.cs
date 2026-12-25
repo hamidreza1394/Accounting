@@ -93,6 +93,8 @@ public sealed class DatabaseModelTests
 				"UnitOfMeasureAttachments",
 				"UnitOfMeasureMessages",
 				"UnitOfMeasureNotes",
+				"UnitOfMeasureUploads",
+				"UnitOfMeasureVersions",
 				"UnitsOfMeasure",
 				"UserCompanyMemberships",
 				"UserSessions",

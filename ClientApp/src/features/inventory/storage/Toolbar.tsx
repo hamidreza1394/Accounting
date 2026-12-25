@@ -86,6 +86,7 @@ export function Toolbar({
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
+        <span className="tbx-label">{name}</span>
       </button>
     );
   };
@@ -96,5 +97,17 @@ export function Toolbar({
       <span className="flex-1" />
       {button('help')}
     </div>
+  );
+}
+
+/** A command only one screen has, drawn from the same sprite and labelled like the others. */
+export function ExtraTool({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="tbx" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <use href={`${sprite}#new`} />
+      </svg>
+      <span className="tbx-label">{label}</span>
+    </button>
   );
 }

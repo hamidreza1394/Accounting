@@ -164,6 +164,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="plus" stroke={2.5} />
+          <span>افزودن</span>
         </button>
         <button
           type="button"
@@ -178,6 +179,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="minus" stroke={2.5} />
+          <span>حذف</span>
         </button>
         <button
           type="button"
@@ -188,6 +190,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           onClick={() => setFind(find ? null : { text: '', column: '' })}
         >
           <Icon name="search" />
+          <span>جستجو</span>
         </button>
       </div>
     </div>

@@ -11,8 +11,9 @@
 - [x] فهرست، فرم، چاپ و Excel واحد سنجش با جدول، Migration، API و مجوزها
 
 ## خلاصه تغییرات
-- `Toolbar.tsx` و `toolbar.svg`، `EditGrid.tsx`، پوشهٔ `features/inventory/unit`
-- `Domain/Inventory/UnitOfMeasure.cs`، `UnitEndpoints.cs`، Migration `AddUnitsOfMeasure`
+- `Toolbar.tsx` (برچسب فارسی دیده‌شونده) و `toolbar.svg`، `EditGrid.tsx`، `DiscardDialog.tsx`، پوشهٔ `features/inventory/unit`
+- واحد سنجش: هویت ثابت در سطح شرکت (`UnitOfMeasure`) و تعریف جدا در هر دورهٔ مالی (`UnitOfMeasureVersion`)، رسید ماندگار پیوست (`UnitOfMeasureUpload`)
+- Migration `20261225124524_AddUnitsOfMeasure` جایگزین `20261225080542` (ادغام‌نشده) شد
 - `useFormGuard`: ورودی `blockedMessage`
 
 ## تصمیم‌های فنی
@@ -21,23 +22,27 @@
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
-| `dotnet test Template.sln -c Release` (SQL Server موقت) | ۳۷۰۵ آزمون: ۳۶۷۵ موفق، ۰ ناموفق، ۳۰ ردشده | |
+| `dotnet test Template.sln -c Release` (SQL Server موقت) | ۳۷۱۲ آزمون: ۳۶۸۲ موفق، ۰ ناموفق، ۳۰ اجرانشده | اجرانشده‌ها از جمله آزمون‌های Windows CNG |
 | `npm run typecheck` | موفق | |
-| `npm test` | ۱۶۷۹ آزمون: ۱۶۷۶ موفق، ۳ ناموفق | ۳ خروجی CSV ممیزی امنیت؛ روی `bcada1e` هم ناموفق |
-| `npm run build`، `npm run check:offline` | موفق | |
-| `python3 scripts/check_static_assets.py` | موفق | |
-| نگهبان‌های Migration و `has-pending-model-changes` | موفق | |
-| نمایش در Chromium با پاسخ ساختگی API | بررسی شد | فهرست و فرم؛ با سرور واقعی اجرا نشد |
+| `npm test` | ۱۶۹۰ آزمون: ۱۶۸۷ موفق، ۳ ناموفق | ۳ خروجی CSV ممیزی امنیت؛ روی `main` هم ناموفق |
+| `npm run build`، `npm run check:offline`، `check_static_assets.py` | موفق | |
+| `generate_migrations.py --check`، `verify_migration_model.py`، ۳۳ و ۳۲ آزمون نگهبان، `has-pending-model-changes` | موفق | |
+| SQL Server: ارتقا از `AddWarehouses`، بازگشت و ارتقای دوباره | موفق | روی پایگاه دادهٔ آزمایشی خالی؛ با دادهٔ مشتری آزموده نشد |
+| نمایش در Chromium (۳۶۰ و ۱۲۸۰) با پاسخ ساختگی API | فهرست و فرم واحد بررسی شد | با سرور واقعی، صفحه‌کلید دستی و جدول انبار در مرورگر بررسی نشد |
 
 ## امنیت، داده و سازگاری
-- مجوزهای تازه `inventory.units.*`؛ داده محدود به Tenant، شرکت و دورهٔ مالی.
+- مجوزهای `inventory.units.*`؛ خواندن فقط با مجوز مشاهده؛ داده محدود به Tenant، شرکت و دورهٔ مالی با کلید خارجی ترکیبی.
+- بازگشت: برگرداندن Migration جدول‌های واحد سنجش و داده‌شان را حذف می‌کند؛ برای دادهٔ واقعی ابتدا پشتیبان سازگار.
+- پایگاهی که Migration قدیمی این شاخه (`20261225080542`) را اجرا کرده باشد (فقط محیط آزمایشی) باید از نو ساخته شود.
 
 ## ریسک‌ها و کارهای باقی‌مانده
-- فرم‌های غیرانبار (بازرگانی، منابع انسانی و دیگر) هنوز به نوار ابزار مشترک منتقل نشده‌اند.
-- جدول جایگاه ستون کد ذخیره‌شونده ندارد (فقط شمارهٔ ردیف)؛ جدول انبارِ مرکز ستون وضعیت ندارد.
+- فرم‌های غیرانبار هنوز به نوار ابزار مشترک منتقل نشده‌اند.
+- جدول جایگاه ستون کد ذخیره‌شونده ندارد؛ جدول انبارِ مرکز ستون وضعیت ندارد.
+- خروجی Excel انبار همچنان با فهرست کنارگذاشته‌ها کار می‌کند (در این PR تغییر نکرد).
 - آزمون E2E مرورگر برای این صفحه‌ها اجرا نشد.
+- شمارهٔ D-167 با PR #1050 تداخل دارد و هنگام ادغام دومی باید تغییر کند.
 
 ## شناسه‌های Git
 - Branch: `feat/inventory-units-and-toolbar`
-- Commit: `69fe996`، `e66948e`، `1f4d871`، `e953876` و Commit مستندات
+- Commit: `69fe996`، `e66948e`، `1f4d871`، `e953876` و Commitهای بعدی شاخه
 - Pull Request: #1051

@@ -47,10 +47,9 @@ public static partial class StorageCenterEndpoints
 			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), UnitEditPermission, Sensitive);
 		Write(units.MapPost("/{unitId:guid}/attachments/{attachmentId:guid}/delete", DeleteUnitAttachmentAsync), UnitEditPermission);
 
+		// Reading takes the view permission and nothing else: being allowed to change units does not show them.
 		static void Read(RouteHandlerBuilder route) => route
-			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read,
-				alternativeReadPermissions:
-				[UnitCreatePermission, UnitEditPermission, UnitDeactivatePermission, UnitDeletePermission])
+			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read)
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
 		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
@@ -58,9 +57,13 @@ public static partial class StorageCenterEndpoints
 			.RequireRateLimiting(policy);
 	}
 
-	private static IQueryable<UnitOfMeasure> Units(Data.DatabaseContext database, Scope scope) =>
-		database.UnitsOfMeasure.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+	/// <summary>Every version of this period, removed ones included: for codes, identity and carrying forward.</summary>
+	private static IQueryable<UnitOfMeasureVersion> UnitVersions(Data.DatabaseContext database, Scope scope) =>
+		database.UnitOfMeasureVersions.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
 			&& x.FiscalPeriodId == scope.PeriodId);
+
+	private static IQueryable<UnitOfMeasureVersion> Units(Data.DatabaseContext database, Scope scope) =>
+		UnitVersions(database, scope).Where(x => !x.IsRemoved);
 
 	private static IQueryable<UnitOfMeasureNote> UnitNotes(Data.DatabaseContext database, Scope scope) =>
 		database.UnitOfMeasureNotes.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId);
@@ -70,6 +73,71 @@ public static partial class StorageCenterEndpoints
 
 	private static IQueryable<UnitOfMeasureAttachment> UnitFiles(Data.DatabaseContext database, Scope scope) =>
 		database.UnitOfMeasureAttachments.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId);
+
+	private static IQueryable<UnitOfMeasureUpload> UnitUploads(Data.DatabaseContext database, Scope scope) =>
+		database.UnitOfMeasureUploads.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId);
+
+	/// <summary>
+	/// Gives an open period its own copy of the units of the latest earlier period, once, the first time the period is used.
+	/// Nothing in the system creates later periods yet, so there is no earlier moment to do it at. A closed period is never
+	/// written to, and notes, messages and files stay with the period they were written in.
+	/// </summary>
+	private static async Task CarryUnitsForwardAsync(
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
+	{
+		if (!scope.AllowsWrites || await UnitVersions(database, scope).AnyAsync(cancellationToken))
+		{
+			return;
+		}
+
+		// No explicit transaction: one save is atomic, and the unique indexes let only the first of concurrent
+		// requests write. A serializable read here would deadlock them against each other instead.
+		var start = await database.FiscalPeriods.Where(x => x.Id == scope.PeriodId && x.CompanyId == scope.CompanyId)
+			.Select(x => x.StartDate).SingleAsync(cancellationToken);
+		var source = await database.FiscalPeriods
+			.Where(x => x.CompanyId == scope.CompanyId && x.StartDate < start
+				&& database.UnitOfMeasureVersions.Any(v => v.FiscalPeriodId == x.Id && v.CompanyId == scope.CompanyId
+					&& v.TenantId == scope.TenantId))
+			.OrderByDescending(x => x.StartDate).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
+		if (source is null)
+		{
+			return;
+		}
+
+		var carried = await database.UnitOfMeasureVersions.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source && !x.IsRemoved)
+			.ToListAsync(cancellationToken);
+		foreach (var version in carried)
+		{
+			var copy = new UnitOfMeasureVersion
+			{
+				TenantId = scope.TenantId,
+				CompanyId = scope.CompanyId,
+				FiscalPeriodId = scope.PeriodId,
+				UnitOfMeasureId = version.UnitOfMeasureId,
+				Code = version.Code,
+				Name = version.Name,
+				NormalizedName = version.NormalizedName,
+				ShortName = version.ShortName,
+				Dimension = version.Dimension,
+				Status = version.Status,
+				StatusReason = version.StatusReason,
+				CreatedAtUtc = now,
+				CreatedByUserId = scope.UserId,
+				UpdatedAtUtc = now,
+				UpdatedByUserId = scope.UserId,
+			};
+			database.UnitOfMeasureVersions.Add(copy);
+			AddHistory(database, httpContext, scope, UnitEntity, copy.Id, "UnitCarriedForward", now,
+				[new FieldChange("واحد سنجش", string.Empty, $"{Fa(copy.Code)} - {copy.Name}")]);
+		}
+
+		if (await TrySaveAsync(database, cancellationToken) is not null)
+		{
+			// Another request carried the same units a moment ago; its rows are the ones to read.
+			database.ChangeTracker.Clear();
+		}
+	}
 
 	private static IResult UnitInvalid(IReadOnlyList<string> errors) =>
 		TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["unit"] = errors.ToArray() });
@@ -99,56 +167,72 @@ public static partial class StorageCenterEndpoints
 	private static async Task<List<UnitListRow>> UnitRowsAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
 		(await Units(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken))
-		.Select(x => new UnitListRow(x.Id, x.Code, x.Name, x.ShortName, DimensionKeys[(int)x.Dimension],
+		.Select(x => new UnitListRow(x.UnitOfMeasureId, x.Code, x.Name, x.ShortName, DimensionKeys[(int)x.Dimension],
 			DimensionTitles[(int)x.Dimension], UnitStatusName(x.Status), x.StatusReason, x.UpdatedAtUtc,
 			Convert.ToBase64String(x.RowVersion)))
 		.ToList();
 
 	private static async Task<IResult> UnitListAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
-		Verified(httpContext) is { } scope
-			? TypedResults.Ok(new UnitListResponse(scope.PeriodId, scope.AllowsWrites,
-				await UnitRowsAsync(database, scope, cancellationToken)))
-			: ContextRequired();
-
-	private static async Task<IResult> UnitOptionsAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
 		}
 
-		var last = await Units(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		return TypedResults.Ok(new UnitListResponse(scope.PeriodId, scope.AllowsWrites,
+			await UnitRowsAsync(database, scope, cancellationToken)));
+	}
+
+	private static async Task<IResult> UnitOptionsAsync(
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		var last = await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
 		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
 	}
 
 	private static async Task<IResult> UnitGetAsync(
-		Guid unitId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
-		Verified(httpContext) is { } scope
-			? await UnitDetailAsync(database, scope, unitId, cancellationToken)
-			: ContextRequired();
+		Guid unitId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		return await UnitDetailAsync(database, scope, unitId, cancellationToken);
+	}
 
 	private static async Task<IResult> UnitDetailAsync(
 		Data.DatabaseContext database, Scope scope, Guid unitId, CancellationToken cancellationToken)
 	{
-		var unit = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.Id == unitId, cancellationToken);
+		var unit = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
 			return NotFound();
 		}
 
-		var notes = await UnitNotes(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureId == unitId)
+		var notes = await UnitNotes(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
 			.OrderByDescending(x => x.IsPinned).ThenByDescending(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
-		var messages = await UnitMessages(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureId == unitId)
+		var messages = await UnitMessages(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
 			.OrderBy(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
-		var files = await UnitFiles(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureId == unitId)
+		var files = await UnitFiles(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
 			.OrderBy(x => x.CreatedAtUtc).Select(x => new AttachmentRow(x.Id, x.FileName, x.Size)).ToListAsync(cancellationToken);
 		var names = await UserNamesAsync(database,
 			notes.Select(x => x.CreatedByUserId).Concat(messages.Select(x => x.CreatedByUserId)), cancellationToken);
 		return TypedResults.Ok(new UnitDetail(
-			scope.PeriodId, scope.AllowsWrites, unit.Id, Convert.ToBase64String(unit.RowVersion), unit.Code, unit.Name,
+			scope.PeriodId, scope.AllowsWrites, unit.UnitOfMeasureId, Convert.ToBase64String(unit.RowVersion), unit.Code, unit.Name,
 			unit.ShortName, DimensionKeys[(int)unit.Dimension], UnitStatusName(unit.Status), unit.StatusReason,
 			notes.Select(x => new NoteRow(x.Id, x.Title, x.Text, x.IsPinned,
 				names.GetValueOrDefault(x.CreatedByUserId, string.Empty), x.CreatedAtUtc)).ToList(),
@@ -165,9 +249,10 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		return await Units(database, scope).AnyAsync(x => x.Id == unitId, cancellationToken)
-			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, UnitEntity, unitId, cancellationToken))
-			: NotFound();
+		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		return version is null
+			? NotFound()
+			: TypedResults.Ok(await HistoryEntriesAsync(database, scope, UnitEntity, version.Id, cancellationToken));
 	}
 
 	private static Task<IResult> CreateUnitAsync(
@@ -200,11 +285,21 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		UnitOfMeasure? unit = null;
+		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
+		if (createId is { } repeated
+			&& await database.UnitsOfMeasure.AnyAsync(x => x.Id == repeated, cancellationToken))
+		{
+			// The same create sent again after its answer was lost: nothing is added. The client reads the record by
+			// this id and saves what differs with its row version.
+			return Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.");
+		}
+
+		UnitOfMeasureVersion? unit = null;
 		if (unitId is not null)
 		{
-			unit = await Units(database, scope).SingleOrDefaultAsync(x => x.Id == unitId, cancellationToken);
+			unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 			if (unit is null)
 			{
 				return NotFound();
@@ -252,7 +347,8 @@ public static partial class StorageCenterEndpoints
 			errors.Add("دلیل تغییر وضعیت را بنویسید (حداکثر ۵۰۰ نویسه).");
 		}
 
-		var notes = await UnitNotes(database, scope).Where(x => x.UnitOfMeasureId == unitId).ToListAsync(cancellationToken);
+		var versionId = unit?.Id;
+		var notes = await UnitNotes(database, scope).Where(x => x.UnitOfMeasureVersionId == versionId).ToListAsync(cancellationToken);
 		if (request.Notes is { } noteInputs && (noteInputs.Count > MaxNotes || noteInputs.Any(x => x is null
 			|| StorageCenterRules.Clean(x.Title).Length is 0 or > 200 || (x.Text ?? string.Empty).Length > 2000
 			|| (x.Id is { } id && notes.All(note => note.Id != id)))
@@ -264,7 +360,7 @@ public static partial class StorageCenterEndpoints
 		var messages = (request.Messages ?? []).Select(x => (x?.Text ?? string.Empty).Trim()).ToList();
 		var messageCount = unit is null
 			? 0
-			: await UnitMessages(database, scope).CountAsync(x => x.UnitOfMeasureId == unit.Id, cancellationToken);
+			: await UnitMessages(database, scope).CountAsync(x => x.UnitOfMeasureVersionId == unit.Id, cancellationToken);
 		if (messages.Any(x => x.Length is 0 or > 1000) || messageCount + messages.Count > MaxMessages)
 		{
 			errors.Add("هر پیام باید متن داشته باشد (حداکثر ۱۰۰۰ نویسه) و تعداد پیام‌ها محدود است.");
@@ -281,7 +377,7 @@ public static partial class StorageCenterEndpoints
 			return Problem(StatusCodes.Status403Forbidden, "unit_deactivate_forbidden", "شما مجوز تغییر وضعیت واحد سنجش را ندارید.");
 		}
 
-		if (await Units(database, scope).AnyAsync(x => x.Id != unitId && x.NormalizedName == nameKey, cancellationToken))
+		if (await Units(database, scope).AnyAsync(x => x.UnitOfMeasureId != unitId && x.NormalizedName == nameKey, cancellationToken))
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_duplicate_unit", "واحد سنجش دیگری همین عنوان را دارد.");
 		}
@@ -296,16 +392,30 @@ public static partial class StorageCenterEndpoints
 				return UnitInvalid(["تعداد واحدهای سنجش به سقف مجاز رسیده است."]);
 			}
 
-			unit = new UnitOfMeasure
+			var identity = new UnitOfMeasure
+			{
+				TenantId = scope.TenantId,
+				CompanyId = scope.CompanyId,
+				CreatedAtUtc = now,
+				CreatedByUserId = scope.UserId,
+			};
+			if (createId is { } given)
+			{
+				identity.SetId(given);
+			}
+
+			database.UnitsOfMeasure.Add(identity);
+			unit = new UnitOfMeasureVersion
 			{
 				TenantId = scope.TenantId,
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
-				Code = (await Units(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0) + 1,
+				UnitOfMeasureId = identity.Id,
+				Code = (await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0) + 1,
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
 			};
-			database.UnitsOfMeasure.Add(unit);
+			database.UnitOfMeasureVersions.Add(unit);
 		}
 
 		unit.Name = name;
@@ -330,7 +440,7 @@ public static partial class StorageCenterEndpoints
 					{
 						TenantId = scope.TenantId,
 						CompanyId = scope.CompanyId,
-						UnitOfMeasureId = unit.Id,
+						UnitOfMeasureVersionId = unit.Id,
 						CreatedAtUtc = now,
 						CreatedByUserId = scope.UserId,
 					};
@@ -351,7 +461,7 @@ public static partial class StorageCenterEndpoints
 			{
 				TenantId = scope.TenantId,
 				CompanyId = scope.CompanyId,
-				UnitOfMeasureId = unit.Id,
+				UnitOfMeasureVersionId = unit.Id,
 				Text = text,
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
@@ -377,10 +487,10 @@ public static partial class StorageCenterEndpoints
 			await transaction.CommitAsync(cancellationToken);
 		}
 
-		return await UnitDetailAsync(database, scope, unit.Id, cancellationToken);
+		return await UnitDetailAsync(database, scope, unit.UnitOfMeasureId, cancellationToken);
 	}
 
-	private static Dictionary<string, string> UnitSnapshot(UnitOfMeasure x, int notes) => new()
+	private static Dictionary<string, string> UnitSnapshot(UnitOfMeasureVersion x, int notes) => new()
 	{
 		["عنوان"] = x.Name,
 		["عنوان اختصار"] = x.ShortName,
@@ -410,7 +520,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.Id == unitId, cancellationToken);
+		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
 			return NotFound();
@@ -472,7 +582,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.Id == unitId, cancellationToken);
+		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
 			return NotFound();
@@ -483,9 +593,9 @@ public static partial class StorageCenterEndpoints
 			return Conflict();
 		}
 
-		if (await UnitNotes(database, scope).AnyAsync(x => x.UnitOfMeasureId == unitId, cancellationToken)
-			|| await UnitMessages(database, scope).AnyAsync(x => x.UnitOfMeasureId == unitId, cancellationToken)
-			|| await UnitFiles(database, scope).AnyAsync(x => x.UnitOfMeasureId == unitId, cancellationToken))
+		if (await UnitNotes(database, scope).AnyAsync(x => x.UnitOfMeasureVersionId == unit.Id, cancellationToken)
+			|| await UnitMessages(database, scope).AnyAsync(x => x.UnitOfMeasureVersionId == unit.Id, cancellationToken)
+			|| await UnitFiles(database, scope).AnyAsync(x => x.UnitOfMeasureVersionId == unit.Id, cancellationToken))
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_unit_in_use",
 				"واحد سنجش دارای سابقه (یادداشت، گفتگو یا پیوست) است و حذف نمی‌شود.");
@@ -493,7 +603,11 @@ public static partial class StorageCenterEndpoints
 
 		AddHistory(database, httpContext, scope, UnitEntity, unit.Id, "UnitDeleted", timeProvider.GetUtcNow().UtcDateTime,
 			[new FieldChange("واحد سنجش", $"{Fa(unit.Code)} - {unit.Name}", string.Empty)]);
-		database.UnitsOfMeasure.Remove(unit);
+		// Only this period forgets the unit; its name becomes free again.
+		unit.IsRemoved = true;
+		unit.NormalizedName = unit.Id.ToString("N");
+		unit.UpdatedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
+		unit.UpdatedByUserId = scope.UserId;
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
 		{
 			return failure;
@@ -507,35 +621,34 @@ public static partial class StorageCenterEndpoints
 		return TypedResults.NoContent();
 	}
 
+	/// <summary>
+	/// Exactly the selected units, named by their codes as ranges such as "1-40,42": short however many are selected, and
+	/// exact because a code is never used twice in a period.
+	/// </summary>
 	private static async Task<IResult> UnitExportAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromQuery] Guid[]? id, [FromQuery] Guid[]? except, [FromQuery] DateTime? asOf,
-		CancellationToken cancellationToken)
+		[FromQuery] Guid periodId, [FromQuery] string? codes, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
 		}
 
-		var rows = await UnitRowsAsync(database, scope, cancellationToken);
-		if (id is { Length: > 0 })
+		if (periodId != scope.PeriodId)
 		{
-			var chosen = id.ToHashSet();
-			rows = rows.Where(x => chosen.Contains(x.Id)).ToList();
+			return ContextChanged();
 		}
 
-		// A unit added after the list was read was never selected, so it is left out too.
-		if (asOf is { } read)
+		if (ParseCodes(codes) is not { } chosen)
 		{
-			var existed = (await Units(database, scope).Where(x => x.CreatedAtUtc <= read).Select(x => x.Id)
-				.ToListAsync(cancellationToken)).ToHashSet();
-			rows = rows.Where(x => existed.Contains(x.Id)).ToList();
+			return UnitInvalid(["ردیفی برای خروجی انتخاب نشده است."]);
 		}
 
-		if (except is { Length: > 0 })
+		var rows = (await UnitRowsAsync(database, scope, cancellationToken)).Where(x => chosen.Contains(x.Code)).ToList();
+		if (rows.Count != chosen.Count)
 		{
-			var left = except.ToHashSet();
-			rows = rows.Where(x => !left.Contains(x.Id)).ToList();
+			return Problem(StatusCodes.Status409Conflict, "inventory_unit_selection_changed",
+				"برخی از واحدهای انتخاب‌شده دیگر وجود ندارند؛ فهرست را تازه کنید.");
 		}
 
 		var content = WarehouseWorkbook.Write("واحدهای سنجش",
@@ -543,6 +656,28 @@ public static partial class StorageCenterEndpoints
 			rows.Select(x => (IReadOnlyList<string>)
 				[Fa(x.Code), x.Name, x.DimensionTitle, x.ShortName, UnitStatusTitle(ParseUnitStatus(x.Status)!.Value), x.StatusReason]));
 		return TypedResults.File(content, WarehouseWorkbook.ContentType, "units.xlsx");
+	}
+
+	private static HashSet<int>? ParseCodes(string? value)
+	{
+		var codes = new HashSet<int>();
+		foreach (var part in (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
+		{
+			var ends = part.Split('-');
+			if (ends.Length > 2 || !int.TryParse(ends[0], System.Globalization.CultureInfo.InvariantCulture, out var first)
+				|| !int.TryParse(ends[^1], System.Globalization.CultureInfo.InvariantCulture, out var last)
+				|| first < 1 || last < first || last - first >= MaxUnits)
+			{
+				return null;
+			}
+
+			for (var code = first; code <= last && codes.Count <= MaxUnits; code++)
+			{
+				codes.Add(code);
+			}
+		}
+
+		return codes.Count is > 0 and <= MaxUnits ? codes : null;
 	}
 
 	private static IResult UnitImportTemplate() =>
@@ -581,6 +716,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
 		if (names.Count + sheet.Count > MaxUnits)
@@ -588,7 +724,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid(["تعداد واحدهای سنجش از سقف مجاز بیشتر می‌شود."]);
 		}
 
-		var code = await Units(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		var code = await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
 		var dimensions = DimensionTitles.Select(StorageCenterRules.NameKey).ToList();
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -624,11 +760,20 @@ public static partial class StorageCenterEndpoints
 				continue;
 			}
 
-			var unit = new UnitOfMeasure
+			var identity = new UnitOfMeasure
+			{
+				TenantId = scope.TenantId,
+				CompanyId = scope.CompanyId,
+				CreatedAtUtc = now,
+				CreatedByUserId = scope.UserId,
+			};
+			database.UnitsOfMeasure.Add(identity);
+			var unit = new UnitOfMeasureVersion
 			{
 				TenantId = scope.TenantId,
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
+				UnitOfMeasureId = identity.Id,
 				Code = ++code,
 				Name = name,
 				NormalizedName = nameKey,
@@ -639,7 +784,7 @@ public static partial class StorageCenterEndpoints
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
-			database.UnitsOfMeasure.Add(unit);
+			database.UnitOfMeasureVersions.Add(unit);
 			AddHistory(database, httpContext, scope, UnitEntity, unit.Id, "UnitImported", now,
 				[new FieldChange("واحد سنجش", string.Empty, $"{Fa(unit.Code)} - {name}")]);
 		}
@@ -671,13 +816,14 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		if (!await Units(database, scope).AnyAsync(x => x.Id == unitId, cancellationToken))
+		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		if (version is null)
 		{
 			return NotFound();
 		}
 
 		var file = await UnitFiles(database, scope).AsNoTracking()
-			.SingleOrDefaultAsync(x => x.Id == attachmentId && x.UnitOfMeasureId == unitId, cancellationToken);
+			.SingleOrDefaultAsync(x => x.Id == attachmentId && x.UnitOfMeasureVersionId == version.Id, cancellationToken);
 		return file is null ? NotFound() : TypedResults.File(file.Content, "application/octet-stream", file.FileName);
 	}
 
@@ -719,19 +865,23 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		if (!await Units(database, scope).AnyAsync(x => x.Id == unitId, cancellationToken))
+		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		if (version is null)
 		{
 			return NotFound();
 		}
 
-		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
-		if (uploadId is { } repeated
-			&& await UnitFiles(database, scope).AnyAsync(x => x.Id == repeated && x.UnitOfMeasureId == unitId, cancellationToken))
+		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : Guid.NewGuid();
+		// Across every owner on purpose: an id that was used once is never used for another file.
+		var receipt = await database.UnitOfMeasureUploads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == uploadId, cancellationToken);
+		if (receipt is not null)
 		{
-			return TypedResults.NoContent();
+			return receipt.UnitOfMeasureVersionId == version.Id && receipt.CompanyId == scope.CompanyId
+				? TypedResults.NoContent()
+				: Conflict();
 		}
 
-		if (await UnitFiles(database, scope).CountAsync(x => x.UnitOfMeasureId == unitId, cancellationToken) >= MaxAttachments)
+		if (await UnitFiles(database, scope).CountAsync(x => x.UnitOfMeasureVersionId == version.Id, cancellationToken) >= MaxAttachments)
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_attachment_limit", "تعداد پیوست‌های این واحد به حد مجاز رسیده است.");
 		}
@@ -741,20 +891,25 @@ public static partial class StorageCenterEndpoints
 		{
 			TenantId = scope.TenantId,
 			CompanyId = scope.CompanyId,
-			UnitOfMeasureId = unitId,
+			UnitOfMeasureVersionId = version.Id,
 			FileName = fileName,
 			Size = content.Length,
 			Content = content,
 			CreatedAtUtc = now,
 			CreatedByUserId = scope.UserId,
 		};
-		if (uploadId is { } chosen)
-		{
-			attachment.SetId(chosen);
-		}
-
+		attachment.SetId(uploadId);
 		database.UnitOfMeasureAttachments.Add(attachment);
-		AddHistory(database, httpContext, scope, UnitEntity, unitId, "UnitAttachmentAdded", now,
+		var recorded = new UnitOfMeasureUpload
+		{
+			TenantId = scope.TenantId,
+			CompanyId = scope.CompanyId,
+			UnitOfMeasureVersionId = version.Id,
+			CreatedAtUtc = now,
+		};
+		recorded.SetId(uploadId);
+		database.UnitOfMeasureUploads.Add(recorded);
+		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentAdded", now,
 			[new FieldChange("پیوست‌ها", string.Empty, fileName)]);
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
 		{
@@ -789,20 +944,25 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		if (!await Units(database, scope).AnyAsync(x => x.Id == unitId, cancellationToken))
+		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		if (version is null)
 		{
 			return NotFound();
 		}
 
 		var file = await UnitFiles(database, scope)
-			.SingleOrDefaultAsync(x => x.Id == attachmentId && x.UnitOfMeasureId == unitId, cancellationToken);
+			.SingleOrDefaultAsync(x => x.Id == attachmentId && x.UnitOfMeasureVersionId == version.Id, cancellationToken);
 		if (file is null)
 		{
-			return NotFound();
+			// Sent again after its answer was lost: the file was here and is gone, which is what was asked for.
+			return await UnitUploads(database, scope)
+				.AnyAsync(x => x.Id == attachmentId && x.UnitOfMeasureVersionId == version.Id, cancellationToken)
+				? TypedResults.NoContent()
+				: NotFound();
 		}
 
 		database.UnitOfMeasureAttachments.Remove(file);
-		AddHistory(database, httpContext, scope, UnitEntity, unitId, "UnitAttachmentRemoved",
+		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
 		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
 	}
@@ -810,7 +970,8 @@ public static partial class StorageCenterEndpoints
 
 public sealed record SaveUnitRequest(
 	Guid PeriodId, string? RowVersion, string? Name, string? ShortName, string? Dimension, string? Status = null,
-	string? StatusReason = null, List<NoteInput>? Notes = null, List<MessageInput>? Messages = null);
+	string? StatusReason = null, List<NoteInput>? Notes = null, List<MessageInput>? Messages = null,
+	Guid? CreateId = null);
 
 public sealed record UnitListRow(
 	Guid Id, int Code, string Name, string ShortName, string Dimension, string DimensionTitle, string Status,

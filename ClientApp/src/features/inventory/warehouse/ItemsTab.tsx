@@ -52,7 +52,6 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
   const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location) || item === moving);
-  const chosen = items.filter((item) => picked.has(item.productId));
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
   /** Matched by identity: blank rows all have an empty product id. */
   const patch = (row: WarehouseItem, next: Partial<WarehouseItem>) =>
@@ -114,7 +113,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       problem: (item) => (item.productId ? null : 'کالا الزامی است.'),
       edit: (item) =>
         item.productId || readOnly ? undefined : (
-          <SearchableCombobox aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={(id) => pickProduct(item, id)} />
+          <SearchableCombobox floating aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={(id) => pickProduct(item, id)} />
         ),
     },
     ...(show('place')
@@ -165,6 +164,9 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   ];
   const shown = inPlace.filter((item) => matchesFind(columns, item, find));
   const shownIds = shown.map((item) => item.productId).filter(Boolean);
+  // Moving and removing touch only selected rows that are on screen: another place or a search never hides a change.
+  const chosen = shown.filter((item) => item.productId && picked.has(item.productId));
+  const isChosen = new Set(chosen);
   /** Select-all needs the rows the search left, so it is added once they are known. */
   columns[0]!.header = (
     <input
@@ -202,7 +204,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     setPlace(null);
   };
   const move = (target: string) => {
-    change(items.map((item) => (picked.has(item.productId) ? { ...item, location: target } : item)));
+    change(items.map((item) => (isChosen.has(item) ? { ...item, location: target } : item)));
     notify(`${fa(chosen.length)} کالا جابه‌جا شد؛ با «ذخیره» ثبت می‌شود.`);
   };
   const download = () => {
@@ -297,7 +299,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               title="برداشتن از انبار"
               disabled={readOnly || chosen.length === 0}
               onClick={() => {
-                change(items.filter((item) => !picked.has(item.productId)));
+                change(items.filter((item) => !isChosen.has(item)));
                 setPicked(new Set());
               }}
             >

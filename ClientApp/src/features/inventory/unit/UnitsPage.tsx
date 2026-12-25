@@ -142,16 +142,9 @@ const config: RecordListConfig<ListRow> = {
     });
     return `رونوشت «${name}» ساخته شد.`;
   },
-  exportRows(rows, _visible, all) {
+  exportRows(rows, _visible, _all, periodId) {
     if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
-    // The ids go in the address, which is short: a long list names what it leaves out instead, and is never widened.
-    const chosen = new Set(rows.map((row) => row.id));
-    const left = all.filter((row) => !chosen.has(row.id)).map((row) => row.id);
-    // The newest change in the loaded list: a unit added after it was never on screen.
-    const read = all.map((row) => row.source.updatedAtUtc.replace(/Z$/, '')).sort().at(-1);
-    if (rows.length <= 100) download(unitExportUrl([...chosen]));
-    else if (left.length <= 100) download(unitExportUrl([], left, read));
-    else return 'برای خروجی، حداکثر ۱۰۰ واحد را انتخاب کنید یا فیلتر را بردارید.';
+    download(unitExportUrl(periodId, rows.map((row) => row.source.code)));
     return `خروجی Excel ${fa(rows.length)} واحد دریافت می‌شود.`;
   },
   async importFile(file, periodId) {

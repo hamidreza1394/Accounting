@@ -57,7 +57,7 @@ DELTA_MIGRATION_NAME = "AddStorageCenters"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261225080542"
+CURRENT_MIGRATION_ID = "20261225124524"
 CURRENT_MIGRATION_NAME = "AddUnitsOfMeasure"
 CURRENT_MIGRATION_CLASS = "AddUnitsOfMeasure"
 
@@ -239,7 +239,7 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
-    "20261225080542": (
+    "20261225124524": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000001', 'inventory.units.view', N'مشاهده واحدهای سنجش', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel واحدهای سنجش.', 30014, SYSDATETIME());",
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000002', 'inventory.units.create', N'تعریف واحد سنجش', N'اجازه تعریف واحد سنجش و دریافت آن از Excel.', 30015, SYSDATETIME());",

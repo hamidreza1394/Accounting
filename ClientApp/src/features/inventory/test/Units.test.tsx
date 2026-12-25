@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { codeRanges, unitExportUrl } from '../unit/api';
 import { UnitForm } from '../unit/UnitForm';
 import { UnitsPage } from '../unit/UnitsPage';
 
@@ -138,5 +139,66 @@ describe('UnitForm', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('دوره');
     expect(screen.getByLabelText(/^عنوان \*/)).toHaveValue('کیلوگرم');
     expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('unit export', () => {
+  it('names exactly the selected codes, however many, with the period they were read in', () => {
+    const many = Array.from({ length: 450 }, (_, i) => i + 1).filter((code) => code !== 200);
+    expect(codeRanges(many)).toBe('1-199,201-450');
+    expect(codeRanges([7, 3, 4])).toBe('3-4,7');
+    expect(unitExportUrl('p1', many)).toMatch(/units\/export\?periodId=p1&codes=1-199,201-450$/);
+  });
+});
+
+describe('creating a unit when the answer is lost', () => {
+  const fill = async () => {
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+  };
+  const sent = (api: ReturnType<typeof stubApi>) =>
+    api.mock.calls.filter(([url, init]) => url === '/api/v1/inventory/units' && init?.method === 'POST').map(([, init]) => JSON.parse(String(init?.body)) as { createId: string });
+
+  it('finds the stored record again instead of adding a second one', async () => {
+    let createId = '';
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        throw new TypeError('network');
+      },
+    });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await fill();
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await screen.findByRole('alert');
+    expect(createId).toMatch(/^[0-9a-f-]{36}$/);
+
+    const found = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === `/api/v1/inventory/units/${createId}`
+        ? new Response(JSON.stringify({ ...detail, id: createId }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : api(input as string, init),
+    );
+    vi.stubGlobal('fetch', found);
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(found.mock.calls.some(([url]) => url === `/api/v1/inventory/units/${createId}`)).toBe(true));
+    expect(found.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+    expect(sent(api)).toHaveLength(1);
+  });
+
+  it('asks before «ذخیره و بستن» drops an unsent message, and sends nothing until then', async () => {
+    const api = stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await fill();
+    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
+
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره و بستن' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'بازگشت به فرم' }));
+
+    expect(screen.getByRole('textbox', { name: 'پیام' })).toHaveValue('سلام');
+    expect(sent(api)).toHaveLength(0);
   });
 });

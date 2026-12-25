@@ -25,7 +25,7 @@ import {
   type Preferences,
 } from './listModel';
 import { requestPrint, type PrintProfile } from './printModel';
-import { Toolbar, type ToolAction, type ToolId } from './Toolbar';
+import { ExtraTool, Toolbar, type ToolAction, type ToolId } from './Toolbar';
 import { shortcutKeys, useShortcuts, withKeys, type ShortcutId } from './shortcuts';
 import './storage.css';
 
@@ -68,7 +68,7 @@ export type RecordListConfig<R extends RecordRow> = {
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
   copy?: (row: R, periodId: string, all: readonly R[]) => Promise<string>;
-  exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[]) => string | Promise<string>;
+  exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[], periodId: string) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
   headerActions?: (writes: boolean) => ReactNode;
   rowActions?: (row: R, writes: boolean) => RowAction[];
@@ -294,7 +294,7 @@ export function RecordList<R extends RecordRow>({
   };
   const exportRows = (rows: R[]) => {
     if (!data) return;
-    void report(async () => config.exportRows(rows, visible, all), false);
+    void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
   };
   const receiveChanges = () => {
     compareWith.current = new Map(all.map((row) => [row.id, row.source.rowVersion]));
@@ -664,9 +664,7 @@ export function RecordList<R extends RecordRow>({
               label="ابزار فهرست"
               actions={toolActions}
               extra={config.selectionActions?.(targets, writes).map((action) => (
-                <button key={action.label} type="button" className="tbx" title={action.label} aria-label={action.label} disabled={busy || targets.length === 0} onClick={action.run}>
-                  <Icon name={action.icon} size={26} />
-                </button>
+                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
               ))}
             />
           </div>

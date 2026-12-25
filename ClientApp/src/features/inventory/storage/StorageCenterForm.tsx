@@ -6,6 +6,7 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { DiscardDialog } from './DiscardDialog';
 import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import {
@@ -100,6 +101,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const incompleteMessage = unfinished.length > 0 ? `اطلاعات لیست کامل نمی‌باشند. ردیف ناقصِ «${unfinished.join('»، «')}» را با دکمهٔ حذف بردارید یا کامل کنید.` : null;
   const [unsentChat, setUnsentChat] = useState(false);
   const [unsentNote, setUnsentNote] = useState(false);
+  const [discardFor, setDiscardFor] = useState<After | null>(null);
   const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
@@ -286,11 +288,11 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const missing = missingFields(draft);
 
-  const save = (after: After) =>
+  const save = (after: After, discard = false) =>
     run(async () => {
-      // Closing would drop the composers' text without asking.
-      if (after === 'close' && (unsentChat || unsentNote)) {
-        setErrors(['متن ارسال‌نشدهٔ گفتگو یا یادداشت دارید؛ پیش از ادامه آن را ثبت یا پاک کنید.']);
+      // Both leave this form: what was typed but not sent goes only if the user says so.
+      if (after !== 'stay' && (unsentChat || unsentNote) && !discard) {
+        setDiscardFor(after);
         return;
       }
       if (incompleteMessage) {
@@ -641,6 +643,16 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       <p role="status" className={message ? 'text-[var(--sc-danger)]' : saved ? 'font-semibold text-[var(--sc-ok)]' : 'sr-only'}>
         {message || (saved ? 'ذخیره شد.' : '')}
       </p>
+
+      <DiscardDialog
+        open={discardFor !== null}
+        onConfirm={() => {
+          const after = discardFor;
+          setDiscardFor(null);
+          if (after) void save(after, true);
+        }}
+        onCancel={() => setDiscardFor(null)}
+      />
 
       <ConfirmDialog
         open={dialog === 'delete'}

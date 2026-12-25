@@ -34,9 +34,10 @@
 .sc .td { padding: 7px 10px; border-bottom: 1px solid var(--sc-soft); min-width: 0; }
 .sc .table { border: 1px solid var(--sc-line); border-radius: 10px; overflow: hidden; }
 .sc .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border: 1px solid #cfd8e3; border-radius: 10px; background: linear-gradient(#fbfcfd, #e9eef4); flex: 1; min-width: 0; }
-.sc .tbx { position: relative; width: 42px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #c9d3df; border-radius: 8px; background: linear-gradient(#fff, #f0f3f7); padding: 0; }
+.sc .tbx { position: relative; min-width: 48px; min-height: 58px; flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border: 1px solid #c9d3df; border-radius: 8px; background: linear-gradient(#fff, #f0f3f7); padding: 0; }
 .sc .tbx:hover:not(:disabled) { border-color: var(--sc-mark); background: linear-gradient(var(--sc-mark-faint), var(--sc-mark-soft)); }
 .sc .tbx[aria-pressed="true"] { border-color: var(--sc-mark); background: var(--sc-mark-soft); }
+.sc .tbx-label { font-size: 10.5px; line-height: 16px; white-space: nowrap; color: var(--sc-head); }
 .sc .tbx:disabled { filter: grayscale(1); opacity: .4; }
 .sc .tsep { width: 1px; height: 30px; background: #c5ceda; margin: 0 6px; }
 /* While Alt or Ctrl is held, every command shows its keys. */
@@ -47,10 +48,9 @@
 .sc .eg tbody tr { cursor: pointer; }
 .sc .eg tr[data-selected] > td { background: var(--sc-hatch); border-block: 1px solid var(--sc-mark); font-weight: 600; }
 .sc .eg td .in { min-height: 30px; }
-/* Narrow screens scroll the grid sideways; while the product picker is open its list is not clipped.
+/* Narrow screens scroll the grid sideways; the product picker floats above the box, so it is not clipped.
    Not `.table`: the utility of that name would let the box grow with its table. */
 .sc .eg-scroll { border: 1px solid var(--sc-line); border-radius: 10px; overflow-x: auto; }
-.sc .eg-scroll:has([aria-expanded="true"]) { overflow: visible; }
 .sc .eg table { min-width: 520px; }
 /* Seven columns of fixed width: without this the title column is squeezed to nothing. */
 .sc .eg table[aria-label="کالاهای انبار"] { min-width: 820px; }

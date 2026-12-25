@@ -144,10 +144,18 @@ const unitPath = (id: string) => `${unitsPath}/${encodeURIComponent(id)}`;
 export const loadUnit = async (id: string, signal?: AbortSignal) => parseDetail(await getJson(unitPath(id), signal));
 export const loadUnitHistory = async (id: string, signal?: AbortSignal) => parseHistory(await getJson(`${unitPath(id)}/history`, signal));
 
-export async function saveUnit(id: string | null, periodId: string, rowVersion: string | null, draft: UnitDraft): Promise<UnitDetail> {
+export async function saveUnit(
+  id: string | null,
+  periodId: string,
+  rowVersion: string | null,
+  draft: UnitDraft,
+  /** The id a new record takes, so it can be found again when the answer is lost. */
+  createId?: string,
+): Promise<UnitDetail> {
   const body = {
     periodId,
     rowVersion,
+    createId,
     name: draft.name,
     shortName: draft.shortName,
     dimension: draft.dimension,
@@ -198,14 +206,28 @@ export async function removeUnitAttachment(unitId: string, periodId: string, id:
   }
 }
 
-export const unitExportUrl = (ids: readonly string[], except: readonly string[] = [], asOf?: string) => {
-  const query = [
-    ...ids.map((id) => `id=${encodeURIComponent(id)}`),
-    ...except.map((id) => `except=${encodeURIComponent(id)}`),
-    ...(asOf ? [`asOf=${encodeURIComponent(asOf)}`] : []),
-  ].join('&');
-  return apiUrl(`${unitsPath}/export${query ? `?${query}` : ''}`);
-};
+/** Codes as ranges («1-40,42»), so any number of selected units fits the address. A code is never used twice in a period. */
+export function codeRanges(codes: readonly number[]): string {
+  const parts: string[] = [];
+  let first: number | null = null;
+  let last = 0;
+  const close = () => {
+    if (first !== null) parts.push(first === last ? `${first}` : `${first}-${last}`);
+  };
+  for (const code of [...codes].sort((a, b) => a - b)) {
+    if (first === null || code !== last + 1) {
+      close();
+      first = code;
+    }
+    last = code;
+  }
+  close();
+  return parts.join(',');
+}
+
+/** The period travels with the request: a list read in another period is refused, never exported from this one. */
+export const unitExportUrl = (periodId: string, codes: readonly number[]) =>
+  apiUrl(`${unitsPath}/export?periodId=${encodeURIComponent(periodId)}&codes=${codeRanges(codes)}`);
 export const unitTemplateUrl = () => apiUrl(`${unitsPath}/import-template`);
 
 const byCode: Record<string, string> = {

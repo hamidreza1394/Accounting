@@ -161,10 +161,9 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         using var client = await SignInAsync(setup);
         await CreateAsync(client, setup, "کیلوگرم");
 
-        var first = (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items")[0].GetProperty("id").GetString();
         foreach (var response in new[]
         {
-            await client.GetAsync($"{Url}/export?id={first}", Token),
+            await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1", Token),
             await client.GetAsync($"{Url}/import-template", Token),
         })
         {
@@ -172,13 +171,18 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", response.Content.Headers.ContentType?.MediaType);
         }
 
-        var listed = (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items")[0];
-        var asOf = Uri.EscapeDataString(listed.GetProperty("updatedAtUtc").GetString()!.TrimEnd('Z'));
+        // Only what was selected, even when more has been added since.
         await CreateAsync(client, setup, "گرم");
-        var before = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?asOf={asOf}", Token));
-        Assert.Contains("کیلوگرم", before, StringComparison.Ordinal);
-        Assert.DoesNotContain(">گرم<", before, StringComparison.Ordinal);
-        Assert.Contains(">گرم<", await WorkbookTextAsync(await client.GetAsync($"{Url}/export", Token)), StringComparison.Ordinal);
+        var one = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1", Token));
+        Assert.Contains("کیلوگرم", one, StringComparison.Ordinal);
+        Assert.DoesNotContain(">گرم<", one, StringComparison.Ordinal);
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={Guid.NewGuid()}&codes=1", Token), HttpStatusCode.Conflict);
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1-3", Token),
+            HttpStatusCode.Conflict, "inventory_unit_selection_changed");
+        foreach (var bad in new[] { "", "0", "2-1", "a", "1-999999" })
+        {
+            await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={bad}", Token), HttpStatusCode.BadRequest);
+        }
 
         await RefusedAsync(await PostAsync(client, $"{Url}/import", new { periodId = setup.PeriodId, content = new byte[] { 1, 2, 3 } }),
             HttpStatusCode.BadRequest);
@@ -256,5 +260,203 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             new { periodId = setup.PeriodId, rowVersion = Version(current) });
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         await RefusedAsync(await client.GetAsync($"{Url}/{Id(created)}", Token), HttpStatusCode.NotFound);
+    }
+
+    private async Task<Setup> LaterPeriodAsync(Setup first)
+    {
+        var later = await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == first.PeriodId, Token);
+            var next = new FiscalPeriod
+            {
+                TenantId = period.TenantId,
+                CompanyId = first.Company.Id,
+                Title = "دورهٔ بعد",
+                StartDate = period.EndDate.AddDays(1),
+                EndDate = period.EndDate.AddDays(365),
+            };
+            db.FiscalPeriods.Add(next);
+            await db.SaveChangesAsync(Token);
+            return next.Id;
+        });
+        return first with { PeriodId = later };
+    }
+
+    private static async Task<List<(string Id, int Code, string Name)>> ListAsync(HttpClient client) =>
+        (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").EnumerateArray()
+            .Select(x => (x.GetProperty("id").GetString()!, x.GetProperty("code").GetInt32(), x.GetProperty("name").GetString()!))
+            .ToList();
+
+    [Fact]
+    public async Task ALaterPeriodGetsItsOwnCopy_AndChangingItLeavesTheEarlierOneAlone()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        var kilo = await ReadAsync(await PostAsync(client, Url, new
+        {
+            periodId = first.PeriodId, name = "کیلوگرم", shortName = "kg", dimension = "weight",
+            notes = new[] { new { title = "یادداشت دورهٔ اول", text = "" } },
+        }));
+        var metre = await CreateAsync(client, first, "متر", "length");
+
+        var second = await LaterPeriodAsync(first);
+        using var next = await SignInAsync(second);
+        var carried = await ListAsync(next);
+
+        // The same units, by identity and code.
+        Assert.Equal([(Id(kilo), 1, "کیلوگرم"), (Id(metre), 2, "متر")], carried);
+        var copy = await ReadAsync(await next.GetAsync($"{Url}/{Id(kilo)}", Token));
+        // What was written in the earlier period stays there.
+        Assert.Equal(0, copy.GetProperty("notes").GetArrayLength());
+
+        await ReadAsync(await TradeHttp.SendAsync(next, HttpMethod.Put, $"{Url}/{Id(kilo)}",
+            new { periodId = second.PeriodId, rowVersion = Version(copy), name = "کیلو", shortName = "k", dimension = "weight" }));
+        var gone = await ReadAsync(await next.GetAsync($"{Url}/{Id(metre)}", Token));
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(next, $"{Url}/{Id(metre)}/delete",
+            new { periodId = second.PeriodId, rowVersion = Version(gone) })).StatusCode);
+        var litre = await CreateAsync(next, second, "لیتر", "volume");
+
+        // A deleted unit's code is not reused and it is not carried in again.
+        Assert.Equal(3, litre.GetProperty("code").GetInt32());
+        Assert.Equal([(Id(kilo), 1, "کیلو"), (Id(litre), 3, "لیتر")], await ListAsync(next));
+        await RefusedAsync(await PostAsync(next, Url, new { periodId = second.PeriodId, name = "کیلو", dimension = "weight" }),
+            HttpStatusCode.Conflict, "inventory_duplicate_unit");
+
+        using var back = await SignInAsync(first);
+        Assert.Equal([(Id(kilo), 1, "کیلوگرم"), (Id(metre), 2, "متر")], await ListAsync(back));
+        var original = await ReadAsync(await back.GetAsync($"{Url}/{Id(kilo)}", Token));
+        Assert.Equal("kg", original.GetProperty("shortName").GetString());
+        Assert.Equal(1, original.GetProperty("notes").GetArrayLength());
+        // Another period may use the same title for another unit.
+        await CreateAsync(back, first, "لیتر", "volume");
+
+        var versions = await factory.WithDatabaseAsync(db => db.UnitOfMeasureVersions.AsNoTracking()
+            .CountAsync(x => x.CompanyId == first.Company.Id, Token));
+        Assert.Equal(6, versions);
+
+        // Another company sees neither the unit nor its identity.
+        var other = await SeedAsync();
+        using var stranger = await SignInAsync(other);
+        await RefusedAsync(await stranger.GetAsync($"{Url}/{Id(kilo)}", Token), HttpStatusCode.NotFound);
+        await RefusedAsync(await PostAsync(stranger, Url,
+                new { periodId = other.PeriodId, name = "الف", dimension = "count", createId = Id(kilo) }),
+            HttpStatusCode.Conflict);
+        Assert.Empty(await ListAsync(stranger));
+    }
+
+    [Fact]
+    public async Task ARepeatedCreateAddsNothing()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var body = new { periodId = setup.PeriodId, name = "کیلوگرم", dimension = "weight", createId = Guid.NewGuid() };
+        var created = await ReadAsync(await PostAsync(client, Url, body));
+
+        Assert.Equal(body.createId.ToString(), Id(created));
+        await RefusedAsync(await PostAsync(client, Url, body), HttpStatusCode.Conflict, "inventory_unit_already_created");
+        Assert.Single(await ListAsync(client));
+    }
+
+    [Fact]
+    public async Task ReadingTakesTheViewPermission()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.UnitCreatePermission,
+            StorageCenterEndpoints.UnitEditPermission, StorageCenterEndpoints.UnitDeletePermission);
+        using var client = await SignInAsync(setup);
+        var id = Guid.NewGuid();
+        foreach (var path in new[]
+        {
+            Url, $"{Url}/options", $"{Url}/{id}", $"{Url}/{id}/history", $"{Url}/{id}/attachments/{id}",
+            $"{Url}/export?periodId={setup.PeriodId}&codes=1",
+        })
+        {
+            await RefusedAsync(await client.GetAsync(path, Token), HttpStatusCode.Forbidden);
+        }
+    }
+
+    [Fact]
+    public async Task ARepeatedUploadNeverBringsBackADeletedFile()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var unit = await CreateAsync(client, setup, "کیلوگرم");
+        var upload = Guid.NewGuid();
+        var body = new { periodId = setup.PeriodId, uploadId = upload, name = "a.txt", content = Convert.ToBase64String("abc"u8.ToArray()) };
+        var files = $"{Url}/{Id(unit)}/attachments";
+        async Task<int> CountAsync() =>
+            (await ReadAsync(await client.GetAsync($"{Url}/{Id(unit)}", Token))).GetProperty("attachments").GetArrayLength();
+
+        Assert.True((await PostAsync(client, files, body)).IsSuccessStatusCode);
+        Assert.True((await PostAsync(client, files, body)).IsSuccessStatusCode);
+        Assert.Equal(1, await CountAsync());
+        var remove = new { periodId = setup.PeriodId };
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, $"{files}/{upload}/delete", remove)).StatusCode);
+        // The delete and the upload, both sent again late.
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, $"{files}/{upload}/delete", remove)).StatusCode);
+        Assert.True((await PostAsync(client, files, body)).IsSuccessStatusCode);
+        Assert.Equal(0, await CountAsync());
+
+        // The id stays with that unit: another one cannot use it.
+        var other = await CreateAsync(client, setup, "متر", "length");
+        await RefusedAsync(await PostAsync(client, $"{Url}/{Id(other)}/attachments", body), HttpStatusCode.Conflict);
+        await RefusedAsync(await client.GetAsync($"{Url}/{Id(other)}/attachments/{upload}", Token), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task RequestsThatArriveTogetherCarryTheUnitsOnce()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        foreach (var name in new[] { "الف", "ب", "پ", "ت", "ث" })
+        {
+            await CreateAsync(client, first, name, "count");
+        }
+
+        var second = await LaterPeriodAsync(first);
+        using var next = await SignInAsync(second);
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(i => next.GetAsync(i % 2 == 0 ? Url : $"{Url}/options", Token)));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.Equal(5, (await ListAsync(next)).Count);
+    }
+
+    [Fact]
+    public async Task ExportTakesExactlyTheSelection_WhenBothSidesAreOverAHundred()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            for (var code = 1; code <= 260; code++)
+            {
+                var unit = new UnitOfMeasure { TenantId = TradeHttp.DeploymentTenantId, CompanyId = setup.Company.Id, CreatedAtUtc = now };
+                db.UnitsOfMeasure.Add(unit);
+                db.UnitOfMeasureVersions.Add(new UnitOfMeasureVersion
+                {
+                    TenantId = TradeHttp.DeploymentTenantId,
+                    CompanyId = setup.Company.Id,
+                    FiscalPeriodId = setup.PeriodId,
+                    UnitOfMeasureId = unit.Id,
+                    Code = code,
+                    Name = $"واحد-{code}-پایان",
+                    NormalizedName = $"واحد-{code}-پایان",
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now,
+                });
+            }
+
+            await db.SaveChangesAsync();
+        });
+
+        // 130 chosen, 130 left out.
+        var codes = string.Join(',', Enumerable.Range(0, 130).Select(i => i * 2 + 1));
+        var text = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={codes}", Token));
+
+        var written = Enumerable.Range(1, 260).Where(code => text.Contains($"واحد-{code}-پایان", StringComparison.Ordinal)).ToList();
+        Assert.Equal(Enumerable.Range(0, 130).Select(i => i * 2 + 1), written);
     }
 }
