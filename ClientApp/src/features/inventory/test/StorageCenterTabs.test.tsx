@@ -95,4 +95,27 @@ describe('storage center tabs', () => {
     expect((screen.getByRole('textbox', { name: 'نام *' }) as HTMLInputElement).value).toBe('');
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
   });
+
+  it('does not close a tab while a list row is incomplete', async () => {
+    api();
+    window.history.pushState(null, '', '/app/inventory/storage-centers/c1');
+    render(
+      <AppShell session={session} context={context} access={access} routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn()}>
+        <main />
+      </AppShell>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    const close = () => user.click(tabbar().querySelector<HTMLElement>('.faranou-tab-close')!);
+    await close();
+
+    const dialog = screen.getByRole('dialog', { name: 'خطا' });
+    expect(within(dialog).getByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'قبول' }));
+    expect(tabNames()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    await close();
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'));
+  });
 });

@@ -26,7 +26,7 @@ import {
   type CenterOptions,
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
-import { blankDraft, draftOf, fa, missingFields, requiredTotal, statusChoices } from './formModel';
+import { blankDraft, draftOf, fa, incompleteLists, missingFields, requiredTotal, statusChoices } from './formModel';
 import { TabList, ToolButton } from './formParts';
 import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
 import { Icon } from './icons';
@@ -91,7 +91,9 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const title = centerId ? `مرکز نگهداری ${detail?.name ?? ''}`.trim() : 'مرکز نگهداری جدید';
   useDocumentTitle(title);
   const [failure, setFailure] = useState<string | null>(null);
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+  const unfinished = incompleteLists(draft);
+  const incompleteMessage = unfinished.length > 0 ? `اطلاعات لیست کامل نمی‌باشند. ردیف ناقصِ «${unfinished.join('»، «')}» را با دکمهٔ حذف بردارید یا کامل کنید.` : null;
+  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -268,6 +270,11 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const save = (after: After) =>
     run(async () => {
+      if (incompleteMessage) {
+        setTab('main');
+        setErrors([incompleteMessage]);
+        return;
+      }
       if (missing.length > 0) {
         setTab('main');
         setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
@@ -351,7 +358,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     await run(async () => {
       const added = await addWarehouse(periodId, options.nextWarehouseCode ?? '', name);
       // The warehouse exists now; a failed refresh must not make the user create it again.
-      change({ warehouseIds: [...draft.warehouseIds, added.id] });
+      change({ warehouseIds: [...draft.warehouseIds.filter(Boolean), added.id] });
       setOptions((current) => (current ? { ...current, warehouses: [...current.warehouses, added] } : current));
       storageChanged();
       created = true;

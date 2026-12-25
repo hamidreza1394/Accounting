@@ -32,6 +32,18 @@
 .sc .td { padding: 7px 10px; border-bottom: 1px solid var(--sc-soft); min-width: 0; }
 .sc .table { border: 1px solid var(--sc-line); border-radius: 10px; overflow: hidden; }
 .sc .empty { text-align: center; color: var(--sc-muted); padding: 18px; }
+/* In-form grid: the selected row is hatched amber, the footer adds, removes and searches. */
+.sc .eg { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sc .eg tbody tr { cursor: pointer; }
+.sc .eg tr[data-selected] > td { background: repeating-linear-gradient(135deg, #ffdf9e 0 3px, #ffe9bb 3px 6px); border-block: 1px solid #e8a93a; font-weight: 600; }
+.sc .eg td .in { min-height: 30px; }
+/* The product picker opens a list below its cell. */
+.sc .eg .table { overflow: visible; }
+.sc .eg-bar { display: flex; gap: 4px; border: 1px solid var(--sc-line); border-radius: 10px; background: #f8fafb; padding: 3px 6px; }
+.sc .eg-add { color: #2e8b63; }
+.sc .eg-del { color: var(--sc-danger); }
+.sc .eg-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; align-self: flex-start; max-width: 100%; border: 1px solid #e8a93a; border-radius: 10px; background: #fffdf6; box-shadow: 0 8px 22px rgba(16, 38, 61, .12); padding: 5px 9px; }
+.sc .eg-find .in { width: 170px; min-height: 30px; }
 .sc .hd { display: flex; align-items: center; gap: 14px; padding: 14px 18px; flex-wrap: wrap; }
 .sc .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 7px 12px; border-top: 1px solid var(--sc-soft); }
 .sc .ib { height: 34px; min-width: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: none; padding: 0 9px; color: #46596c; }

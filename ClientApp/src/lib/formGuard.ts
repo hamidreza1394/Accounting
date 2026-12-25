@@ -60,6 +60,8 @@ export type FormGuardEntry = {
   status: Exclude<FormStatus, 'clean'>;
   /** Persian message shown by the dialogs (unsaved-changes note or the failure message). */
   message: string | null;
+  /** While set, the tab cannot be closed at all, not even by giving up the changes. */
+  blockedMessage: string | null;
   /** Identifies the running save attempt, so a late answer cannot resolve a newer one. */
   saveToken: string | null;
 };
@@ -104,6 +106,14 @@ export function tabStatus(tabKey: string): FormStatus {
     if (entry.tabKey === tabKey) worst = worstFormStatus(worst, entry.status);
   }
   return worst;
+}
+
+/** The reason the tab must stay open, when one of its forms refuses closing. */
+export function tabBlockedMessage(tabKey: string): string | null {
+  for (const entry of registry.values()) {
+    if (entry.tabKey === tabKey && entry.blockedMessage) return entry.blockedMessage;
+  }
+  return null;
 }
 
 /** The worst status across every mounted form (logout, context change, unload). */
@@ -168,6 +178,8 @@ export type FormGuardInput = {
   title?: string;
   /** Persian note shown while merely dirty (defaults to the shared text). */
   dirtyMessage?: string;
+  /** Refuses closing the tab with this message (an unfinished list row); counts only while not clean. */
+  blockedMessage?: string | null;
 };
 
 export type FormGuard = {
@@ -193,7 +205,7 @@ const defaultDirtyMessage = 'این فرم تغییرات ذخیره‌نشده 
  */
 export function useFormGuard(input: FormGuardInput): FormGuard {
   const tabKey = useContext(PaneTabKeyContext) ?? 'single-page';
-  const { dirty, saving = false, errorMessage = null, title = defaultTitle, dirtyMessage = defaultDirtyMessage } = input;
+  const { dirty, saving = false, errorMessage = null, title = defaultTitle, dirtyMessage = defaultDirtyMessage, blockedMessage = null } = input;
   const id = useMemo(() => `form-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`, []);
 
   const status: FormStatus = saving ? 'saving' : errorMessage ? 'error' : dirty ? 'dirty' : 'clean';
@@ -208,8 +220,8 @@ export function useFormGuard(input: FormGuardInput): FormGuard {
     }
     const token = status === 'saving' ? `save-${(saveCounter += 1).toString(36)}` : registry.get(id)?.saveToken ?? null;
     const previous = registry.get(id);
-    if (!(previous && previous.status === status && previous.message === message && previous.title === title && previous.tabKey === tabKey)) {
-      registry.set(id, { id, tabKey, title, status, message, saveToken: token });
+    if (!(previous && previous.status === status && previous.message === message && previous.title === title && previous.tabKey === tabKey && previous.blockedMessage === blockedMessage)) {
+      registry.set(id, { id, tabKey, title, status, message, blockedMessage, saveToken: token });
       emit();
     }
     // Unmount (and Strict Mode's unmount/remount cycle) removes exactly this form's record;
@@ -217,7 +229,7 @@ export function useFormGuard(input: FormGuardInput): FormGuard {
     return () => {
       if (registry.delete(id)) emit();
     };
-  }, [status, message, title, tabKey, id]);
+  }, [status, message, blockedMessage, title, tabKey, id]);
 
   // The browser warning is armed for every non-clean state (dirty, saving and error alike).
   useEffect(() => {

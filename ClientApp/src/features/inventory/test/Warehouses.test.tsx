@@ -503,6 +503,46 @@ describe('WarehouseForm items', () => {
   });
 });
 
+describe('WarehouseForm item rows', () => {
+  const show = () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`POST ${base}/items-catalog`]: { status: 200, body: { items: [{ id: 'i9', code: '9001', name: 'واشر', group: '' }], total: 1 } },
+      [`GET ${base}/w1`]: { status: 200, body: detail({ items: [] }) },
+      [`PUT ${base}/w1`]: { status: 200, body: detail() },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+    return { api, user };
+  };
+
+  it('adds an item inside the grid and sends it with the warehouse', async () => {
+    const { api, user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    expect(screen.getByRole('img', { name: 'کالا الزامی است.' })).toBeTruthy();
+    await user.click(save());
+    expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    expect(sent(api, 'PUT')).toHaveLength(0);
+
+    await openItems(user);
+    await user.click(screen.getByRole('combobox', { name: 'انتخاب کالا' }));
+    await user.click(await screen.findByRole('option', { name: /واشر/ }));
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i9', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+
+  it('removes the selected row with the delete button', async () => {
+    const { user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(screen.queryByRole('img', { name: 'کالا الزامی است.' })).toBeNull();
+  });
+});
+
 describe('WarehouseForm saving', () => {
   it('saves a stored warehouse that has no center', async () => {
     const api = stubApi({

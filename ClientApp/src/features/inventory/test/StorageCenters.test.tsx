@@ -271,20 +271,53 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
-    await user.click(screen.getByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    await user.type(screen.getByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
     await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
+    await user.click(screen.getByRole('button', { name: 'افزودن انبار' }));
     expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
-    await user.click(screen.getByRole('button', { name: 'اتصال انبار' }));
     await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
+    await user.click(screen.getByRole('button', { name: 'افزودن اتصال' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
     await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
-    await user.click(screen.getByRole('button', { name: 'اتصال' }));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
     expect(sent(api, 'PUT')[0]).toMatchObject({ warehouseIds: ['w2'], dockPairs: [{ warehouseId: 'w2', dockName: 'بارانداز' }] });
+  });
+
+  it('marks an added row as required, refuses to save it and drops it with the delete button', async () => {
+    const api = stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    expect(screen.getByRole('img', { name: /نام جایگاه.*الزامی/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    expect(sent(api, 'PUT')).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(screen.queryByRole('img', { name: /الزامی/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'نام جایگاه' })).toBeNull();
+  });
+
+  it('searches the rows of a list in one column or all of them', async () => {
+    const dock = (id: string, name: string) => ({ id, name, isActive: true, isDefault: false });
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ docks: [dock('d1', 'بارانداز شمالی'), dock('d2', 'درب جنوبی')] }) } });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('button', { name: 'جستجو در جایگاه‌ها' }));
+    await user.type(screen.getByRole('textbox', { name: 'عبارت جستجو' }), 'جنوبی');
+    const grid = screen.getByRole('table', { name: 'جایگاه‌ها' });
+    expect(within(grid).queryByText('بارانداز شمالی')).toBeNull();
+    expect(within(grid).getByText('درب جنوبی')).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'ستون جستجو' }), 'وضعیت');
+    expect(within(grid).queryByText('درب جنوبی')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'بستن جستجو' }));
+    expect(within(grid).getByText('بارانداز شمالی')).toBeTruthy();
   });
 
   it('locks the code of a center linked to a warehouse', async () => {

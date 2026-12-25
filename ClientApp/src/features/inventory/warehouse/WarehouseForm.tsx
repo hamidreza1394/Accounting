@@ -127,7 +127,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
   const title = warehouseId ? `انبار ${detail?.name ?? ''}`.trim() : 'انبار جدید';
   useDocumentTitle(title);
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+  const incompleteMessage = draft.items.some((item) => !item.productId)
+    ? 'اطلاعات لیست کامل نمی‌باشند. ردیف ناقصِ «کالاها» را با دکمهٔ حذف بردارید یا کامل کنید.'
+    : null;
+  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -309,6 +312,11 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   const save = (after: After) =>
     run(async () => {
+      if (incompleteMessage) {
+        setTab('items');
+        setErrors([incompleteMessage]);
+        return;
+      }
       if (missing.length > 0) {
         setTab('main');
         setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
@@ -577,7 +585,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         className={tab === 'main' || tab === 'items' ? 'min-h-[520px] min-w-0' : 'panel min-h-[520px] min-w-0 px-[22px] py-[18px]'}
       >
           {tab === 'items' ? (
-            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} />
+            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
           ) : null}
           <fieldset disabled={readOnly || busy}>
             {tab === 'main' ? (

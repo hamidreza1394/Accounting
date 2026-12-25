@@ -2,7 +2,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutE
 import { Plus, X } from 'lucide-react';
 import { ParamsScope, TabLocationScope, matchPath, setTabTitleSink, titleSuffix, useRouterContext, type Route } from '@/lib/router';
 import type { AccessStatus, Permission } from '@/lib/permissions';
-import { formStatusLabel, problemSummary, tabStatus } from '@/lib/formGuard';
+import { formStatusLabel, problemSummary, tabBlockedMessage, tabStatus } from '@/lib/formGuard';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { initialTabsState, tabLabel, tabsReducer, type TabsState, type WorkspaceTab } from '@/lib/workspaceTabs';
@@ -208,6 +208,10 @@ function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab 
   const label = tab ? tabLabel(tab) : '';
   if (!tab || status === 'clean') {
     return null;
+  }
+  const blocked = status === 'saving' ? null : tabBlockedMessage(tab.key);
+  if (blocked) {
+    return <ConfirmDialog open title="خطا" description={blocked} confirmVisible={false} cancelLabel="قبول" onConfirm={onDismiss} onCancel={onDismiss} />;
   }
   if (status === 'dirty') {
     return (
