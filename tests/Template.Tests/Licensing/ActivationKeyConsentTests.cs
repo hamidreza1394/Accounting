@@ -96,16 +96,23 @@ public sealed class ActivationKeyConsentTests
         Assert.Equal(Software, Resolve(false, null, consented: true, configured: Software).Provider);
     }
 
-    [Theory]
-    [InlineData(true, Tpm, Software)]
-    [InlineData(false, Software, Tpm)]
-    public void TheAcknowledgementProvider_FollowsTheLicenseDecision(bool autoSelect, string configured, string selected)
+    [Fact]
+    public void TheAutomaticSoftwareAcknowledgement_FollowsTheSelectedProvider_WithoutAConsentFlag()
     {
-        // Automatic selection never needs a confirmation (D-168); the manual path still does.
+        // D-168: the automatic selection decision is the recorded consent.
         Assert.Equal(Software,
-            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, false));
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(true, Tpm, Software, false));
         Assert.Equal(Software,
-            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(autoSelect, configured, selected, true));
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(true, Tpm, Software, true));
+    }
+
+    [Fact]
+    public void TheManuallyConfiguredSoftwareAcknowledgement_StillNeedsTheExplicitConsent()
+    {
+        Assert.Throws<SoftwareKeyConsentRequiredException>(() =>
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(false, Software, Tpm, false));
+        Assert.Equal(Software,
+            WindowsCngActivationKeyProvisioner.ResolveAcknowledgementProvider(false, Software, Tpm, true));
     }
 
     [Fact]
