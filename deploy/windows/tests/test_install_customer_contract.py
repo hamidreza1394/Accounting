@@ -1,7 +1,9 @@
+import json
 import pathlib
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
@@ -196,6 +198,118 @@ class CustomerInstallerContractTests(unittest.TestCase):
                 output = subprocess.run([shell, "-NoProfile", "-Command", script],
                                         capture_output=True, text=True, check=True).stdout.strip()
                 self.assertEqual("accepted" if accepted else "refused", output)
+
+
+class CustomerInstallerPreflightTests(unittest.TestCase):
+    """Runs the whole installer up to Stop-Service, which is stubbed to stop the run: nothing is installed."""
+
+    def setUp(self):
+        self.shell = shutil.which("pwsh") or shutil.which("powershell")
+        if self.shell is None:
+            self.skipTest("PowerShell is not available")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        self.package = self.root / "package"
+        self.install = self.root / "apps" / "customer"
+        self.data = self.root / "data"
+        for directory in (self.package, self.install, self.data):
+            directory.mkdir(parents=True)
+        (self.package / "Server.exe").write_bytes(b"")
+        self.installer = self.root / "installer.ps1"
+        # Elevation is the only check replaced: it needs a real Windows administrator token.
+        self.installer.write_text(SCRIPT.lstrip("\ufeff").replace("\nAssert-Elevated\n", "\n"), encoding="utf-8-sig")
+        # os.environ is case-insensitive on Windows while a copy of it is not: the folders are read by name here.
+        names = ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "PUBLIC", "USERPROFILE")
+        if os.name == "nt":
+            self.folders = {name: os.environ[name] for name in names}
+            self.environment = dict(os.environ)
+        else:
+            system = self.root / "system"
+            self.folders = {name: str(system / part) for name, part in zip(names, (
+                "Windows", "Program Files", "Program Files (x86)", "ProgramData", "Users/Public", "Users/operator"))}
+            self.environment = {**os.environ, **self.folders}
+
+    def run_installer(self, data_path=None, diagnostics=None, configured=None):
+        def quote(value):
+            return "'" + str(value).replace("'", "''") + "'"
+
+        if configured is not None:
+            (self.install / "appsettings.Production.json").write_text(
+                json.dumps({"Licensing": {"DataDirectory": str(configured)}}), encoding="utf-8")
+        arguments = f"-PackagePath {quote(self.package)} -InstallPath {quote(self.install)}"
+        if data_path is not None:
+            arguments += f" -DataPath {quote(data_path)}"
+        if diagnostics is not None:
+            arguments += f" -StartupDiagnosticsPath {quote(diagnostics)}"
+        harness = self.root / "harness.ps1"
+        harness.write_text(
+            "function Get-Service { [pscustomobject]@{ Status = 'Running' } }\n"
+            "function Stop-Service { throw 'REACHED-STOP-SERVICE' }\n"
+            f"try {{ & {quote(self.installer)} {arguments} | Out-Null; 'completed' }} "
+            "catch { $_.Exception.Message }\n", encoding="utf-8-sig")
+        return subprocess.run(
+            [self.shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
+            capture_output=True, text=True, check=True, env=self.environment).stdout.strip()
+
+    def assert_accepted(self, output):
+        self.assertEqual("REACHED-STOP-SERVICE", output)
+
+    def assert_refused(self, output, reason):
+        self.assertIn(reason, output)
+        self.assertIn("Nothing was changed", output)
+        self.assertNotIn("REACHED-STOP-SERVICE", output)
+
+    def test_accepts_a_trailing_separator_on_the_data_directory(self):
+        data = str(self.data) + os.sep
+        diagnostics = self.data / "startup-diagnostics.log"
+        with self.subTest("DataPath"):
+            self.assert_accepted(self.run_installer(data_path=data, diagnostics=diagnostics))
+        with self.subTest("Licensing:DataDirectory"):
+            self.assert_accepted(self.run_installer(configured=data, diagnostics=diagnostics))
+
+    def test_refuses_diagnostics_outside_the_data_directory_before_the_service_is_stopped(self):
+        for diagnostics in (self.root / "elsewhere.log", str(self.data) + os.sep, str(self.data) + "-x.log"):
+            with self.subTest(diagnostics=diagnostics):
+                self.assert_refused(self.run_installer(data_path=self.data, diagnostics=diagnostics),
+                                    "Startup diagnostics must be a file beneath DataPath")
+
+    def test_refuses_a_data_directory_that_holds_more_than_the_application_data(self):
+        windows = pathlib.Path(self.folders["SystemRoot"])
+        users = pathlib.Path(self.folders["PUBLIC"]).parent
+        cases = [
+            (pathlib.Path(self.root.anchor), "root of a drive"),
+            (self.install.parent, "application directory is inside it"),
+            (windows, "shared system folder"),
+            (windows / "Temp" / "Faranou", "inside the Windows directory"),
+            (pathlib.Path(self.folders["ProgramFiles"]), "shared system folder"),
+            (pathlib.Path(self.folders["ProgramFiles(x86)"]), "shared system folder"),
+            (pathlib.Path(self.folders["ProgramData"]), "shared system folder"),
+            (pathlib.Path(self.folders["USERPROFILE"]), "shared system folder"),
+            (users, "shared system folder"),
+            (users / "someone-else", "user profile folder"),
+        ]
+        if os.name == "nt":
+            cases.append(("\\\\server\\share\\", "root of a drive or network share"))
+        for directory, reason in cases:
+            with self.subTest(directory=directory, source="DataPath"):
+                self.assert_refused(self.run_installer(data_path=directory), reason)
+        for directory, reason in cases:
+            with self.subTest(directory=directory, source="Licensing:DataDirectory"):
+                self.assert_refused(self.run_installer(configured=str(directory).rstrip("\\/") + os.sep), reason)
+
+    def test_a_space_or_dot_before_the_separator_does_not_disguise_a_shared_folder(self):
+        for suffix in (" ", "."):
+            data = self.folders["ProgramData"] + suffix + os.sep
+            with self.subTest(suffix=suffix):
+                self.assert_refused(self.run_installer(data_path=data), "shared system folder")
+
+    def test_allows_a_dedicated_folder_below_a_shared_folder(self):
+        for name in ("ProgramData", "ProgramFiles", "USERPROFILE"):
+            directory = pathlib.Path(self.folders[name]) / "FaranouPreflightTest" / "Customer"
+            with self.subTest(directory=directory):
+                self.assert_accepted(self.run_installer(data_path=directory))
+
 
 if __name__ == "__main__":
     unittest.main()

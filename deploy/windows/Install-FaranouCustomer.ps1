@@ -267,6 +267,63 @@ function Get-BoundInstallationId([string] $Directory) {
     return ''
 }
 
+# A trailing separator would break every "beneath this directory" comparison, so it is removed; a drive root
+# keeps its own.
+function Get-NormalizedFullPath([string] $Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) {
+        $full = $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        # A space or dot before that separator survives the first pass, but Windows drops it when icacls opens the path.
+        $full = [IO.Path]::GetFullPath($full.TrimEnd(' ', '.'))
+    }
+    return $full
+}
+
+# True when Path is Directory itself or anything beneath it. Both are normalized full paths.
+function Test-PathWithin([string] $Path, [string] $Directory) {
+    $prefix = $Directory.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    return ($Path.TrimEnd('\', '/') -ieq $Directory.TrimEnd('\', '/')) -or
+        $Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The installer takes ownership of the whole data tree and resets its permissions (icacls /T), so a directory
+# that holds more than this application's data is refused.
+function Assert-SafeDataDirectory([string] $DataDirectory, [string] $InstallDirectory) {
+    $refused = "DataPath '$DataDirectory' was refused: "
+    $advice = ' Use a folder dedicated to Faranou such as C:\ProgramData\Faranou\Customer. Nothing was changed.'
+    if ($DataDirectory -match '^[\\/]{2}[?.][\\/]') { throw ($refused + 'device paths are not supported.' + $advice) }
+    if ($DataDirectory.TrimEnd('\', '/') -ieq ([string][IO.Path]::GetPathRoot($DataDirectory)).TrimEnd('\', '/')) {
+        throw ($refused + 'it is the root of a drive or network share.' + $advice)
+    }
+    if (Test-PathWithin $InstallDirectory $DataDirectory) {
+        throw ($refused + 'the application directory is inside it.' + $advice)
+    }
+    $usersRoots = @()
+    if ($env:PUBLIC) {
+        # PUBLIC moved directly under a drive root does not make every folder of that drive a profile.
+        $publicParent = [IO.Path]::GetDirectoryName((Get-NormalizedFullPath $env:PUBLIC))
+        if ($publicParent -and $publicParent -ine [IO.Path]::GetPathRoot($publicParent)) { $usersRoots += $publicParent }
+    }
+    if ($env:SystemDrive) { $usersRoots += Get-NormalizedFullPath ($env:SystemDrive + [IO.Path]::DirectorySeparatorChar + 'Users') }
+    $shared = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData,
+        $env:PUBLIC, $env:USERPROFILE) + $usersRoots
+    foreach ($directory in $shared) {
+        if ([string]::IsNullOrWhiteSpace($directory)) { continue }
+        # The directory itself or one of its ancestors; a dedicated folder below it is allowed.
+        if (Test-PathWithin (Get-NormalizedFullPath $directory) $DataDirectory) {
+            throw ($refused + "it is, or contains, the shared system folder '$directory'." + $advice)
+        }
+    }
+    foreach ($usersRoot in $usersRoots) {
+        if ([IO.Path]::GetDirectoryName($DataDirectory) -ieq $usersRoot) {
+            throw ($refused + 'it is a user profile folder.' + $advice)
+        }
+    }
+    if ($env:SystemRoot -and (Test-PathWithin $DataDirectory (Get-NormalizedFullPath $env:SystemRoot))) {
+        throw ($refused + 'it is inside the Windows directory.' + $advice)
+    }
+}
+
 # The service resolves a relative Licensing:DataDirectory against its own working directory, not the installer's:
 # only a fully qualified one means the same directory to both, so anything else is refused before any change.
 function Get-DataDirectoryValue($Configuration) {
@@ -289,8 +346,8 @@ $entryPoint = Join-Path $resolvedPackage 'Server.exe'
 if (-not (Test-Path -LiteralPath $entryPoint -PathType Leaf)) {
     throw "The package must contain the published Windows apphost Server.exe: $entryPoint"
 }
-$installFull = [IO.Path]::GetFullPath($InstallPath)
-$dataFull = [IO.Path]::GetFullPath($DataPath)
+$installFull = Get-NormalizedFullPath $InstallPath
+$dataFull = Get-NormalizedFullPath $DataPath
 $configPath = Join-Path $installFull 'appsettings.Production.json'
 $requestedInstallationId = $InstallationId
 # The same shape Vendor signs into the license (its installation code).
@@ -327,7 +384,7 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     # diagnostics stay behind. Moving the data directory is a separate reviewed procedure.
     $configuredDataDirectory = Get-DataDirectoryValue $existingConfig
     if (-not [string]::IsNullOrWhiteSpace($configuredDataDirectory)) {
-        $configuredDataFull = [IO.Path]::GetFullPath($configuredDataDirectory)
+        $configuredDataFull = Get-NormalizedFullPath $configuredDataDirectory
         if ($PSBoundParameters.ContainsKey('DataPath') -and
             $configuredDataFull.TrimEnd('\', '/') -ine $dataFull.TrimEnd('\', '/')) {
             throw "The installed service keeps its data in '$configuredDataFull' (Licensing:DataDirectory) and the requested DataPath differs; pass that directory, or move the data with a separate reviewed procedure. Nothing was changed."
@@ -347,8 +404,18 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
 if (-not [string]::IsNullOrWhiteSpace($InstallationId) -and $InstallationId -cnotmatch $installationIdPattern) {
     throw 'InstallationId must be the installation code shown in Vendor (8 to 64 characters: letters, digits, dot, underscore or hyphen).'
 }
-if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'DataPath must be separate from and outside the application directory.'
+if (Test-PathWithin $dataFull $installFull) {
+    throw 'DataPath must be separate from and outside the application directory. Nothing was changed.'
+}
+Assert-SafeDataDirectory $dataFull $installFull
+$diagnosticsFull = if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath)) {
+    [IO.Path]::GetFullPath($StartupDiagnosticsPath)
+} else {
+    Join-Path $dataFull 'startup-diagnostics.log'
+}
+if (-not $diagnosticsFull.StartsWith($dataFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+    $diagnosticsFull -match '[\\/]$' -or $diagnosticsFull.Contains('"')) {
+    throw 'Startup diagnostics must be a file beneath DataPath. Nothing was changed.'
 }
 $defaultDataPath = "$env:ProgramData\Faranou\Customer"
 # An installation may hold the identity it adopted in installation-binding.json. It is read where the
@@ -508,15 +575,6 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
 
     # Register/configure the service first: Windows materializes its Service SID only after this.
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '" --windows-service-name=' + $ServiceName
-    $diagnosticsFull = if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath)) {
-        [IO.Path]::GetFullPath($StartupDiagnosticsPath)
-    } else {
-        Join-Path $dataFull 'startup-diagnostics.log'
-    }
-    if (-not $diagnosticsFull.StartsWith($dataFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-        $diagnosticsFull.Contains('"')) {
-        throw 'Startup diagnostics must be a file beneath DataPath.'
-    }
     $binaryPath += ' --startup-diagnostics-file="' + $diagnosticsFull + '"'
     if ($service) {
         $serviceCommandOutput = & sc.exe config $ServiceName 'binPath=' $binaryPath 'obj=' $serviceAccount 'start=' 'auto' 'DisplayName=' $DisplayName 2>&1
