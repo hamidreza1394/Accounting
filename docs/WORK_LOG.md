@@ -5821,3 +5821,4 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تست Vendor.Web: ۷۲۳/۷۲۳ موفق؛ typecheck و build موفق. تست‌های .NET محلی اجرا نشد.
 - باقی‌مانده: اگر برای یک شرکت دو بستهٔ امضاشدهٔ تازه باشد، انتخاب «تازه‌ترین‌ها» ممکن است توسط سرور رد شود؛ پاسخ فهرست شناسهٔ شرکت ندارد.
 - وضعیت پایه هنگام ادغام: CI مربوط به `35e1743` ناموفق بود.
+- پس از ادغام `53ab295`: سه تست `OfficialBundle_*` به‌خاطر اعتبار ۳۶۵۰ روزه در helper تست ناموفق بودند؛ به `OfflineRevocationListValidator.MaxValidityDays` اصلاح شد (بدون تغییر کد محصول). `VendorV3SubjectEntitlementTests` محلی با SQL Server یک‌بارمصرف: ۶۲ تست، ۵۱ موفق، ۰ ناموفق، ۱۱ skip.
