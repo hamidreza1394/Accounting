@@ -5799,3 +5799,6 @@ C# build/tests & SQL Server tests are Not Verified locally
 - دو ایراد نصاب ویندوز رفع شد: جداکنندهٔ پایانی مسیر داده، و بازنویسی مجوزها روی پوشهٔ مشترک. محدودیت‌ها در `docs/DEPLOYMENT.md`.
 - آزمون: قرارداد نصاب روی Linux با PowerShell 7؛ نتیجهٔ عددی و CI در PR. Windows PowerShell 5.1 و نصب واقعی روی Windows اجرا نشد.
 - باز مانده (Low): سنجش سخت‌گیرانهٔ `vendor-trust.json` نصب‌شده، قفل فعال‌سازی در صفحهٔ Razor ویرایش کاربر، اختلاف احتمالی `DataDirectory` بسته با `DataPath` در نصب تازه.
+
+## منوی انبار در سایدبار (UNNUMBERED)
+- ساختار «اطلاعات پایه ← فهرست‌ها و معرفی‌ها» طبق تصویر مالک چیده شد؛ 1666 تست کلاینت موفق و 3 تست CSV ناموفق (بدون این تغییر هم رخ می‌دهد). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-sidebar-menu.md`.
