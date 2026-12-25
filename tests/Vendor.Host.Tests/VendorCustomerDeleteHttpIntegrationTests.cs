@@ -218,31 +218,24 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     .CountAsync(value => owned.Contains(value.ResourceId), ct));
             }
 
-            await Refused("customer_has_issued_lock", (db, seeded) =>
+            // D-169: an issued lock, a signed envelope or an exchange with the customer software no longer keeps it.
+            var locked = await Seed((db, seeded) =>
             {
                 seeded.License.Status = "Issued";
                 seeded.License.LastIssuedSequence = 1;
+                seeded.Installation.LastSeenAtUtc = DateTimeOffset.UtcNow;
                 db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10)));
+                db.ProvisioningRequests.Add(SeedAppliedProvisioning(seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id));
             });
-            // Each signal is enough on its own, and a state this code does not know keeps the customer.
-            await Refused("customer_has_issued_lock", (db, seeded) =>
-                db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10))));
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.Status = "SomethingNew");
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.LastIssuedSequence = 1);
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.Installation.LastSeenAtUtc = DateTimeOffset.UtcNow);
-            await Refused("customer_has_issued_lock", (db, seeded) =>
+            using (var response = await Delete(admin, token, locked.Customer.Id))
+                Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
+            Assert.Equal(new int[8], await CountsAsync(locked.Customer.Id));
+            using (var scope = factory.Services.CreateScope())
             {
-                var provisioning = SeedAppliedProvisioning(seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id);
-                db.ProvisioningRequests.Add(provisioning);
-            });
-            await Refused("customer_has_issued_lock", (db, seeded) =>
-                db.InstallationRegistrationConsumedRequests.Add(new VendorInstallationRegistrationConsumedRequest
-                {
-                    RequestId = Guid.NewGuid().ToString("N"), Nonce = Guid.NewGuid().ToString("N"),
-                    RequestJsonSha256 = new string('a', 64), InstallationId = "unknown",
-                    CustomerReference = seeded.Customer.CustomerNumber, Decision = "Accepted", ResponseJson = "{}",
-                    SignatureBase64 = "AA==", ResponseKeyId = "k", ConsumedAtUtc = DateTimeOffset.UtcNow
-                }));
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.False(await db.SignedLicenseEnvelopes.AnyAsync(value => value.LicenseId == locked.License.Id, ct));
+                Assert.False(await db.ProvisioningRequests.AnyAsync(value => value.CustomerId == locked.Customer.Id, ct));
+            }
 
             await Refused("customer_has_payments", (db, seeded) => db.PaymentRecords.Add(new VendorPaymentRecord
             {
@@ -274,9 +267,13 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.Equal(untouched, await CountsAsync(target.Customer.Id));
 
-            int auditBefore;
+            int auditBefore, dependentBefore;
             using (var scope = factory.Services.CreateScope())
-                auditBefore = await scope.ServiceProvider.GetRequiredService<VendorDbContext>().AuditEvents.CountAsync(ct);
+            {
+                var events = scope.ServiceProvider.GetRequiredService<VendorDbContext>().AuditEvents;
+                auditBefore = await events.CountAsync(ct);
+                dependentBefore = await events.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct);
+            }
             using (var response = await Delete(admin, token, target.Customer.Id))
                 Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
             Assert.Equal(new int[8], await CountsAsync(target.Customer.Id));
@@ -285,12 +282,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 // The customer, plus one event for each removed installation, license, subject, contract, order and setup.
                 Assert.Equal(auditBefore + 7, await db.AuditEvents.CountAsync(ct));
-                Assert.Equal(6, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
+                Assert.Equal(dependentBefore + 6, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
                 Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
                     value.ActionCode == "vendor.customer.deleted" && value.SubjectId == target.Customer.Id.ToString("D"), ct));
             }
 
-            // Issuance in progress: the delete waits for the license lock and then sees the issued license.
+            // Issuance in progress: the delete waits for the license lock and then removes the issued license too.
             var racing = await Seed();
             using (var scope = factory.Services.CreateScope())
             {
@@ -309,19 +306,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.False(deleting.IsCompleted);
                 await tx.CommitAsync(ct);
                 using var response = await deleting;
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_issued_lock", ct);
+                Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
             }
-            Assert.Equal(untouched, await CountsAsync(racing.Customer.Id));
-
-            // Last safety net: the database itself refuses to drop a license that has a signed envelope.
-            using (var scope = factory.Services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                var issued = await db.Licenses.AsNoTracking().SingleAsync(value => value.Id == racing.License.Id, ct);
-                var failure = await Assert.ThrowsAsync<SqlException>(() =>
-                    db.Licenses.Where(value => value.Id == issued.Id).ExecuteDeleteAsync(ct));
-                Assert.Equal(547, failure.Number);
-            }
+            Assert.Equal(new int[8], await CountsAsync(racing.Customer.Id));
         }
         finally
         {

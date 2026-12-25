@@ -668,7 +668,7 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
-        // Removes a customer whose setup was never finished, with its unfinished records (see
+        // Removes a customer with its records, including an issued lock (see
         // VendorCustomerDeletion). The Restrict foreign keys stay as the safety net for anything missed.
         customerMutations.MapPost("/{id:guid}/delete", async (
             Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
@@ -706,7 +706,7 @@ public static class VendorBusinessEndpoints
                 return Results.Conflict(new { error = VendorCustomerDeletion.Records });
             }
             if (await VendorCustomerDeletion.HasRegistrationAsync(db, item.CustomerNumber, installationCodes, ct))
-                return Results.Conflict(new { error = VendorCustomerDeletion.IssuedLock });
+                return Results.Conflict(new { error = VendorCustomerDeletion.Records });
             var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
             // One event per removed record, so the trail still says what disappeared with the customer.
             foreach (var (type, removedId) in removed)
