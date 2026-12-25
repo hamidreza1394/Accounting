@@ -189,6 +189,22 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     }
 
     [Fact]
+    public async Task OneNoteSentTwiceIsRefused()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var created = await ReadAsync(await PostAsync(client, Url,
+            new { periodId = setup.PeriodId, name = "متر", dimension = "weight", notes = new[] { new { title = "یک", text = "" } } }));
+        var note = created.GetProperty("notes")[0].GetProperty("id").GetString();
+
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{Id(created)}", new
+        {
+            periodId = setup.PeriodId, rowVersion = Version(created), name = "متر", dimension = "weight",
+            notes = new[] { new { id = note, title = "اول", text = "" }, new { id = note, title = "دوم", text = "" } },
+        }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task EditStatusHistoryAndDelete_GuardTheRowVersion()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

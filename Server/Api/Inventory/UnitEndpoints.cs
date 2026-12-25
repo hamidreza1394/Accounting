@@ -255,7 +255,8 @@ public static partial class StorageCenterEndpoints
 		var notes = await UnitNotes(database, scope).Where(x => x.UnitOfMeasureId == unitId).ToListAsync(cancellationToken);
 		if (request.Notes is { } noteInputs && (noteInputs.Count > MaxNotes || noteInputs.Any(x => x is null
 			|| StorageCenterRules.Clean(x.Title).Length is 0 or > 200 || (x.Text ?? string.Empty).Length > 2000
-			|| (x.Id is { } id && notes.All(note => note.Id != id)))))
+			|| (x.Id is { } id && notes.All(note => note.Id != id)))
+			|| noteInputs.Where(x => x.Id is not null).GroupBy(x => x.Id).Any(group => group.Count() > 1)))
 		{
 			errors.Add("هر یادداشت باید عنوان داشته باشد (حداکثر ۲۰۰ نویسه) و متن آن حداکثر ۲۰۰۰ نویسه باشد.");
 		}
