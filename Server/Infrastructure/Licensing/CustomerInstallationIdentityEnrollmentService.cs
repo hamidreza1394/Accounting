@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
+using Infrastructure.Licensing.KeyProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -29,6 +30,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
 
     private readonly Data.DatabaseContext _database;
     private readonly WindowsCngLicenseInstallationKeyOptions _keyOptions;
+    private readonly KeyProtectionOptions _keyProtectionOptions;
     private readonly ILocalInstallationKeyMetadataProvider _keyMetadataProvider;
     // Read on use: a first activation may adopt the identity after this service was constructed.
     private readonly Infrastructure.Provisioning.CustomerProvisioningSettings _provisioning;
@@ -40,6 +42,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         Data.DatabaseContext database,
         IOptions<WindowsCngLicenseInstallationKeyOptions> keyOptions,
         IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings> provisioningSettings,
+        IOptions<KeyProtectionOptions> keyProtectionOptions,
         ILocalInstallationKeyMetadataProvider keyMetadataProvider,
         IInstallationIdentityProofVerifier proofVerifier,
         TimeProvider timeProvider)
@@ -47,6 +50,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _keyOptions = keyOptions.Value;
         _provisioning = provisioningSettings.Value;
+        _keyProtectionOptions = keyProtectionOptions.Value;
         _keyMetadataProvider = keyMetadataProvider ?? throw new ArgumentNullException(nameof(keyMetadataProvider));
         _proofVerifier = proofVerifier ?? throw new ArgumentNullException(nameof(proofVerifier));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -54,6 +58,10 @@ public sealed class CustomerInstallationIdentityEnrollmentService
 
     /// <summary>Audit label of the Software provider consent when no user id exists (Infrastructure master, first activation).</summary>
     public const string SystemActorLabel = "system:activation";
+
+    /// <summary>Automatic key-protection selection (D-168): Enabled and AutoSelectProvider together.</summary>
+    private bool AutomaticSelectionEnabled =>
+        _keyProtectionOptions is { Enabled: true, AutoSelectProvider: true };
 
     /// <param name="actorUserId">
     /// The signed-in user id, or <c>null</c> for a principal that has none by design (the Infrastructure
@@ -75,8 +83,12 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         // operator who deliberately configured the software provider must still confirm it. With the
         // automatic selection (D-168) the central ladder decides — TPM when usable, otherwise the
         // audited software fallback — and its decision is the consent record, so the normal
-        // TPM-less installation is never blocked on an extra confirmation.
-        if (_keyOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&
+        // TPM-less installation is never blocked on an extra confirmation. Under automatic selection
+        // this pre-check is skipped entirely: the registered metadata provider (the automatic ladder
+        // itself) applies the same D-168 policy and still fails closed for a manually configured
+        // software provider through SoftwareKeyConsentRequiredException below.
+        if (!AutomaticSelectionEnabled &&
+            _keyOptions.ProviderName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName &&
             !confirmSoftwareProviderRisk)
             return await RecordFailureAsync(
                 "software_provider_explicit_consent_required", actorUserId, null, cancellationToken);

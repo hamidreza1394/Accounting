@@ -145,7 +145,10 @@ public static class WindowsCngLicenseInstallationKeyCommand
             }
 
             // The explicit flag is still required when automatic selection is off (explicit provider choice).
-            if (RefusesSoftwareProvider(creationOptions.ProviderName, explicitSoftwareConsent, Console.Error))
+            // Under the automatic D-168 fallback (TPM attempted first, then unusable) the same effective
+            // consent that reaches Create also reaches this refusal check, so the documented no-flag
+            // ceremony on a TPM-less machine actually creates the software key instead of exiting here.
+            if (RefusesSoftwareProvider(creationOptions.ProviderName, explicitSoftwareConsent || tpmFirst, Console.Error))
                 return 3;
             var created = WindowsCngLicenseInstallationKeyProvisioner.Create(
                 creationOptions,
