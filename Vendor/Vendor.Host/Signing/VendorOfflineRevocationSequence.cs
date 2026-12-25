@@ -2,6 +2,7 @@ using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Faranou.Vendor.Host.Signing;
 
@@ -113,16 +114,18 @@ internal static class VendorOfflineRevocationSequence
         return ledger;
     }
 
-    /// <summary>Acquires the transaction-owned allocation lock; false means "unavailable", never "proceed".</summary>
+    /// <summary>Acquires the transaction-owned allocation lock; false means "unavailable", never "proceed".
+    /// The command text is a fixed literal: the lock resource name is a compile-time constant, no user or
+    /// configuration input ever reaches this statement (and the SQL stays scanner-clean).</summary>
     public static async Task<bool> TryAcquireLockAsync(VendorDbContext db, CancellationToken cancellationToken)
     {
         var connection = db.Database.GetDbConnection();
         await using var command = connection.CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"""
+        command.CommandText = """
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock
-                @Resource = N'{LockResource}',
+                @Resource = N'Faranou.Vendor.OfflineRevocationSequence.v1',
                 @LockMode = N'Exclusive',
                 @LockOwner = N'Transaction',
                 @LockTimeout = 15000;
