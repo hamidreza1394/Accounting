@@ -35,8 +35,9 @@ export const licenseActivationPageTexts = {
         cardIntro: 'فایل مجوز صادرشده از طرف شرکت فرانو را انتخاب کنید یا محتوای آن را در کادر زیر وارد نمایید.',
         /** Shown when the anonymous first-activation surface is off (404) on a not-yet-active install. */
         anonymousClosedNote: 'فعال‌سازی بدون ورود روی این سرور باز نیست (خاموش است یا مهلت آن تمام شده). از نصب‌کننده بخواهید آن را باز کند.',
-        /** Shown to a non-local browser: anonymous activation runs only on the server itself, while the operator screen stays available. */
-        remoteActivationNote: 'فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.',
+        /** Shown to a non-local browser: the ANONYMOUS first activation runs only on the server itself,
+            while the operator screen (authenticated import) stays usable from anywhere. */
+        remoteActivationNote: 'فعال‌سازی بدون ورود فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.',
         operatorNote: 'فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛ در صورت نیاز از پیوند ورود بالای صفحه استفاده کنید.',
 } as const;
 

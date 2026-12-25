@@ -156,8 +156,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
             WindowsCngCertificatePolicy.ValidatePrivateKey(certificate, requireMachineKey: _environment.IsProduction()) is not null)
             return false;
 
-        // Purpose separation is part of usability (actual public keys, not just thumbprints).
-        return !PublicKeySharedWithAnotherPurpose(certificate, key);
+        // The signing path ALSO requires the core pair to be usable (SignCore enforces it before any
+        // purpose signs), so the purpose probe must reflect that prerequisite too: a broken license
+        // or provisioning certificate makes revocation signing unavailable, and readiness must say so
+        // (CodeRabbit round 4 — readiness consistent with the signing prerequisites).
+        return !PublicKeySharedWithAnotherPurpose(certificate, key) && IsConfiguredPairUsable();
     }
 
     /// <summary>

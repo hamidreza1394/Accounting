@@ -133,8 +133,10 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
       </fieldset>
 
       {/* The deployment type is consumed by the installation create: it locks as soon as that
-          record exists (or while an operation is in flight) and is never silently switched. */}
-      <fieldset disabled={busy || Boolean(progress.installationId)} className="grid gap-3 sm:grid-cols-2">
+          record exists (or while an operation is in flight), and while any create result is still
+          unknown — a lost answer may have already stored the installation, so the value must not
+          change until the retry resolves it (CodeAnt). */}
+      <fieldset disabled={busy || Boolean(progress.uncertain) || Boolean(progress.installationId)} className="grid gap-3 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-semibold">نوع نسخه</legend>
         <label className="text-sm">محل نصب
           <select className={INPUT} value={form.deploymentType}

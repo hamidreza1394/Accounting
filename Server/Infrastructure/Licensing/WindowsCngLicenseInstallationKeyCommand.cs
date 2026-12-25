@@ -94,6 +94,41 @@ public static class WindowsCngLicenseInstallationKeyCommand
             var creationOptions = options;
             if (tpmFirst)
             {
+                // An existing versioned key is never a TPM failure (CodeRabbit round 4): a repeated
+                // ceremony for the same installation and KeyVersion reuses the existing TPM key, so
+                // the duplicate-name error is never misread as an unusable TPM and no software key is
+                // created beside the healthy TPM key.
+                var tpmKeyName = WindowsCngLicenseInstallationKeyProvisioner.GetKeyName(
+                    provisioning.InstallationId, options.KeyVersion);
+                var tpmKeyExists = OperatingSystem.IsWindows() && System.Security.Cryptography.CngKey.Exists(
+                    tpmKeyName,
+                    new System.Security.Cryptography.CngProvider(WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName),
+                    options.MachineKey ? System.Security.Cryptography.CngKeyOpenOptions.MachineKey : System.Security.Cryptography.CngKeyOpenOptions.None);
+                if (tpmKeyExists)
+                {
+                    var reused = WindowsCngLicenseInstallationKeyProvisioner.ReadExisting(
+                        options, provisioning.InstallationId, softwareProviderRiskConsentRecorded: false);
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        purpose = "license-installation-identity",
+                        algorithm = "ECDSA-P256-SHA256",
+                        installationId = provisioning.InstallationId,
+                        keyId = reused.KeyId,
+                        keyVersion = options.KeyVersion,
+                        provider = reused.ProviderName,
+                        assurance = reused.Assurance.ToString(),
+                        softwareProviderRiskAccepted = reused.SoftwareProviderRiskAccepted,
+                        publicKeyFingerprintSha256 = reused.PublicKeyFingerprint,
+                        osInstallationMarkerSha256 = reused.OsInstallationMarkerDigest,
+                        publicKeySubjectPublicKeyInfoBase64 = System.Convert.ToBase64String(
+                            reused.PublicKeySubjectPublicKeyInfo),
+                        selectionReason = Infrastructure.Licensing.KeyProtection.KeyProtectionReasonCodes.TpmOperational,
+                        reused = true,
+                        createdAtUtc = DateTimeOffset.UtcNow,
+                    }, new JsonSerializerOptions { WriteIndented = true }));
+                    return 0;
+                }
+
                 try
                 {
                     var tpmCreated = WindowsCngLicenseInstallationKeyProvisioner.Create(

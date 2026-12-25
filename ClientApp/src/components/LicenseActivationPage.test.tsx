@@ -607,7 +607,7 @@ describe('activation without operator sign-in', () => {
 
                 // The anonymous flow never opens remotely, but the operator screen (status panel, sign-in
                 // link and import form) stays reachable, with the local-only guidance note next to the card.
-                expect(await screen.findByText('فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.')).toBeTruthy();
+                expect(await screen.findByText('فعال‌سازی بدون ورود فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.')).toBeTruthy();
                 expect(screen.getByRole('button', { name: 'فعال‌سازی مجوز' })).toBeTruthy();
                 expect(screen.getByRole('link', { name: 'ورود با حساب اپراتور نصب' })).toBeTruthy();
         });
@@ -617,7 +617,7 @@ describe('activation without operator sign-in', () => {
                 render(<LicenseActivationPage />);
 
                 expect(await screen.findByRole('button', { name: 'فعال‌سازی مجوز' })).toBeTruthy();
-                expect(await screen.findByText('فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.')).toBeTruthy();
+                expect(await screen.findByText('فعال‌سازی بدون ورود فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.')).toBeTruthy();
         });
 
         it('says that anonymous activation is closed when the surface answers 404 on an unlicensed install', async () => {

@@ -180,11 +180,10 @@ public sealed class VendorActivationBundleAssembler(
             .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
         var (snapshot, revocationList, snapshotError) = ReadStoredSnapshot(snapshotRow, payload, now);
         // A verified-expired snapshot (well-formed and correctly signed, but past its own
-        // ExpiresAtUtc) reaches the same replacement path as a missing or stale one; corruption,
-        // an untrusted key or a bad signature still fail closed below.
-        if (snapshotError is "activation_bundle_revocation_snapshot_missing"
-            or "activation_bundle_revocation_snapshot_stale"
-            or SnapshotExpiredError)
+        // ExpiresAtUtc) and an envelope signed by a retired/rotated key reach the same replacement
+        // path as a missing or stale one; corruption, a bad signature or a malformed payload still
+        // fail closed below.
+        if (IsRecoverableSnapshotError(snapshotError))
         {
             var bundleSnapshot = await EnsureBundleSnapshotAsync(payload, now, cancellationToken);
             if (bundleSnapshot is not null)
@@ -335,6 +334,21 @@ public sealed class VendorActivationBundleAssembler(
         var revoked = await db.Licenses.AsNoTracking().Where(item => item.Status == "Revoked")
             .Select(item => item.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         VendorOfflineRevocationSnapshotCreationResult creation;
+        var signingTask = snapshotFactory.CreateAsync(
+                sequence,
+                revoked.Select(item => item.ToString("D")).Order(StringComparer.Ordinal).ToArray(),
+                TimeSpan.FromDays(validityDays), cancellationToken)
+            .AsTask();
+        // The abandoned signing operation must never fault unobserved (its audit execution is
+        // exception-safe, but a fault after this request ended would surface as an
+        // UnobservedTaskException). Late faults are observed and dropped; the caller already left
+        // with a rolled-back transaction and no committed sequence (CodeRabbit round 4: the audit
+        // isolation refactor stays deferred and documented as a known limitation).
+        _ = signingTask.ContinueWith(
+            abandoned => _ = abandoned.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
         try
         {
             // Bounded caller wait (the same 15-second factor the approval-backed issuance uses): a
@@ -342,12 +356,7 @@ public sealed class VendorActivationBundleAssembler(
             // export and revocation would then fail lock acquisition while this holder never finishes.
             // The wait does NOT cancel an already-running native signing operation; on timeout its
             // result is simply discarded and nothing is committed.
-            creation = await snapshotFactory.CreateAsync(
-                    sequence,
-                    revoked.Select(item => item.ToString("D")).Order(StringComparer.Ordinal).ToArray(),
-                    TimeSpan.FromDays(validityDays), cancellationToken)
-                .AsTask()
-                .WaitAsync(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+            creation = await signingTask.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

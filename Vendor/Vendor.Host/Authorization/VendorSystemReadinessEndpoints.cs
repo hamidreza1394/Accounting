@@ -59,8 +59,12 @@ public static class VendorSystemReadinessEndpoints
                 await cngModule.IsKeyAvailableAsync(revocationKeyConfigured, cancellationToken);
             // Resolved by service lookup (not an inferred parameter) so a stripped diagnostic host
             // without the trust store answers truthfully (zero trusted keys) instead of failing.
-            var revocationTrustedKeys = context.RequestServices.GetService<OfflineRevocationSigningTrustStore>()?.ActiveTrustedKeyCount ?? 0;
-            var revocationTrustPresent = revocationTrustedKeys > 0;
+            var revocationTrustStore = context.RequestServices.GetService<OfflineRevocationSigningTrustStore>();
+            // Trust is verified for the CONFIGURED signing KeyId: issuance verifies exactly that key,
+            // so any unrelated active trust entry must not make readiness report ready (CodeAnt).
+            var revocationTrustPresent = revocationKeyConfigured is not null &&
+                revocationTrustStore is not null &&
+                revocationTrustStore.TryGetTrustedPublicKey(revocationKeyConfigured.KeyId, out _);
             var revocationCngReady = revocationKeyUsable && revocationTrustPresent;
 
             var checkpointSnapshot = checkpointHealth.Snapshot();
@@ -104,7 +108,7 @@ public static class VendorSystemReadinessEndpoints
                             ? "SoftwareProtectedReady"
                             : "OperationalPending",
                     mode = revocationSignerMode,
-                    trustedKeyCount = revocationTrustedKeys,
+                    trustedKeyCount = revocationTrustStore?.ActiveTrustedKeyCount ?? 0,
                     summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
                         : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
