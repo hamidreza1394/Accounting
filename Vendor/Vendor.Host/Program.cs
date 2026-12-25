@@ -550,8 +550,10 @@ else if (cngSigningEnabled)
 {
     // D-107 SoftwareProtected signer: Windows CNG certificates with non-exportable MachineKey
     // private keys and purpose-separated license/provisioning credentials. Opt-in; configuration
-    // on a non-Windows host fails fast at startup. Offline-revocation signing deliberately stays
-    // unavailable here (D-055 keeps that purpose on a real Production HSM).
+    // on a non-Windows host fails fast at startup. D-168 (amending D-055 after documenting the
+    // trade-off): when the optional dedicated OfflineRevocationKey is configured, offline-revocation
+    // signing runs on the same software-backed path with its own certificate and its own independent
+    // trust set; without it, revocation signing stays unavailable and fails closed as before.
     builder.Services.Configure<WindowsCngSigningOptions>(
         builder.Configuration.GetSection("Signing:CertificateStore"));
     builder.Services.RemoveAll<ILicenseSigningProvider>();
@@ -563,6 +565,11 @@ else if (cngSigningEnabled)
     {
         builder.Services.RemoveAll<IOperationalCommandSigningProvider>();
         builder.Services.AddScoped<IOperationalCommandSigningProvider, WindowsCngOperationalCommandSigningProvider>();
+    }
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["Signing:CertificateStore:OfflineRevocationKey:KeyId"]))
+    {
+        builder.Services.RemoveAll<IOfflineRevocationSigningProvider>();
+        builder.Services.AddScoped<IOfflineRevocationSigningProvider, WindowsCngOfflineRevocationSigningProvider>();
     }
     builder.Services.AddHostedService<WindowsCngSigningAssuranceStartupService>();
     builder.Services.AddHealthChecks().AddCheck<WindowsCngSigningHealthCheck>(
