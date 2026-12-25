@@ -389,6 +389,53 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     }
 
     [Fact]
+    public async Task AnInheritedVersionStaysGoodWhenAPeriodInBetweenGetsItsRowsLater()
+    {
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        var unit = Id(await CreateAsync(client, first, "کیلوگرم"));
+        var second = await LaterPeriodAsync(first);
+        var third = await LaterPeriodAsync(second);
+        using var last = await SignInAsync(third);
+        var read = Version(await ReadAsync(await last.GetAsync($"{Url}/{unit}", Token)));
+
+        // Any write copies the units, first into the last period and then into the one in between.
+        await PostAsync(last, $"{Url}/{Guid.NewGuid()}/attachments/{Guid.NewGuid()}/delete", new { periodId = third.PeriodId });
+        using var middle = await SignInAsync(second);
+        await PostAsync(middle, $"{Url}/{Guid.NewGuid()}/attachments/{Guid.NewGuid()}/delete", new { periodId = second.PeriodId });
+
+        await ReadAsync(await TradeHttp.SendAsync(last, HttpMethod.Put, $"{Url}/{unit}",
+            new { periodId = third.PeriodId, rowVersion = read, name = "کیلو", shortName = "k", dimension = "weight" }));
+    }
+
+    [Fact]
+    public async Task TheFirstWriteOfAPeriodWaitsForOneThatIsStillCopying()
+    {
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        await CreateAsync(client, first, "کیلوگرم");
+        var second = await LaterPeriodAsync(first);
+        using var next = await SignInAsync(second);
+        Task<HttpResponseMessage>? write = null;
+
+        await factory.WithDatabaseAsync(async db =>
+        {
+            await using var holder = await db.Database.BeginTransactionAsync(Token);
+            var resource = $"faranou:uom-carry:{second.PeriodId:D}";
+            await db.Database.ExecuteSqlAsync(
+                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction';", Token);
+            write = PostAsync(next, Url, new { periodId = second.PeriodId, name = "متر", dimension = "length" });
+            await Task.Delay(TimeSpan.FromSeconds(2), Token);
+            Assert.False(write.IsCompleted);
+            await holder.CommitAsync(Token);
+            return true;
+        });
+
+        await ReadAsync(await write!);
+        Assert.Equal(2, (await ListAsync(next)).Count);
+    }
+
+    [Fact]
     public async Task ARepeatedCreateAddsNothing()
     {
         var setup = await SeedAsync();

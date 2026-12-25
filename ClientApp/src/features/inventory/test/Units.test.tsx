@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { unitText } from '../unit/text';
 import { codeBitmap, identityCheck, unitExportUrl } from '../unit/api';
 import { UnitForm } from '../unit/UnitForm';
 import { UnitsPage } from '../unit/UnitsPage';
@@ -221,6 +222,43 @@ describe('creating a unit when the answer is lost', () => {
     // The later edit stays to be saved, and the colleague's note is in the form that will save it.
     await waitFor(() => expect(screen.getByRole('tab', { name: /یادداشت و پیوست/ }).textContent).toContain('۱'));
     expect(screen.getByLabelText('عنوان اختصار')).toHaveValue('kg');
+  });
+
+  it('compares with the attempt that was stored, so a later change back is not lost', async () => {
+    let createId = '';
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        throw new TypeError('network');
+      },
+    });
+    let stored = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== `/api/v1/inventory/units/${createId}` || !createId) return api(input as string, init);
+      const body = stored ? { ...detail, id: createId, name: 'کیلو', shortName: '' } : { detail: 'storage_not_found' };
+      return new Response(JSON.stringify(body), { status: stored ? 200 : 404, headers: { 'Content-Type': 'application/json' } });
+    }));
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await fill();
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    const name = () => screen.getByLabelText(/^عنوان \*/);
+    await save();
+    await screen.findByRole('alert');
+    await userEvent.clear(name());
+    await userEvent.type(name(), 'کیلو');
+    await save();
+    await waitFor(() => expect(sent(api)).toHaveLength(2));
+
+    // The second attempt was stored; the title is then changed back to what the first one had.
+    stored = true;
+    await userEvent.clear(name());
+    await userEvent.type(name(), 'کیلوگرم');
+    await save();
+    await screen.findByText(unitText.storedEarlier);
+    expect(name()).toHaveValue('کیلوگرم');
+    expect(sent(api)).toHaveLength(2);
   });
 
   it('asks before «ذخیره و بستن» drops an unsent message, and sends nothing until then', async () => {

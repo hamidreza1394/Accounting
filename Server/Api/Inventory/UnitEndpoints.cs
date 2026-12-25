@@ -113,8 +113,22 @@ public static partial class StorageCenterEndpoints
 	private static async Task CarryUnitsForwardAsync(
 		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
 	{
-		// No explicit transaction: one save is atomic, and the unique indexes let only the first of concurrent
-		// requests write. A serializable read here would deadlock them against each other instead.
+		if (await InheritedFromAsync(database, scope, cancellationToken) is null)
+		{
+			return;
+		}
+
+		// First writes of a period take turns, so it gets one copy of one source even if the source changes meanwhile.
+		// The lock ends with the transaction; reading again under it shows what the request before this one copied.
+		await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+		if (database.Database.IsSqlServer())
+		{
+			var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
+			await database.Database.ExecuteSqlAsync(
+				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r < 0 THROW 51000, 'The unit copy of this period is busy.', 1;",
+				cancellationToken);
+		}
+
 		if (await InheritedFromAsync(database, scope, cancellationToken) is not { } source)
 		{
 			return;
@@ -148,11 +162,8 @@ public static partial class StorageCenterEndpoints
 				[new FieldChange("واحد سنجش", string.Empty, $"{Fa(copy.Code)} - {copy.Name}")]);
 		}
 
-		if (await TrySaveAsync(database, cancellationToken) is not null)
-		{
-			// Another request carried the same units a moment ago; its rows are the ones to read.
-			database.ChangeTracker.Clear();
-		}
+		await database.SaveChangesAsync(cancellationToken);
+		await transaction.CommitAsync(cancellationToken);
 	}
 
 	private static IResult UnitInvalid(IReadOnlyList<string> errors) =>
@@ -181,8 +192,8 @@ public static partial class StorageCenterEndpoints
 	};
 
 	/// <summary>
-	/// Is this the version the client read? A copy nobody has changed also answers to the version of the row it was
-	/// inherited from, which is what a client read before this period had rows of its own.
+	/// Is this the version the client read? A copy nobody has changed also answers to the version of an identical row
+	/// of another period, which is what a client read before this period had rows of its own.
 	/// </summary>
 	private static async Task<bool> SameVersionAsync(
 		Data.DatabaseContext database, Scope scope, UnitOfMeasureVersion unit, string? rowVersion, CancellationToken cancellationToken)
@@ -197,18 +208,18 @@ public static partial class StorageCenterEndpoints
 			return true;
 		}
 
-		if (unit.UpdatedAtUtc != unit.CreatedAtUtc
-			|| await LatestEarlierAsync(database, scope, cancellationToken) is not { } source)
+		if (unit.UpdatedAtUtc != unit.CreatedAtUtc)
 		{
 			return false;
 		}
 
-		// Only the row the copy was taken from: another period's version of the unit is a different definition.
-		var copied = await database.UnitOfMeasureVersions.AsNoTracking()
-			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
-				&& x.UnitOfMeasureId == unit.UnitOfMeasureId && x.FiscalPeriodId == source)
-			.Select(x => x.RowVersion).SingleOrDefaultAsync(cancellationToken);
-		return copied is not null && version.SequenceEqual(copied);
+		// The row that version names still says exactly what the copy says, so the client read what is stored here.
+		var read = await database.UnitOfMeasureVersions.AsNoTracking()
+			.SingleOrDefaultAsync(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+				&& x.UnitOfMeasureId == unit.UnitOfMeasureId && x.RowVersion == version, cancellationToken);
+		return read is not null
+			&& (read.Code, read.Name, read.ShortName, read.Dimension, read.Status, read.StatusReason)
+				== (unit.Code, unit.Name, unit.ShortName, unit.Dimension, unit.Status, unit.StatusReason);
 	}
 
 	private static async Task<List<UnitListRow>> UnitRowsAsync(

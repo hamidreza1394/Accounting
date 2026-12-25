@@ -66,6 +66,13 @@ const draftOf = (detail: UnitDetail): UnitDraft => ({
 /** A title as the server stores it, so what was sent is recognised in what came back. */
 const cleaned = (text: string) => text.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/\s+/g, ' ').trim();
 
+/** Is this the attempt the stored record was made from? */
+const storedFrom = (sent: UnitDraft, stored: UnitDetail) =>
+  cleaned(sent.name) === cleaned(stored.name) &&
+  cleaned(sent.shortName) === cleaned(stored.shortName) &&
+  sent.dimension === stored.dimension &&
+  sent.notes.every((note) => stored.notes.some((other) => cleaned(other.title) === cleaned(note.title) && cleaned(other.text) === cleaned(note.text)));
+
 /**
  * A create that was stored but never answered: the stored record, with only what was typed since that attempt laid
  * over it. What someone else changed meanwhile is kept, never overwritten or removed.
@@ -145,8 +152,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   /** Names the record a create makes, so it can be found again when the answer is lost. */
   const createId = useRef(newUploadId());
   const createSent = useRef(false);
-  /** What the unanswered create held. */
-  const sentDraft = useRef<UnitDraft | null>(null);
+  /** What each unanswered create held; any one of them may be the one that was stored. */
+  const sentDrafts = useRef<UnitDraft[]>([]);
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -340,7 +347,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           setErrors([contextChangedMessage]);
           return null;
         }
-        const merged = reconcile(draft, sentDraft.current ?? draft, earlier);
+        // With no exact match (someone changed it since), the first attempt is the one a repeat cannot have replaced.
+        const sent = sentDrafts.current.find((attempted) => storedFrom(attempted, earlier)) ?? sentDrafts.current[0];
+        const merged = reconcile(draft, sent ?? draft, earlier);
         rebase(earlier);
         storageChanged();
         // Anything typed since that attempt stays on screen and is saved only when asked again.
@@ -361,7 +370,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       if (!result) {
         createSent.current = !known;
-        if (!known) sentDraft.current ??= draft;
+        if (!known) sentDrafts.current.push(draft);
         try {
           result = await saveUnit(known, periodId, detail?.rowVersion ?? null, draft, known ? undefined : createId.current);
         } catch (error) {
@@ -425,7 +434,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         }
         createId.current = newUploadId();
         createSent.current = false;
-        sentDraft.current = null;
+        sentDrafts.current = [];
         const value = blankDraft();
         setOptions(next);
         setDetail(null);
