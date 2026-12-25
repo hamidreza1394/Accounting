@@ -47,6 +47,22 @@ public static class VendorSystemReadinessEndpoints
             var signingHealthy = healthReport.Entries.TryGetValue("vendor-signing-provider", out var signingEntry) &&
                                  signingEntry.Status == HealthStatus.Healthy;
 
+            // Revocation readiness is verified INDEPENDENTLY of the core signing health: the core
+            // probe only covers the license/provisioning/operational certificates, so a configured
+            // revocation key with a missing, unusable or trust-unregistered certificate would
+            // otherwise be reported as ready while bundle export and revocation issuance fail closed.
+            // The CNG module may be unregistered (PKCS#11 deployments): then its specific probe is
+            // simply unavailable and the core signer mode decides.
+            var cngModule = context.RequestServices.GetService<IWindowsCngSigningModule>();
+            var revocationKeyConfigured = context.RequestServices.GetService<IOptions<WindowsCngSigningOptions>>()?.Value.OfflineRevocationKey;
+            var revocationKeyUsable = revocationKeyConfigured is not null && cngModule is not null &&
+                await cngModule.IsKeyAvailableAsync(revocationKeyConfigured, cancellationToken);
+            // Resolved by service lookup (not an inferred parameter) so a stripped diagnostic host
+            // without the trust store answers truthfully (zero trusted keys) instead of failing.
+            var revocationTrustedKeys = context.RequestServices.GetService<OfflineRevocationSigningTrustStore>()?.ActiveTrustedKeyCount ?? 0;
+            var revocationTrustPresent = revocationTrustedKeys > 0;
+            var revocationCngReady = revocationKeyUsable && revocationTrustPresent;
+
             var checkpointSnapshot = checkpointHealth.Snapshot();
             var checkpointPathConfigured = context.RequestServices.GetService<IProductionVendorAuditCheckpointStore>() is not null;
             var checkpointHealthy = checkpointSnapshot.LastFailureType is null &&
@@ -84,17 +100,22 @@ public static class VendorSystemReadinessEndpoints
                     status = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "Ready"
                         : (revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()) ||
-                          (revocationSignerMode == "WindowsCngSoftwareProtected" && signingHealthy)
+                          (revocationSignerMode == "WindowsCngSoftwareProtected" && revocationCngReady)
                             ? "SoftwareProtectedReady"
                             : "OperationalPending",
                     mode = revocationSignerMode,
+                    trustedKeyCount = revocationTrustedKeys,
                     summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
                         : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
                             ? "کلید مستقل ابطال آفلاین روی Token نرم‌افزاری Development فعال است (فقط توسعه؛ برای HSM واقعی Provider مربوطه را پیکربندی کنید)."
-                            : revocationSignerMode == "WindowsCngSoftwareProtected" && signingHealthy
-                                ? "امضای ابطال آفلاین با کلید مستقل Windows CNG Software KSP فعال است (D-168؛ Trust مستقل OfflineRevocationSigningTrust؛ HSM همچنان گزینهٔ قوی‌تر اختیاری است)."
-                                : "امضای ابطال آفلاین در دسترس نیست (Fail-Closed): کلید اختصاصی OfflineRevocationKey یا Provider PKCS#11 پیکربندی نشده است؛ طبق D-168 گواهی نسخه‌دار را بسازید و OfflineRevocationSigningTrust:Keys را ثبت کنید."
+                            : revocationSignerMode == "WindowsCngSoftwareProtected" && revocationCngReady
+                                ? "امضای ابطال آفلاین با کلید مستقل Windows CNG Software KSP فعال است (D-168)؛ خود گواهی ابطال، کلید خصوصی و ثبت Trust بررسی شده‌اند. HSM همچنان گزینهٔ قوی‌تر اختیاری است."
+                                : revocationSignerMode == "WindowsCngSoftwareProtected" && revocationKeyConfigured is not null && revocationKeyUsable && !revocationTrustPresent
+                                    ? "گواهی ابطال قابل استفاده است اما کلید عمومی آن در OfflineRevocationSigningTrust:Keys ثبت نشده است؛ بدون ثبت Trust صدور ابطال Fail-Closed می‌ماند."
+                                    : revocationSignerMode == "WindowsCngSoftwareProtected" && revocationKeyConfigured is not null
+                                        ? "کلید ابطال پیکربندی شده اما گواهی یا کلید خصوصی آن قابل استفاده نیست (غایب، منقضی یا هم‌کلید با Purpose دیگر)؛ صدور ابطال Fail-Closed می‌ماند."
+                                        : "امضای ابطال آفلاین در دسترس نیست (Fail-Closed): کلید اختصاصی OfflineRevocationKey یا Provider PKCS#11 پیکربندی نشده است؛ طبق D-168 گواهی نسخه‌دار را بسازید و OfflineRevocationSigningTrust:Keys را ثبت کنید."
                 },
                 new
                 {

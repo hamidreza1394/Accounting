@@ -37,7 +37,8 @@ public static class WindowsCngSigningCertificateCommand
                 $"Usage: dotnet Vendor.Host.dll {CommandName} {ExportPublicAction}" + Environment.NewLine +
                 $"       dotnet Vendor.Host.dll {CommandName} {WindowsCngSigningCertificateCreation.CreateSelfSignedAction} " +
                 "--license-key-id <license-...-vN> --provisioning-key-id <provisioning-...-vN> " +
-                "[--operational-command-key-id <operational-...-vN>] [--store-location CurrentUser|LocalMachine] [--valid-days 1825]");
+                "[--operational-command-key-id <operational-...-vN>] [--offline-revocation-key-id <offline-revocation-...-vN>] " +
+                "[--store-location CurrentUser|LocalMachine] [--valid-days 1825]");
             return Task.FromResult(2);
         }
 
@@ -149,6 +150,7 @@ public static class WindowsCngSigningCertificateCommand
         string? licenseKeyId = null;
         string? provisioningKeyId = null;
         string? operationalCommandKeyId = null;
+        string? offlineRevocationKeyId = null;
         var storeLocation = "CurrentUser";
         var validDays = 1825;
         for (var index = 2; index < args.Count; index += 2)
@@ -165,6 +167,9 @@ public static class WindowsCngSigningCertificateCommand
                     break;
                 case "--operational-command-key-id" when hasValue:
                     operationalCommandKeyId = args[index + 1];
+                    break;
+                case "--offline-revocation-key-id" when hasValue:
+                    offlineRevocationKeyId = args[index + 1];
                     break;
                 case "--store-location" when hasValue:
                     storeLocation = args[index + 1];
@@ -184,7 +189,8 @@ public static class WindowsCngSigningCertificateCommand
             storeLocation,
             validDays,
             output,
-            operationalCommandKeyId);
+            operationalCommandKeyId,
+            offlineRevocationKeyId);
         if (outcome.ErrorMessage is not null)
         {
             error.WriteLine(outcome.ErrorMessage);

@@ -21,6 +21,17 @@ public interface IWindowsCngSigningModule
         CancellationToken cancellationToken = default);
 
     ValueTask<bool> IsAvailableAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Purpose-specific availability probe: true only when this exact key is configured, present in
+    /// the store and usable (structural validity, non-exportable private key, distinct from every
+    /// other configured purpose). Readiness reporting must verify each purpose independently —
+    /// especially the optional offline-revocation key, whose absence or breakage must never be
+    /// masked by healthy license/provisioning certificates (and never flip core signing health).
+    /// </summary>
+    ValueTask<bool> IsKeyAvailableAsync(
+        WindowsCngSigningKeyOptions key,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class WindowsCngCertificateStoreSigningModule(
@@ -83,6 +94,78 @@ public sealed class WindowsCngCertificateStoreSigningModule(
                 exception.GetType().Name);
             return false;
         }
+    }
+
+    /// <summary>
+    /// True when the given purpose key is configured, found in the store, structurally usable, has
+    /// an acceptable private key, and does not share a public key with any other configured purpose.
+    /// Never mutates anything and never reads private key material beyond the policy check.
+    /// </summary>
+    public async ValueTask<bool> IsKeyAvailableAsync(
+        WindowsCngSigningKeyOptions key,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (key is null)
+            return false;
+
+        try
+        {
+            return await Task.Run(
+                () => IsKeyUsable(key),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
+        {
+            _logger.LogWarning(
+                "Windows CNG signing purpose probe failed. KeyId={KeyId} FailureType={FailureType}.",
+                key.KeyId ?? "unknown",
+                exception.GetType().Name);
+            return false;
+        }
+    }
+
+    private bool IsKeyUsable(WindowsCngSigningKeyOptions key)
+    {
+        if (!_options.IsConfigured())
+            return false;
+
+        try
+        {
+            _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        ValidateRequestedKey(key);
+        using var certificate = FindConfiguredCertificate(key);
+        if (certificate is null)
+            return false;
+
+        var now = _timeProvider.GetUtcNow();
+        if (WindowsCngCertificatePolicy.ValidateStructural(certificate, now) is not null ||
+            WindowsCngCertificatePolicy.ValidatePrivateKey(certificate, requireMachineKey: _environment.IsProduction()) is not null)
+            return false;
+
+        // Purpose separation is part of usability: the key must be distinct from every other
+        // configured purpose (the revocation purpose is optional and checked only when configured).
+        foreach (var other in new[] { _options.LicenseKey, _options.ProvisioningKey, _options.OperationalCommandKey, _options.OfflineRevocationKey })
+        {
+            if (other is null || ReferenceEquals(other, key) || string.Equals(other.KeyId, key.KeyId, StringComparison.Ordinal))
+                continue;
+            using var otherCertificate = FindConfiguredCertificate(other);
+            if (otherCertificate is not null &&
+                WindowsCngCertificatePolicy.HaveSamePublicKey(certificate, otherCertificate))
+                return false;
+        }
+
+        return true;
     }
 
     private bool IsConfiguredPairUsable()
@@ -231,7 +314,9 @@ public sealed class WindowsCngCertificateStoreSigningModule(
         if (!string.Equals(key.KeyId, _options.LicenseKey.KeyId, StringComparison.Ordinal) &&
             !string.Equals(key.KeyId, _options.ProvisioningKey.KeyId, StringComparison.Ordinal) &&
             (_options.OperationalCommandKey is null ||
-             !string.Equals(key.KeyId, _options.OperationalCommandKey.KeyId, StringComparison.Ordinal)))
+             !string.Equals(key.KeyId, _options.OperationalCommandKey.KeyId, StringComparison.Ordinal)) &&
+            (_options.OfflineRevocationKey is null ||
+             !string.Equals(key.KeyId, _options.OfflineRevocationKey.KeyId, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
                 "Windows CNG signing KeyId is not configured for an approved Vendor signing purpose.");

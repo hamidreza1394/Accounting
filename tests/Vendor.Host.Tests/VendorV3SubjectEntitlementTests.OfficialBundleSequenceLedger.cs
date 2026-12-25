@@ -23,6 +23,13 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed partial class VendorV3SubjectEntitlementTests
 {
+    /// <summary>Fixed controlled clock shared by the seeded fixture artifacts and the assembler: the
+    /// seeded stale snapshot stays stale relative to the license but unexpired at this moment, so the
+    /// ledger tests never silently start failing (or change meaning) when the wall clock advances.</summary>
+    private static readonly DateTimeOffset LedgerClock = IssuedAt.AddDays(30);
+
+    private static readonly LedgerTestClock LedgerClockTime = new(LedgerClock);
+
     private sealed class FailingRevocationSigner : IOfflineRevocationSigningProvider
     {
         public ValueTask<LicenseSigningResult> SignAsync(
@@ -75,23 +82,23 @@ public sealed partial class VendorV3SubjectEntitlementTests
         VendorWorld world, VendorApprovalRequest approval) => new(
         world.Db,
         new VendorOfflineRevocationSnapshotFactory(
-            new RevocationSigner(world.Keys.Revocation), TimeProvider.System),
+            new RevocationSigner(world.Keys.Revocation), LedgerClockTime),
         RevocationTrustStore(world.Keys),
         Options.Create(new VendorOfflineRevocationOptions { SnapshotValidityDays = 30 }),
         new VendorAuditWriter(world.Db, TimeProvider.System),
-        TimeProvider.System,
+        LedgerClockTime,
         NullLogger<VendorOfflineRevocationIssuanceService>.Instance);
 
     [Fact]
     public async Task OfficialBundle_Assembler_SignsAFreshMonotonicSnapshot_WhenTheStoredSnapshotIsStale_AndReusesItOnRepeat()
     {
-        await using var world = await OpenVendorWorldAsync(withSnapshot: false);
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false, packageSignedAtUtc: LedgerClock);
         if (world is null) return;
         var ct = TestContext.Current.CancellationToken;
         var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
         await SeedStaleStoredSnapshotAsync(world, VendorActivationBundleAssembler.BaselineSequence, ct);
 
-        var first = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var first = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.True(first.Succeeded, first.ErrorCode);
         using var firstPayload = JsonDocument.Parse(first.Bundle!.RevocationSnapshot!.PayloadJson);
@@ -108,7 +115,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.Equal(VendorOfflineRevocationSequence.Sha256Hex(first.Bundle!.RevocationSnapshot!.PayloadJson), ledger.LastEnvelopePayloadSha256);
 
         // A repeated assembly reuses the persisted bundle snapshot verbatim: same bundle, no new sequence.
-        var again = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var again = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.Equal(first.BundleJson, again.BundleJson);
         var ledgerAfterRepeat = await world.Db.OfflineRevocationLedgers.AsNoTracking().SingleAsync(ct);
@@ -121,13 +128,13 @@ public sealed partial class VendorV3SubjectEntitlementTests
     [Fact]
     public async Task OfficialBundle_NextApprovalRevocationContinuesAboveTheLedger_AndTheLicenseIsThenRevoked()
     {
-        await using var world = await OpenVendorWorldAsync(withSnapshot: false);
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false, packageSignedAtUtc: LedgerClock);
         if (world is null) return;
         var ct = TestContext.Current.CancellationToken;
         var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
         await SeedStaleStoredSnapshotAsync(world, VendorActivationBundleAssembler.BaselineSequence, ct);
 
-        var first = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var first = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.True(first.Succeeded, first.ErrorCode);
         var bundleSequence = VendorActivationBundleAssembler.BaselineSequence + 1;
@@ -167,7 +174,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
         // A new assembly after the revocation refuses the revoked license: the license state check
         // answers first (license_inactive), so the snapshot path is never even reached.
-        var after = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var after = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.False(after.Succeeded);
         Assert.Equal("activation_bundle_license_inactive", after.ErrorCode);
@@ -176,13 +183,13 @@ public sealed partial class VendorV3SubjectEntitlementTests
     [Fact]
     public async Task OfficialBundle_Assembler_FailedBundleSigning_LeavesNoLedgerSequenceState()
     {
-        await using var world = await OpenVendorWorldAsync(withSnapshot: false);
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false, packageSignedAtUtc: LedgerClock);
         if (world is null) return;
         var ct = TestContext.Current.CancellationToken;
         var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
         await SeedStaleStoredSnapshotAsync(world, VendorActivationBundleAssembler.BaselineSequence, ct);
 
-        var result = await world.Assembler(revocationSigner: new FailingRevocationSigner())
+        var result = await world.Assembler(revocationSigner: new FailingRevocationSigner(), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.False(result.Succeeded);
         Assert.Equal("activation_bundle_revocation_snapshot_stale", result.ErrorCode);
@@ -192,7 +199,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var ledger = await world.Db.OfflineRevocationLedgers.AsNoTracking().SingleAsync(ct);
         Assert.Equal(0, ledger.LastIssuedSequence);
         Assert.Null(ledger.LastEnvelopeJson);
-        var retry = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var retry = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.True(retry.Succeeded, retry.ErrorCode);
         using var payload = JsonDocument.Parse(retry.Bundle!.RevocationSnapshot!.PayloadJson);
@@ -203,12 +210,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
     [Fact]
     public async Task OfficialBundle_Assembler_KeepsTheD167Floors_WithNoLedgerAndNoStoredSnapshot()
     {
-        await using var world = await OpenVendorWorldAsync(withSnapshot: false);
+        await using var world = await OpenVendorWorldAsync(withSnapshot: false, packageSignedAtUtc: LedgerClock);
         if (world is null) return;
         var ct = TestContext.Current.CancellationToken;
         var package = await world.Db.ProvisioningRequests.SingleAsync(ct);
 
-        var baseline = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
+        var baseline = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation), timeProvider: LedgerClockTime)
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.True(baseline.Succeeded, baseline.ErrorCode);
         using var baselinePayload = JsonDocument.Parse(baseline.Bundle!.RevocationSnapshot!.PayloadJson);

@@ -94,6 +94,8 @@ public sealed class WindowsCngOfflineRevocationSigningTests
         var discarded = await failingProvider.SignAsync(payload);
         Assert.False(discarded.Succeeded);
         Assert.Equal("signing_provider_unavailable", discarded.ErrorCode);
+        // The discarded result must not carry the signature bytes: an unaudited signature never leaks.
+        Assert.Empty(discarded.Signature.ToArray());
     }
 
     [Fact]
@@ -158,6 +160,11 @@ public sealed class WindowsCngOfflineRevocationSigningTests
 
         public ValueTask<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(true);
+
+        public ValueTask<bool> IsKeyAvailableAsync(
+            WindowsCngSigningKeyOptions key,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(true);
     }
 
     private sealed class ThrowingSigningModule : IWindowsCngSigningModule
@@ -169,6 +176,11 @@ public sealed class WindowsCngOfflineRevocationSigningTests
             throw new InvalidOperationException("The module must never be reached without a configured key.");
 
         public ValueTask<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(false);
+
+        public ValueTask<bool> IsKeyAvailableAsync(
+            WindowsCngSigningKeyOptions key,
+            CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(false);
     }
 

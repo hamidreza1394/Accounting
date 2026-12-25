@@ -41,7 +41,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
         public VendorActivationBundleAssembler Assembler(
             ECDsa? licenseKeyOverride = null, string? provisioningKid = null, string? revocationKid = null,
-            IOfflineRevocationSigningProvider? revocationSigner = null) => new(
+            IOfflineRevocationSigningProvider? revocationSigner = null, TimeProvider? timeProvider = null) => new(
             Db,
             new LicenseSigningTrustStore(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -59,9 +59,9 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(Keys.Revocation.ExportSubjectPublicKeyInfo())
             }]),
             Fixture.Scope.ServiceProvider.GetRequiredService<IVendorAuditWriter>(),
-            TimeProvider.System,
+            timeProvider ?? TimeProvider.System,
             new VendorOfflineRevocationSnapshotFactory(
-                revocationSigner ?? new UnavailableOfflineRevocationSigningProvider(), TimeProvider.System),
+                revocationSigner ?? new UnavailableOfflineRevocationSigningProvider(), timeProvider ?? TimeProvider.System),
             // A baseline list needs the same explicit validity policy as a real revocation (no default).
             Options.Create(new VendorOfflineRevocationOptions { SnapshotValidityDays = revocationSigner is null ? 0 : 30 }));
 
@@ -80,14 +80,14 @@ public sealed partial class VendorV3SubjectEntitlementTests
     private sealed record SeededVendorArtifacts(
         VendorActivationMaterial Material, VendorCustomer Customer, VendorInstallation Installation, VendorLicense License, Guid PackageRowId);
 
-    private static async Task<VendorWorld?> OpenVendorWorldAsync(bool withSnapshot = true)
+    private static async Task<VendorWorld?> OpenVendorWorldAsync(bool withSnapshot = true, DateTimeOffset? packageSignedAtUtc = null)
     {
         var fixture = await VendorProvisioningLicenseResolverSqlServerTests.OpenAsync();
         if (fixture is null) return null;
         var keys = new ActivationKeys();
         try
         {
-            var seeded = await SeedVendorArtifactsAsync(fixture.Db, keys, withSnapshot, TestContext.Current.CancellationToken);
+            var seeded = await SeedVendorArtifactsAsync(fixture.Db, keys, withSnapshot, TestContext.Current.CancellationToken, packageSignedAtUtc);
             return new VendorWorld(fixture, keys, seeded.Material, seeded.Customer, seeded.Installation, seeded.License);
         }
         catch
@@ -103,9 +103,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
     /// approval workflow, which cannot issue v3 while the code-locked <c>VendorV3IssuanceGate</c> is closed).
     /// </summary>
     private static async Task<SeededVendorArtifacts> SeedVendorArtifactsAsync(
-        VendorDbContext db, ActivationKeys keys, bool withSnapshot, CancellationToken ct)
+        VendorDbContext db, ActivationKeys keys, bool withSnapshot, CancellationToken ct,
+        DateTimeOffset? packageSignedAtUtc = null)
     {
-        var material = await IssueActivationMaterialAsync(keys);
+        var material = await IssueActivationMaterialAsync(keys, packageSignedAtUtc: packageSignedAtUtc);
         var now = DateTimeOffset.UtcNow;
         var customer = new VendorCustomer
         {
