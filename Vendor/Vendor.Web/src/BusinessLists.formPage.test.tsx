@@ -106,6 +106,26 @@ describe('record forms on their own page', () => {
     expect(onFormRoute).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['answer', () => json({ id: 'c9', rowVersion: 'r', legalName: 'دادهٔ کهنه', displayName: 'کهنه', customerNumber: 'CUS-9', customerType: 'Legal' })],
+    ['error', () => json({}, 500)],
+  ])('drops a late %s of an earlier visit to the same edit address', async (_, late) => {
+    const pending: ((response: Response) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: string) => String(input) === '/api/vendor/customers/c9'
+      ? new Promise<Response>(resolve => { pending.push(resolve); })
+      : Promise.resolve(page([]))));
+    const view = (routeForm: { mode: 'new' | 'edit'; recordId?: string }) =>
+      <BusinessLists section="customers" permissions={['vendor.customers.read', 'vendor.customers.manage']} routeForm={routeForm} onFormRoute={() => {}} />;
+    const { rerender } = render(view({ mode: 'edit', recordId: 'c9' }));
+    rerender(view({ mode: 'new' }));
+    rerender(view({ mode: 'edit', recordId: 'c9' }));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[0]!(late());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(screen.queryByDisplayValue('دادهٔ کهنه')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('ignores a customer lookup that answers after the page is gone', async () => {
     let answer: (response: Response) => void = () => {};
     vi.stubGlobal('fetch', vi.fn((input: string) => String(input) === '/api/vendor/customers/c9'

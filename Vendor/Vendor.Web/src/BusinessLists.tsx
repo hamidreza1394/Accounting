@@ -643,6 +643,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   // The address drives the form page: a deep link or new tab opens it, Back closes it.
   const addressedFormRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  // Each address change gets a new number, so an answer for an earlier visit to the same address is dropped.
+  const lookupRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -671,6 +673,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     if (key === addressedFormRef.current) return;
     const previous = addressedFormRef.current;
     addressedFormRef.current = key;
+    const lookup = ++lookupRef.current;
     if (!routeForm) {
       if (previous) resetRecordForms();
       return;
@@ -690,8 +693,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       return;
     }
     void getJson<Row>(`/api/vendor/customers/${encodeURIComponent(routeForm.recordId)}`, status => commonStatusMessage(status) ?? 'دریافت مشتری ناموفق بود.')
-      .then(row => { if (mountedRef.current && addressedFormRef.current === key) openEditCustomer(row); })
-      .catch(reason => { if (mountedRef.current && addressedFormRef.current === key) setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.'); });
+      .then(row => { if (mountedRef.current && lookupRef.current === lookup) openEditCustomer(row); })
+      .catch(reason => { if (mountedRef.current && lookupRef.current === lookup) setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.'); });
   }, [section, routeForm?.mode, routeForm?.recordId]);
 
   async function autoIssue(licenseId: string) {
