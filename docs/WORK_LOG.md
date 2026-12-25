@@ -5805,5 +5805,5 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 ## 2026-12-25 — نوار ابزار مشترک، جدول داخل فرم و واحد سنجش (`UNNUMBERED`، D-167)
 
-- وضعیت: `Implemented`، Commit محلی؛ Push نشده. Migration `AddUnitsOfMeasure` دارد و روی پایگاه واقعی اعمال نشده است.
+- وضعیت: `Implemented`، Push شده در PR #1051. Migration `AddUnitsOfMeasure` دارد و روی پایگاه واقعی اعمال نشده است.
 - آزمون: Template.sln ۳۷۰۵ (۳۶۷۵ موفق، ۰ ناموفق، ۳۰ ردشده)؛ Vitest ۱۶۷۹ (۱۶۷۶ موفق، ۳ ناموفق CSV که روی پایه هم رخ می‌دهد). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-units-and-toolbar.md`.
