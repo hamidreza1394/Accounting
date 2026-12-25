@@ -157,6 +157,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(unitErrors(error, false)[0] ?? null);
+        setErrors(unitErrors(error, false));
       });
     return () => controller.abort();
   }, [unitId, attempt, failed, rebase]);
@@ -202,7 +203,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
     navigate(location.pathname, { replace: true });
   }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
 
-  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  // A failed reload keeps the form, and with it the text not yet sent.
+  if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (unitId && !detail)) return <LoadingState label="در حال دریافت واحد سنجش…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
@@ -260,6 +262,11 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
   const save = (after: After) =>
     run(async () => {
+      // Closing would drop the composers' text without asking.
+      if (after === 'close' && (unsentChat || unsentNote)) {
+        setErrors(['متن ارسال‌نشدهٔ گفتگو یا یادداشت دارید؛ پیش از ادامه آن را ثبت یا پاک کنید.']);
+        return;
+      }
       if (missing.length > 0) {
         setTab('main');
         setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
@@ -299,6 +306,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       if (unitId) {
         show(hasFiles ? await loadUnit(unitId) : result);
         setSaved(true);
+        setMessage('');
         if (after === 'new') navigate(`${unitsRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
@@ -309,6 +317,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         // The unit is stored; only the empty form is withheld from another period.
         if (next.periodId !== openedPeriod.current) {
           setSaved(true);
+        setMessage('');
           setErrors([contextChangedMessage]);
           return;
         }
@@ -321,6 +330,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         setRemoved([]);
         setGeneration((current) => current + 1);
         setSaved(true);
+        setMessage('');
         setTab('main');
         return;
       }
@@ -456,7 +466,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null },
               print: { run: () => { requestPrint({ kind: 'units', ids: null, layoutId: 'card', recordId: unitId }); navigate(`${unitsRoute}/print`); }, disabled: !unitId },
               // Reading the record again would drop unsaved work, so it waits for a clean form.
-              reload: { run: () => setAttempt((value) => value + 1), disabled: !unitId || dirty || busy },
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !unitId || dirty || unsentChat || unsentNote || busy },
               changes: { run: () => setMessage('اعلان جدیدی نیست.') },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
@@ -525,15 +535,15 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             </div>
             <div key={`notes:${unitId}:${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-5">
               <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
-              <FilesTab canUpload={canEdit} recordName="واحد سنجش" centerId={unitId} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+              <FilesTab canUpload={canEdit} recordName="واحد سنجش" centerId={unitId ?? detail?.id ?? null} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
             {tab === 'proc' ? <ProcessTab noun="واحد" /> : null}
           </fieldset>
         </div>
       </section>
 
-      <p role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : message ? 'text-[var(--sc-danger)]' : 'sr-only'}>
-        {saved ? 'ذخیره شد.' : message}
+      <p role="status" className={message ? 'text-[var(--sc-danger)]' : saved ? 'font-semibold text-[var(--sc-ok)]' : 'sr-only'}>
+        {message || (saved ? 'ذخیره شد.' : '')}
       </p>
 
       <ConfirmDialog

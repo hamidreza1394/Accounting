@@ -180,6 +180,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(storageErrors(error, false)[0] ?? null);
+        setErrors(storageErrors(error, false));
       });
     return () => controller.abort();
   }, [centerId, attempt, failed, adopt, reload]);
@@ -230,7 +231,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     navigate(location.pathname, { replace: true });
   }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
 
-  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  // A failed reload keeps the form, and with it the text not yet sent.
+  if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (centerId && !detail)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
@@ -286,6 +288,11 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const save = (after: After) =>
     run(async () => {
+      // Closing would drop the composers' text without asking.
+      if (after === 'close' && (unsentChat || unsentNote)) {
+        setErrors(['متن ارسال‌نشدهٔ گفتگو یا یادداشت دارید؛ پیش از ادامه آن را ثبت یا پاک کنید.']);
+        return;
+      }
       if (incompleteMessage) {
         setTab('main');
         setErrors([incompleteMessage]);
@@ -334,6 +341,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       if (centerId) {
         show(hasFiles ? await loadCenter(centerId) : result);
         setSaved(true);
+        setMessage('');
         if (after === 'new') navigate(`${centersRoute}/new`);
         // Closed by the effect below, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
@@ -348,6 +356,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         setTafsiliOn(false);
         setGeneration((current) => current + 1);
         setSaved(true);
+        setMessage('');
         setTab('main');
         return;
       }
@@ -520,7 +529,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               delete: { run: askDelete, disabled: !centerId || !canDelete || !allowsWrites || busy || stale !== null },
               print: { run: () => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }, disabled: !centerId },
               // Reading the record again would drop unsaved work, so it waits for a clean form.
-              reload: { run: () => setAttempt((value) => value + 1), disabled: !centerId || dirty || busy },
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !centerId || dirty || unsentChat || unsentNote || busy },
               changes: { run: () => setMessage('اعلان جدیدی نیست.') },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
@@ -560,7 +569,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               <div key={`notes:${centerId}:${generation}`} hidden={tab !== 'notes'}>
                 <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
               </div>
-              {tab === 'files' ? <FilesTab canUpload={canEdit} centerId={centerId} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
+              {tab === 'files' ? <FilesTab canUpload={canEdit} centerId={centerId ?? detail?.id ?? null} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
               {tab === 'proc' ? <ProcessTab /> : null}
               {tab === 'taf' ? (
                 <TafsiliTab
@@ -629,8 +638,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         </aside>
       </div>
 
-      <p role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : message ? 'text-[var(--sc-danger)]' : 'sr-only'}>
-        {saved ? 'ذخیره شد.' : message}
+      <p role="status" className={message ? 'text-[var(--sc-danger)]' : saved ? 'font-semibold text-[var(--sc-ok)]' : 'sr-only'}>
+        {message || (saved ? 'ذخیره شد.' : '')}
       </p>
 
       <ConfirmDialog

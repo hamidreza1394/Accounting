@@ -42,6 +42,8 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   const [added, setAdded] = useState<string[]>([]);
   const [naming, setNaming] = useState<{ old: string | null; name: string } | null>(null);
   const [find, setFind] = useState<GridFind>(null);
+  /** The row whose location is being typed stays on screen until the field is left. */
+  const [moving, setMoving] = useState<WarehouseItem | null>(null);
   /** The catalog entries offered last, so a choice brings its code and name. */
   const offered = useRef(new Map<string, CatalogItem>());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -49,7 +51,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   const [columnsOpen, setColumnsOpen] = useState(false);
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
-  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location));
+  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location) || item === moving);
   const chosen = items.filter((item) => picked.has(item.productId));
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
   /** Matched by identity: blank rows all have an empty product id. */
@@ -123,7 +125,11 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
             view: (item: WarehouseItem) => item.location || '—',
             text: (item: WarehouseItem) => item.location,
             edit: (item: WarehouseItem) => (
-              <input className="in" aria-label={`محل ${title(item) || 'ردیف جدید'}`} maxLength={100} disabled={readOnly} value={item.location} onChange={(event) => patch(item, { location: event.target.value })} />
+              <input className="in" aria-label={`محل ${title(item) || 'ردیف جدید'}`} maxLength={100} disabled={readOnly} value={item.location} onBlur={() => setMoving(null)} onChange={(event) => {
+                const next = { ...item, location: event.target.value };
+                setMoving(next);
+                change(items.map((other) => (other === item ? next : other)));
+              }} />
             ),
           },
         ]

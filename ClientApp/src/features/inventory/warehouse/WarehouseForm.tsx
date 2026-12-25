@@ -219,6 +219,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(warehouseErrors(error, false)[0] ?? null);
+        setErrors(warehouseErrors(error, false));
       });
     return () => controller.abort();
   }, [warehouseId, attempt, failed, adopt, sameContext, reload]);
@@ -268,7 +269,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     navigate(location.pathname, { replace: true });
   }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
 
-  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  // A failed reload keeps the form, and with it the text not yet sent.
+  if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (warehouseId && !detail)) return <LoadingState label="در حال دریافت انبار…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
@@ -328,6 +330,11 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   const save = (after: After) =>
     run(async () => {
+      // Closing would drop the composers' text without asking.
+      if (after === 'close' && (unsentChat || unsentNote)) {
+        setErrors(['متن ارسال‌نشدهٔ گفتگو یا یادداشت دارید؛ پیش از ادامه آن را ثبت یا پاک کنید.']);
+        return;
+      }
       if (incompleteMessage) {
         setTab('items');
         setErrors([incompleteMessage]);
@@ -373,6 +380,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       }
       if (warehouseId) {
         setSaved(true);
+        setMessage('');
         if (after === 'new') navigate(`${warehousesRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
@@ -386,6 +394,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         setDraft(value);
         setBaseline(value);
         setSaved(true);
+        setMessage('');
         setTab('main');
         return;
       }
@@ -582,7 +591,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               copy: { run: () => void copy(), disabled: !warehouseId || !canCreate || !allowsWrites || dirty || busy },
               print: { run: print, disabled: !warehouseId },
               // Reading the record again would drop unsaved work, so it waits for a clean form.
-              reload: { run: () => setAttempt((value) => value + 1), disabled: !warehouseId || dirty || busy },
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !warehouseId || dirty || unsentChat || unsentNote || busy },
               changes: { run: checkChanges },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
@@ -590,8 +599,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
             }}
           />
-          <span role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : 'text-[var(--sc-danger)]'}>
-            {saved ? 'ذخیره شد.' : message}
+          <span role="status" className={message ? 'text-[var(--sc-danger)]' : 'font-semibold text-[var(--sc-ok)]'}>
+            {message || (saved ? 'ذخیره شد.' : '')}
           </span>
         </div>
       </div>
@@ -627,7 +636,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             </div>
             <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
               <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
-              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
           </fieldset>
 
