@@ -66,6 +66,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
   const current = shown.find((entry) => entry.index === selected);
   const refusal = current ? (removeRefusal?.(current.row) ?? null) : null;
   const pending = rows.some(unfinished);
+  const incomplete = rows.find(unfinished);
+  const problemText = incomplete ? columns.map((column) => column.problem?.(incomplete)).find(Boolean) : null;
 
   useEffect(() => {
     if (!focusNew.current) return;
@@ -112,7 +114,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
                         <div className="flex items-center gap-1.5">
                           <div className="min-w-0 flex-1">{editor ?? column.view(row)}</div>
                           {problem ? (
-                            <span role="img" aria-label={problem} title={problem} className="shrink-0 text-[#e8860c]">
+                            <span role="img" aria-label={problem} title={problem} className="shrink-0 text-[var(--sc-warn)]">
                               <Icon name="warning" size={16} stroke={2} />
                             </span>
                           ) : null}
@@ -127,6 +129,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
         </table>
         {shown.length === 0 ? <div className="empty">{rows.length === 0 ? empty : 'ردیفی با این جستجو پیدا نشد.'}</div> : null}
       </div>
+      {problemText ? <p className="m-0 text-xs text-[var(--sc-warn)]">ردیف ناقص: {problemText}</p> : null}
       {find ? (
         <div className="eg-find" role="search">
           <Icon name="search" size={15} />

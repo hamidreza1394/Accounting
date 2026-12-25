@@ -70,7 +70,7 @@ describe('UnitForm', () => {
       'GET /api/v1/inventory/units/options': { status: 200, body: options },
       'GET /api/v1/inventory/units/u1': { status: 200, body: detail },
       'GET /api/v1/inventory/units/u1/history': { status: 200, body: [] },
-      'PUT /api/v1/inventory/units/u1': { status: 409, body: { code: 'inventory_duplicate_unit' } },
+      'PUT /api/v1/inventory/units/u1': { status: 409, body: { status: 409, detail: 'inventory_duplicate_unit' } },
     });
     inRouter(<UnitForm unitId="u1" {...rights} />);
     const name = await screen.findByLabelText(/^عنوان \*/);
@@ -80,9 +80,9 @@ describe('UnitForm', () => {
     await userEvent.type(name, ' صنعتی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toContain('همین عنوان');
     expect(name).toHaveValue('کیلوگرم صنعتی');
-    const put = api.mock.calls.find(([, init]) => init?.method === 'PUT');
+    const put = api.mock.calls.find(([url, init]) => url === '/api/v1/inventory/units/u1' && init?.method === 'PUT');
     expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ name: 'کیلوگرم صنعتی', rowVersion: 'v1' });
   });
 
@@ -106,6 +106,17 @@ describe('UnitForm', () => {
     await userEvent.type(name, '  ');
 
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
+  });
+
+  it('keeps a typed but unsent message from being lost with the tab', async () => {
+    await openExisting();
+    const leaving = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(leaving()).toBe(true);
+
+    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
+
+    expect(leaving()).toBe(false);
   });
 
   it('does not adopt another period after «ذخیره و جدید»', async () => {

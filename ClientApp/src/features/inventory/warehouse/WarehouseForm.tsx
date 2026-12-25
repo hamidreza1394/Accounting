@@ -135,7 +135,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const incompleteMessage = draft.items.some((item) => !item.productId)
     ? 'اطلاعات لیست کامل نمی‌باشند. ردیف ناقصِ «کالاها» را با دکمهٔ حذف بردارید یا کامل کنید.'
     : null;
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
+  const [unsentChat, setUnsentChat] = useState(false);
+  const [unsentNote, setUnsentNote] = useState(false);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -619,10 +621,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             ) : null}
             {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
             <div key={`chat-${generation}`} hidden={tab !== 'chat'}>
-              <ChatTab draft={draft} change={change} />
+              <ChatTab draft={draft} change={change} onUnsent={setUnsentChat} />
             </div>
             <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
-              <NotesTab draft={draft} change={change} notify={setMessage} />
+              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
               <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
           </fieldset>

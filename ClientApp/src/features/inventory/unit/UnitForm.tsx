@@ -101,7 +101,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const dirty = comparable(draft) !== comparable(baseline) || pending.length > 0 || removed.length > 0;
   const title = unitId ? `واحد سنجش ${detail?.name ?? ''}`.trim() : 'واحد سنجش جدید';
   useDocumentTitle(title);
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+  const [unsentChat, setUnsentChat] = useState(false);
+  const [unsentNote, setUnsentNote] = useState(false);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title });
 
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
@@ -285,6 +287,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             },
           );
           setErrors(problems);
+          setFailure(problems[0] ?? null);
           return;
         }
       }
@@ -422,12 +425,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
       <div className="panel">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e8f3f4] text-[var(--sc-teal)]">
+          <span className="flex size-11 items-center justify-center rounded-xl bg-[var(--sc-tint)] text-[var(--sc-teal)]">
             <Icon name="boxes" size={22} />
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || 'واحد سنجش جدید'}</h1>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#6b7c8d]">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--sc-muted)]">
               <span>کد {fa(code)}</span>
               <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
                 <Icon name={status.icon} size={14} stroke={2} />
@@ -436,7 +439,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             </div>
           </div>
           <div className="flex-1" />
-          {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
+          {dirty ? <span className="rounded-lg bg-[var(--sc-mark-soft)] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
         </div>
         <div className="bar">
           <Toolbar
@@ -513,10 +516,10 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             {tab === 'audit' ? <AuditTab history={newRecordHistory} /> : null}
             {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
             <div key={`chat:${unitId}:${generation}`} hidden={tab !== 'chat'}>
-              <ChatTab draft={draft} change={change} />
+              <ChatTab draft={draft} change={change} onUnsent={setUnsentChat} />
             </div>
             <div key={`notes:${unitId}:${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-5">
-              <NotesTab draft={draft} change={change} notify={setMessage} />
+              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
               <FilesTab canUpload={canEdit} recordName="واحد سنجش" centerId={unitId} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
             {tab === 'proc' ? <ProcessTab noun="واحد" /> : null}

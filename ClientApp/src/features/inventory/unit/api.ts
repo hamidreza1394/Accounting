@@ -198,8 +198,12 @@ export async function removeUnitAttachment(unitId: string, periodId: string, id:
   }
 }
 
-export const unitExportUrl = (ids: readonly string[], except: readonly string[] = []) => {
-  const query = [...ids.map((id) => `id=${encodeURIComponent(id)}`), ...except.map((id) => `except=${encodeURIComponent(id)}`)].join('&');
+export const unitExportUrl = (ids: readonly string[], except: readonly string[] = [], asOf?: string) => {
+  const query = [
+    ...ids.map((id) => `id=${encodeURIComponent(id)}`),
+    ...except.map((id) => `except=${encodeURIComponent(id)}`),
+    ...(asOf ? [`asOf=${encodeURIComponent(asOf)}`] : []),
+  ].join('&');
   return apiUrl(`${unitsPath}/export${query ? `?${query}` : ''}`);
 };
 export const unitTemplateUrl = () => apiUrl(`${unitsPath}/import-template`);

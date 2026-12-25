@@ -509,7 +509,8 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> UnitExportAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromQuery] Guid[]? id, [FromQuery] Guid[]? except, CancellationToken cancellationToken)
+		[FromQuery] Guid[]? id, [FromQuery] Guid[]? except, [FromQuery] DateTime? asOf,
+		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -521,6 +522,14 @@ public static partial class StorageCenterEndpoints
 		{
 			var chosen = id.ToHashSet();
 			rows = rows.Where(x => chosen.Contains(x.Id)).ToList();
+		}
+
+		// A unit added after the list was read was never selected, so it is left out too.
+		if (asOf is { } read)
+		{
+			var existed = (await Units(database, scope).Where(x => x.CreatedAtUtc <= read).Select(x => x.Id)
+				.ToListAsync(cancellationToken)).ToHashSet();
+			rows = rows.Where(x => existed.Contains(x.Id)).ToList();
 		}
 
 		if (except is { Length: > 0 })

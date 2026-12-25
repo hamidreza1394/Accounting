@@ -125,7 +125,9 @@ const config: RecordListConfig<ListRow> = {
     const detail = await loadUnit(row.id);
     const taken = new Set(all.map((other) => normalizedName(other.name)));
     /** The original title gives way to the suffix, within the server's length limit. */
-    const copyName = (suffix: string) => `${detail.name.slice(0, maxNameLength - suffix.length).trimEnd()}${suffix}`;
+    // The last pattern drops half of a character that needs two UTF-16 units, such as an emoji.
+    const copyName = (suffix: string) =>
+      `${detail.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
     let name = copyName(' (رونوشت)');
     for (let n = 2; taken.has(normalizedName(name)); n += 1) name = copyName(` (رونوشت ${fa(n)})`);
     // Notes and messages belong to the original.
@@ -145,9 +147,10 @@ const config: RecordListConfig<ListRow> = {
     // The ids go in the address, which is short: a long list names what it leaves out instead, and is never widened.
     const chosen = new Set(rows.map((row) => row.id));
     const left = all.filter((row) => !chosen.has(row.id)).map((row) => row.id);
+    // The newest change in the loaded list: a unit added after it was never on screen.
+    const read = all.map((row) => row.source.updatedAtUtc.replace(/Z$/, '')).sort().at(-1);
     if (rows.length <= 100) download(unitExportUrl([...chosen]));
-    else if (left.length === 0) download(unitExportUrl([]));
-    else if (left.length <= 100) download(unitExportUrl([], left));
+    else if (left.length <= 100) download(unitExportUrl([], left, read));
     else return 'برای خروجی، حداکثر ۱۰۰ واحد را انتخاب کنید یا فیلتر را بردارید.';
     return `خروجی Excel ${fa(rows.length)} واحد دریافت می‌شود.`;
   },

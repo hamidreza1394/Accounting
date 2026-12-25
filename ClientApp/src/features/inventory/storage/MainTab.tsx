@@ -244,7 +244,7 @@ export function MainTab(props: MainTabProps) {
                         aria-label={`تعیین ${dock.name || 'جایگاه جدید'} به عنوان پیش‌فرض`}
                         disabled={!dock.isActive}
                         checked={dock.isDefault}
-                        onChange={() => change({ docks: draft.docks.map((item) => ({ ...item, isDefault: item === dock })) })}
+                        onChange={(event) => change({ docks: draft.docks.map((item) => ({ ...item, isDefault: item === dock && event.target.checked })) })}
                       />
                     ),
                   },

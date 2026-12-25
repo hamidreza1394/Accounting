@@ -108,6 +108,20 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     private static async Task<JsonElement> CreateAsync(HttpClient client, Setup setup, string name, string dimension = "weight") =>
         await ReadAsync(await PostAsync(client, Url, new { periodId = setup.PeriodId, name, dimension }));
 
+    private static async Task<string> WorkbookTextAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var archive = new System.IO.Compression.ZipArchive(await response.Content.ReadAsStreamAsync(Token));
+        var text = new System.Text.StringBuilder();
+        foreach (var entry in archive.Entries.Where(x => x.FullName.EndsWith(".xml", StringComparison.Ordinal)))
+        {
+            using var reader = new StreamReader(entry.Open());
+            text.Append(System.Net.WebUtility.HtmlDecode(await reader.ReadToEndAsync(Token)));
+        }
+
+        return text.ToString();
+    }
+
     private static string Id(JsonElement detail) => detail.GetProperty("id").GetString()!;
 
     private static string Version(JsonElement detail) => detail.GetProperty("rowVersion").GetString()!;
@@ -147,12 +161,24 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         using var client = await SignInAsync(setup);
         await CreateAsync(client, setup, "کیلوگرم");
 
-        foreach (var path in new[] { $"{Url}/export", $"{Url}/import-template" })
+        var first = (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items")[0].GetProperty("id").GetString();
+        foreach (var response in new[]
         {
-            var response = await client.GetAsync(path, Token);
+            await client.GetAsync($"{Url}/export?id={first}", Token),
+            await client.GetAsync($"{Url}/import-template", Token),
+        })
+        {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", response.Content.Headers.ContentType?.MediaType);
         }
+
+        var listed = (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items")[0];
+        var asOf = Uri.EscapeDataString(listed.GetProperty("updatedAtUtc").GetString()!.TrimEnd('Z'));
+        await CreateAsync(client, setup, "گرم");
+        var before = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?asOf={asOf}", Token));
+        Assert.Contains("کیلوگرم", before, StringComparison.Ordinal);
+        Assert.DoesNotContain(">گرم<", before, StringComparison.Ordinal);
+        Assert.Contains(">گرم<", await WorkbookTextAsync(await client.GetAsync($"{Url}/export", Token)), StringComparison.Ordinal);
 
         await RefusedAsync(await PostAsync(client, $"{Url}/import", new { periodId = setup.PeriodId, content = new byte[] { 1, 2, 3 } }),
             HttpStatusCode.BadRequest);
@@ -191,6 +217,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     [Fact]
     public async Task OneNoteSentTwiceIsRefused()
     {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
         var created = await ReadAsync(await PostAsync(client, Url,
