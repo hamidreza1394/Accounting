@@ -34,6 +34,8 @@ export type EditGridProps<T> = {
   onFind?: (find: GridFind) => void;
   /** Why the selected row cannot be removed. */
   removeRefusal?: (row: T) => string | null;
+  /** Names a row, so the selection stays with it when other rows leave the grid. */
+  rowKey?: (row: T) => string;
 };
 
 const unfinishedRow = <T,>(columns: EditColumn<T>[], row: T) => columns.some((column) => column.problem?.(row));
@@ -52,8 +54,9 @@ export function matchesFind<T>(columns: EditColumn<T>[], row: T, find: GridFind)
  * The in-form list: rows are added, edited, searched and removed inside the grid. The rows belong
  * to the form's draft, so an unfinished one survives a tab switch and blocks save and close.
  */
-export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, ...search }: EditGridProps<T>) {
+export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, rowKey, ...search }: EditGridProps<T>) {
   const [selected, setSelected] = useState<number | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** `null` while the search box is closed. */
   const [ownFind, setOwnFind] = useState<GridFind>(null);
   const find = search.find === undefined ? ownFind : search.find;
@@ -63,7 +66,14 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
 
   const unfinished = (row: T) => unfinishedRow(columns, row);
   const shown = rows.map((row, index) => ({ row, index })).filter(({ row }) => matchesFind(columns, row, find));
-  const current = shown.find((entry) => entry.index === selected);
+  // A named row is followed by its name; an unnamed one (still being filled) by its place.
+  const isSelected = (entry: { row: T; index: number }) =>
+    selectedKey ? rowKey?.(entry.row) === selectedKey : entry.index === selected;
+  const current = shown.find(isSelected);
+  const select = (row: T, index: number) => {
+    setSelected(index);
+    setSelectedKey(rowKey?.(row) || null);
+  };
   const refusal = current ? (removeRefusal?.(current.row) ?? null) : null;
   const pending = rows.some(unfinished);
   const incomplete = rows.find(unfinished);
@@ -95,16 +105,16 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           </thead>
           <tbody ref={body}>
             {shown.map(({ row, index }) => {
-              const open = index === selected || unfinished(row);
+              const open = isSelected({ row, index }) || unfinished(row);
               return (
                 <tr
                   key={index}
                   className="row"
                   tabIndex={0}
-                  data-selected={index === selected || undefined}
-                  aria-current={index === selected || undefined}
-                  onClick={() => setSelected(index)}
-                  onFocus={() => setSelected(index)}
+                  data-selected={isSelected({ row, index }) || undefined}
+                  aria-current={isSelected({ row, index }) || undefined}
+                  onClick={() => select(row, index)}
+                  onFocus={() => select(row, index)}
                 >
                   {columns.map((column) => {
                     const editor = open ? column.edit?.(row) : undefined;
@@ -160,6 +170,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
             focusNew.current = true;
             setFind(null);
             setSelected(rows.length);
+            setSelectedKey(null);
             onAdd();
           }}
         >
@@ -176,6 +187,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
             if (!current) return;
             onRemove(current.row);
             setSelected(null);
+            setSelectedKey(null);
           }}
         >
           <Icon name="minus" stroke={2.5} />

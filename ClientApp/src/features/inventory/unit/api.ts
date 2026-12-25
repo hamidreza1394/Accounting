@@ -206,28 +206,29 @@ export async function removeUnitAttachment(unitId: string, periodId: string, id:
   }
 }
 
-/** Codes as ranges («1-40,42»), so any number of selected units fits the address. A code is never used twice in a period. */
-export function codeRanges(codes: readonly number[]): string {
-  const parts: string[] = [];
-  let first: number | null = null;
-  let last = 0;
-  const close = () => {
-    if (first !== null) parts.push(first === last ? `${first}` : `${first}-${last}`);
-  };
-  for (const code of [...codes].sort((a, b) => a - b)) {
-    if (first === null || code !== last + 1) {
-      close();
-      first = code;
-    }
-    last = code;
+/** Longest selection the server accepts in the address. */
+export const maxCodeText = 1800;
+
+/**
+ * Codes as «first.bits», a base64url bitmap whose bit n means code first+n: short however the selection is
+ * spread. A code is never used twice in a period.
+ */
+export function codeBitmap(codes: readonly number[]): string {
+  const first = codes.reduce((low, code) => Math.min(low, code), codes[0] ?? 1);
+  const bytes: number[] = [];
+  for (const code of codes) {
+    const bit = code - first;
+    const at = Math.floor(bit / 8);
+    while (bytes.length <= at) bytes.push(0);
+    bytes[at] = bytes[at]! | (1 << (bit % 8));
   }
-  close();
-  return parts.join(',');
+  const text = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${first}.${text}`;
 }
 
 /** The period travels with the request: a list read in another period is refused, never exported from this one. */
 export const unitExportUrl = (periodId: string, codes: readonly number[]) =>
-  apiUrl(`${unitsPath}/export?periodId=${encodeURIComponent(periodId)}&codes=${codeRanges(codes)}`);
+  apiUrl(`${unitsPath}/export?periodId=${encodeURIComponent(periodId)}&codes=${codeBitmap(codes)}`);
 export const unitTemplateUrl = () => apiUrl(`${unitsPath}/import-template`);
 
 const byCode: Record<string, string> = {

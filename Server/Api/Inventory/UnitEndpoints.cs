@@ -17,6 +17,8 @@ public static partial class StorageCenterEndpoints
 
 	private const string UnitEntity = "UnitOfMeasure";
 	private const int MaxUnits = 2000;
+	/// <summary>Longest selection bitmap accepted, so the request line stays within the server limit.</summary>
+	private const int MaxCodeText = 1800;
 	private const int MaxUnitName = 100;
 	private const int MaxUnitShortName = 20;
 
@@ -78,28 +80,40 @@ public static partial class StorageCenterEndpoints
 		database.UnitOfMeasureUploads.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId);
 
 	/// <summary>
-	/// Gives an open period its own copy of the units of the latest earlier period, once, the first time the period is used.
-	/// Nothing in the system creates later periods yet, so there is no earlier moment to do it at. A closed period is never
-	/// written to, and notes, messages and files stay with the period they were written in.
+	/// The earlier period an open period still takes its units from: the latest one that has any, until this period is first
+	/// written to. Null once it has its own, and always for a closed period.
 	/// </summary>
-	private static async Task CarryUnitsForwardAsync(
-		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
+	private static async Task<Guid?> InheritedFromAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
 	{
 		if (!scope.AllowsWrites || await UnitVersions(database, scope).AnyAsync(cancellationToken))
 		{
-			return;
+			return null;
 		}
 
-		// No explicit transaction: one save is atomic, and the unique indexes let only the first of concurrent
-		// requests write. A serializable read here would deadlock them against each other instead.
 		var start = await database.FiscalPeriods.Where(x => x.Id == scope.PeriodId && x.CompanyId == scope.CompanyId)
 			.Select(x => x.StartDate).SingleAsync(cancellationToken);
-		var source = await database.FiscalPeriods
+		return await database.FiscalPeriods
 			.Where(x => x.CompanyId == scope.CompanyId && x.StartDate < start
 				&& database.UnitOfMeasureVersions.Any(v => v.FiscalPeriodId == x.Id && v.CompanyId == scope.CompanyId
 					&& v.TenantId == scope.TenantId))
 			.OrderByDescending(x => x.StartDate).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
-		if (source is null)
+	}
+
+	/// <summary>Where the unit rows of this period are read from. Reading never writes anything.</summary>
+	private static async Task<Scope> RowsScopeAsync(Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		await InheritedFromAsync(database, scope, cancellationToken) is { } source ? scope with { PeriodId = source } : scope;
+
+	/// <summary>
+	/// Gives the period its own copy of the inherited units, once, as part of its first write: the request has then passed
+	/// the permission, antiforgery and licence checks of a write. Notes, messages and files stay where they were written.
+	/// </summary>
+	private static async Task CarryUnitsForwardAsync(
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
+	{
+		// No explicit transaction: one save is atomic, and the unique indexes let only the first of concurrent
+		// requests write. A serializable read here would deadlock them against each other instead.
+		if (await InheritedFromAsync(database, scope, cancellationToken) is not { } source)
 		{
 			return;
 		}
@@ -164,6 +178,35 @@ public static partial class StorageCenterEndpoints
 		_ => null,
 	};
 
+	/// <summary>
+	/// Is this the version the client read? A copy nobody has changed also answers to the version of the row it was
+	/// inherited from, which is what a client read before this period had rows of its own.
+	/// </summary>
+	private static async Task<bool> SameVersionAsync(
+		Data.DatabaseContext database, Scope scope, UnitOfMeasureVersion unit, string? rowVersion, CancellationToken cancellationToken)
+	{
+		if (!TryDecode(rowVersion, out var version))
+		{
+			return false;
+		}
+
+		if (version.SequenceEqual(unit.RowVersion))
+		{
+			return true;
+		}
+
+		if (unit.UpdatedAtUtc != unit.CreatedAtUtc)
+		{
+			return false;
+		}
+
+		var sources = await database.UnitOfMeasureVersions.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+				&& x.UnitOfMeasureId == unit.UnitOfMeasureId && x.FiscalPeriodId != scope.PeriodId)
+			.Select(x => x.RowVersion).ToListAsync(cancellationToken);
+		return sources.Any(version.SequenceEqual);
+	}
+
 	private static async Task<List<UnitListRow>> UnitRowsAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
 		(await Units(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken))
@@ -173,61 +216,62 @@ public static partial class StorageCenterEndpoints
 		.ToList();
 
 	private static async Task<IResult> UnitListAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
-		CancellationToken cancellationToken)
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		var rows = await RowsScopeAsync(database, scope, cancellationToken);
 		return TypedResults.Ok(new UnitListResponse(scope.PeriodId, scope.AllowsWrites,
-			await UnitRowsAsync(database, scope, cancellationToken)));
+			await UnitRowsAsync(database, rows, cancellationToken)));
 	}
 
 	private static async Task<IResult> UnitOptionsAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
-		CancellationToken cancellationToken)
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
-		var last = await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		var rows = await RowsScopeAsync(database, scope, cancellationToken);
+		// Only what will be carried counts while the period has no rows of its own.
+		var codes = rows == scope ? UnitVersions(database, scope) : Units(database, rows);
+		var last = await codes.MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
 		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
 	}
 
 	private static async Task<IResult> UnitGetAsync(
-		Guid unitId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
-		CancellationToken cancellationToken)
+		Guid unitId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
 			return ContextRequired();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		return await UnitDetailAsync(database, scope, unitId, cancellationToken);
 	}
 
 	private static async Task<IResult> UnitDetailAsync(
 		Data.DatabaseContext database, Scope scope, Guid unitId, CancellationToken cancellationToken)
 	{
-		var unit = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		var rows = await RowsScopeAsync(database, scope, cancellationToken);
+		var unit = await Units(database, rows).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
 			return NotFound();
 		}
 
-		var notes = await UnitNotes(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
+		// An inherited unit shows its definition only: notes, messages and files belong to the period they were written in.
+		Guid? own = rows == scope ? unit.Id : null;
+		var notes = await UnitNotes(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == own)
 			.OrderByDescending(x => x.IsPinned).ThenByDescending(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
-		var messages = await UnitMessages(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
+		var messages = await UnitMessages(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == own)
 			.OrderBy(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
-		var files = await UnitFiles(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == unit.Id)
+		var files = await UnitFiles(database, scope).AsNoTracking().Where(x => x.UnitOfMeasureVersionId == own)
 			.OrderBy(x => x.CreatedAtUtc).Select(x => new AttachmentRow(x.Id, x.FileName, x.Size)).ToListAsync(cancellationToken);
 		var names = await UserNamesAsync(database,
 			notes.Select(x => x.CreatedByUserId).Concat(messages.Select(x => x.CreatedByUserId)), cancellationToken);
@@ -249,10 +293,12 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		var rows = await RowsScopeAsync(database, scope, cancellationToken);
+		var version = await Units(database, rows).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
+		// An inherited unit has no history of its own yet.
 		return version is null
 			? NotFound()
-			: TypedResults.Ok(await HistoryEntriesAsync(database, scope, UnitEntity, version.Id, cancellationToken));
+			: TypedResults.Ok(await HistoryEntriesAsync(database, scope, UnitEntity, rows == scope ? version.Id : Guid.Empty, cancellationToken));
 	}
 
 	private static Task<IResult> CreateUnitAsync(
@@ -285,6 +331,13 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		// The answer to a change carries the notes, messages and files, so changing takes the view permission too.
+		if (unitId is not null
+			&& !await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, UnitViewPermission, cancellationToken))
+		{
+			return Problem(StatusCodes.Status403Forbidden, "unit_view_required", "برای تغییر واحد سنجش مجوز مشاهدهٔ آن لازم است.");
+		}
+
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
@@ -305,7 +358,7 @@ public static partial class StorageCenterEndpoints
 				return NotFound();
 			}
 
-			if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(unit.RowVersion))
+			if (!await SameVersionAsync(database, scope, unit, request.RowVersion, cancellationToken))
 			{
 				return Conflict();
 			}
@@ -520,13 +573,14 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
 			return NotFound();
 		}
 
-		if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(unit.RowVersion))
+		if (!await SameVersionAsync(database, scope, unit, request.RowVersion, cancellationToken))
 		{
 			return Conflict();
 		}
@@ -581,6 +635,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
@@ -588,7 +643,7 @@ public static partial class StorageCenterEndpoints
 			return NotFound();
 		}
 
-		if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(unit.RowVersion))
+		if (!await SameVersionAsync(database, scope, unit, request.RowVersion, cancellationToken))
 		{
 			return Conflict();
 		}
@@ -622,8 +677,8 @@ public static partial class StorageCenterEndpoints
 	}
 
 	/// <summary>
-	/// Exactly the selected units, named by their codes as ranges such as "1-40,42": short however many are selected, and
-	/// exact because a code is never used twice in a period.
+	/// Exactly the selected units. Their codes travel as «first.bits»: a base64url bitmap whose bit n means code first+n, so
+	/// the address stays short however the selection is spread, and exact because a code is never used twice in a period.
 	/// </summary>
 	private static async Task<IResult> UnitExportAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database,
@@ -644,7 +699,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid(["ردیفی برای خروجی انتخاب نشده است."]);
 		}
 
-		var rows = (await UnitRowsAsync(database, scope, cancellationToken)).Where(x => chosen.Contains(x.Code)).ToList();
+		var rows = (await UnitRowsAsync(database, await RowsScopeAsync(database, scope, cancellationToken), cancellationToken)).Where(x => chosen.Contains(x.Code)).ToList();
 		if (rows.Count != chosen.Count)
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_unit_selection_changed",
@@ -660,20 +715,27 @@ public static partial class StorageCenterEndpoints
 
 	private static HashSet<int>? ParseCodes(string? value)
 	{
-		var codes = new HashSet<int>();
-		foreach (var part in (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
+		var parts = (value ?? string.Empty).Split('.');
+		if (parts.Length != 2 || parts[1].Length is 0 or > MaxCodeText
+			|| !int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var first)
+			|| first < 1 || first > int.MaxValue - (MaxCodeText * 6))
 		{
-			var ends = part.Split('-');
-			if (ends.Length > 2 || !int.TryParse(ends[0], System.Globalization.CultureInfo.InvariantCulture, out var first)
-				|| !int.TryParse(ends[^1], System.Globalization.CultureInfo.InvariantCulture, out var last)
-				|| first < 1 || last < first || last - first >= MaxUnits)
-			{
-				return null;
-			}
+			return null;
+		}
 
-			for (var code = first; code <= last && codes.Count <= MaxUnits; code++)
+		var codes = new HashSet<int>();
+		var bits = new byte[parts[1].Length * 3 / 4];
+		var text = parts[1].Replace('-', '+').Replace('_', '/');
+		if (!Convert.TryFromBase64String(text.PadRight((text.Length + 3) / 4 * 4, '='), bits, out var length))
+		{
+			return null;
+		}
+
+		for (var bit = 0; bit < length * 8 && codes.Count <= MaxUnits; bit++)
+		{
+			if ((bits[bit / 8] & (1 << (bit % 8))) != 0)
 			{
-				codes.Add(code);
+				codes.Add(first + bit);
 			}
 		}
 
@@ -864,6 +926,7 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
@@ -944,6 +1007,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{

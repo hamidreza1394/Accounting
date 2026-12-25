@@ -493,7 +493,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         </Alert>
       ) : null}
       {errors.length > 0 && dialog === null ? (
-        <Alert tone="error">
+        <Alert tone="error" action={loadError ? <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>تلاش دوباره</Button> : undefined}>
           {errors.map((text) => (
             <span key={text} className="block">
               {text}

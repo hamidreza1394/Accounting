@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
-import { codeRanges, unitExportUrl } from '../unit/api';
+import { codeBitmap, unitExportUrl } from '../unit/api';
 import { UnitForm } from '../unit/UnitForm';
 import { UnitsPage } from '../unit/UnitsPage';
 
@@ -144,10 +144,12 @@ describe('UnitForm', () => {
 
 describe('unit export', () => {
   it('names exactly the selected codes, however many, with the period they were read in', () => {
-    const many = Array.from({ length: 450 }, (_, i) => i + 1).filter((code) => code !== 200);
-    expect(codeRanges(many)).toBe('1-199,201-450');
-    expect(codeRanges([7, 3, 4])).toBe('3-4,7');
-    expect(unitExportUrl('p1', many)).toMatch(/units\/export\?periodId=p1&codes=1-199,201-450$/);
+    expect(codeBitmap([1])).toBe('1.AQ');
+    expect(codeBitmap([7, 3, 4])).toBe('3.Ew');
+    // Every other code of 4,000: as spread as a selection gets, and still a short address.
+    const sparse = Array.from({ length: 2000 }, (_, i) => i * 2 + 1);
+    expect(codeBitmap(sparse).length).toBeLessThan(700);
+    expect(unitExportUrl('p1', [1, 2, 3])).toMatch(/units\/export\?periodId=p1&codes=1\.Bw$/);
   });
 });
 
@@ -186,6 +188,34 @@ describe('creating a unit when the answer is lost', () => {
     await waitFor(() => expect(found.mock.calls.some(([url]) => url === `/api/v1/inventory/units/${createId}`)).toBe(true));
     expect(found.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
     expect(sent(api)).toHaveLength(1);
+  });
+
+  it('keeps what someone else added to the stored record when the lost create is found', async () => {
+    let createId = '';
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        throw new TypeError('network');
+      },
+    });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await fill();
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await screen.findByRole('alert');
+    const theirs = { id: 'n1', title: 'یادداشت همکار', text: '', isPinned: false, author: 'همکار', createdAtUtc: '2026-12-01T08:00:00Z' };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === `/api/v1/inventory/units/${createId}`
+        ? new Response(JSON.stringify({ ...detail, id: createId, notes: [theirs] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : api(input as string, init),
+    ));
+    await userEvent.type(screen.getByLabelText('عنوان اختصار'), 'kg');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The later edit stays to be saved, and the colleague's note is in the form that will save it.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /یادداشت و پیوست/ }).textContent).toContain('۱'));
+    expect(screen.getByLabelText('عنوان اختصار')).toHaveValue('kg');
   });
 
   it('asks before «ذخیره و بستن» drops an unsent message, and sends nothing until then', async () => {

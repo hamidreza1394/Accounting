@@ -1,5 +1,6 @@
 /** The wording of the unit form, in one place until the app has a translation layer (UI-02). */
 export const unitText = {
+  retry: 'تلاش دوباره',
   newTitle: 'واحد سنجش جدید',
   noun: 'واحد سنجش',
   crumb: 'انبار ‹ اطلاعات پایه ‹ معرفی',

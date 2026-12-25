@@ -543,7 +543,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         </Alert>
       ) : null}
       {errors.length > 0 && !confirming ? (
-        <Alert tone="error">
+        <Alert tone="error" action={loadError ? <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>تلاش دوباره</Button> : undefined}>
           {errors.map((line) => (
             <span key={line} className="block">
               {line}

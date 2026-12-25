@@ -347,6 +347,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               empty={items.length === 0 ? 'هنوز کالایی در این انبار نیست.' : 'کالایی در این محل نیست.'}
               columns={columns}
               rows={inPlace}
+              rowKey={(item) => item.productId}
               find={find}
               onFind={setFind}
               addRefusal={readOnly ? gridLocked : canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}

@@ -32,6 +32,7 @@ import {
   type UnitDraft,
   type UnitOptions,
 } from './api';
+import type { Note } from '../storage/api';
 import { unitText } from './text';
 import '../storage/storage.css';
 
@@ -62,15 +63,43 @@ const draftOf = (detail: UnitDetail): UnitDraft => ({
   messages: detail.messages,
 });
 
-/** What a create that was stored, but never answered, already holds is not sent a second time. */
-function reconcile(draft: UnitDraft, stored: UnitDetail): UnitDraft {
+/**
+ * A create that was stored but never answered: the stored record, with only what was typed since that attempt laid
+ * over it. What someone else changed meanwhile is kept, never overwritten or removed.
+ */
+function reconcile(draft: UnitDraft, sent: UnitDraft, stored: UnitDetail): UnitDraft {
+  const base = draftOf(stored);
+  const field = <K extends 'name' | 'shortName' | 'dimension' | 'status' | 'statusReason'>(key: K): UnitDraft[K] =>
+    draft[key] !== sent[key] ? draft[key] : base[key];
+  // Each sent note is matched with one stored note at most, so two alike stay two.
+  const unmatched = [...base.notes];
+  const twin = new Map<string, Note>();
+  for (const note of sent.notes) {
+    const at = unmatched.findIndex((other) => other.title === note.title.trim() && other.text === note.text.trim());
+    if (at >= 0) twin.set(note.key, unmatched.splice(at, 1)[0]!);
+  }
+  const notes: Note[] = [...base.notes];
+  for (const note of sent.notes) {
+    const match = twin.get(note.key);
+    if (match && !draft.notes.some((other) => other.key === note.key)) notes.splice(notes.indexOf(match), 1);
+  }
+  for (const note of draft.notes) {
+    const before = sent.notes.find((other) => other.key === note.key);
+    const match = twin.get(note.key);
+    if (!before) notes.push(note);
+    else if (match && (note.title !== before.title || note.text !== before.text || note.isPinned !== before.isPinned)) {
+      notes[notes.indexOf(match)] = { ...match, title: note.title, text: note.text, isPinned: note.isPinned };
+    }
+  }
+  const later = draft.messages.filter((message) => !sent.messages.some((other) => other.key === message.key));
   return {
-    ...draft,
-    notes: draft.notes.map((note) => {
-      const same = note.id === null ? stored.notes.find((other) => other.title === note.title && other.text === note.text) : undefined;
-      return same ? { ...same, isPinned: note.isPinned } : note;
-    }),
-    messages: [...stored.messages, ...draft.messages.filter((message) => message.id === null && !stored.messages.some((other) => other.text === message.text))],
+    name: field('name'),
+    shortName: field('shortName'),
+    dimension: field('dimension'),
+    status: field('status'),
+    statusReason: field('statusReason'),
+    notes,
+    messages: [...base.messages, ...later],
   };
 }
 
@@ -111,6 +140,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   /** Names the record a create makes, so it can be found again when the answer is lost. */
   const createId = useRef(newUploadId());
   const createSent = useRef(false);
+  /** What the unanswered create held. */
+  const sentDraft = useRef<UnitDraft | null>(null);
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -299,7 +330,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           throw error;
         });
         if (earlier) {
-          const merged = reconcile(draft, earlier);
+          // The record is read in the period shared by all tabs; another period's row is not this one.
+          if (earlier.periodId !== periodId) {
+            setErrors([contextChangedMessage]);
+            return;
+          }
+          const merged = reconcile(draft, sentDraft.current ?? draft, earlier);
           rebase(earlier);
           storageChanged();
           // Anything typed since that attempt stays on screen and is saved only when asked again.
@@ -313,7 +349,17 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       if (!result) {
         createSent.current = !known;
-        result = await saveUnit(known, periodId, detail?.rowVersion ?? null, draft, known ? undefined : createId.current);
+        if (!known) sentDraft.current = draft;
+        try {
+          result = await saveUnit(known, periodId, detail?.rowVersion ?? null, draft, known ? undefined : createId.current);
+        } catch (error) {
+          // Stored once and not to be found: it was removed since. There is nothing left to finish.
+          if (!known && error instanceof ApiError && error.problemCode === 'inventory_unit_already_created') {
+            setStale('gone');
+            return;
+          }
+          throw error;
+        }
       }
       storageChanged();
       // Stored: whatever fails from here on, a retry must update this record with its new version.
@@ -478,7 +524,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         </Alert>
       ) : null}
       {errors.length > 0 && dialog === null ? (
-        <Alert tone="error">
+        <Alert tone="error" action={loadError ? <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>{unitText.retry}</Button> : undefined}>
           {errors.map((text) => (
             <span key={text} className="block">
               {text}

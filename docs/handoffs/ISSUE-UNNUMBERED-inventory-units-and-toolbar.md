@@ -24,7 +24,7 @@
 |---|---|---|
 | `dotnet test Template.sln -c Release` (SQL Server موقت) | ۳۷۱۲ آزمون: ۳۶۸۲ موفق، ۰ ناموفق، ۳۰ اجرانشده | اجرانشده‌ها از جمله آزمون‌های Windows CNG |
 | `npm run typecheck` | موفق | |
-| `npm test` | ۱۶۹۰ آزمون: ۱۶۸۷ موفق، ۳ ناموفق | ۳ خروجی CSV ممیزی امنیت؛ روی `main` هم ناموفق |
+| `npm test` | ۱۶۹۱ آزمون: ۱۶۸۸ موفق، ۳ ناموفق | ۳ خروجی CSV ممیزی امنیت؛ روی `main` هم ناموفق |
 | `npm run build`، `npm run check:offline`، `check_static_assets.py` | موفق | |
 | `generate_migrations.py --check`، `verify_migration_model.py`، ۳۳ و ۳۲ آزمون نگهبان، `has-pending-model-changes` | موفق | |
 | SQL Server: ارتقا از `AddWarehouses`، بازگشت و ارتقای دوباره | موفق | روی پایگاه دادهٔ آزمایشی خالی؛ با دادهٔ مشتری آزموده نشد |

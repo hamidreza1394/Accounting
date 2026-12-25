@@ -163,7 +163,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         foreach (var response in new[]
         {
-            await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1", Token),
+            await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}", Token),
             await client.GetAsync($"{Url}/import-template", Token),
         })
         {
@@ -173,13 +173,13 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         // Only what was selected, even when more has been added since.
         await CreateAsync(client, setup, "گرم");
-        var one = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1", Token));
+        var one = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}", Token));
         Assert.Contains("کیلوگرم", one, StringComparison.Ordinal);
         Assert.DoesNotContain(">گرم<", one, StringComparison.Ordinal);
-        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={Guid.NewGuid()}&codes=1", Token), HttpStatusCode.Conflict);
-        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes=1-3", Token),
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={Guid.NewGuid()}&codes={Bits(1)}", Token), HttpStatusCode.Conflict);
+        await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1, 2, 3)}", Token),
             HttpStatusCode.Conflict, "inventory_unit_selection_changed");
-        foreach (var bad in new[] { "", "0", "2-1", "a", "1-999999" })
+        foreach (var bad in new[] { "", "1", "0.AQ", "1.", "1.!!", "1.AA" })
         {
             await RefusedAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={bad}", Token), HttpStatusCode.BadRequest);
         }
@@ -282,6 +282,19 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         return first with { PeriodId = later };
     }
 
+    /// <summary>The selection as the client sends it: «first.bits».</summary>
+    private static string Bits(params int[] codes)
+    {
+        var first = codes.Min();
+        var bytes = new byte[((codes.Max() - first) / 8) + 1];
+        foreach (var code in codes)
+        {
+            bytes[(code - first) / 8] |= (byte)(1 << ((code - first) % 8));
+        }
+
+        return $"{first}.{Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')}";
+    }
+
     private static async Task<List<(string Id, int Code, string Name)>> ListAsync(HttpClient client) =>
         (await ReadAsync(await client.GetAsync(Url, Token))).GetProperty("items").EnumerateArray()
             .Select(x => (x.GetProperty("id").GetString()!, x.GetProperty("code").GetInt32(), x.GetProperty("name").GetString()!))
@@ -368,11 +381,16 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         foreach (var path in new[]
         {
             Url, $"{Url}/options", $"{Url}/{id}", $"{Url}/{id}/history", $"{Url}/{id}/attachments/{id}",
-            $"{Url}/export?periodId={setup.PeriodId}&codes=1",
+            $"{Url}/export?periodId={setup.PeriodId}&codes={Bits(1)}",
         })
         {
             await RefusedAsync(await client.GetAsync(path, Token), HttpStatusCode.Forbidden);
         }
+
+        // A change answers with the unit's notes and files, so it is refused without the view permission too.
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Url}/{id}",
+            new { periodId = setup.PeriodId, rowVersion = "", name = "الف", dimension = "count" }),
+            HttpStatusCode.Forbidden, "unit_view_required");
     }
 
     [Fact]
@@ -416,11 +434,21 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 
         var second = await LaterPeriodAsync(first);
         using var next = await SignInAsync(second);
-        var responses = await Task.WhenAll(Enumerable.Range(0, 8)
-            .Select(i => next.GetAsync(i % 2 == 0 ? Url : $"{Url}/options", Token)));
-
-        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        // Reading shows the inherited units and writes nothing.
         Assert.Equal(5, (await ListAsync(next)).Count);
+        await ReadAsync(await next.GetAsync($"{Url}/options", Token));
+        Assert.Equal(0, await RowsAsync(second));
+
+        // Writes that arrive together copy them once.
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => PostAsync(next,
+            $"{Url}/{Guid.NewGuid()}/attachments/{Guid.NewGuid()}/delete", new { periodId = second.PeriodId })));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.NotFound, response.StatusCode));
+        Assert.Equal(5, await RowsAsync(second));
+        Assert.Equal(5, (await ListAsync(next)).Count);
+
+        Task<int> RowsAsync(Setup setup) => factory.WithDatabaseAsync(db => db.UnitOfMeasureVersions.AsNoTracking()
+            .CountAsync(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == setup.PeriodId, Token));
     }
 
     [Fact]
@@ -453,7 +481,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         });
 
         // 130 chosen, 130 left out.
-        var codes = string.Join(',', Enumerable.Range(0, 130).Select(i => i * 2 + 1));
+        var codes = Bits(Enumerable.Range(0, 130).Select(i => i * 2 + 1).ToArray());
         var text = await WorkbookTextAsync(await client.GetAsync($"{Url}/export?periodId={setup.PeriodId}&codes={codes}", Token));
 
         var written = Enumerable.Range(1, 260).Where(code => text.Contains($"واحد-{code}-پایان", StringComparison.Ordinal)).ToList();

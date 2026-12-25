@@ -15,7 +15,7 @@ import {
   loadUnits,
   saveUnit,
   unitErrors,
-  unitExportUrl,
+  codeBitmap, maxCodeText, unitExportUrl,
   unitsRoute,
   unitTemplateUrl,
   type UnitDetail,
@@ -144,7 +144,9 @@ const config: RecordListConfig<ListRow> = {
   },
   exportRows(rows, _visible, _all, periodId) {
     if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
-    download(unitExportUrl(periodId, rows.map((row) => row.source.code)));
+    const codes = rows.map((row) => row.source.code);
+    if (codeBitmap(codes).length > maxCodeText) return 'گسترهٔ کدهای انتخاب‌شده بزرگ است؛ در چند نوبت خروجی بگیرید.';
+    download(unitExportUrl(periodId, codes));
     return `خروجی Excel ${fa(rows.length)} واحد دریافت می‌شود.`;
   },
   async importFile(file, periodId) {
