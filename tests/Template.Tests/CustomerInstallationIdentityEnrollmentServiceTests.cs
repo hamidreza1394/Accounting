@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Infrastructure.Licensing;
+using Infrastructure.Licensing.KeyProtection;
 using Infrastructure.Provisioning;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -131,6 +132,7 @@ public sealed class CustomerInstallationIdentityEnrollmentServiceTests
             database,
             Options.Create(new WindowsCngLicenseInstallationKeyOptions()),
             Options.Create(new CustomerProvisioningSettings { InstallationId = "install-123" }),
+            Options.Create(new KeyProtectionOptions { Enabled = false, AutoSelectProvider = false }),
             new ConsentNeededProvider(),
             new FixedProofVerifier(InstallationIdentityProofStatus.Valid),
             TimeProvider.System);
@@ -140,6 +142,36 @@ public sealed class CustomerInstallationIdentityEnrollmentServiceTests
         Assert.False(result.Success);
         Assert.Equal("software_provider_explicit_consent_required", result.ErrorCode);
         Assert.Empty(database.InstallationIdentities);
+    }
+
+    /// <summary>D-168 (CodeRabbit/CodeAnt): with automatic selection enabled, the legacy explicit-consent
+    /// pre-check must NOT fire even when the configured license provider is the software provider —
+    /// the central ladder (the registered metadata provider) owns the decision, and a normal
+    /// TPM-less enrollment reaches it instead of being refused here.</summary>
+    [Fact]
+    public async Task EnrollAsync_WithAutomaticSelection_SkipsTheLegacyConsentPreCheck_AndEnrolls()
+    {
+        await using var database = CreateDatabase();
+        var service = new CustomerInstallationIdentityEnrollmentService(
+            database,
+            Options.Create(new WindowsCngLicenseInstallationKeyOptions
+            {
+                ProviderName = WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+                KeyVersion = 1,
+                MachineKey = true
+            }),
+            Options.Create(new CustomerProvisioningSettings { InstallationId = "install-123" }),
+            Options.Create(new KeyProtectionOptions { Enabled = true, AutoSelectProvider = true }),
+            new FixedMetadataProvider(CreateMetadata(1, LicenseInstallationKeyAssurance.SoftwareProtected)),
+            new FixedProofVerifier(InstallationIdentityProofStatus.Valid),
+            TimeProvider.System);
+
+        var result = await service.EnrollAsync(Guid.NewGuid(), confirmSoftwareProviderRisk: false);
+
+        Assert.True(result.Success, result.ErrorCode);
+        Assert.Equal("SoftwareProtected", result.AssuranceLevel);
+        Assert.Single(database.InstallationIdentities);
+        Assert.Contains(database.SecurityAuditEvents, item => item.EventType == "InstallationIdentityEnrolled");
     }
 
     private sealed class ConsentNeededProvider : ILocalInstallationKeyMetadataProvider
@@ -160,11 +192,13 @@ public sealed class CustomerInstallationIdentityEnrollmentServiceTests
         Data.DatabaseContext database,
         WindowsCngLicenseInstallationKeyOptions options,
         WindowsCngLicenseInstallationKeyProvisioningResult metadata,
-        InstallationIdentityProofStatus proofStatus) =>
+        InstallationIdentityProofStatus proofStatus,
+        KeyProtectionOptions? keyProtection = null) =>
         new(
             database,
             Options.Create(options),
             Options.Create(new CustomerProvisioningSettings { InstallationId = "install-123" }),
+            Options.Create(keyProtection ?? new KeyProtectionOptions { Enabled = false, AutoSelectProvider = false }),
             new FixedMetadataProvider(metadata),
             new FixedProofVerifier(proofStatus),
             TimeProvider.System);

@@ -102,13 +102,21 @@ public sealed class AutoSelectingInstallationKeyMetadataProvider : ILocalInstall
             selection.Cng.ToString(), selection.ServiceAccount.ToString());
 
         var selectedOptions = BuildOptionsForProvider(selection.ProviderName!, _baseOptions);
-        // Automatic selection is never the operator's consent: a software provider needs the consent of this
-        // request (no identity row has recorded one yet on this path).
-        RequireSoftwareConsent(selectedOptions.ProviderName, softwareProviderRiskConsentRecorded);
+        // D-168: the automatic selection decision itself is the auditable software-consent record —
+        // the reason code, the probe reports and (after enrollment) the identity row with its
+        // SoftwareProviderRiskAcceptedAtUtc document why a software key was created, so the normal
+        // installation never needs a manual consent command or checkbox. The explicit request flag
+        // is still honoured (and still required for a manually configured, non-automatic provider).
+        var softwareConsentRecorded = softwareProviderRiskConsentRecorded ||
+            string.Equals(
+                selectedOptions.ProviderName,
+                WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+                StringComparison.Ordinal);
+        RequireSoftwareConsent(selectedOptions.ProviderName, softwareConsentRecorded);
         try
         {
             return WindowsCngLicenseInstallationKeyProvisioner.ReadExisting(
-                selectedOptions, installationId, softwareProviderRiskConsentRecorded);
+                selectedOptions, installationId, softwareConsentRecorded);
         }
         catch (Exception exception) when (exception is CryptographicException or
             UnauthorizedAccessException or InvalidOperationException or ArgumentException or

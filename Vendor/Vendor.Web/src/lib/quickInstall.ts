@@ -15,6 +15,8 @@ export type QuickInstallInput = {
   mobile: string;
   subsystems: string[];
   deploymentType: 'Dedicated' | 'Cloud';
+  /** User ceiling of the company on a Dedicated license. */
+  maxUsers: number;
   validFrom: string;
   validUntil: string;
   /** First administrator of the company the customer software creates. */
@@ -30,6 +32,8 @@ export type QuickInstallProgress = {
   /** The one installation identifier the customer software is configured with. */
   installationCode?: string;
   licenseId?: string;
+  /** Server-assigned reference of the company a Dedicated license entitles. */
+  companyReference?: string;
   issued?: boolean;
   envelopeJson?: string;
   requestId?: string;
@@ -80,6 +84,13 @@ const CODE_MESSAGES: Record<string, string> = {
   license_not_issuable: 'لایسنس قابل صدور نیست؛ مشتری و نصب باید فعال و لایسنس پیش‌نویس باشد.',
   license_envelope_missing: 'فایل امضاشدهٔ این لایسنس در سرور پیدا نشد.',
   approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
+  activation_bundle_license_invalid: 'لایسنس برای ساخت فایل راه‌اندازی معتبر نیست.',
+  activation_bundle_license_inactive: 'لایسنس صادرشده و فعال نیست.',
+  activation_bundle_revocation_snapshot_missing: 'فهرست ابطال امضا نشد؛ در سرور Vendor کلید امضای ابطال و مقدار OfflineRevocation:SnapshotValidityDays (۱ تا ۳۶۵ روز) باید تنظیم باشد.',
+  activation_bundle_revocation_snapshot_stale: 'فهرست ابطال قدیمی است و امضای فهرست تازه ممکن نشد.',
+  activation_bundle_package_not_ready: 'بستهٔ شرکت هنوز امضا نشده است.',
+  activation_bundle_mode_not_supported: 'فایل راه‌اندازی کامل فقط برای نسخهٔ نصبی ساخته می‌شود.',
+  provisioning_company_reference_mapping_required: 'صدور بستهٔ شرکت روی این سرور Vendor روشن نیست (Provisioning:CompanyReferenceIssuance:Enabled).',
   installation_inactive: 'این نصب غیرفعال است؛ آن را فعال کنید و دوباره تلاش کنید.',
   setup_selection_changed: 'راه‌اندازی بازِ این مشتری نصب دیگری را انتخاب کرده است؛ آن را در «راه‌اندازی مشتری» بررسی کنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
@@ -174,6 +185,7 @@ async function setUpCompany(
         fiscalPeriodStartDate: start,
         fiscalPeriodEndDate: end,
         parentCompanyReference: null,
+        ...(progress.companyReference ? { companyReference: progress.companyReference } : {}),
       } });
     }
     try {
@@ -341,11 +353,25 @@ export async function runQuickInstall(
         productCode,
         licenseKind: input.validUntil ? 'term' : 'perpetual',
         maxCompanies: 1,
-        subsystems: input.subsystems,
+        // Dedicated: company-scoped, the only shape the single-file activation accepts.
+        ...(input.deploymentType === 'Dedicated'
+          ? { subsystems: [], companies: [{ descriptor: name, modules: input.subsystems, maxUsers: input.maxUsers, features: [] }] }
+          : { subsystems: input.subsystems }),
         validFromUtc: isoDateToUtcInstant(input.validFrom),
         validUntilUtc: input.validUntil ? isoDateToUtcInstant(input.validUntil) : null,
     });
     save({ licenseId: id });
+  }
+
+  if (input.deploymentType === 'Dedicated' && !progress.companyReference) {
+    const companyReference = await step(LICENSE_STEP, async () => {
+      const license = await getJson<{ companies?: { companyReference?: string }[] | null }>(
+        `/api/vendor/licenses/${progress.licenseId}`, fail);
+      const reference = license.companies?.[0]?.companyReference;
+      if (!reference) throw new Error('سرور شناسهٔ شرکتِ لایسنس را برنگرداند.');
+      return reference;
+    });
+    save({ companyReference });
   }
 
   if (!progress.issued) {
@@ -360,4 +386,13 @@ export async function runQuickInstall(
   if (!progress.packageJson) {
     await step(COMPANY_STEP, () => setUpCompany(input, progress, save));
   }
+}
+
+/** The one file the Customer activation page accepts: license, revocation list and company setup. */
+export async function exportActivationBundle(licenseId: string, provisioningId: string): Promise<string> {
+  const bundle = await sendJson<{ licenseEnvelopeJson?: string }>(
+    `/api/vendor/licenses/${licenseId}/activation-bundle/export`, 'POST',
+    { provisioningRequestIds: [provisioningId] }, (status, code) => quickInstallMessage(status, code));
+  if (!bundle.licenseEnvelopeJson) throw new Error('فایل راه‌اندازی کامل ناقص دریافت شد؛ دوباره تلاش کنید.');
+  return JSON.stringify(bundle);
 }

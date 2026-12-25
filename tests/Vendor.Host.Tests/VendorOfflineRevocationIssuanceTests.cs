@@ -77,7 +77,8 @@ public sealed class VendorOfflineRevocationIssuanceTests
             Assert.Equal("Approved", persistedApproval.Status);
             Assert.Equal(reviewer, persistedApproval.ReviewedByUserId);
             Assert.Equal("approved offline revocation", persistedApproval.ReviewComment);
-            Assert.Equal(1, snapshot.Sequence);
+            // Sequence 1 is the baseline list of an activation bundle; the first real revocation must be newer.
+            Assert.Equal(2, snapshot.Sequence);
             Assert.Equal(approval.Id, snapshot.ApprovalRequestId);
             Assert.Equal(licenseId, snapshot.TriggeringLicenseId);
             Assert.Equal("test-kid", snapshot.KeyId);
@@ -280,7 +281,8 @@ public sealed class VendorOfflineRevocationIssuanceTests
             var snapshots = await dbA.SignedRevocationSnapshots.AsNoTracking()
                 .OrderBy(item => item.Sequence)
                 .ToListAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(new long[] { 1, 2 }, snapshots.Select(item => item.Sequence));
+            // Sequence 1 is reserved for the unstored baseline list the activation assembler signs.
+            Assert.Equal(new long[] { 2, 3 }, snapshots.Select(item => item.Sequence));
             Assert.Equal(2, snapshots.Count);
 
             var latest = JsonSerializer.Deserialize<OfflineRevocationListEnvelope>(

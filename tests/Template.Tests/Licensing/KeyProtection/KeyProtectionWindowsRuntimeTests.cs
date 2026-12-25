@@ -141,12 +141,9 @@ public sealed class KeyProtectionWindowsRuntimeTests
                 Options.Create(new KeyProtectionOptions()),
                 NullLogger<AutoSelectingInstallationKeyMetadataProvider>.Instance);
 
-            var software = providerName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName;
-            // Automatic selection is never the consent: a software key is refused without it.
-            if (software)
-                await Assert.ThrowsAsync<SoftwareKeyConsentRequiredException>(
-                    () => provider.ReadExistingAsync(InstallationId, softwareProviderRiskConsentRecorded: false));
-            var metadata = await provider.ReadExistingAsync(InstallationId, software);
+            // D-168: the automatic decision is the audited consent record — a TPM-less runner reads
+            // the software key back without any consent flag.
+            var metadata = await provider.ReadExistingAsync(InstallationId, softwareProviderRiskConsentRecorded: false);
 
             // The automatic provider must find the exact key the ceremony created.
             Assert.Equal(created.KeyId, metadata.KeyId);

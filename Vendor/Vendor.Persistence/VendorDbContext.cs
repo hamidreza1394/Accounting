@@ -19,6 +19,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorApprovalRequest> ApprovalRequests => Set<Domain.VendorApprovalRequest>();
     public DbSet<Domain.VendorSignedLicenseEnvelope> SignedLicenseEnvelopes => Set<Domain.VendorSignedLicenseEnvelope>();
     public DbSet<Domain.VendorSignedRevocationSnapshot> SignedRevocationSnapshots => Set<Domain.VendorSignedRevocationSnapshot>();
+    public DbSet<Domain.VendorOfflineRevocationLedger> OfflineRevocationLedgers => Set<Domain.VendorOfflineRevocationLedger>();
     public DbSet<Domain.VendorProvisioningRequest> ProvisioningRequests => Set<Domain.VendorProvisioningRequest>();
     public DbSet<Domain.VendorSalesOrder> SalesOrders => Set<Domain.VendorSalesOrder>();
     public DbSet<Domain.VendorPaymentRecord> PaymentRecords => Set<Domain.VendorPaymentRecord>();
@@ -229,6 +230,22 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 .HasForeignKey(item => item.ContractId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.Installation).WithMany(installation => installation.Licenses)
                 .HasForeignKey(item => item.InstallationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<Domain.VendorOfflineRevocationLedger>(entity =>
+        {
+            // Singleton sequence ledger (see the entity doc); seeded by migration, recreated lazily
+            // when missing. No foreign keys, no unique sequence index: the allocation itself runs
+            // under the shared transaction-owned application lock and only ever advances the row.
+            entity.ToTable("VendorOfflineRevocationLedgers", table =>
+                table.HasCheckConstraint("CK_VendorOfflineRevocationLedgers_LastIssuedSequence", "[LastIssuedSequence] >= 0"));
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.LastEnvelopePayloadSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength();
+            entity.Property(item => item.LastEnvelopeKeyId).HasMaxLength(128);
+            entity.Property(item => item.LastEnvelopeAlgorithm).HasMaxLength(32).IsUnicode(false);
+            entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.UpdatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.RowVersion).IsRowVersion();
         });
 
         builder.Entity<Domain.VendorProvisioningRequest>(entity =>

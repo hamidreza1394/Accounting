@@ -129,6 +129,15 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 	);
 }
 
+/** Names the two other Vendor downloads, so the customer learns which file is missing instead of "invalid file". */
+function wrongFileCode(value: unknown): string | null {
+	if (!value || typeof value !== 'object' || 'licenseEnvelopeJson' in value) return null;
+	if (!('payloadJson' in value)) return null;
+	// Both are signed envelopes: the lock names its key "kid", the company setup package "keyId".
+	if ('kid' in value) return 'activation_file_is_lock';
+	return 'keyId' in value ? 'activation_file_is_setup' : null;
+}
+
 /** A blocked installation or a wrong browser: one calm message inside the same page frame. */
 function BlockedNotice({ message }: { message: string }) {
 	return (
@@ -222,14 +231,23 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 			setFileError(m('activation_payload_too_large'));
 			return;
 		}
+		let parsed: unknown;
 		try {
-			JSON.parse(text);
+			parsed = JSON.parse(text);
 		} catch {
 			// Only a local readability check; the server remains the authority on the content.
 			setReading(false);
 			setFileName('');
 			setFileSize(null);
 			setFileError(m('activation_bundle_invalid'));
+			return;
+		}
+		const wrongFile = wrongFileCode(parsed);
+		if (wrongFile) {
+			setReading(false);
+			setFileName('');
+			setFileSize(null);
+			setFileError(m(wrongFile));
 			return;
 		}
 		setBundle(text);

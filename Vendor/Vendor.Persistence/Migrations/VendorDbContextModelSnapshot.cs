@@ -1102,6 +1102,60 @@ namespace Faranou.Vendor.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorOfflineRevocationLedger", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+
+                    b.Property<string>("LastEnvelopeAlgorithm")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<DateTimeOffset?>("LastEnvelopeIssuedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("LastEnvelopeJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("LastEnvelopeKeyId")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("LastEnvelopePayloadSha256")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<long>("LastIssuedSequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("VendorOfflineRevocationLedgers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_VendorOfflineRevocationLedgers_LastIssuedSequence", "[LastIssuedSequence] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorOperationalCommand", b =>
                 {
                     b.Property<Guid>("Id")

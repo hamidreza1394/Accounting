@@ -60,23 +60,15 @@ public sealed class VendorEntitlementEnforcementGuardTests
     }
 
     /// <summary>
-    /// The company-scoped schema v5 issuance interlock must stay closed: the Customer consumer does
-    /// not yet verify v5 or map CompanyReference (#392), so configuration alone must never enable it.
+    /// Schema v5 issuance stays opt-in: the Customer applies v5 (#392), but no deployment gets it without the flag.
     /// </summary>
     [Fact]
-    public void CompanyScopedV5IssuanceInterlockStaysClosed()
+    public void CompanyScopedV5IssuanceStaysOffByDefault()
     {
-        Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate.CustomerConsumerReady);
         Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate.Disabled.IsEnabled);
 
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate.ConfigurationKey] = "true"
-            })
-            .Build();
         Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate
-            .FromConfiguration(configuration).IsEnabled);
+            .FromConfiguration(new ConfigurationBuilder().Build()).IsEnabled);
     }
 
     private static bool IsSourceFile(string path) =>

@@ -129,6 +129,42 @@ public sealed class WindowsCngOperationalCommandSigningProvider(
     }
 }
 
+/// <summary>
+/// Windows CNG-backed Vendor offline-revocation signer using its dedicated revocation-only
+/// certificate and KeyId. This is the software-backed default deployment path (D-168, amending the
+/// D-055 HSM-only policy for offline-revocation signing): the private key stays a non-exportable
+/// MachineKey inside the Windows CNG Software KSP, it is distinct from the license, provisioning
+/// and operational-command certificates, and its public trust set
+/// (<c>OfflineRevocationSigningTrust:Keys</c>) is independent. Deployments that need stronger
+/// assurance keep the optional PKCS#11/HSM provider, which is mutually exclusive at startup.
+/// </summary>
+public sealed class WindowsCngOfflineRevocationSigningProvider(
+    IWindowsCngSigningModule module,
+    IOptions<WindowsCngSigningOptions> options,
+    IVendorAuditWriter auditWriter,
+    ILogger<WindowsCngOfflineRevocationSigningProvider> logger) : IOfflineRevocationSigningProvider
+{
+    public ValueTask<LicenseSigningResult> SignAsync(
+        ReadOnlyMemory<byte> canonicalPayload,
+        CancellationToken cancellationToken = default)
+    {
+        var key = options.Value.OfflineRevocationKey;
+        if (key is null)
+        {
+            // Fail closed exactly like every unconfigured purpose: no revocation signature without
+            // its dedicated key; the activation bundle and revocation issuance refuse as before.
+            return ValueTask.FromResult(LicenseSigningResult.Unavailable());
+        }
+
+        return VendorSigningAuditExecution.SignWithAuditAsync(
+            () => module.SignAsync(key, canonicalPayload, cancellationToken),
+            auditWriter,
+            logger,
+            "offline-revocation",
+            key.KeyId);
+    }
+}
+
 /// <summary>Readiness probe for both purpose-separated Windows CNG certificates.</summary>
 public sealed class WindowsCngSigningHealthCheck(
     IWindowsCngSigningModule module,
@@ -182,7 +218,10 @@ public sealed class WindowsCngSigningAssuranceStartupService(
 
         try
         {
-            configured.Validate(environment.IsProduction(), OperatingSystem.IsWindows());
+            // Core scope: the license/provisioning/operational purposes decide core readiness. The
+            // optional offline-revocation entry is validated separately below so a broken optional
+            // entry can never take previously working core signing down (CodeRabbit round 2).
+            configured.ValidateCoreKeys(environment.IsProduction(), OperatingSystem.IsWindows());
         }
         catch (InvalidOperationException exception)
         {
@@ -192,11 +231,26 @@ public sealed class WindowsCngSigningAssuranceStartupService(
             return;
         }
 
+        if (configured.OfflineRevocationKey is not null)
+        {
+            try
+            {
+                configured.ValidateRevocationKey(environment.IsProduction(), OperatingSystem.IsWindows());
+            }
+            catch (InvalidOperationException exception)
+            {
+                logger.LogWarning(
+                    "The optional offline-revocation signing configuration is invalid; revocation signing stays unavailable (D-168) and core signing is unaffected. Reason={Reason}.",
+                    exception.Message);
+            }
+        }
+
         logger.LogInformation(
-            "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Provider={Provider} Environment={EnvironmentName}.",
+            "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Provider={Provider} Environment={EnvironmentName} OfflineRevocationKey={RevocationKeyState}.",
             WindowsCngSigningOptions.RequiredAssuranceLevel,
             "WindowsCngCertificateStore",
-            environment.EnvironmentName);
+            environment.EnvironmentName,
+            configured.OfflineRevocationKey is null ? "not-configured (revocation signing unavailable)" : configured.OfflineRevocationKey.KeyId);
 
         if (!environment.IsProduction())
         {

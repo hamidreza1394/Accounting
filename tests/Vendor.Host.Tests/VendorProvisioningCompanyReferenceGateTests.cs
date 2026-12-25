@@ -5,8 +5,7 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// v5 (company-bound) provisioning issuance is prepared but must stay off until the Customer
-/// consumer can validate and apply it. These tests pin that interlock.
+/// v5 (company-bound) provisioning issuance stays off unless a deployment explicitly opts in.
 /// </summary>
 public sealed class VendorProvisioningCompanyReferenceGateTests
 {
@@ -39,21 +38,10 @@ public sealed class VendorProvisioningCompanyReferenceGateTests
     }
 
     [Fact]
-    public void ConfigurationCannotEnableIssuanceWhileTheCustomerConsumerIsNotReady()
+    public void ExplicitConfigurationEnablesIssuance_NowThatTheCustomerAppliesV5()
     {
-        // The interlock: the configuration flag is honored only after the Customer side ships
-        // v5 verification + CompanyReference mapping and flips CustomerConsumerReady in code.
-        var gate = VendorProvisioningCompanyReferenceGate.FromConfiguration(Configure("true"));
-
-        Assert.Equal(VendorProvisioningCompanyReferenceGate.CustomerConsumerReady, gate.IsEnabled);
-    }
-
-    [Fact]
-    public void CustomerConsumerReadinessMustStayFalseUntilCustomerAppliesV5()
-    {
-        // Intentional pin. The PR that makes the Customer verify, map and apply schema v5
-        // (CompanyReference -> local Company) must flip this value and this test together.
-        Assert.False(VendorProvisioningCompanyReferenceGate.CustomerConsumerReady);
+        Assert.True(VendorProvisioningCompanyReferenceGate.CustomerConsumerReady);
+        Assert.True(VendorProvisioningCompanyReferenceGate.FromConfiguration(Configure("true")).IsEnabled);
     }
 
     [Fact]

@@ -90,13 +90,15 @@ public sealed partial class VendorV3SubjectEntitlementTests
     }
 
     private static async Task<VendorActivationMaterial> IssueActivationMaterialAsync(
-        ActivationKeys keys, int sequence = 1, IReadOnlyCollection<string>? revokedLicenseIds = null)
+        ActivationKeys keys, int sequence = 1, IReadOnlyCollection<string>? revokedLicenseIds = null,
+        DateTimeOffset? packageSignedAtUtc = null)
     {
         var ct = TestContext.Current.CancellationToken;
         var license = await IssueSequenceAsync(keys.License, sequence);
         var companyReference = license.Payload.CompanyEntitlements![0]!.CompanyReference!;
         var package = await SignActivationPackageAsync(
-            keys, license.Payload.LicenseId, sequence, companyReference, license.InstallationId);
+            keys, license.Payload.LicenseId, sequence, companyReference, license.InstallationId,
+            signedAtUtc: packageSignedAtUtc);
         var snapshot = await new VendorOfflineRevocationSnapshotFactory(new RevocationSigner(keys.Revocation), TimeProvider.System)
             .CreateAsync(1, revokedLicenseIds ?? [], TimeSpan.FromDays(30), ct);
         Assert.True(snapshot.Succeeded, snapshot.ErrorCode);
@@ -105,9 +107,11 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
     private static async Task<CustomerProvisioningPackage> SignActivationPackageAsync(
         ActivationKeys keys, string licenseId, int sequence, string companyReference, string installationId,
-        string[]? subsystems = null)
+        string[]? subsystems = null, DateTimeOffset? signedAtUtc = null)
     {
-        var now = DateTimeOffset.UtcNow;
+        // signedAtUtc windows the payload around a controlled clock so a test that freezes the
+        // assembler's TimeProvider validates this package at that same moment (time-stable tests).
+        var now = signedAtUtc ?? DateTimeOffset.UtcNow;
         var payload = new CustomerProvisioningPayload(
             CustomerProvisioningPackageValidator.CompanyReferencePayloadSchemaVersion,
             Guid.NewGuid().ToString("D"), ActivationCustomerReference, installationId,

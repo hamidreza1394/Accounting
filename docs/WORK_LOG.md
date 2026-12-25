@@ -5799,3 +5799,14 @@ C# build/tests & SQL Server tests are Not Verified locally
 - دو ایراد نصاب ویندوز رفع شد: جداکنندهٔ پایانی مسیر داده، و بازنویسی مجوزها روی پوشهٔ مشترک. محدودیت‌ها در `docs/DEPLOYMENT.md`.
 - آزمون: قرارداد نصاب روی Linux با PowerShell 7؛ نتیجهٔ عددی و CI در PR. Windows PowerShell 5.1 و نصب واقعی روی Windows اجرا نشد.
 - باز مانده (Low): سنجش سخت‌گیرانهٔ `vendor-trust.json` نصب‌شده، قفل فعال‌سازی در صفحهٔ Razor ویرایش کاربر، اختلاف احتمالی `DataDirectory` بسته با `DataPath` در نصب تازه.
+
+## 2026-12-25 — فعال‌سازی تک‌فایلی سمت Vendor و رفع ایرادهای صفحهٔ فعال‌سازی مشتری (`UNNUMBERED`، D-167)
+
+- وضعیت: `Implemented`؛ خودِ D-167 Migration و وابستگی تازه ندارد (Migration فقط-افزودنیِ ledger بعداً با D-168 اضافه شد — ردیف بعدی). اجرای سرتاسری در مرورگر و روی Windows انجام نشده است.
+- جزئیات، آزمون‌ها و کارهای باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-vendor-activation-bundle.md`.
+
+## 2026-12-25 — استقلال کامل از سخت‌افزار در مسیر پیش‌فرض (`UNNUMBERED`، D-168؛ ادامهٔ PR #1050)
+
+- وضعیت: `Implemented`؛ یک Migration فقط-افزودنی (`VendorOfflineRevocationLedgers`)، بدون تغییر هیچ جدول یا ایندکس موجود.
+- تغییر: ledger توالی ابطال (`VendorOfflineRevocationSequence` + `VendorOfflineRevocationLedgers`) برای تخصیص یکنوای مشترک صدور ابطال و فایل فعال‌سازی؛ اسنپ‌شات کهنه با sequence تازهٔ ثبت‌شده در ledger امضا می‌شود (بدون بازمصرف) و درخواست تکراری همان پاکت را برمی‌گرداند؛ امضای ابطال آفلاین روی Windows CNG Software KSP با کلید اختصاصی `OfflineRevocationKey` (D-168، اصلاح D-055 برای این هدف) و Trust مستقل؛ انتخاب خودکار Software KSP خودِ رضایت ثبت‌شده است (اصلاح بند «کلیدهای محلی» D-166) — پرچم رضایت فقط برای پیکربندی دستی باقی است؛ پنل آمادگی، خروجی کِریمونی و `Signing:Automatic` به‌روزرسانی شدند.
+- آزمون‌ها و محدودیت‌ها در handoff ثبت شده است.
