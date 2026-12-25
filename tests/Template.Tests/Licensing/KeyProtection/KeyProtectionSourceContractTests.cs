@@ -55,7 +55,7 @@ public sealed class KeyProtectionSourceContractTests
         Assert.Contains("selectionReason", command);
         // The explicit consent path is preserved for the pre-existing behaviour.
         Assert.Contains("--confirm-software-provider-risk", command);
-        // An unusable TPM without the flag fails closed and names the flag (D-164); the automatic
+        // An unusable TPM without the flag fails closed and names the flag (D-166); the automatic
         // decision is never passed to the provisioner as the operator's consent.
         Assert.Contains("software_provider_explicit_consent_required", command);
         Assert.Contains("if (!explicitSoftwareConsent)", command);

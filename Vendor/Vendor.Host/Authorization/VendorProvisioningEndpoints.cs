@@ -321,6 +321,17 @@ public static class VendorProvisioningEndpoints
             if (actor is null) return Results.Forbid();
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Approvals have no foreign key: lock the owner (customer deletion takes the same locks) and
+            // check the target again, so a request can never be left waiting for a removed record.
+            await VendorRowLocks.CustomerAsync(db, item.CustomerId, ct);
+            await VendorRowLocks.InstallationAsync(db, item.InstallationId, ct);
+            var current = await db.ProvisioningRequests.AsNoTracking()
+                .SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (current is null) return Results.NotFound();
+            if (current.Status != "AwaitingSigner")
+                return Results.Conflict(new { error = "provisioning_request_not_awaiting_signer" });
+            if (!current.RowVersion.AsSpan().SequenceEqual(expectedResourceVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
             var approval = new VendorApprovalRequest
             {
                 Id = Guid.NewGuid(),

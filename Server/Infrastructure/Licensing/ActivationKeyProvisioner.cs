@@ -34,7 +34,7 @@ public sealed class SoftwareKeyConsentRequiredException()
 /// central selection the identity enrollment follows afterwards (<see cref="KeyProtectionProviderSelector"/>,
 /// including the virtual-TPM policy): a key is never created in a provider the enrollment would not look at.
 /// A software key — new or already present — is only used with the operator's explicit consent in the activation
-/// request while no identity row has recorded that consent (D-058, D-059 §18, D-055, D-164).
+/// request while no identity row has recorded that consent (D-058, D-059 §18, D-055, D-166).
 /// </summary>
 public sealed class WindowsCngActivationKeyProvisioner(
     IOptions<WindowsCngLicenseInstallationKeyOptions> licenseKeyOptions,
@@ -76,7 +76,7 @@ public sealed class WindowsCngActivationKeyProvisioner(
     /// <summary>
     /// The acknowledgement key is a second, independent key: with automatic selection it follows the selected
     /// provider, otherwise its own configured one, and a software one needs the same consent of the activation
-    /// request (the single consent of that request covers both software keys of this installation, D-164).
+    /// request (the single consent of that request covers both software keys of this installation, D-166).
     /// </summary>
     public static bool ConfiguredSoftwareKeyNeedsConsent(
         bool autoSelect, string licenseProvider, string acknowledgementProvider) =>

@@ -109,6 +109,10 @@ public static class VendorCustomerSetupEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Customer deletion holds this lock while it removes everything the customer owns.
+            await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
+            if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
+                return Results.BadRequest(new { error = "customer_not_found" });
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var setup = new VendorCustomerSetup
             {

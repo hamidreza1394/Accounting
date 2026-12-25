@@ -1,0 +1,683 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetFormsForTests } from '@/lib/formGuard';
+import { RouterProvider } from '@/lib/router';
+import { antiforgeryRoute, stubApi } from '@/test/api';
+import type { Region } from '../storage/api';
+import { storageChanged } from '../storage/changes';
+import { regionTree } from '../storage/regionTree';
+import { RegionsPage } from '../storage/RegionsPage';
+import { StorageCenterForm } from '../storage/StorageCenterForm';
+import { StorageCentersPage } from '../storage/StorageCentersPage';
+import { PrintDesigner } from '../storage/PrintDesigner';
+import { code128, qrCode } from '../storage/codes';
+
+const region = (id: string, parentId: string | null, name: string, type: string) => ({
+  id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
+});
+const regions = [region('r1', null, 'مرکزی', 'province'), region('r2', 'r1', 'تهران', 'county')] as Region[];
+
+const options = (overrides: Record<string, unknown> = {}) => ({
+  periodId: 'p1',
+  allowsWrites: true,
+  codeLength: 2,
+  codeLengthLocked: false,
+  nextCode: '01',
+  warehouseCodeLength: 2,
+  nextWarehouseCode: '02',
+  regions,
+  warehouses: [
+    { id: 'w1', code: '01', name: 'انبار مواد', storageCenterId: 'other', rowVersion: 'v1' },
+  ],
+  centers: [{ id: 'other', code: '09', name: 'مرکز اصفهان', tafsiliCode: '', tafsiliTitle: '' }],
+  ...overrides,
+});
+
+const detail = (overrides: Record<string, unknown> = {}) => ({
+  periodId: 'p1',
+  allowsWrites: true,
+  id: 'c1',
+  rowVersion: 'v1',
+  code: '01',
+  codeLocked: false,
+  name: 'مرکز تهران',
+  status: 'active',
+  statusReason: '',
+  regionId: 'r2',
+  keeperName: '',
+  phone: '021-88123456',
+  postalCode: '',
+  address: 'خیابان آزمون',
+  tafsiliCode: '',
+  tafsiliTitle: '',
+  tafsiliSecondTitle: '',
+  tafsiliClassification: '',
+  tafsiliParentCode: '',
+  tafsiliCurrency: '',
+  warehouseIds: [],
+  usedWarehouseIds: [],
+  docks: [],
+  dockPairs: [],
+  notes: [],
+  messages: [],
+  attachments: [],
+  createdAtUtc: '2026-12-01T08:00:00Z',
+  updatedAtUtc: '2026-12-01T08:00:00Z',
+  ...overrides,
+});
+
+const list = {
+  periodId: 'p1',
+  allowsWrites: true,
+  regions,
+  items: [
+    { id: 'c1', code: '01', name: 'مرکز تهران', status: 'active', regionId: 'r2', keeperName: 'علي کریمی', phone: '', warehouseCount: 2, updatedAtUtc: '2026-12-01T08:00:00Z', statusReason: '', defaultDock: 'درب اصلی', rowVersion: 'v1', address: 'خیابان آزمون' },
+    { id: 'c2', code: '02', name: 'مرکز شیراز', status: 'inactive', regionId: null, keeperName: '', phone: '', warehouseCount: 0, updatedAtUtc: '2026-12-01T08:00:00Z', statusReason: 'تعطیلی مرکز', defaultDock: '', rowVersion: 'v7', address: '' },
+  ],
+};
+
+const routes = { ...antiforgeryRoute, 'GET /api/v1/inventory/storage-centers/options': { status: 200, body: options() } };
+const inRouter = (node: React.ReactNode) => render(<RouterProvider routes={[]}>{node}</RouterProvider>);
+const rights = { canCreate: true, canEdit: true, canDeactivate: true, canDelete: true, onUnauthenticated: () => true };
+const form = (centerId: string | null, overrides: Partial<typeof rights> = {}) =>
+  inRouter(<StorageCenterForm centerId={centerId} {...rights} {...overrides} />);
+const sent = (mock: ReturnType<typeof stubApi>, method: string) =>
+  mock.mock.calls.filter(([, init]) => init?.method === method).map(([, init]) => JSON.parse(String(init?.body)));
+
+afterEach(() => {
+  cleanup();
+  resetFormsForTests();
+  vi.unstubAllGlobals();
+});
+
+describe('regionTree', () => {
+  it('orders children under their parent and names the full path', () => {
+    expect(regionTree([...regions].reverse()).map((node) => [node.path, node.depth])).toEqual([
+      ['مرکزی', 0],
+      ['مرکزی / تهران', 1],
+    ]);
+  });
+});
+
+describe('codes', () => {
+  // Scannability of both symbologies was checked with an external decoder; these pin the shapes.
+  it('draws a QR of the smallest fitting version and a Code 128 with its checksum', () => {
+    expect(qrCode('01')?.length).toBe(21);
+    expect(qrCode('x'.repeat(200))).toBeNull();
+    expect(code128('01')?.length).toBe(6 + 2 * 6 + 6 + 7);
+    expect(code128('متن')).toBeNull();
+  });
+});
+
+describe('StorageCentersPage', () => {
+  const page = async (props: Partial<Parameters<typeof StorageCentersPage>[0]> = {}) => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'POST /api/v1/inventory/storage-centers/c1/status': { status: 200, body: {} },
+      'POST /api/v1/inventory/storage-centers/c2/delete': { status: 409, body: { detail: 'storage_center_in_use' } },
+    });
+    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} {...props} />);
+    await screen.findByRole('table');
+    return api;
+  };
+  const rowNames = () => screen.queryAllByRole('button', { name: /^مرکز (تهران|شیراز)$/ }).map((b) => b.textContent);
+  afterEach(() => window.localStorage.clear());
+
+  it('shows the status in words with its reason and filters by segment, search and column', async () => {
+    await page();
+    expect(rowNames()).toEqual(['مرکز شیراز', 'مرکز تهران']);
+    expect(screen.getByText('تعطیلی مرکز')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^غیرفعال/ }));
+    expect(rowNames()).toEqual(['مرکز شیراز']);
+    await userEvent.click(screen.getByRole('button', { name: /^همه/ }));
+    await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
+    expect(rowNames()).toEqual(['مرکز تهران']);
+    await userEvent.clear(screen.getByLabelText('جستجوی سریع'));
+    await userEvent.type(screen.getByLabelText('فیلتر عنوان'), 'شيراز');
+    expect(rowNames()).toEqual(['مرکز شیراز']);
+  });
+
+  it('remembers the chosen columns in this browser', async () => {
+    await page({ storageKey: 'test:list' });
+    await userEvent.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await userEvent.click(screen.getByLabelText('تلفن', { selector: 'input[type="checkbox"]' }));
+    await userEvent.click(screen.getByLabelText('جایگاه پیش‌فرض', { selector: 'input[type="checkbox"]' }));
+    expect(JSON.parse(window.localStorage.getItem('test:list') ?? '{}').hidden).toEqual(['phone']);
+    expect(screen.getByText('درب اصلی')).toBeTruthy();
+  });
+
+  it('asks a reason before suspending from the list and sends it with the row version', async () => {
+    const api = await page();
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'معلق کردن' }));
+    const dialog = screen.getByRole('dialog', { name: 'معلق کردن' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت' }));
+    expect(within(dialog).getByText(/دلیل را بنویسید/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'انبارگردانی' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت' }));
+    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', rowVersion: 'v1', status: 'suspended', reason: 'انبارگردانی' }]));
+  });
+
+  it('confirms a deletion and reports the refusal of the server instead of removing the row', async () => {
+    await page();
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
+    await userEvent.click(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByRole('button', { name: 'حذف' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'حذف' }));
+    expect(await screen.findByText(/مرکز شیراز: مرکز دارای انبار/)).toBeTruthy();
+    expect(rowNames()).toContain('مرکز شیراز');
+  });
+
+  it('acts only on the checked rows that a filter leaves visible', async () => {
+    await page();
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
+    await userEvent.click(screen.getByLabelText('انتخاب مرکز تهران'));
+    await userEvent.type(screen.getByLabelText('جستجوی سریع'), 'تهران');
+    expect(within(screen.getByRole('toolbar', { name: 'عملیات روی انتخاب‌شده‌ها' })).getByText('۱ انتخاب‌شده')).toBeTruthy();
+  });
+
+  it('offers no write in a closed period and hides status and delete without permission', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
+    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    expect((screen.getByRole('button', { name: 'جدید' }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    expect(screen.queryByRole('menuitem', { name: 'حذف' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'رونوشت' })).toBeNull();
+  });
+
+  it('offers viewing instead of editing without the edit permission', async () => {
+    await page({ canDelete: false });
+    await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
+    expect(screen.getByRole('menuitem', { name: 'مشاهده' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'ویرایش' })).toBeNull();
+  });
+});
+
+describe('PrintDesigner', () => {
+  const designer = async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: list } });
+    inRouter(<PrintDesigner companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />);
+    await screen.findByRole('heading', { name: 'طراحی چاپ' });
+  };
+  afterEach(() => window.localStorage.clear());
+
+  it('prints real centers, adds a movable text and keeps the layout when saved', async () => {
+    await designer();
+    expect(screen.getByText('مرکز تهران')).toBeTruthy();
+    expect(screen.queryByText('مرکز شیراز')).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'افزودن' }));
+    await userEvent.click(screen.getByRole('button', { name: /متن$/ }));
+    const item = screen.getByRole('button', { name: /متن دلخواه؛/ });
+    const left = item.style.left;
+    item.focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('button', { name: /متن دلخواه؛/ }).style.left).not.toBe(left);
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
+    expect(window.localStorage.getItem('test:list:print')).toContain('متن دلخواه');
+  });
+
+  it('manages several layouts and prints the chosen ones', async () => {
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+    await designer();
+    await userEvent.click(screen.getByRole('button', { name: '＋ چاپ جدید' }));
+    expect(screen.getAllByRole('option', { name: /چاپ جدید/ }).length).toBe(1);
+    await userEvent.click(screen.getByRole('button', { name: 'چاپ' }));
+    const dialog = screen.getByRole('dialog', { name: 'تنظیمات چاپ' });
+    await userEvent.click(within(dialog).getByLabelText('فهرست مختصر'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'چاپ' }));
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(document.querySelectorAll('body > .print-root .paper').length).toBe(2);
+  });
+});
+
+describe('StorageCenterForm', () => {
+  it('proposes the next code, names the missing fields and sends the filled draft', async () => {
+    const api = stubApi({
+      ...routes,
+      'POST /api/v1/inventory/storage-centers': { status: 200, body: detail() },
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+    });
+    const user = userEvent.setup();
+    form(null);
+
+    const code = (await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement;
+    expect(code.value).toBe('01');
+    await user.type(screen.getByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/برای ذخیره این موارد را پر کنید/)).toBeTruthy();
+    expect(sent(api, 'POST')).toHaveLength(0);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
+    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
+    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '01', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
+  });
+
+  it('keeps a warehouse of another center closed and pairs a dock with a linked one', async () => {
+    const free = { id: 'w2', code: '02', name: 'انبار محصول', storageCenterId: null, rowVersion: 'v1' };
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': { status: 200, body: options({ warehouses: [...options().warehouses, free] }) },
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
+    await user.click(screen.getByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
+    expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
+    await user.click(screen.getByRole('button', { name: 'اتصال انبار' }));
+    await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
+    await user.click(screen.getByRole('button', { name: 'اتصال' }));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ warehouseIds: ['w2'], dockPairs: [{ warehouseId: 'w2', dockName: 'بارانداز' }] });
+  });
+
+  it('locks the code of a center linked to a warehouse', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ codeLocked: true }) } });
+    form('c1');
+
+    expect(((await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement).readOnly).toBe(true);
+  });
+
+  it('warns about a concurrent edit instead of overwriting it', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), ' نو');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows the message of the server for an invalid value', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 400, body: { errors: { center: ['شمارهٔ تلفن معتبر نیست.'] } } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'تلفن *' }), '12');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(await screen.findByText('شمارهٔ تلفن معتبر نیست.')).toBeTruthy();
+  });
+
+  it('is read-only in a closed period', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ allowsWrites: false }) },
+    });
+    form('c1');
+
+    const name = await screen.findByRole('textbox', { name: 'نام *' });
+    expect(name.closest('fieldset')?.disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'حذف' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('asks a reason for a status change, sends it with the save and shows field history', async () => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ status: 'suspended', statusReason: 'انبارگردانی', rowVersion: 'v2' }) },
+      'GET /api/v1/inventory/storage-centers/c1/history': {
+        status: 200,
+        body: [{ occurredAtUtc: '2026-12-01T08:00:00Z', userName: 'alice', eventType: 'StorageCenterUpdated', changes: [{ field: 'وضعیت', old: 'فعال', new: 'معلق' }] }],
+      },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('button', { name: 'معلق' }));
+    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت *' }), 'انبارگردانی');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ status: 'suspended', statusReason: 'انبارگردانی' });
+    await user.click(screen.getByRole('tab', { name: /سوابق تغییرات/ }));
+    expect(await screen.findByRole('cell', { name: 'alice' })).toBeTruthy();
+  });
+
+  it('does not offer another status without the deactivate permission', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
+    form('c1', { canDeactivate: false });
+
+    expect(((await screen.findByRole('button', { name: 'معلق' })) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'غیرفعال' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends a new note and message and uploads a chosen file after saving', async () => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 204 },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'POST')).toEqual([{ periodId: 'p1', uploadId: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'نامه.txt', content: 'YWJj' }]));
+  });
+});
+
+describe('StorageCenterForm after a failed upload', () => {
+  it('updates the stored record on the next save and does not send its messages twice', async () => {
+    const stored = detail({ rowVersion: 'v2', messages: [{ id: 'm1', text: 'سلام', author: 'کاربر', createdAtUtc: '2026-12-01T08:00:00Z' }] });
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: stored },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT').length).toBe(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v2', messages: [] });
+  });
+});
+
+describe('StorageCenterForm attachments and new records', () => {
+  it('does not upload again a file whose upload succeeded although the answer was lost', async () => {
+    let stored = false;
+    const api: ReturnType<typeof stubApi> = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({
+        status: 200,
+        body: detail(stored ? { rowVersion: 'v2', attachments: [{ id: (sent(api, 'POST')[0] as { uploadId: string }).uploadId, name: 'نامه.txt', size: 3 }] } : {}),
+      }),
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => {
+        stored = true;
+        return { status: 500, body: {} };
+      },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+
+    expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
+    expect(sent(api, 'POST')).toHaveLength(1);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it('keeps a refused file that has the name and size of one just uploaded', async () => {
+    let uploads = 0;
+    const api: ReturnType<typeof stubApi> = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({
+        status: 200,
+        body: detail(uploads > 0 ? { rowVersion: 'v2', attachments: [{ id: (sent(api, 'POST')[0] as { uploadId: string }).uploadId, name: 'نامه.txt', size: 3 }] } : {}),
+      }),
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => ((uploads += 1) === 1 ? { status: 204 } : { status: 429, body: {} }),
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, [new File(['abc'], 'نامه.txt'), new File(['xyz'], 'نامه.txt')]);
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+
+    // One stored and one still waiting, so saving stays possible.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۲'));
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The refused file is the one sent again, under the same id.
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(3));
+    const posts = sent(api, 'POST') as { uploadId: string; content: string }[];
+    expect(posts[2]).toMatchObject({ uploadId: posts[1]!.uploadId, content: 'eHl6' });
+  });
+
+  it('takes no files from a user who may create but not edit', async () => {
+    stubApi(routes);
+    const user = userEvent.setup();
+    form(null, { canEdit: false });
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+
+    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+  });
+});
+
+describe('StorageCenterForm resumed after a version conflict or a context change', () => {
+  const attach = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
+  };
+  const save = () => screen.getByRole('button', { name: 'ذخیره' });
+
+  it('refuses to open for another period than the page header shows', async () => {
+    stubApi(routes);
+    inRouter(<StorageCenterForm centerId={null} periodId="another-period" {...rights} />);
+
+    expect(await screen.findByText(/دورهٔ مالی|دوره/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ذخیره' })).toBeNull();
+  });
+
+  it('keeps the files that still wait when the newer version is loaded', async () => {
+    let uploads = 0;
+    let puts = 0;
+    let reads = 0;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': () => ({ status: 200, body: detail((reads += 1) === 1 ? {} : { rowVersion: 'v3', name: 'مرکز تازه' }) }),
+      'PUT /api/v1/inventory/storage-centers/c1': () =>
+        (puts += 1) === 2 ? { status: 409, body: { detail: 'inventory_concurrency_conflict' } } : { status: 200, body: detail({ rowVersion: 'v2' }) },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': () => ((uploads += 1) === 1 ? { status: 429, body: {} } : { status: 204 }),
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+    expect(await screen.findByRole('heading', { name: 'مرکز تازه' })).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(2));
+    const posts = sent(api, 'POST') as { uploadId: string }[];
+    expect(posts[1]!.uploadId).toBe(posts[0]!.uploadId);
+  });
+
+  it('reloads the already stored record of a new form instead of blanking it', async () => {
+    const api = stubApi({
+      ...routes,
+      'POST /api/v1/inventory/storage-centers': { status: 200, body: detail() },
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ rowVersion: 'v3', name: 'مرکز تغییرکرده' }) },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+      'POST /api/v1/inventory/storage-centers/c1/attachments': { status: 429, body: {} },
+    });
+    const user = userEvent.setup();
+    form(null);
+
+    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
+    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await attach(user);
+    await user.click(save());
+    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    await user.click(save());
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+
+    expect(await screen.findByRole('heading', { name: 'مرکز تغییرکرده' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
+    await user.click(save());
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v3', name: 'مرکز تغییرکرده' });
+  });
+
+  it('never moves queued work to the period another browser tab switched to', async () => {
+    let switched = false;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options(switched ? { periodId: 'p2' } : {}) }),
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_context_changed' } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    switched = true;
+    storageChanged();
+    expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0]).toMatchObject({ periodId: 'p1' });
+    expect(sent(api, 'POST')).toHaveLength(0);
+  });
+
+  it('does not adopt another period when the newer version is loaded', async () => {
+    let switched = false;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options(switched ? { periodId: 'p2' } : {}) }),
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() },
+      'PUT /api/v1/inventory/storage-centers/c1': { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
+    });
+    const user = userEvent.setup();
+    form('c1');
+
+    await attach(user);
+    await user.click(save());
+    switched = true;
+    await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
+    expect(await screen.findByText(/شرکت یا دوره مالی فعال تغییر کرده است/)).toBeTruthy();
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+    expect(sent(api, 'PUT')[1]).toMatchObject({ periodId: 'p1' });
+  });
+
+  it('closes the file picker for a user who may create but not edit', async () => {
+    stubApi(routes);
+    const user = userEvent.setup();
+    form(null, { canEdit: false });
+
+    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+
+    expect((document.querySelector('input[type="file"]') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+  });
+});
+
+describe('RegionsPage', () => {
+  const page = () => inRouter(<RegionsPage canCreate canEdit canDelete onUnauthenticated={() => true} />);
+
+  it('folds a branch and adds a child of the next level with the plus button', async () => {
+    const api = stubApi({ ...routes, 'POST /api/v1/inventory/regions': { status: 200, body: region('r3', 'r1', 'کرج', 'county') } });
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'بستن مرکزی' }));
+    expect(screen.queryByRole('button', { name: 'تهران' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'افزودن زیرمجموعهٔ مرکزی' }));
+    expect((screen.getByRole('combobox', { name: 'نوع منطقه *' }) as HTMLSelectElement).value).toBe('county');
+    await user.type(screen.getByRole('textbox', { name: 'عنوان منطقه *' }), 'کرج');
+    await user.type(screen.getByRole('textbox', { name: 'پیش‌شماره' }), '۰۲۶');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() =>
+      expect(sent(api, 'POST')).toEqual([
+        { periodId: 'p1', parentId: 'r1', name: 'کرج', type: 'county', code: '', secondName: '', abbreviation: '', phonePrefix: '026', assetCode: '' },
+      ]),
+    );
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('never sends a newer row version with the fields of an older one', async () => {
+    let regionsNow = regions;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/options': () => ({ status: 200, body: options({ regions: regionsNow }) }),
+      'PUT /api/v1/inventory/regions/r1': () => {
+        regionsNow = [{ ...regions[0]!, name: 'نام دیگری', rowVersion: 'v9' }, regions[1]!];
+        return { status: 409, body: { detail: 'inventory_concurrency_conflict' } };
+      },
+    });
+    const user = userEvent.setup();
+    page();
+
+    await user.type(await screen.findByRole('textbox', { name: 'عنوان منطقه *' }), ' نو');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent(api, 'PUT').length).toBe(2));
+    expect((sent(api, 'PUT')[1] as { rowVersion: string }).rowVersion).toBe(regions[0]!.rowVersion);
+  });
+
+  it('lets a refused deletion be acknowledged', async () => {
+    stubApi({ ...routes, 'POST /api/v1/inventory/regions/r2/delete': { status: 409, body: { detail: 'storage_region_in_use' } } });
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'حذف تهران' }));
+    await user.click(screen.getByRole('button', { name: 'حذف' }));
+    await user.click(await screen.findByRole('button', { name: 'متوجه شدم' }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks before leaving unsaved changes, keeps a parent from deletion and searches the tree', async () => {
+    const api = stubApi(routes);
+    const user = userEvent.setup();
+    page();
+
+    await user.click(await screen.findByRole('button', { name: 'حذف مرکزی' }));
+    expect(screen.getByText('ابتدا زیرمجموعه‌های «مرکزی» را حذف کنید.')).toBeTruthy();
+
+    await user.type(screen.getByRole('textbox', { name: 'عنوان منطقه *' }), ' نو');
+    await user.click(screen.getByRole('button', { name: 'تهران' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'کنار گذاشتن' }));
+    expect((screen.getByRole('textbox', { name: 'عنوان منطقه *' }) as HTMLInputElement).value).toBe('تهران');
+
+    await user.type(screen.getByRole('textbox', { name: 'جستجوی منطقه' }), 'تهر');
+    expect(screen.getByRole('button', { name: 'مرکزی' })).toBeTruthy();
+    expect(sent(api, 'POST')).toEqual([]);
+  });
+});

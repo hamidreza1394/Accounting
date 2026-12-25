@@ -85,6 +85,7 @@ public static class ApiEndpoints
                 api.MapWorkContextEndpoints();
                 api.MapTradeEndpoints();
                 api.MapInventorySettingsEndpoints();
+                api.MapStorageCenterEndpoints();
                 api.MapCustomerBoundaryEndpoints();
                 api.MapGet("/provisioning/enrollment/antiforgery", GetAntiforgeryToken)
                         .AllowAnonymous()

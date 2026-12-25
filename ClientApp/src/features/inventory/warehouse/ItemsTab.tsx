@@ -1,0 +1,293 @@
+import { useState } from 'react';
+import { fa, latinDigits } from '../storage/formModel';
+import { fold } from '../storage/listModel';
+import { Icon } from '../storage/icons';
+import { itemName, type WarehouseItem } from './api';
+
+export type ItemsTabProps = {
+  items: WarehouseItem[];
+  change: (items: WarehouseItem[]) => void;
+  readOnly: boolean;
+  /** Opens the bulk dialog; `products` preselects items for «افزودن به انبارهای دیگر». */
+  openBulk: (mode: 'pick' | 'codes', products?: WarehouseItem[]) => void;
+  print: () => void;
+  notify: (message: string) => void;
+};
+
+const extraColumns = [
+  ['place', 'محل'],
+  ['limits', 'حداقل / حداکثر'],
+  ['others', 'انبارهای دیگر'],
+] as const;
+
+/** A cell that starts like a formula is quoted, so a spreadsheet never runs it. */
+const cell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
+
+export function itemsCsv(items: readonly WarehouseItem[]): string {
+  const head = ['کد کالا', 'عنوان کالا', 'محل', 'حداقل', 'حداکثر'];
+  const rows = items.map((item) => [item.code, item.name, item.location, item.minQuantity, item.maxQuantity]);
+  return `\uFEFF${[head, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')}`;
+}
+
+export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: ItemsTabProps) {
+  const [useLocations, setUseLocations] = useState(true);
+  /** `null` means every item of the warehouse. */
+  const [place, setPlace] = useState<string | null>(null);
+  /** Places named here before an item was put in them; a place is stored only through its items. */
+  const [added, setAdded] = useState<string[]>([]);
+  const [naming, setNaming] = useState<{ old: string | null; name: string } | null>(null);
+  const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [columnsOpen, setColumnsOpen] = useState(false);
+
+  const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
+  const query = fold(search);
+  const shown = items.filter(
+    (item) => (place === null || !useLocations || item.location === place) && (!query || fold(`${item.code} ${item.name}`).includes(query)),
+  );
+  const chosen = items.filter((item) => picked.has(item.productId));
+  const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
+  const patch = (productId: string, next: Partial<WarehouseItem>) =>
+    change(items.map((item) => (item.productId === productId ? { ...item, ...next } : item)));
+
+  const saveName = () => {
+    if (!naming || readOnly) return;
+    const name = naming.name.trim();
+    if (!name) return;
+    if (naming.old === null) {
+      setAdded((current) => [...current, name]);
+    } else {
+      change(items.map((item) => (item.location === naming.old ? { ...item, location: name } : item)));
+      setAdded((current) => current.map((entry) => (entry === naming.old ? name : entry)));
+    }
+    setPlace(name);
+    setNaming(null);
+  };
+  const removePlace = () => {
+    if (place === null) return;
+    change(items.map((item) => (item.location === place ? { ...item, location: '' } : item)));
+    setAdded((current) => current.filter((entry) => entry !== place));
+    setPlace(null);
+  };
+  const move = (target: string) => {
+    change(items.map((item) => (picked.has(item.productId) ? { ...item, location: target } : item)));
+    notify(`${fa(chosen.length)} کالا جابه‌جا شد؛ با «ذخیره» ثبت می‌شود.`);
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([itemsCsv(shown)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'warehouse-items.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-5">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={useLocations} onChange={(event) => setUseLocations(event.target.checked)} />
+          استفاده از جانمایی
+        </label>
+        {['کالا در سطح میانی', 'هر کالا در چند محل'].map((label) => (
+          <label key={label} className="flex items-center gap-2 opacity-60" title="در مرحلهٔ بعد">
+            <input type="checkbox" disabled />
+            {label}
+          </label>
+        ))}
+      </div>
+      <div className="flex flex-col gap-3 lg:flex-row">
+        {useLocations ? (
+          <div className="panel flex flex-col gap-1 p-2 lg:w-60">
+            {[null, ...places].map((name) => (
+              <button key={name ?? ''} type="button" className="mi" aria-pressed={place === name} onClick={() => setPlace(name)}>
+                <span className={place === name ? 'flex-1 font-bold' : 'flex-1'}>{name ?? 'همهٔ کالاهای انبار'}</span>
+                <span className="n">{fa(name === null ? items.length : items.filter((item) => item.location === name).length)}</span>
+              </button>
+            ))}
+            <div className="flex gap-1 border-t border-[var(--sc-line)] pt-1">
+              <button type="button" className="ib" aria-label="افزودن محل" title="افزودن محل" disabled={readOnly} onClick={() => setNaming({ old: null, name: '' })}>
+                <Icon name="plus" />
+                محل
+              </button>
+              <button type="button" className="ib" aria-label="ویرایش محل" title="ویرایش محل" disabled={readOnly || place === null} onClick={() => setNaming({ old: place, name: place ?? '' })}>
+                <Icon name="edit" />
+              </button>
+              <button type="button" className="ib danger" aria-label="حذف محل" title="حذف محل" disabled={readOnly || place === null} onClick={removePlace}>
+                <Icon name="trash" />
+              </button>
+            </div>
+            {naming ? (
+              <div className="flex gap-1">
+                <input
+                  className="in"
+                  aria-label="نام محل"
+                  maxLength={100}
+                  value={naming.name}
+                  disabled={readOnly}
+                  onChange={(event) => setNaming({ ...naming, name: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') saveName();
+                    if (event.key === 'Escape') setNaming(null);
+                  }}
+                />
+                <button type="button" className="btn" aria-label="ثبت محل" disabled={readOnly} onClick={saveName}>
+                  <Icon name="check" />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="panel min-w-0 flex-1">
+          <div className="bar" role="toolbar" aria-label="عملیات کالاهای انبار">
+            <button type="button" className="btn pri" disabled={readOnly} onClick={() => openBulk('pick')}>
+              <Icon name="package" size={17} />
+              افزودن گروهی کالا
+            </button>
+            {useLocations ? (
+              <label className="flex items-center gap-1">
+                <Icon name="boxes" />
+                <select className="in w-36" aria-label="انتقال به محل دیگر" disabled={readOnly || chosen.length === 0} value="" onChange={(event) => move(event.target.value === 'none' ? '' : event.target.value.slice(3))}>
+                  <option value="">انتقال محل</option>
+                  <option value="none">بدون محل</option>
+                  {places.map((name) => (
+                    // Prefixed, so no place name can be taken for one of the two entries above.
+                    <option key={name} value={`at:${name}`}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <button
+              type="button"
+              className="ib"
+              title="برداشتن از انبار"
+              disabled={readOnly || chosen.length === 0}
+              onClick={() => {
+                change(items.filter((item) => !picked.has(item.productId)));
+                setPicked(new Set());
+              }}
+            >
+              <Icon name="x" />
+              برداشتن
+            </button>
+            <span className="flex-1" />
+            <input className="in w-48" aria-label="جستجو در کالاهای انبار" placeholder="جستجوی کالا" value={search} onChange={(event) => setSearch(event.target.value)} />
+            <button type="button" className="ib" aria-label="خروجی Excel" title="خروجی Excel" disabled={shown.length === 0} onClick={download}>
+              <Icon name="export" />
+            </button>
+            <button type="button" className="ib" aria-label="ورود از Excel" title="ورود از Excel" disabled={readOnly} onClick={() => openBulk('codes')}>
+              <Icon name="import" />
+            </button>
+            <button type="button" className="ib" aria-label="ستون‌ها" title="ستون‌ها" aria-expanded={columnsOpen} onClick={() => setColumnsOpen((open) => !open)}>
+              <Icon name="columns" />
+            </button>
+            <button type="button" className="ib" aria-label="چاپ" title="چاپ" onClick={print}>
+              <Icon name="print" />
+            </button>
+          </div>
+          {columnsOpen ? (
+            <div className="flex flex-wrap gap-4 px-3 py-1.5" role="group" aria-label="ستون‌های کالا">
+              {extraColumns.map(([id, label]) => (
+                <label key={id} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={!hidden.has(id)}
+                    onChange={(event) => {
+                      const next = new Set(hidden);
+                      if (event.target.checked) next.delete(id);
+                      else next.add(id);
+                      setHidden(next);
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          ) : null}
+          <div className="scroll-x text-xs">
+            <table aria-label="کالاهای انبار" className="w-full border-collapse">
+              <thead>
+                <tr>
+                  <th scope="col" className="th w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="انتخاب همهٔ کالاها"
+                      checked={shown.length > 0 && shown.every((item) => picked.has(item.productId))}
+                      onChange={(event) => setPicked(new Set(event.target.checked ? shown.map((item) => item.productId) : []))}
+                    />
+                  </th>
+                  <th scope="col" className="th">کد کالا</th>
+                  <th scope="col" className="th">عنوان کالا</th>
+                  {show('place') ? <th scope="col" className="th">محل</th> : null}
+                  {show('limits') ? <th scope="col" className="th">حداقل / حداکثر</th> : null}
+                  {show('others') ? <th scope="col" className="th">انبارهای دیگر</th> : null}
+                  <th scope="col" className="th">
+                    <span className="sr-only">عملیات</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((item) => (
+                  <tr key={item.productId} className="row">
+                    <td className="td">
+                      <input
+                        type="checkbox"
+                        aria-label={itemName(item)}
+                        checked={picked.has(item.productId)}
+                        onChange={(event) => {
+                          const next = new Set(picked);
+                          if (event.target.checked) next.add(item.productId);
+                          else next.delete(item.productId);
+                          setPicked(next);
+                        }}
+                      />
+                    </td>
+                    <td className="td" dir="ltr">
+                      {item.code}
+                    </td>
+                    <td className="td">
+                      <b>{itemName(item)}</b>
+                    </td>
+                    {show('place') ? <td className="td">{item.location || '—'}</td> : null}
+                    {show('limits') ? (
+                      <td className="td">
+                        <span className="flex items-center gap-1">
+                          {(['minQuantity', 'maxQuantity'] as const).map((key) => (
+                            <input
+                              key={key}
+                              className="in w-20"
+                              dir="ltr"
+                              inputMode="decimal"
+                              aria-label={`${key === 'minQuantity' ? 'حداقل' : 'حداکثر'} ${itemName(item)}`}
+                              disabled={readOnly}
+                              value={item[key]}
+                              onChange={(event) => {
+                                const value = latinDigits(event.target.value).replace('٫', '.');
+                                if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item.productId, { [key]: value });
+                              }}
+                            />
+                          ))}
+                        </span>
+                      </td>
+                    ) : null}
+                    {show('others') ? <td className="td">{item.otherWarehouses.join('، ') || '—'}</td> : null}
+                    <td className="td">
+                      <button type="button" className="ib" aria-label={`افزودن ${itemName(item)} به انبارهای دیگر`} title="افزودن به انبارهای دیگر" disabled={readOnly} onClick={() => openBulk('pick', [item])}>
+                        <Icon name="plus" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {shown.length === 0 ? <div className="empty">{items.length === 0 ? 'هنوز کالایی در این انبار نیست.' : 'کالایی در این محل یا با این جستجو نیست.'}</div> : null}
+          <div className="px-3 py-1.5 text-xs text-[var(--sc-muted)]">{fa(shown.length)} کالا</div>
+        </div>
+      </div>
+    </div>
+  );
+}

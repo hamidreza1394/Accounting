@@ -4,6 +4,7 @@ import { ContractError, TimeoutError } from './api';
 
 const byCode: Record<string, string> = {
   inventory_concurrency_conflict: 'کاربر دیگری تنظیمات را تغییر داده است؛ اطلاعات تازه را بارگذاری کنید.',
+  inventory_code_length_locked: 'مرکز نگهداری یا انبار تعریف شده است و طول کد آن‌ها قابل تغییر نیست.',
   inventory_structure_locked: 'به‌دلیل استفاده از ساختار در کالاهای ثبت‌شده، این تغییر مجاز نیست.',
   inventory_request_too_large: 'حجم تنظیمات ارسالی بیش از حد مجاز است.',
   inventory_context_changed: 'شرکت یا دوره مالی فعال تغییر کرده است؛ صفحه را تازه کنید.',

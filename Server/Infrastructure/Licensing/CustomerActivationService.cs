@@ -304,7 +304,7 @@ public sealed class CustomerActivationService
 
     /// <param name="ExpiredSnapshotAccepted">
     /// The file's revocation snapshot has already expired and is accepted only because the license tolerates it
-    /// (D-163): reported in the log and the activation audit, never silently.
+    /// (D-165): reported in the log and the activation audit, never silently.
     /// </param>
     private sealed record CheckedBundle(
         LicensePayload License,
@@ -566,7 +566,7 @@ public sealed class CustomerActivationService
         // Read only after the signature check above. Applying it would leave a revocation state and no license.
         if (SnapshotRevokes(bundle.RevocationSnapshot!, license.LicenseId))
             return ("license_revoked", null);
-        // Only the tolerance (D-163) lets an expired snapshot through the check above; that acceptance is reported.
+        // Only the tolerance (D-165) lets an expired snapshot through the check above; that acceptance is reported.
         var expiredSnapshotAccepted = tolerateExpired &&
             TryReadSnapshotInstant(bundle.RevocationSnapshot!, "expiresAtUtc", out var snapshotExpiresAt) &&
             snapshotExpiresAt <= _timeProvider.GetUtcNow();
@@ -683,7 +683,7 @@ public sealed class CustomerActivationService
         // the binding publishes, so it can only run once that key and binding exist (the key provisioner has
         // already proven the key signs). What a refusal here leaves behind is the provisional, secret-free binding
         // and the local keys: both are reused unchanged by the next attempt with the same file, and until a
-        // license row exists another genuine file may still replace the binding (D-164).
+        // license row exists another genuine file may still replace the binding (D-166).
         var signerError = await _provisioningApply.CheckAcknowledgementSignerAsync(cancellationToken);
         if (signerError is not null)
         {
@@ -697,7 +697,7 @@ public sealed class CustomerActivationService
         // ---- ordered, idempotent steps (D-142 decision 3) ----
         if (checkedBundle.ExpiredSnapshotAccepted)
             _logger.LogWarning(
-                "First activation accepts an EXPIRED offline revocation snapshot because the license is perpetual and Dedicated (D-163). " +
+                "First activation accepts an EXPIRED offline revocation snapshot because the license is perpetual and Dedicated (D-165). " +
                 "Revocations issued after that snapshot take effect only when a newer snapshot is imported. LicenseSequence={LicenseSequence}.",
                 license.Sequence);
         var revocation = await RunRevocationStepAsync(

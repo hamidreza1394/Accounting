@@ -12,7 +12,7 @@ import { deriveSetupGroups, deriveStepState } from '@/lib/customerSetupGroups';
 import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import {
-  SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
+  SELECTION_CHANGED_MESSAGE, SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
   progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
 } from '@/lib/customerSetup';
 import { VendorApiError, commonStatusMessage, correlationIdOf, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
@@ -124,7 +124,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   // Licenses already sent to automatic issuance; kept here because the step unmounts on navigation.
   const autoIssuedLicenses = useRef(new Set<string>());
   // One automatic license-to-installation binding per pair, kept here for the same reason.
-  const bindingAttempts = useRef(new Map<string, Promise<unknown>>());
+  const bindingAttempts = useRef(new Map<string, BindingAttempt>());
   const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canManageContracts = permissions.includes('vendor.contracts.manage');
@@ -674,13 +674,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
-                onBindingChanged={notifyLicenseBindingChanged} attempts={bindingAttempts.current} />}
+                onBindingChanged={notifyLicenseBindingChanged} onRefreshSetup={refreshSetup} attempts={bindingAttempts.current} />}
             </>}
 
             {viewStep === 5 && setup && setup.installationId && setup.licenseId &&
               <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
-                onBindingChanged={notifyLicenseBindingChanged} attempts={bindingAttempts.current} />}
+                onBindingChanged={notifyLicenseBindingChanged} onRefreshSetup={refreshSetup} attempts={bindingAttempts.current} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()}
               licenseBindingRevision={licenseBindingRevision} autoIssued={autoIssuedLicenses.current} />}
@@ -863,11 +863,18 @@ function bindingErrorMessage(status: number, code: string): string {
   if (code === 'installation_license_exists') return 'برای این نصب لایسنس دیگری ثبت شده است.';
   if (code === 'stale_row_version') return 'لایسنس هم‌زمان تغییر کرده است.';
   if (code === 'license_not_editable_after_draft') return 'این لایسنس دیگر پیش‌نویس نیست.';
+  if (code === 'setup_selection_changed') return SELECTION_CHANGED_MESSAGE;
+  if (code === 'installation_inactive') return 'این نصب غیرفعال است؛ آن را فعال کنید یا در مرحلهٔ ۴ نصب دیگری انتخاب کنید.';
+  if (code === 'installation_customer_mismatch') return 'این نصب دیگر برای این مشتری وجود ندارد؛ در مرحلهٔ ۴ نصب دیگری انتخاب کنید.';
   return commonStatusMessage(status) ?? 'اتصال لایسنس به نصب ناموفق بود.';
 }
 
-/** The existing license update with only the installation filled in; every other field is sent back as read. */
-function bindLicense(license: LicenseRow, installationId: string): Promise<unknown> {
+/** The existing license update with only the installation filled in; every other field is sent back as read.
+ * The setup is named so the server can refuse if it no longer selects this installation. */
+/** One automatic binding request, remembered across remounts of the step. */
+type BindingAttempt = { request: Promise<unknown>; version: LicenseRow['rowVersion']; succeeded: boolean };
+
+function bindLicense(license: LicenseRow, installationId: string, setupId: string): Promise<unknown> {
   return sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}`, 'PUT', {
     contractId: license.contractId,
     installationId,
@@ -880,6 +887,7 @@ function bindLicense(license: LicenseRow, installationId: string): Promise<unkno
     validFromUtc: license.validFromUtc,
     validUntilUtc: license.validUntilUtc,
     rowVersion: license.rowVersion,
+    setupId,
   }, bindingErrorMessage);
 }
 
@@ -888,9 +896,9 @@ function bindLicense(license: LicenseRow, installationId: string): Promise<unkno
  * installation before issuance. An unissued draft without any installation is bound automatically, once;
  * a license that already points elsewhere is only changed by the operator through the edit form.
  */
-function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged, attempts }: {
+function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged, onRefreshSetup, attempts }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canManage: boolean; permissions: string[];
-  onBindingChanged: () => void; attempts: Map<string, Promise<unknown>>;
+  onBindingChanged: () => void; onRefreshSetup: () => Promise<void>; attempts: Map<string, BindingAttempt>;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [editing, setEditing] = useState(false);
@@ -911,34 +919,49 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
     license.id === setup.licenseId && license.status === 'Draft' && !license.installationId &&
     !license.lastIssuedSequence && license.formatVersion !== 3 && Boolean(license.rowVersion);
   const attemptKey = automatic ? `${license.id}:${setup.installationId}` : '';
+  // Kept apart from attemptKey: a failed license read empties that one, and a retry must still find the attempt.
+  const lastAttemptKey = useRef('');
   useEffect(() => {
     if (!attemptKey) return;
     let active = true;
+    setFailure('');
+    lastAttemptKey.current = attemptKey;
     let attempt = attempts.get(attemptKey);
-    if (!attempt) {
-      attempt = bindLicense(license!, setup.installationId!);
-      attempts.set(attemptKey, attempt);
+    // A binding that succeeded and was cleared again shows up as a newer, unbound version of the license.
+    if (!attempt || (attempt.succeeded && attempt.version !== license!.rowVersion)) {
+      const sent: BindingAttempt = { version: license!.rowVersion, succeeded: false,
+        request: bindLicense(license!, setup.installationId!, setup.id) };
+      sent.request.then(() => { sent.succeeded = true; }, () => {});
+      attempts.set(attemptKey, attempt = sent);
     }
-    attempt.then(
+    attempt.request.then(
       () => { if (active) { setReload(value => value + 1); onBindingChanged(); } },
-      (reason: unknown) => { if (active) setFailure(errorMessageOf(reason, 'اتصال لایسنس به نصب ناموفق بود.')); });
+      (reason: unknown) => {
+        if (!active) return;
+        setFailure(errorMessageOf(reason, 'اتصال لایسنس به نصب ناموفق بود.'));
+        // An identical request may have bound it first; only the server's own record can say so.
+        if (reason instanceof VendorApiError && reason.code === 'stale_row_version') setReload(value => value + 1);
+      });
     return () => { active = false; };
     // Keyed by the pair alone: a re-render must never send the update again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attemptKey]);
 
-  function retry() {
-    attempts.delete(attemptKey);
+  async function retry() {
+    const key = lastAttemptKey.current;
     setFailure('');
     setLoadFailed(false);
-    // The license is read again first, so the retry carries its current version.
+    // Both are read again before anything is sent: the setup may select another installation by now,
+    // and the retry must carry the license's current version.
     setLicense(null);
+    await onRefreshSetup();
+    attempts.delete(key);
     setReload(value => value + 1);
   }
 
   if (loadFailed) {
     return <InlineAlert variant="error" title="وضعیت لایسنس خوانده نشد"
-      action={<Button type="button" size="sm" variant="outline" onClick={retry}>تلاش دوباره</Button>}>اتصال لایسنس به نصب بررسی نشد.</InlineAlert>;
+      action={<Button type="button" size="sm" variant="outline" onClick={() => void retry()}>تلاش دوباره</Button>}>اتصال لایسنس به نصب بررسی نشد.</InlineAlert>;
   }
   if (!license || license.installationId === setup.installationId) return null;
   if (license.status !== 'Draft') {
@@ -950,15 +973,15 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
   return <div className="space-y-3">
     {failure
       ? <InlineAlert variant="error" title="اتصال خودکار لایسنس به این نصب ناموفق بود"
-          action={<Button type="button" size="sm" variant="outline" onClick={retry}>تلاش دوباره</Button>}>{failure}</InlineAlert>
+          action={<Button type="button" size="sm" variant="outline" onClick={() => void retry()}>تلاش دوباره</Button>}>{failure}</InlineAlert>
       : <InlineAlert variant="warning" title="لایسنس هنوز به این نصب متصل نیست">
           لایسنس صادرشده به یک نصب مشخص گره می‌خورد؛ پیش از درخواست صدور، لایسنس پیش‌نویس را به همین نصب متصل کنید.
         </InlineAlert>}
     {!readOnly && canManage && !editing && <Button type="button" variant="outline" onClick={() => setEditing(true)}>اتصال لایسنس پیش‌نویس به این نصب</Button>}
-    {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }}
+    {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }} setupId={setup.id}
       canReadCustomers={permissions.includes('vendor.customers.read')} canReadContracts={permissions.includes('vendor.contracts.read')}
       canReadInstallations={permissions.includes('vendor.installations.read')}
-      onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); setReload(value => value + 1); onBindingChanged(); }} />}
+      onCancel={() => { setEditing(false); setReload(value => value + 1); void onRefreshSetup(); }} onSaved={() => { setEditing(false); setReload(value => value + 1); onBindingChanged(); }} />}
   </div>;
 }
 
@@ -976,6 +999,8 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
   const [reload, setReload] = useState(0);
   const verified = isStepVerified(setup, 5);
   const installationMatches = Boolean(setup.installationId && license?.installationId === setup.installationId);
+  // Sent with the request and the decision, so the server signs only what an open setup still selects.
+  const selectionGuard = setup.status === 'InProgress' ? { setupId: setup.id } : {};
 
   async function getPendingApproval(licenseId: string): Promise<PendingSetupApproval | null> {
     const response = await fetch(
@@ -1059,7 +1084,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
         try {
           approval = await sendJson<PendingSetupApproval>(
             `/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
-            { action: 'issue', rowVersion: license.rowVersion }, issuanceRequestErrorMessage);
+            { action: 'issue', rowVersion: license.rowVersion, ...selectionGuard }, issuanceRequestErrorMessage);
         } catch (reason) {
           // A request may have committed even if its response was lost. Recover that exact row.
           const recovered = await getPendingApproval(license.id);
@@ -1089,7 +1114,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
 
       await sendJson(
         `/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`, 'POST',
-        { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز' },
+        { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز', ...selectionGuard },
         issuanceRequestErrorMessage);
       setPendingApproval(null);
       setMessage('درخواست صدور توسط همین کاربر مجاز تأیید شد؛ امضای لایسنس در سرور انجام شد.');
@@ -1109,6 +1134,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
         // Preserve the original actionable error; the next explicit retry reloads server state.
       }
       setErrorFrom(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.');
+      if (reason instanceof VendorApiError && reason.code === 'setup_selection_changed') onRefresh();
     } finally {
       issuing.current = false;
       setBusy(false);

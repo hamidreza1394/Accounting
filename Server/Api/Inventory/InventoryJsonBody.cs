@@ -12,11 +12,11 @@ internal static class InventoryJsonBody
 	/// <summary>The largest valid form (10 attributes of 200 values each) stays well below this.</summary>
 	public const int MaxBodyBytes = 1024 * 1024;
 
-	public static async Task<(T? Value, IResult? Error)> ReadAsync<T>(HttpContext httpContext)
+	public static async Task<(T? Value, IResult? Error)> ReadAsync<T>(HttpContext httpContext, int maxBytes = MaxBodyBytes)
 		where T : class
 	{
 		var request = httpContext.Request;
-		if (request.ContentLength > MaxBodyBytes)
+		if (request.ContentLength > maxBytes)
 		{
 			return (null, TooLarge());
 		}
@@ -26,7 +26,7 @@ internal static class InventoryJsonBody
 		int read;
 		while ((read = await request.Body.ReadAsync(chunk, httpContext.RequestAborted)) > 0)
 		{
-			if (buffer.Length + read > MaxBodyBytes)
+			if (buffer.Length + read > maxBytes)
 			{
 				return (null, TooLarge());
 			}

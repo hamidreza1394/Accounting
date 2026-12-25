@@ -70,6 +70,19 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyOrganizationalUnit> CompanyOrganizationalUnits { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyPosition> CompanyPositions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryCodingSettings> InventoryCodingSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryRegion> InventoryRegions { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenter> StorageCenters { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDock> StorageCenterDocks { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.Warehouse> Warehouses { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockWarehouse> StorageCenterDockWarehouses { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterNote> StorageCenterNotes { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterMessage> StorageCenterMessages { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterAttachment> StorageCenterAttachments { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryWarehouseType> InventoryWarehouseTypes { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseItem> WarehouseItems { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseNote> WarehouseNotes { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseMessage> WarehouseMessages { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseAttachment> WarehouseAttachments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployee> CompanyEmployees { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeeAssignment> CompanyEmployeeAssignments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }

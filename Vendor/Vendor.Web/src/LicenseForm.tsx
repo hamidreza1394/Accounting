@@ -74,6 +74,8 @@ type LicenseFormProps = {
   canReadContracts: boolean;
   canReadInstallations: boolean;
   onCancel: () => void;
+  /** Set by the setup wizard: the server refuses the edit if that setup no longer selects the chosen installation. */
+  setupId?: string;
   /** Receives `{ id, rowVersion }` from the server response when available. */
   onSaved: (saved?: SavedRecord) => void;
   /** Creates the license for this known customer without loading the customer list (setup wizard). */
@@ -182,6 +184,8 @@ function errorMessage(status: number, code: string): string {
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
   if (status === 409 && code === 'idempotency_key_mismatch') return 'درخواست تکراری با اطلاعات متفاوت دریافت شد؛ فرم را بررسی و دوباره ثبت کنید.';
   if (status === 409 && code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ فهرست را تازه‌سازی و دوباره تلاش کنید.';
+  if (status === 409 && code === 'setup_selection_changed') return 'نصب انتخاب‌شده با انتخاب فعلی این راه‌اندازی یکی نیست؛ فرم را ببندید و دوباره باز کنید.';
+  if (status === 409 && code === 'installation_inactive') return 'نصب انتخاب‌شده غیرفعال است؛ آن را فعال کنید یا نصب دیگری انتخاب کنید.';
   if (status === 409 && code === 'license_not_editable_after_draft') return 'لایسنس از وضعیت پیش‌نویس خارج شده و دیگر قابل ویرایش نیست.';
   if (status === 429) return 'تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.';
   if (status >= 500) return 'خطای داخلی سامانه رخ داد. جزئیات حساس نمایش داده نمی‌شود.';
@@ -194,7 +198,7 @@ function responseError(status: number, code: string) {
 
 export function LicenseForm({
   initial, canReadCustomers, canReadContracts, canReadInstallations, onCancel, onSaved,
-  fixedCustomer, initialContractId, initialInstallationId, createLabel, initialDraft, onDraftChange,
+  fixedCustomer, initialContractId, initialInstallationId, createLabel, initialDraft, onDraftChange, setupId,
 }: LicenseFormProps) {
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const editing = Boolean(initial?.id);
@@ -681,6 +685,7 @@ export function LicenseForm({
         validUntilUtc: validUntilUtc ? asUtcDate(validUntilUtc) : null,
         ...(editing && limitChangeReason.trim() ? { limitChangeReason: limitChangeReason.trim() } : {}),
         ...(editing ? { rowVersion: initial?.rowVersion ?? '' } : {}),
+        ...(editing && setupId ? { setupId } : {}),
       };
       const response = await fetch(editing ? `/api/vendor/licenses/${initial!.id}` : '/api/vendor/licenses/', {
         method: editing ? 'PUT' : 'POST',

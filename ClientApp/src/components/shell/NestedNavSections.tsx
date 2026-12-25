@@ -14,6 +14,9 @@ export type NestedNavLeaf = {
   /** Consecutive leaves with the same section name form one collapsible section. */
   section?: string;
   sectionIcon?: LucideIcon;
+  /** A second fold inside a section; consecutive leaves with the same name share it. */
+  subsection?: string;
+  subsectionIcon?: LucideIcon;
 };
 
 /** Sub-menu icon: one uniform, slightly smaller glyph (no per-item colour). */
@@ -25,8 +28,7 @@ export function SubNavIcon({ icon: Icon }: { icon: LucideIcon }) {
   );
 }
 
-function SubLink({ leaf, pathname, onNavigate }: { leaf: NestedNavLeaf & { to: string }; pathname: string; onNavigate: () => void }) {
-  const active = isActivePath(pathname, leaf.to);
+function SubLink({ leaf, active, onNavigate }: { leaf: NestedNavLeaf & { to: string }; active: boolean; onNavigate: () => void }) {
   return (
     <Link
       to={leaf.to}
@@ -81,56 +83,85 @@ export function NestedNavSections({
   // active route (highlight only) stays independent of what is expanded.
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
 
+  // Only the most specific route is highlighted: «…/new» must not also light up the list it lives under.
+  const activeTo = leaves
+    .flatMap((leaf) => (leaf.to !== undefined && isActivePath(pathname, leaf.to) ? [leaf.to] : []))
+    .sort((a, b) => b.length - a.length)[0];
+
   const renderLeaf = (leaf: NestedNavLeaf) =>
     leaf.to ? (
       <li key={leaf.label}>
-        <SubLink leaf={{ ...leaf, to: leaf.to }} pathname={pathname} onNavigate={onNavigate} />
+        <SubLink leaf={{ ...leaf, to: leaf.to }} active={leaf.to === activeTo} onNavigate={onNavigate} />
       </li>
     ) : (
       <li key={leaf.label}>{DisabledLeaf({ leaf, nested: true })}</li>
     );
+
+  const renderFold = (key: string, name: string, Icon: LucideIcon | undefined, inside: NestedNavLeaf[], content: ReactNode) => {
+    const open = openSections[key] !== false;
+    const sectionId = `nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`;
+    const active = inside.some((leaf) => leaf.to !== undefined && leaf.to === activeTo);
+    const disabled = inside.every((leaf) => leaf.to === undefined);
+    return (
+      <li key={key} className="faranou-nav-section-item">
+        {disabled ? (
+          <div aria-disabled="true" className="faranou-nav-disabled faranou-nav-leaf faranou-nav-leaf--sub">
+            {Icon ? <SubNavIcon icon={Icon} /> : null}
+            <span className="min-w-0 flex-1 text-start">{name}</span>
+            <span className="faranou-nav-soon-badge">به‌زودی</span>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="faranou-nav-section-toggle"
+              aria-expanded={open}
+              aria-controls={sectionId}
+              onClick={() => setOpenSections((previous) => ({ ...previous, [key]: previous[key] === false }))}
+            >
+              {Icon ? <SubNavIcon icon={Icon} /> : null}
+              <span className="min-w-0 flex-1 text-start">{name}</span>
+              {active && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
+              <ChevronDown size={14} className={'faranou-nav-chevron' + (open ? ' faranou-nav-chevron--open' : '')} aria-hidden="true" />
+            </button>
+            {open ? (
+              <ul id={sectionId} className="faranou-nav-leaf-list">
+                {content}
+              </ul>
+            ) : null}
+          </>
+        )}
+      </li>
+    );
+  };
+
+  /** A section's content: its own leaves, with each run sharing a subsection folded one level deeper. */
+  const renderSection = (sectionKey: string, inside: NestedNavLeaf[]) => {
+    const nodes: ReactNode[] = [];
+    for (let i = 0; i < inside.length; ) {
+      const leaf = inside[i]!;
+      if (!leaf.subsection) {
+        nodes.push(renderLeaf(leaf));
+        i += 1;
+        continue;
+      }
+      let end = i + 1;
+      while (inside[end]?.subsection === leaf.subsection) end += 1;
+      const run = inside.slice(i, end);
+      nodes.push(
+        renderFold(`${sectionKey}::${leaf.subsection}`, leaf.subsection, run.find((item) => item.subsectionIcon)?.subsectionIcon, run, run.map(renderLeaf)),
+      );
+      i = end;
+    }
+    return nodes;
+  };
 
   return (
     <>
       {toBlocks(leaves).map((block) => {
         if (!block.section) return block.leaves.map(renderLeaf);
         const key = `${groupLabel}::${block.section}`;
-        const open = openSections[key] !== false;
-        const sectionId = `nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`;
-        const SectionIcon = block.icon;
-        const active = block.leaves.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to));
-        const disabled = block.leaves.every((leaf) => leaf.to === undefined);
-        return (
-          <li key={key} className="faranou-nav-section-item">
-            {disabled ? (
-              <div aria-disabled="true" className="faranou-nav-disabled faranou-nav-leaf faranou-nav-leaf--sub">
-                {SectionIcon ? <SubNavIcon icon={SectionIcon} /> : null}
-                <span className="min-w-0 flex-1 text-start">{block.section}</span>
-                <span className="faranou-nav-soon-badge">به‌زودی</span>
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="faranou-nav-section-toggle"
-                  aria-expanded={open}
-                  aria-controls={sectionId}
-                  onClick={() => setOpenSections((previous) => ({ ...previous, [key]: previous[key] === false }))}
-                >
-                  {SectionIcon ? <SubNavIcon icon={SectionIcon} /> : null}
-                  <span className="min-w-0 flex-1 text-start">{block.section}</span>
-                  {active && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
-                  <ChevronDown size={14} className={'faranou-nav-chevron' + (open ? ' faranou-nav-chevron--open' : '')} aria-hidden="true" />
-                </button>
-                {open ? (
-                  <ul id={sectionId} className="faranou-nav-leaf-list">
-                    {block.leaves.map(renderLeaf)}
-                  </ul>
-                ) : null}
-              </>
-            )}
-          </li>
-        );
+        return renderFold(key, block.section, block.icon, block.leaves, renderSection(key, block.leaves));
       })}
     </>
   );

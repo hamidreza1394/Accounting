@@ -158,7 +158,7 @@ ${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
 ```powershell
 dotnet Server.dll --license-installation-key create
 # TPM اول امتحان می‌شود. اگر TPM قابل‌استفاده نباشد، فرمان با کد
-# software_provider_explicit_consent_required و ReasonCode متوقف می‌شود و هیچ کلیدی نمی‌سازد (D-164).
+# software_provider_explicit_consent_required و ReasonCode متوقف می‌شود و هیچ کلیدی نمی‌سازد (D-166).
 # کلید نرم‌افزاری هرگز خودکار ساخته نمی‌شود؛ فقط با رضایت صریح (مسیر B، یا همین فرمان با
 # پرچم --confirm-software-provider-risk که پس از شکست TPM، Software KSP را با ثبت رضایت می‌سازد).
 ```

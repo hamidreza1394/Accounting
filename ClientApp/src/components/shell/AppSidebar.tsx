@@ -27,6 +27,9 @@ import {
   Users,
   Wallet,
   type LucideIcon,
+  List,
+  ListTree,
+  Warehouse,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
 import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
@@ -57,6 +60,9 @@ type NavLeaf = {
   /** Consecutive leaves with the same name form one collapsible section; any of them may carry its icon. */
   section?: string;
   sectionIcon?: LucideIcon;
+  /** A second fold inside a section; consecutive leaves with the same name share it. */
+  subsection?: string;
+  subsectionIcon?: LucideIcon;
 };
 
 type NavGroup = {
@@ -91,12 +97,17 @@ export const navigation: NavEntry[] = [
   {
     kind: 'group',
     group: {
-      label: 'انبار',
+      label: 'انبار و حسابداری انبار',
       module: moduleCodes.inventory,
       icon: Boxes,
       tone: 'violet',
       children: [
-        { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings', section: 'تنظیمات', sectionIcon: Settings2 },
+        { label: 'مرکز نگهداری کالا', icon: List, to: '/inventory/storage-centers', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
+        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
+        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
+        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
+        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', section: 'اطلاعات پایه', sectionIcon: Boxes },
+        { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings' },
         { label: 'کالا و انبارها', icon: Boxes },
       ],
     },
@@ -291,6 +302,15 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return canAccess('hr.employees.view');
         case '/inventory/settings':
           return canAccess('inventory.settings.view');
+        case '/inventory/storage-centers/new':
+          return canAccess('inventory.storage-centers.create');
+        case '/inventory/storage-centers':
+        case '/inventory/regions':
+          return canAccess('inventory.storage-centers.view');
+        case '/inventory/warehouses/new':
+          return canAccess('inventory.warehouses.create');
+        case '/inventory/warehouses':
+          return canAccess('inventory.warehouses.view');
         case '/trade/parties':
           return tradeAccess.status === 'ready' && tradeAccess.can('party.view');
         case '/trade/products':

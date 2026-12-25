@@ -19,7 +19,11 @@
 | ۳.۱ | فروش | آیتم | به‌زودی | همیشه (غیرفعال) | sales |
 | ۳.۲ | بازرگانی خارجی (در کد: گروه مستقل «بازرگانی خارجی» با پنج فرزند: آیتم‌های واقعی «طرف‌حساب‌ها»، «کالاها»، «پرونده‌های واردات» (S3-2، به‌روزرسانی 2026-12-05) و «تنظیمات بازرگانی» (S3-1، به‌روزرسانی 2026-12-04) و placeholder صادق «واردات و صادرات» که تا وجود Route واقعی «به‌زودی» می‌ماند؛ طبق D-081 آیتم فعال فقط با Route واقعی می‌آید: S2-3 ← `/trade/parties` پیاده شده (`Implemented`، بدون اجرای end-to-end روی مرورگر/SQL Server)، S2-4 ← `/trade/products` در کلاینت پیاده شده (`Implemented`، بدون اجرای end-to-end روی مرورگر/SQL Server)) | گروه + آیتم | `/trade/parties` (آیتم «طرف‌حساب‌ها»)؛ «واردات و صادرات» به‌زودی | «طرف‌حساب‌ها»: فقط وقتی `GET /trade/capabilities` برابر `available` و دارای `trade.form.party.view` باشد؛ «کالاها»: همین قاعده با `trade.form.product.view`؛ «پرونده‌های واردات»: همین قاعده با `trade.form.import-case.view`؛ «تنظیمات بازرگانی»: همین قاعده با `trade.form.business-profile.view` (در بارگذاری/خطا/ماژول غیرفعال پنهان — fail-closed؛ منبع hint فقط همین Endpoint است نه `/me/permissions`)؛ placeholder: همیشه (غیرفعال) | TRADE_IMPORT |
 | ۳.۳ | انبار | آیتم | به‌زودی | همیشه (غیرفعال) | inventory |
-| ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار» ← «تنظیمات») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
+| ۳.۳.۱ | تنظیمات انبار، کالا و ویژگی (در کد: گروه «انبار و حسابداری انبار») | آیتم | `/inventory/settings` | `inventory.settings.view` | inventory |
+| ۳.۳.۲ | مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/storage-centers` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۲٫۱ | انبار (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه» ← «فهرست‌ها») | آیتم | `/inventory/warehouses` | `inventory.warehouses.view` | inventory |
+| ۳.۳.۳ | تعریف بخش‌ها (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/regions` | `inventory.storage-centers.view` | inventory |
+| ۳.۳.۴ | معرفی مرکز نگهداری کالا (در کد: «انبار و حسابداری انبار» ← «اطلاعات پایه») | آیتم | `/inventory/storage-centers/new` | `inventory.storage-centers.create` | inventory |
 | ۴ | **گزارش‌ها و اطلاعات پایه** | گروه | — | — | — |
 | ۴.۱ | گزارش‌ها | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |
 | ۴.۲ | اطلاعات پایه | آیتم | به‌زودی | همیشه (غیرفعال) | reporting |
@@ -52,6 +56,15 @@
 |---|---|---|---|---|---|
 | `/` | داشبورد | core | — | منو (داشبورد) | — |
 | `/inventory/settings` | تنظیمات انبار، کالا و ویژگی | inventory | `inventory.settings.view` | منو | D-155 |
+| `/inventory/storage-centers` | مراکز نگهداری کالا | inventory | `inventory.storage-centers.view` | منو | D-163 |
+| `/inventory/storage-centers/new` | تعریف مرکز نگهداری کالا | inventory | `inventory.storage-centers.create` | منو و فرم فهرست | D-163 |
+| `/inventory/storage-centers/print` | طراحی چاپ مراکز | inventory | `inventory.storage-centers.view` | فرم فهرست | D-163؛ قالب‌ها در همان مرورگر |
+| `/inventory/storage-centers/:centerId` | مرکز نگهداری کالا | inventory | `inventory.storage-centers.view` | فرم فهرست | ۹ تب |
+| `/inventory/warehouses` | انبارها | inventory | `inventory.warehouses.view` | منو | فهرست |
+| `/inventory/warehouses/new` | تعریف انبار | inventory | `inventory.warehouses.create` | فرم فهرست | |
+| `/inventory/warehouses/print` | طراحی چاپ انبارها | inventory | `inventory.warehouses.view` | فرم فهرست | قالب‌ها در همان مرورگر |
+| `/inventory/warehouses/:warehouseId` | انبار | inventory | `inventory.warehouses.view` | فرم فهرست | ۸ تب |
+| `/inventory/regions` | بخش‌های انبار | inventory | `inventory.storage-centers.view` | منو | درخت |
 | `/admin/users` | مدیریت کاربران | identity-admin | `admin.users.view` | منو | فهرست |
 | `/admin/users/new` | ایجاد کاربر | identity-admin | `admin.users.create` | فرم فهرست کاربران | پیش از `:id` ثبت شده |
 | `/admin/users/:id` | جزئیات کاربر | identity-admin | `admin.users.view` | فرم فهرست کاربران | بازگشت فیلترها حفظ می‌شود |

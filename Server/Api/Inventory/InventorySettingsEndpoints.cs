@@ -75,8 +75,21 @@ public static class InventorySettingsEndpoints
 		source ??= Default();
 		var locked = await items.HasItemsAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
 		var used = await items.GetUsedAttributeKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
+		// Storage records, once defined, decide the code lengths; a period may still hold an older value.
+		var centerCode = await database.StorageCenters
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var warehouseCode = await database.Warehouses
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var draft = ToDraft(source);
+		draft = draft with
+		{
+			StorageCenterCodeLength = centerCode?.Length ?? draft.StorageCenterCodeLength,
+			WarehouseCodeLength = warehouseCode?.Length ?? draft.WarehouseCodeLength,
+		};
 		return TypedResults.Ok(new InventorySettingsResponse(
-			ToDraft(source),
+			draft,
 			Saved: saved is not null,
 			RowVersion: saved is null ? null : Convert.ToBase64String(saved.RowVersion),
 			CopiedFromPeriodTitle: copiedFrom,
@@ -169,10 +182,25 @@ public static class InventorySettingsEndpoints
 		}
 
 		// The first save of a period copies the settings of an earlier one, so those must not change between the
-		// comparison below and the insert. A later save is protected by its own row version alone.
-		await using var transaction = create && database.Database.IsRelational()
+		// comparison below and the insert. Every save also reads the first center and warehouse to hold the code
+		// lengths, so none may be created between that read and the commit.
+		await using var transaction = database.Database.IsRelational()
 			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
 			: null;
+		// Code lengths are fixed from the first storage center and warehouse of the company on.
+		var centerCode = await database.StorageCenters
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		var warehouseCode = await database.Warehouses
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
+			.Select(x => x.Code).FirstOrDefaultAsync(cancellationToken);
+		if ((centerCode is not null && draft.StorageCenterCodeLength != centerCode.Length)
+			|| (warehouseCode is not null && draft.WarehouseCodeLength != warehouseCode.Length))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_code_length_locked",
+				"طول کد انبار یا مرکز نگهداری پس از تعریف اولین مورد قابل تغییر نیست.");
+		}
+
 		var settings = await WithChildren(database.InventoryCodingSettings)
 			.SingleOrDefaultAsync(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId && x.FiscalPeriodId == periodId, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;

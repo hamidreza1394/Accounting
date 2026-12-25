@@ -81,7 +81,7 @@ public static class WindowsCngLicenseInstallationKeyCommand
             // has no usable TPM 2.0 the automatic decision alone never creates a software key: without
             // the explicit consent flag the command stops, reports the reason code and names the flag;
             // with the flag the software provider is selected and the consent is recorded (the same
-            // rule as the first activation, D-164). An explicitly configured software provider keeps
+            // rule as the first activation, D-166). An explicitly configured software provider keeps
             // the pre-existing explicit-consent contract and is never created without the flag.
             var keyProtectionOptions = configuration
                 .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
