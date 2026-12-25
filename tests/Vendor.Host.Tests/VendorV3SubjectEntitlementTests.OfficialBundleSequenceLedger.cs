@@ -165,11 +165,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
             first.Bundle!.RevocationSnapshot!.PayloadJson);
         Assert.DoesNotContain(stored, item => item.PayloadSha256 == bundleDigest);
 
-        // A new assembly after the revocation reuses the fresh stored snapshot and refuses the revoked license.
+        // A new assembly after the revocation refuses the revoked license: the license state check
+        // answers first (license_inactive), so the snapshot path is never even reached.
         var after = await world.Assembler(revocationSigner: new RevocationSigner(world.Keys.Revocation))
             .AssembleAsync(Guid.NewGuid(), world.License.Id, [package.Id], Corr(), ct);
         Assert.False(after.Succeeded);
-        Assert.Equal("activation_bundle_license_revoked", after.ErrorCode);
+        Assert.Equal("activation_bundle_license_inactive", after.ErrorCode);
     }
 
     [Fact]
