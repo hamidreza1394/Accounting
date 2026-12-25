@@ -443,7 +443,7 @@ describe('Vendor shell routing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ثبت مشتری' }));
     const legalName = await screen.findByLabelText('نام حقوقی');
     fireEvent.change(legalName, { target: { value: 'شرکت در حال ویرایش' } });
-    expect(window.location.hash).toBe('#/customers');
+    expect(window.location.hash).toBe('#/customers?form=new');
 
     // Back is a real navigation of the browser, not a shell action: it must ask as well.
     window.history.back();
@@ -453,7 +453,7 @@ describe('Vendor shell routing', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'ماندن و بررسی' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
-    expect(window.location.hash).toBe('#/customers');
+    expect(window.location.hash).toBe('#/customers?form=new');
     expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ویرایش');
   });
 
@@ -492,7 +492,7 @@ describe('Vendor shell routing', () => {
     // decide; a prompt with a confirm button that does nothing must not stay on screen.
     window.history.forward();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
-    expect(window.location.hash).toBe('#/customers');
+    expect(window.location.hash).toBe('#/customers?form=new');
     expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ویرایش');
   });
 

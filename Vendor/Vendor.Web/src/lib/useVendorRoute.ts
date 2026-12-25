@@ -6,7 +6,7 @@ import {
   type VendorSection,
 } from './vendorRoutes';
 
-export type VendorRouteTarget = { customerId?: string; setupId?: string };
+export type VendorRouteTarget = { customerId?: string; setupId?: string; form?: 'new' | 'edit'; recordId?: string };
 export type VendorNavigateOptions = {
   /**
    * Replace the current history entry instead of adding one. Used when the shell only refines the

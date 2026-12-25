@@ -521,11 +521,11 @@ The module serializes token login/session operations because PKCS#11 login state
 روی همان ویندوز، یک‌بار دستور زیر را اجرا کنید:
 
 ```
-dotnet Vendor.Host.dll --signing-certificate create-self-signed --license-key-id vendor-license-v1 --provisioning-key-id vendor-provisioning-v1 --operational-command-key-id vendor-operational-v1 --store-location CurrentUser
+dotnet Vendor.Host.dll --signing-certificate create-self-signed --license-key-id vendor-license-v1 --provisioning-key-id vendor-provisioning-v1 --operational-command-key-id vendor-operational-v1 --offline-revocation-key-id vendor-revocation-v1 --store-location CurrentUser
 ```
 
 - برای Production از `--store-location LocalMachine` با اجرای Administrator استفاده کنید (سیاست D-107 در Production فقط `LocalMachine`/MachineKey را می‌پذیرد؛ اجرای Production با `CurrentUser` راه‌اندازی را متوقف می‌کند).
-- الگوی KeyId: `حروف کوچک/عدد/خط تیره` + پسوند نسخه مثل `-v1` (مثال: `vendor-license-v1`). هر سه Purpose باید KeyId متمایز داشته باشند.
+- الگوی KeyId: `حروف کوچک/عدد/خط تیره` + پسوند نسخه مثل `-v1` (مثال: `vendor-license-v1`). هر چهار Purpose باید KeyId متمایز داشته باشند.
 - دستور **Idempotent** است: کلید موجود با همان نام دوباره ساخته نمی‌شود و اجرای مجدد چیزی را تغییر نمی‌دهد.
 - خروجی JSON کامل است و فقط کلید عمومی دارد؛ هیچ Secret یا Private Key در آن نیست. فیلدهای آن:
   - `storeLocation`، `storeName`، `assuranceLevel` (`SoftwareProtected`)؛
@@ -553,6 +553,8 @@ FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__KeyId=vendor-provision
 FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__Thumbprint=<اثر انگشت Provisioning>
 FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__KeyId=vendor-operational-v1
 FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint=<اثر انگشت OperationalCommand>
+FARANO_VENDOR_Signing__CertificateStore__OfflineRevocationKey__KeyId=vendor-revocation-v1
+FARANO_VENDOR_Signing__CertificateStore__OfflineRevocationKey__Thumbprint=<اثر انگشت OfflineRevocation>
 ```
 
 بدون `OperationalCommandKey`، صدور مجوز کار می‌کند اما فرمان Lock/Unlock با 503 مسدود می‌ماند (Provider کلید دیگری را برای امضای فرمان قرض نمی‌گیرد و Unavailable می‌ماند).
@@ -564,8 +566,9 @@ FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint=<اث
 - License → `Licensing:TrustedSigningKeys:<KeyId>` با فیلد `PublicKeySubjectPublicKeyInfoBase64` (+ اختیاری `Revoked` — فقط برای ابطال عمدی، بخش ۱۶).
 - Provisioning → آرایهٔ `ProvisioningSigningTrust:Keys` با فیلدهای `KeyId` و `PublicKeySubjectPublicKeyInfoBase64`.
 - OperationalCommand → آرایهٔ `OperationalCommandSigningTrust:Keys` با فیلدهای `KeyId` و `PublicKeySubjectPublicKeyInfoBase64`.
+- OfflineRevocation → آرایهٔ `OfflineRevocationSigningTrust:Keys` با همان دو فیلد. بدون این کلید و Trust آن، بررسی آمادگی «نصب سریع» رد می‌شود.
 
-این سه Trust Store مستقل‌اند؛ هیچ کلیدی را بین بخش‌ها جابه‌جا نکنید. Trust مربوط به ACK مشتری (`ProvisioningAcknowledgementTrust:Keys`، مقید به جفت `CustomerReference`/`InstallationCode`) هم مستقل است و به کلید OperationalCommand ربطی ندارد.
+این Trust Storeها مستقل‌اند؛ هیچ کلیدی را بین بخش‌ها جابه‌جا نکنید. Trust مربوط به ACK مشتری (`ProvisioningAcknowledgementTrust:Keys`، مقید به جفت `CustomerReference`/`InstallationCode`) هم مستقل است و به کلید OperationalCommand ربطی ندارد.
 
 ### ۵) خروجی Public Key (export-public)
 
@@ -593,6 +596,8 @@ Trust را Customer مستقل ثبت می‌کند؛ بنابراین کلید 
 
 - **بستهٔ Provisioning:** `Provisioning:TrustedVendorKeys:<KeyId>` = مقدار Base64 همان `publicKeySubjectPublicKeyInfoBase64` بخش provisioning. نوع داده: رشتهٔ Base64 حاوی SubjectPublicKeyInfo یک کلید ECDSA P-256 (حداکثر ۱۰۲۴ بایت) — ساختار از `CustomerProvisioningTrustStore.cs` (`ConfigurationCustomerProvisioningTrustStore`) خوانده می‌شود. `KeyId` داخل پکیج فقط Hint جستجوست و هیچ مادهٔ کلیدی از پکیج پذیرفته نمی‌شود. بدون این ثبت، بسته با خطای `provisioning_trusted_key_unknown` قبل از Apply رد می‌شود.
 - **مجوز:** `Licensing:TrustedLicenseKeys:<kid>` = همان SPKI بخش license (از `ConfigurationLicenseTrustStore`). **هشدار بازنشستگی:** `Licensing:RetiredLicenseKeys:<kid>=true` یک توقف فوری است — اعتبارسنجی همان کلید با خطای `kid_retired` رد می‌شود و نصاب Customer در اعتبارسنجی بعدی، پاکت‌های نصب‌شده با آن کلید را نیز رد می‌کند؛ تا زمانی که مجوزهای تاریخی باید معتبر بمانند این پرچم را unset یا `false` بگذارید و فقط پس از خروج کامل از چرخه (بخش ۱۶) فعالش کنید.
+
+- **فهرست ابطال:** `Licensing:OfflineRevocation:TrustedKeys:<KeyId>` = مقدار Base64 کلید عمومی بخش offline-revocation، با انتقال احراز اصالت‌شده. بدون این ثبت، فایل فعال‌سازی با `offline_revocation_key_unknown` رد می‌شود.
 
 هر دو مسیر Trust مستقل‌اند: ثبت در Vendor هیچ‌کدام را در Customer فعال نمی‌کند و Customer بدون Trust معتبر، Apply یا تأیید مجوز انجام نمی‌دهد.
 

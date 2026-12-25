@@ -295,9 +295,14 @@ export type VendorRoute = {
   /** Opaque server ids of the customer profile / setup wizard the URL addresses. */
   customerId?: string;
   setupId?: string;
+  /** A record form opened as its own page on a business list; `recordId` accompanies `edit`. */
+  form?: 'new' | 'edit';
+  recordId?: string;
   /** The hash did not address a known Vendor page. */
   notFound: boolean;
 };
+
+const FORM_SECTIONS: ReadonlySet<VendorSection> = new Set(['customers', 'installations', 'contracts', 'licenses']);
 
 const DEFAULT_ROUTE: VendorRoute = { section: 'overview', notFound: false };
 
@@ -427,19 +432,30 @@ function parseHashRoute(hash: string): VendorRoute {
     if (customerId.kind === 'safe') route.customerId = customerId.value;
     if (setupId.kind === 'safe') route.setupId = setupId.value;
   }
+  if (FORM_SECTIONS.has(section)) {
+    const form = params.get('form');
+    const recordId = decodeIdParam(params, 'recordId');
+    if (recordId.kind === 'unsafe') return { ...DEFAULT_ROUTE, notFound: true };
+    if (form === 'new') route.form = 'new';
+    if (form === 'edit' && recordId.kind === 'safe') Object.assign(route, { form, recordId: recordId.value });
+  }
   return route;
 }
 
 /** Builds the hash (including `#`) for a section and its optional opaque ids. */
 export function buildVendorHash(
   section: VendorSection,
-  target: { customerId?: string; setupId?: string } = {},
+  target: { customerId?: string; setupId?: string; form?: 'new' | 'edit'; recordId?: string } = {},
 ): string {
   const path = VENDOR_SECTION_PATHS[section];
   const params = new URLSearchParams();
   if (section === 'customerProfile' || section === 'customerSetup') {
     if (target.customerId) params.set('customerId', target.customerId);
     if (target.setupId) params.set('setupId', target.setupId);
+  }
+  if (FORM_SECTIONS.has(section) && target.form) {
+    params.set('form', target.form);
+    if (target.form === 'edit' && target.recordId) params.set('recordId', target.recordId);
   }
   const query = params.toString();
   return `#${path}${query ? `?${query}` : ''}`;

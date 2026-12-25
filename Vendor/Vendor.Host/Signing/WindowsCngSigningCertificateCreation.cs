@@ -577,6 +577,18 @@ public static partial class WindowsCngSigningCertificateCreation
             });
         }
 
+        if (revocation is not null)
+        {
+            // Without this the Customer rejects the activation file with offline_revocation_key_unknown.
+            customerTrustEntries.Add(new
+            {
+                section = $"Licensing:OfflineRevocation:TrustedKeys:{revocation.KeyId}",
+                purpose = "offline-revocation",
+                keyId = revocation.KeyId,
+                publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(revocation.Certificate)
+            });
+        }
+
         var purposes = (operational is null, revocation is null) switch
         {
             (true, true) => "License و Provisioning",

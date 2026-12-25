@@ -15,6 +15,8 @@ export type QuickInstallInput = {
   mobile: string;
   subsystems: string[];
   deploymentType: 'Dedicated' | 'Cloud';
+  /** Company capabilities of a Dedicated license; only those of a selected subsystem are sent. */
+  features?: { code: string; type: 'enabled' | 'max_count'; enabled?: boolean; maxCount?: number }[];
   /** User ceiling of the company on a Dedicated license. */
   maxUsers: number;
   validFrom: string;
@@ -86,11 +88,12 @@ const CODE_MESSAGES: Record<string, string> = {
   approval_already_pending: 'صدور نیمه‌کاره مانده است؛ دوباره دکمه را بزنید.',
   activation_bundle_license_invalid: 'لایسنس برای ساخت فایل راه‌اندازی معتبر نیست.',
   activation_bundle_license_inactive: 'لایسنس صادرشده و فعال نیست.',
-  activation_bundle_revocation_snapshot_missing: 'فهرست ابطال امضا نشد؛ در سرور Vendor کلید امضای ابطال و مقدار OfflineRevocation:SnapshotValidityDays (۱ تا ۳۶۵ روز) باید تنظیم باشد.',
+  activation_bundle_revocation_snapshot_missing: 'فهرست ابطال امضا نشد؛ کلید امضای ابطال و مدت اعتبار فهرست ابطال را روی سرور Vendor بررسی کنید.',
   activation_bundle_revocation_snapshot_stale: 'فهرست ابطال قدیمی است و امضای فهرست تازه ممکن نشد.',
+  activation_bundle_companies_incomplete: 'بستهٔ معتبر همهٔ شرکت‌های این لایسنس پیدا نشد (ساخته نشده یا مهلت ۲۴ ساعته‌اش گذشته)؛ از صفحهٔ مشتریان «تنظیم راه‌اندازی نصب» را کامل کنید.',
   activation_bundle_package_not_ready: 'بستهٔ شرکت هنوز امضا نشده است.',
   activation_bundle_mode_not_supported: 'فایل راه‌اندازی کامل فقط برای نسخهٔ نصبی ساخته می‌شود.',
-  provisioning_company_reference_mapping_required: 'صدور بستهٔ شرکت روی این سرور Vendor روشن نیست (Provisioning:CompanyReferenceIssuance:Enabled).',
+  provisioning_company_reference_mapping_required: 'صدور بستهٔ راه‌اندازی شرکت روی این سرور Vendor فعال نشده است.',
   installation_inactive: 'این نصب غیرفعال است؛ آن را فعال کنید و دوباره تلاش کنید.',
   setup_selection_changed: 'راه‌اندازی بازِ این مشتری نصب دیگری را انتخاب کرده است؛ آن را در «راه‌اندازی مشتری» بررسی کنید.',
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
@@ -106,7 +109,7 @@ const CODE_MESSAGES: Record<string, string> = {
 export function quickInstallMessage(status: number, code: string, field?: unknown): string {
   const known = CODE_MESSAGES[code] ?? commonStatusMessage(status) ?? 'سرور درخواست را نپذیرفت.';
   const where = typeof field === 'string' ? ` (فیلد: ${FIELD_LABELS[field] ?? field})` : '';
-  return `${known}${where}${code ? ` [کد خطا: ${code}]` : ` [HTTP ${status}]`}`;
+  return `${known}${where}`;
 }
 
 async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
@@ -355,7 +358,8 @@ export async function runQuickInstall(
         maxCompanies: 1,
         // Dedicated: company-scoped, the only shape the single-file activation accepts.
         ...(input.deploymentType === 'Dedicated'
-          ? { subsystems: [], companies: [{ descriptor: name, modules: input.subsystems, maxUsers: input.maxUsers, features: [] }] }
+          ? { subsystems: [], companies: [{ descriptor: name, modules: input.subsystems, maxUsers: input.maxUsers,
+              features: (input.features ?? []).filter(feature => input.subsystems.includes(feature.code.split('.')[0]!)) }] }
           : { subsystems: input.subsystems }),
         validFromUtc: isoDateToUtcInstant(input.validFrom),
         validUntilUtc: input.validUntil ? isoDateToUtcInstant(input.validUntil) : null,
@@ -388,11 +392,34 @@ export async function runQuickInstall(
   }
 }
 
-/** The one file the Customer activation page accepts: license, revocation list and company setup. */
-export async function exportActivationBundle(licenseId: string, provisioningId: string): Promise<string> {
+/**
+ * The one file the Customer activation page accepts: license, revocation list and company setup. Without ids the
+ * server picks the latest valid setup package of every licensed company and refuses if one is missing.
+ */
+export async function exportActivationBundle(licenseId: string, ...provisioningIds: string[]): Promise<string> {
   const bundle = await sendJson<{ licenseEnvelopeJson?: string }>(
     `/api/vendor/licenses/${licenseId}/activation-bundle/export`, 'POST',
-    { provisioningRequestIds: [provisioningId] }, (status, code) => quickInstallMessage(status, code));
+    provisioningIds.length ? { provisioningRequestIds: provisioningIds } : {},
+    (status, code) => quickInstallMessage(status, code));
   if (!bundle.licenseEnvelopeJson) throw new Error('فایل راه‌اندازی کامل ناقص دریافت شد؛ دوباره تلاش کنید.');
   return JSON.stringify(bundle);
+}
+
+export type QuickInstallReadiness = { ready: boolean; temporary: boolean; problems: string[] };
+
+/**
+ * What this Vendor server still lacks for the single activation file. Null when that is unknown (network error, refused
+ * or malformed answer); the caller must treat null as «not ready».
+ */
+export async function fetchQuickInstallReadiness(): Promise<QuickInstallReadiness | null> {
+  try {
+    const response = await fetch('/api/vendor/quick-install/readiness', { credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) return null;
+    const body = await response.json() as Partial<QuickInstallReadiness> | null;
+    if (!body || typeof body.ready !== 'boolean' || !Array.isArray(body.problems) ||
+      !body.problems.every(problem => typeof problem === 'string')) return null;
+    return { ready: body.ready && body.problems.length === 0, temporary: body.temporary === true, problems: body.problems };
+  } catch {
+    return null;
+  }
 }

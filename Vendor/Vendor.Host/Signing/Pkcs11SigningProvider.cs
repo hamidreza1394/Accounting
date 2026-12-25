@@ -627,6 +627,13 @@ public abstract class Pkcs11SigningProviderBase
         _purpose = purpose;
     }
 
+    /// <summary>Readiness probe: the same module and key, without a signing audit event.</summary>
+    protected ValueTask<LicenseSigningResult> ProbeAsync(
+        Pkcs11SigningKeyOptions? key, ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        key is null || string.IsNullOrWhiteSpace(key.KeyId)
+            ? ValueTask.FromResult(LicenseSigningResult.Unavailable())
+            : _module.SignAsync(key, probePayload, cancellationToken);
+
     protected async ValueTask<LicenseSigningResult> SignAsync(
         Pkcs11SigningKeyOptions key,
         ReadOnlyMemory<byte> canonicalPayload,
@@ -680,8 +687,11 @@ public abstract class Pkcs11SigningProviderBase
 }
 
 /// <summary>PKCS#11-backed Vendor license signer using its license-only KeyId.</summary>
-public sealed class Pkcs11LicenseSigningProvider : Pkcs11SigningProviderBase, ILicenseSigningProvider
+public sealed class Pkcs11LicenseSigningProvider : Pkcs11SigningProviderBase, ILicenseSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        ProbeAsync(_key, probePayload, cancellationToken);
+
     private readonly Pkcs11SigningKeyOptions _key;
 
     public Pkcs11LicenseSigningProvider(
@@ -701,8 +711,11 @@ public sealed class Pkcs11LicenseSigningProvider : Pkcs11SigningProviderBase, IL
 }
 
 /// <summary>PKCS#11-backed Vendor provisioning-package signer using its package-only KeyId.</summary>
-public sealed class Pkcs11ProvisioningSigningProvider : Pkcs11SigningProviderBase, IProvisioningSigningProvider
+public sealed class Pkcs11ProvisioningSigningProvider : Pkcs11SigningProviderBase, IProvisioningSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        ProbeAsync(_key, probePayload, cancellationToken);
+
     private readonly Pkcs11SigningKeyOptions _key;
 
     public Pkcs11ProvisioningSigningProvider(
@@ -722,8 +735,11 @@ public sealed class Pkcs11ProvisioningSigningProvider : Pkcs11SigningProviderBas
 }
 
 /// <summary>PKCS#11-backed Vendor offline-revocation signer using its dedicated revocation-only KeyId.</summary>
-public sealed class Pkcs11OfflineRevocationSigningProvider : Pkcs11SigningProviderBase, IOfflineRevocationSigningProvider
+public sealed class Pkcs11OfflineRevocationSigningProvider : Pkcs11SigningProviderBase, IOfflineRevocationSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        ProbeAsync(_key, probePayload, cancellationToken);
+
     private readonly Pkcs11SigningKeyOptions _key;
 
     public Pkcs11OfflineRevocationSigningProvider(
