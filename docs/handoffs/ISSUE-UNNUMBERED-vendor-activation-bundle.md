@@ -50,3 +50,11 @@
 
 ## شناسه‌های Git
 - Branch: `claude/activation-and-vendor-ui-fixes`
+
+## به‌روزرسانی D-168 — استقلال کامل از سخت‌افزار (2026-12-25، ادامهٔ همین PR)
+
+- **رفع بازمصرف sequence:** اسنپ‌شات کهنه یا غایب با توالی تازهٔ یکنوا از ledger تازهٔ `VendorOfflineRevocationLedgers` امضا و در همان ledger ثبت می‌شود (تخصیص مشترک با صدور ابطال، زیر یک قفل تراکنشی)؛ استفادهٔ تکراری همان پاکت را برمی‌گرداند و شکست امضا با rollback هیچ توالی باقی نمی‌گذارد. کف‌های D-167 ثابت‌اند (پایه = 1، ابطال ذخیره‌شده از 2). Migration فقط-افزودنی است.
+- **امضای ابطال بدون HSM:** `WindowsCngOfflineRevocationSigningProvider` روی Software KSP با گواهی اختصاصی غیرقابل‌خروج؛ پیکربندی اختیاری `Signing:CertificateStore:OfflineRevocationKey` و مسیر خودکار `Signing:Automatic` گواهی چهارم را می‌سازد و Trust را منتشر می‌کند. بدون کلید پیکربندی‌شده، امضای ابطال مثل قبل Fail-Closed است. PKCS#11/HSM گزینهٔ اختیاری باقی است.
+- **نصب بدون هیچ تیک رضایت:** نبود TPM در انتخاب خودکار، Software KSP را خودکار و با ثبت Audit انتخاب می‌کند (اصلاح D-166 با D-168)؛ فعال‌سازی با یک فایل و بدون هیچ فرمان یا تیک اضافه انجام می‌شود. پرچم رضایت فقط برای پیکربندی دستی Provider نرم‌افزاری است.
+- **آزمون‌های تازه:** `VendorV3SubjectEntitlementTests.OfficialBundleSequenceLedger.cs` (سناریوهای کهنه/تکرار/شکست/ادامهٔ توالی روی SQL Server واقعی)، `WindowsCngOfflineRevocationSigningTests.cs` (قرارداد امضا و سیاست تفکیک کلید)، به‌روزرسانی آزمون‌های رضایت (`ActivationKeyConsentTests`، `FirstActivationIdentityAdoptionTests`، `KeyProtectionSourceContractTests`، `KeyProtectionWindowsRuntimeTests`).
+- **محدودیت باقی‌مانده:** اجرای سرتاسری روی Windows با TPM غایب و HSM حاضر، و شواهد CI پلتفرم Windows، پس از push در CI تأیید می‌شوند؛ اجرای مرورگر نیز انجام نشده است.

@@ -65,13 +65,13 @@ Server/Infrastructure/Licensing/KeyProtection/
 
 انتخاب قطعی است: ورودی یکسان → خروجی یکسان (تست «Restart سرویس» این را تثبیت می‌کند).
 
-پله‌های ۲ و ۳ کلید **نرم‌افزاری** می‌سازند؛ نردبان فقط روش را انتخاب و ReasonCode را گزارش می‌کند و **ساختن** کلید در این دو پله به رضایت صریح نیاز دارد (بند ۵). بدون رضایت، نتیجهٔ نردبان فقط در Diagnostics و پیام خطا ظاهر می‌شود و کلیدی ساخته نمی‌شود.
+پله‌های ۲ و ۳ کلید **نرم‌افزاری** می‌سازند؛ نردبان فقط روش را انتخاب و ReasonCode را گزارش می‌کند. از D-168 تصمیم خودکار نردبان خودِ مدرک ثبت‌شدهٔ انتخاب نرم‌افزاری است و نصب عادی بدون TPM نیازی به تیک رضایت یا فرمان جداگانه ندارد؛ فقط پیکربندی دستی (غیرخودکار) Provider نرم‌افزاری همچنان به رضایت صریح نیاز دارد (بند ۵).
 
 ## ۵) حفاظت در حالت بدون TPM
 
 - کلید Installation Identity در «Microsoft Software Key Storage Provider» با `ExportPolicy=None`، `MachineKey` ساخته/خوانده می‌شود (همان قرارداد کلید موجود).
 - حالت Anchor و جدران داده با DPAPI (`ProtectedData.CurrentUser`) و entropy وابسته به Installation Identity حفاظت می‌شوند؛ یعنی Blob فقط در همان حساب سرویس و همان Installation باز می‌شود.
-- **رضایت Software Provider هرگز خودکار نیست** (D-166): انتخاب خودکار فقط بین «TPM» و «توقف» تصمیم می‌گیرد. وقتی TPM قابل استفاده نیست، کِریمونی `--license-installation-key create` با کد `software_provider_explicit_consent_required` و ReasonCode متوقف می‌شود، هیچ کلیدی نمی‌سازد و پرچم `--confirm-software-provider-risk` را نام می‌برد؛ فقط با همان پرچم کلید نرم‌افزاری ساخته و رضایت ثبت می‌شود. در فعال‌سازی نخست نیز همین قاعده برقرار است: نبود TPM بدون تیک رضایت کاربر همان کد را برمی‌گرداند و چیزی نوشته نمی‌شود؛ رضایت (پرچم یا تیک) در ردیف Audit Enrollment و Log (ReasonCode) ثبت می‌شود. حالت `Enabled=false` یا `AutoSelectProvider=false` قرارداد قبلی «Provider پیکربندی‌شده + رضایت صریح» را بی‌تغییر نگه می‌دارد.
+- **انتخاب خودکار خودِ رضایتِ ثبت‌شده است (اصلاح D-166 با D-168):** وقتی TPM قابل استفاده نیست، نردبان بدون هیچ تیک یا پرچمی Software KSP را انتخاب می‌کند و کلید می‌سازد؛ ReasonCode (مثل `key_protection_tpm_absent`)، گزارش Probeها در Log، خروجی کِریمونی و ردیف Audit Enrollment (با `SoftwareProviderRiskAcceptedAtUtc`) مدرک این تصمیم هستند. هیچ چیز بی‌صدا و بدون ردپا انجام نمی‌شود: هر انتخاب در Log و Audit ثبت می‌شود و نصب موجود هرگز Provider عوض نمی‌کند. پرچم `--confirm-software-provider-risk` فقط برای مسیر قدیمی «Provider پیکربندی‌شدهٔ دستی» (`Enabled=false` یا `AutoSelectProvider=false` به‌همراه Provider=Software) باقی است؛ در آن مسیر بدون پرچم با کد `software_provider_explicit_consent_required` متوقف می‌شود.
 - کلید خصوصی Vendor هرگز در Customer قرار نمی‌گیرد و اعتبارسنجی امضای لایسنس در هر دو مسیر (TPM و جایگزین) **اجباری و بدون تغییر** است (`RevocationAwareLicenseEnvelopeValidator`).
 
 ## ۶) مهاجرت و Recovery
