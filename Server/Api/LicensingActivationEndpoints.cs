@@ -136,6 +136,7 @@ public static class LicensingActivationEndpoints
         HttpContext context,
         IAntiforgery antiforgery,
         ILoggerFactory loggerFactory,
+        CustomerActivationService service,
         Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
         FirstActivationBootstrapToken bootstrapToken,
         CancellationToken cancellationToken)
@@ -152,11 +153,20 @@ public static class LicensingActivationEndpoints
 
         // D-171: the one-time local bootstrap credential closes the same-host forwarder gap the
         // loopback check cannot close; an unauthenticated request never reaches the shared limiter.
+        // A wrong credential still refuses an OPEN bootstrap window. A closed window (the
+        // credential was consumed with the first administrator) is decided by the activation phase
+        // rule instead — activation_closed / the idempotent repeat — because the credential no
+        // longer exists to present, and the public /api/v1/licensing/status gate already publishes
+        // that fact without credentials.
         if (!bootstrapToken.TryEnsure() ||
             !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
         {
-            logger.LogWarning("First activation refused: the local bootstrap credential is missing or wrong.");
-            return (Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden), null);
+            var phase = (await service.GetStateAsync(cancellationToken)).Phase;
+            if (phase is ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending)
+            {
+                logger.LogWarning("First activation refused: the local bootstrap credential is missing or wrong.");
+                return (Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden), null);
+            }
         }
 
         if (!globalLimiter.TryAcquire())
@@ -208,7 +218,7 @@ public static class LicensingActivationEndpoints
         CancellationToken cancellationToken)
     {
         var (refusal, request) = await ReadGuardedRequestAsync(
-            context, antiforgery, loggerFactory, globalLimiter, bootstrapToken, cancellationToken);
+            context, antiforgery, loggerFactory, service, globalLimiter, bootstrapToken, cancellationToken);
         if (refusal is not null)
             return refusal;
 
@@ -230,7 +240,7 @@ public static class LicensingActivationEndpoints
         CancellationToken cancellationToken)
     {
         var (refusal, request) = await ReadGuardedRequestAsync(
-            context, antiforgery, loggerFactory, globalLimiter, bootstrapToken, cancellationToken);
+            context, antiforgery, loggerFactory, service, globalLimiter, bootstrapToken, cancellationToken);
         if (refusal is not null)
             return refusal;
 

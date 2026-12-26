@@ -251,6 +251,12 @@ public class ActivationFactory : FaranouApplicationFactory
         await scope.ServiceProvider
             .GetRequiredService<Faranou.Modules.Trade.Infrastructure.Persistence.TradeDbContext>()
             .Database.MigrateAsync();
+        // A completed activation consumed the one-time bootstrap credential (the file is deleted);
+        // the reset re-opens the bootstrap window, so the surface must hold a fresh credential for
+        // the local browsers created after the reset (D-171).
+        if (FirstActivationEnabled)
+            scope.ServiceProvider.GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>()
+                .TryEnsure();
     }
 
     /// <summary>Idle pooled connections of another host of this collection must not block the drop.</summary>
