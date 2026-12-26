@@ -6,12 +6,14 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { DiscardDialog } from '../storage/DiscardDialog';
 import { formatDateTime } from '@/lib/format';
-import { useDocumentTitle, useNavigate } from '@/lib/router';
+import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, statusChoices } from '../storage/formModel';
-import { GridTable, TabList, ToolButton } from '../storage/formParts';
+import { GridTable, TabList } from '../storage/formParts';
+import { Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { Icon, type IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
@@ -98,6 +100,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
+  const location = useLocation();
+  /** Set by the list's delete command: the record opens here and asks before it is removed. */
+  const deleteAsked = new URLSearchParams(location.search).has('delete');
+  const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
 
@@ -127,7 +133,13 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || pending.length > 0 || removed.length > 0;
   const title = warehouseId ? `انبار ${detail?.name ?? ''}`.trim() : 'انبار جدید';
   useDocumentTitle(title);
-  const guard = useFormGuard({ dirty: dirty && leaving === null, saving: busy, errorMessage: failure, title });
+  const incompleteMessage = draft.items.some((item) => !item.productId)
+    ? 'اطلاعات لیست کامل نمی‌باشند. ردیف ناقصِ «کالاها» را با دکمهٔ حذف بردارید یا کامل کنید.'
+    : null;
+  const [unsentChat, setUnsentChat] = useState(false);
+  const [unsentNote, setUnsentNote] = useState(false);
+  const [discardFor, setDiscardFor] = useState<After | null>(null);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -209,6 +221,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
         setLoadError(warehouseErrors(error, false)[0] ?? null);
+        setErrors(warehouseErrors(error, false));
       });
     return () => controller.abort();
   }, [warehouseId, attempt, failed, adopt, sameContext, reload]);
@@ -249,7 +262,17 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     closeThisTab();
   }, [leaving, busy, activeKey, tabKey, tabs, closeThisTab]);
 
-  if (loadError) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
+  const loaded = detail !== null;
+  useEffect(() => {
+    // A hidden tab waits: navigating from it would take the screen back from the one in front.
+    if (tabs && tabKey !== null && activeKey !== tabKey) return;
+    if (!deleteAsked || !loaded || !askDeleteRef.current) return;
+    askDeleteRef.current();
+    navigate(location.pathname, { replace: true });
+  }, [deleteAsked, loaded, location.pathname, navigate, tabs, tabKey, activeKey]);
+
+  // A failed reload keeps the form, and with it the text not yet sent.
+  if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!options || (warehouseId && !detail)) return <LoadingState label="در حال دریافت انبار…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
@@ -307,8 +330,18 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     draft.status !== 'active' && !draft.statusReason.trim() && 'دلیل تغییر وضعیت',
   ].filter(Boolean);
 
-  const save = (after: After) =>
+  const save = (after: After, discard = false) =>
     run(async () => {
+      // Both leave this form: what was typed but not sent goes only if the user says so.
+      if (after !== 'stay' && (unsentChat || unsentNote) && !discard) {
+        setDiscardFor(after);
+        return;
+      }
+      if (incompleteMessage) {
+        setTab('items');
+        setErrors([incompleteMessage]);
+        return;
+      }
       if (missing.length > 0) {
         setTab('main');
         setErrors([`برای ذخیره این موارد را پر کنید: ${missing.join('، ')}`]);
@@ -349,6 +382,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       }
       if (warehouseId) {
         setSaved(true);
+        setMessage('');
         if (after === 'new') navigate(`${warehousesRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
@@ -362,7 +396,14 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         setDraft(value);
         setBaseline(value);
         setSaved(true);
+        setMessage('');
         setTab('main');
+        return;
+      }
+      // Moving to the record's own page would drop the unsent text, so the form stays where it is.
+      if (after === 'stay' && (unsentChat || unsentNote)) {
+        setSaved(true);
+        setMessage('');
         return;
       }
       if (after === 'stay') navigate(`${warehousesRoute}/${stored.id}`);
@@ -462,6 +503,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   };
 
   const canSave = !readOnly && !busy && (warehouseId === null || dirty);
+  askDeleteRef.current = canDelete && allowsWrites ? () => { setErrors([]); setConfirming(true); } : null;
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
   const center = options.centers.find((item) => item.id === draft.storageCenterId);
   const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
@@ -507,7 +549,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         </Alert>
       ) : null}
       {errors.length > 0 && !confirming ? (
-        <Alert tone="error">
+        <Alert tone="error" action={loadError ? <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>تلاش دوباره</Button> : undefined}>
           {errors.map((line) => (
             <span key={line} className="block">
               {line}
@@ -546,24 +588,28 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             </div>
           ))}
         </div>
-        <div className="bar" role="toolbar" aria-label="عملیات فرم">
-          <ToolButton shortcut="new" icon="new" label="جدید" disabled={!canCreate || !allowsWrites} onClick={() => navigate(`${warehousesRoute}/new`)} />
-          <ToolButton shortcut="open" icon="open" label="باز کردن" onClick={() => navigate(warehousesRoute)} />
-          <span className="sep" />
-          <ToolButton shortcut="save" icon="save" label="ذخیره" tone="main" disabled={!canSave} onClick={() => void save('stay')} />
-          <ToolButton shortcut="saveNew" icon="saveNew" label="ذخیره و جدید" disabled={!canSave || !canCreate} onClick={() => void save('new')} />
-          <ToolButton shortcut="saveClose" icon="saveClose" label="ذخیره و بستن" disabled={!canSave} onClick={() => void save('close')} />
-          <span className="sep" />
-          <ToolButton shortcut="print" icon="print" label="چاپ" disabled={!warehouseId} onClick={print} />
-          <ToolButton shortcut="copy" icon="copy" label="رونوشت" disabled={!warehouseId || !canCreate || !allowsWrites || dirty || busy} onClick={() => void copy()} />
-          <span className="flex-1" />
-          <span role="status" className={saved ? 'font-semibold text-[var(--sc-ok)]' : 'text-[var(--sc-danger)]'}>
-            {saved ? 'ذخیره شد.' : message}
+        <div className="bar">
+          <Toolbar
+            kind="form"
+            label="عملیات فرم"
+            actions={{
+              new: { run: () => navigate(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
+              save: { run: () => void save('stay'), disabled: !canSave },
+              delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null },
+              copy: { run: () => void copy(), disabled: !warehouseId || !canCreate || !allowsWrites || dirty || busy },
+              print: { run: print, disabled: !warehouseId },
+              // Reading the record again would drop unsaved work, so it waits for a clean form.
+              reload: { run: () => setAttempt((value) => value + 1), disabled: !warehouseId || dirty || unsentChat || unsentNote || busy },
+              changes: { run: checkChanges },
+              saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
+              saveClose: { run: () => void save('close'), disabled: !canSave },
+              back: { run: () => navigate(warehousesRoute) },
+              help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
+            }}
+          />
+          <span role="status" className={message ? 'text-[var(--sc-danger)]' : 'font-semibold text-[var(--sc-ok)]'}>
+            {message || (saved ? 'ذخیره شد.' : '')}
           </span>
-          <ToolButton shortcut="delete" icon="trash" label="حذف" tone="danger" iconOnly disabled={!warehouseId || !canDelete || !allowsWrites || busy || stale !== null} onClick={() => { setErrors([]); setConfirming(true); }} />
-          <span className="sep" />
-          <ToolButton shortcut="changes" icon="bell" label="اطلاع از تغییرات" iconOnly onClick={checkChanges} />
-          <ToolButton shortcut="help" icon="help" label="راهنما" iconOnly onClick={() => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.')} />
         </div>
       </div>
 
@@ -577,7 +623,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         className={tab === 'main' || tab === 'items' ? 'min-h-[520px] min-w-0' : 'panel min-h-[520px] min-w-0 px-[22px] py-[18px]'}
       >
           {tab === 'items' ? (
-            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} />
+            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
           ) : null}
           <fieldset disabled={readOnly || busy}>
             {tab === 'main' ? (
@@ -594,11 +640,11 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             ) : null}
             {/* Kept mounted, so text that was not sent or saved survives a tab switch. */}
             <div key={`chat-${generation}`} hidden={tab !== 'chat'}>
-              <ChatTab draft={draft} change={change} />
+              <ChatTab draft={draft} change={change} onUnsent={setUnsentChat} />
             </div>
             <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
-              <NotesTab draft={draft} change={change} notify={setMessage} />
-              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
+              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
           </fieldset>
 
@@ -676,6 +722,16 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           }}
         />
       ) : null}
+
+      <DiscardDialog
+        open={discardFor !== null}
+        onConfirm={() => {
+          const after = discardFor;
+          setDiscardFor(null);
+          if (after) void save(after, true);
+        }}
+        onCancel={() => setDiscardFor(null)}
+      />
 
       <ConfirmDialog
         open={confirming}

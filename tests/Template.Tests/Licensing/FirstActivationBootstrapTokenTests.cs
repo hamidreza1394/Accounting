@@ -6,7 +6,7 @@ using Xunit;
 namespace Template.Tests.Integration;
 
 /// <summary>
-/// Unit tests of the one-time local activation bootstrap credential (D-171), independent of SQL
+/// Unit tests of the one-time local activation bootstrap credential (D-173), independent of SQL
 /// Server: file creation, permission enforcement, the durable consumption latch and the fail-closed
 /// behaviour of an unusable directory. The HTTP surface tests build on these guarantees.
 /// </summary>

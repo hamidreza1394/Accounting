@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Persisted <c>LockInstallationConfirmed</c> state (D-171). Customer creation, lock issuance and
+/// Persisted <c>LockInstallationConfirmed</c> state (D-173). Customer creation, lock issuance and
 /// installation confirmation are three different facts and are never inferred from each other:
 /// creation registers the customer, issuance generates and delivers a signed license lock (it does
 /// not mean the software was installed), and only the explicit confirmation below records that the

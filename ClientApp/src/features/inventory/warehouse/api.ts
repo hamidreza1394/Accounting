@@ -50,6 +50,8 @@ export type WarehouseOptions = {
   canChooseProducts: boolean;
 };
 export type WarehouseItem = {
+  /** Given to a row added here, so it keeps its identity before and after a product is chosen; never sent. */
+  key?: string;
   productId: string;
   code: string;
   name: string;

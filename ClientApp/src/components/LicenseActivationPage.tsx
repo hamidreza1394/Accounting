@@ -67,7 +67,7 @@ const cardIntro = text.cardIntro;
  * one-file activation must run. Feature off (404), any error or a completed install answers with the
  * operator screen as before.
  *
- * D-171: a local browser must additionally present the one-time activation bootstrap credential (the
+ * D-173: a local browser must additionally present the one-time activation bootstrap credential (the
  * content of a locally created token file) — a loopback request cannot be told apart from a
  * same-host port forwarder. Without or with a wrong credential the page shows the small local
  * credential gate below; the server reveals nothing about the installation phase to it.
@@ -127,7 +127,7 @@ export function LicenseActivationPage() {
         return <InfrastructureLicenseActivation anonymousClosed={anonymousClosed} remoteBrowser={remoteBrowser} />;
 }
 
-/** D-171: the local bootstrap credential gate — one field, one purpose, no phase information. */
+/** D-173: the local bootstrap credential gate — one field, one purpose, no phase information. */
 function BootstrapCredentialGate({ showInvalid, onSubmit }: { showInvalid: boolean; onSubmit: (token: string) => void }) {
         const [token, setToken] = useState('');
         const [busy, setBusy] = useState(false);

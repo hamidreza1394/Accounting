@@ -24,7 +24,7 @@ public sealed class FirstActivationOptions
     public bool Enabled { get; set; }
 
     /// <summary>
-    /// Directory of the one-time activation bootstrap token file (D-171). Empty means the licensing
+    /// Directory of the one-time activation bootstrap token file (D-173). Empty means the licensing
     /// data directory — <c>Licensing:DataDirectory</c>, and the same <c>ProgramData\Faranou\Customer</c>
     /// default when that is unset — so the token always sits next to <c>installation-binding.json</c>
     /// in the directory the supported installer creates and restricts. An explicit value is honored

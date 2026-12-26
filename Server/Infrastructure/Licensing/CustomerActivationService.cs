@@ -817,7 +817,7 @@ public sealed class CustomerActivationService
 
     /// <summary>
     /// Records a refusal that the HTTP surface's phase guard decided before touching any shared
-    /// state (D-171): the same event type and code the service writes, so a closed bootstrap window
+    /// state (D-173): the same event type and code the service writes, so a closed bootstrap window
     /// stays forensically visible. The audit never changes the answer — writing is best effort.
     /// </summary>
     public Task RecordRefusalAsync(

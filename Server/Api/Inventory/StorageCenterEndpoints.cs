@@ -66,6 +66,7 @@ public static partial class StorageCenterEndpoints
 		Write(regions.MapPost("/{regionId:guid}/delete", DeleteRegionAsync), DeletePermission);
 
 		MapWarehouseEndpoints(api);
+		MapUnitEndpoints(api);
 		return api;
 
 		static void Read(RouteHandlerBuilder route) => route

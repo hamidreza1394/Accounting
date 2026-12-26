@@ -84,7 +84,7 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
         if (alwaysTaken.has(pressed)) event.preventDefault();
         return;
       }
-      const target = root.current.querySelector<HTMLElement>(`[data-shortcut="${id}"]:not(:disabled)`);
+      const target = root.current.querySelector<HTMLElement>(`[data-shortcut="${id}"]:not(:disabled):not([aria-disabled="true"])`);
       if (target || alwaysTaken.has(pressed)) event.preventDefault();
       if (!target || event.repeat) return;
       if (target instanceof HTMLInputElement) target.focus();
@@ -94,7 +94,16 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
         target.click();
       }
     };
+    const hints = (event: Event) => {
+      const held = event instanceof KeyboardEvent && (event.altKey || event.ctrlKey || event.metaKey);
+      root.current?.classList.toggle('keyhints', held);
+    };
     window.addEventListener('keydown', run);
-    return () => window.removeEventListener('keydown', run);
+    for (const type of ['keydown', 'keyup', 'blur']) window.addEventListener(type, hints);
+    return () => {
+      window.removeEventListener('keydown', run);
+      for (const type of ['keydown', 'keyup', 'blur']) window.removeEventListener(type, hints);
+      root.current?.classList.remove('keyhints');
+    };
   }, [active, root]);
 }

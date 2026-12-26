@@ -1,6 +1,6 @@
 # تحویل وظیفه — ISSUE-UNNUMBERED-auto-setup-and-delete
 
-- **Issue:** `UNNUMBERED` (D-171)
+- **Issue:** `UNNUMBERED` (D-173)
 - **Agent/مسئول:** Arena Agent
 - **تاریخ:** 2026-12-26 (بازطراحی؛ نسخهٔ 2026-12-25 با معنای «حذف فیزیکی» منسوخ است)
 - **وضعیت:** پیاده‌سازی کامل در شاخهٔ `arena/f97d82d7-accounting`؛ اعتبارسنجی .NET فقط از راه CI (SDK محلی در sandbox در دسترس نیست)
@@ -35,10 +35,10 @@
 | `npx tsc --noEmit` در Vendor.Web | موفق | پس از اصلاح `disabledReason` (exactOptionalPropertyTypes) |
 | `npx vitest run` در Vendor.Web | موفق | **۷۵۸/۷۵۸** شامل `deleteCustomer.test.ts` بازنویسی‌شده (۱۶ تست آرشیو/تأیید) |
 | `npx tsc --noEmit` در ClientApp | موفق | پس از اصلاح هدر اختیاری `apiGetRaw` |
-| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-171 نیست) |
+| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-173 نیست) |
 | تست‌های .NET (`VendorCustomerDeleteHttpIntegrationTests` بازنویسی، race، FirstActivation) | اجرا نشد محلی | بدون dotnet SDK (TLS sandbox)؛ فقط CI. بازنویسی‌ها: آرشیو بدون حذف وابستگان، رد تأیید بدون مدرک، تأیید idempotent با مدرک، رد آرشیو پس از ابطال/انقضا، بقأ رکوردها، ابطال مشتری آرشیو‌شده، رد صدور/نصب/provisioning آرشیو‌شده، race interleaving |
 | Snapshot/Designer | با `VendorModelSnapshotTests` در CI | فقط-افزودنی؛ سازگار با مدل |
-| گردش‌های CI ۴–۶ (`build-test-package`) | رفع شد | (۱) مشاهدهٔ SQL رقیب در آزمون رقابت → پنجرهٔ سنجش محدود؛ (۲) آزمون‌های V3 بدون اعتبار بوت‌استرپ D-171 → ارائهٔ اعتبار فایل‌محور (`X-Activation-Bootstrap`) با دایرکتوری ایزولهٔ هر Host و دایرکتوری مشترک میان Hostهای ProcessKill؛ سقف ۲۰ annotation چک‌ران در گردش‌های ۴/۵ شکست‌های V3 را زیر شکست‌های race پنهان کرده بود |
+| گردش‌های CI ۴–۶ (`build-test-package`) | رفع شد | (۱) مشاهدهٔ SQL رقیب در آزمون رقابت → پنجرهٔ سنجش محدود؛ (۲) آزمون‌های V3 بدون اعتبار بوت‌استرپ D-173 → ارائهٔ اعتبار فایل‌محور (`X-Activation-Bootstrap`) با دایرکتوری ایزولهٔ هر Host و دایرکتوری مشترک میان Hostهای ProcessKill؛ سقف ۲۰ annotation چک‌ران در گردش‌های ۴/۵ شکست‌های V3 را زیر شکست‌های race پنهان کرده بود |
 
 ## امنیت، داده و سازگاری
 - تنها تغییر مسیر حذف همین endpoint است؛ هیچ داده‌ای دیگر پاک نمی‌شود و هیچ FK غیرفعال نمی‌شود؛ ابطال آیندهٔ مشتری آرشیو‌شده با signer و trust موجود آزمون‌پذیر است.
