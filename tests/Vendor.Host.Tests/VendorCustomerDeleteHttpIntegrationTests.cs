@@ -413,8 +413,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 await db.Licenses.Where(value => value.Id == confirmed.License.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(value => value.Status, "Revoked"));
+                // Only a term license may carry an expiry (CK_VendorLicenses_KindExpiry); the seeded
+                // license is perpetual, so its "expired window" is the ended contract below.
+                await db.Licenses.Where(value => value.Id == confirmed.License.Id &&
+                        value.LicenseKind == "term")
                     .ExecuteUpdateAsync(set => set
-                        .SetProperty(value => value.Status, "Revoked")
                         .SetProperty(value => value.ValidUntilUtc, DateTimeOffset.UtcNow.AddDays(-1)));
                 await db.Contracts.Where(value => value.CustomerId == confirmed.Customer.Id)
                     .ExecuteUpdateAsync(set => set.SetProperty(value => value.EndsAtUtc, DateTimeOffset.UtcNow.AddDays(-1)));
