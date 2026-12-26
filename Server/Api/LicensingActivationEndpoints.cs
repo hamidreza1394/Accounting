@@ -162,6 +162,11 @@ public static class LicensingActivationEndpoints
         var phase = (await service.GetStateAsync(cancellationToken)).Phase;
         if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
         {
+            // The refusal is audited exactly like a service-level refusal (same event type and code,
+            // best effort), so a closed window stays visible in the security audit even though the
+            // request is now answered before the service runs.
+            await service.RecordRefusalAsync(
+                "activation_closed", phase, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
             logger.LogInformation("First activation refused: the activation phase is closed.");
             return (Fail(context, "activation_closed", StatusCodes.Status409Conflict), null);
         }
