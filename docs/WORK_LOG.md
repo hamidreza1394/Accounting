@@ -1,4 +1,4 @@
-﻿
+
 
 # گزارش کار و تحویل Agentها
 
@@ -5981,3 +5981,14 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **رفتار فاز بسته:** پاسخ بدون‌فاز `GET /state` در تست‌های چندپروسه‌ای حالا به‌صورت «closed» خوانده می‌شود، و رد فاز بسته پیش از سرویس هم همان رخداد حسابرسی `InstallationActivationRejected` را ثبت می‌کند تا تاریخچهٔ ردها (که آزمون‌ها دقیقاً می‌شمارند) حفظ شود.
 - **قیید CHECK لایسنس:** آزمون آرشیو دیگر `ValidUntilUtc` را برای لایسنس perpetual ست نمی‌کند (نقض `CK_VendorLicenses_KindExpiry`)، به‌جای آن لایسنس را باطل و قرارداد را منقضی می‌کند.
 - **نتیجه:** همهٔ بررسی‌های CI روی شاخه سبز شد: `build-and-test-core`، `build-test-package` (SQL Server)، `checkpoint file-lock` (ubuntu ویندوز)، `Windows signer and setup HTTP matrix`، `client`، `e2e`، `publish`/`publish-windows`، `Semgrep`، `secret-scan`.
+
+## 2026-12-26 — تکمیل نهایی D-169 / D-171: سه ایراد باز CodeAnt در PR #1058 و ادغام شاخهٔ کاری
+
+- **وضعیت شاخه:** شاخهٔ کاری `arena/11aa11a9-accounting` (از `main`، ریشهٔ `e54d83b`) با ادغام شاخهٔ PR #1058 (`arena/f97d82d7-accounting`، سر `e25d2439` = ادغام #1060) یک‌پارچه شد. تعارض `docs/DECISIONS.md` و `docs/WORK_LOG.md` برطرف شد و محتوای هر دو طرف حفظ شد.
+- **حل تعارض شماره‌گذاری:** تصمیم انبارداری/نوارابزار در `main` (پیش‌تر D-171، PR #1051) و تصمیم نصب خودکار/آرشیو مشتری (D-171، این کار) با هم تداخل داشتند. با حفظ شمارهٔ D-171 برای کار مشتری (مطابق دستورالعمل و ارجاع‌های کد)، تصمیم انبارداری به **D-173** بازنام‌گذاری شد و ارجاع‌های مستندات آن (`DECISIONS.md`، `WORK_LOG.md`، `UI_COMPONENTS.md`، handoff انبارداری) هم‌راه بازنویسی شد. هیچ‌کدام از تغییرات تیم دیگر حذف نشد.
+- **ایراد الف — اعتماد به فایل توکن موجود (Critical):** `TryEnsure` دیگر محتوای فایلی را که مجوزهای آن از قبل محدود نیست پذیر نمی‌گیرد: بررسی صرفاً اعتبارسنجی‌کنندهٔ `HasRestrictedPermissions` شد (ترمیم-از-نه-اعتبار برطرف شد). مقدار نامعتبر دور ریخته و توکن تازه فقط از مسیر امن (`CreateRestrictedFile`) ساخته می‌شود؛ شکست آن مسیر Fail-Closed است. آزمون‌ها: `DoesNotTrustAFileAnotherIdentityCouldReadAndIssuesAFreshCredential`، `DoesNotTrustATamperedExistingFile`.
+- **ایراد ب — مصرف پایدار توکن (Major):** در `Consume`، اگر نوشتن Marker شکست بخورد (دسترسی، پر شدن دیسک، دایرکتوری غیرنویسی)، فایل توکن **حذف نمی‌شود**؛ در این حالت حذف، پس از Restart نه Marker و نه توکن باقی می‌ماند و اعتبارنامه تازه صادر می‌شد. اکنون توکن نگه داشته می‌شود، instanceِ جاری مصرف را رد می‌کند و Restart، همان اعتبار را دوباره می‌خواند و ثبت مصرف را تلاش مجدد می‌کند. آزمون‌ها: `AFailedConsumptionMarkerKeepsTheTokenSoARestartCanRecordIt`، `AFailedConsumptionMarkerOnAnUnwritableDirectoryKeepsTheToken`.
+- **ایراد ج — تکمیل Provisioning پس از آرشیو (Major):** `VendorProvisioningIssuanceService.IssueApprovedAsync` اکنون resolution لایسنس را با `allowArchivedTarget: true` انجام می‌دهد (پس از گیت `IsTargetDeliverable`)، همان جریان کامل لایسنس + قواعد تحویل + امضا: درخواست پذیرفته‌شده‌ای که پیش از آرشیو در `AwaitingSigner` بوده، امضا می‌شود و به `PendingDelivery` می‌رسد و بسته تحویل می‌شود. درخواست جدید برای مشتری آرشیوشده همچنان `customer_archived` می‌گیرد. آزمون Integration جدید: `AcceptedProvisioningRequestSignsDeliversAndReplaysAfterTheCustomerWasArchived` (ثبت معتبر → تأیید → آرشیو → امضا → تحویل → بازپخش و برابری بایت‌های پاسخ).
+- **آزمون‌های اجراشده محلی:** Vendor.Web typecheck موفق، vitest ۷۵۹/۷۵۹، build موفق (بانک‌ها از سورس، بدون دیتکر); ClientApp typecheck موفق، vitest ۱۷۱۸/۱۷۲۱ — سه شکست CSV-export `securityAudit` از پیش موجود (`Blob.stream` در محیط Node) و بی‌ارتباط (هیچ‌کدام از فایل‌های ClientApp در دیف این دور تغییر نکرده); build موفق.
+- **آزمون‌های .NET/SQL Server:** در این sandbox بدون SDK محلی اجرا نشدند؛ به CI سپرده شدند (شامل آزمون‌های جدید توکن و Integration آرشیو/امضا/تحویل/بازپخش).
+- **مستندات:** D-171 در `DECISIONS.md` با رفتار واقعی کد هم‌راه شد؛ `docs/handoffs/ISSUE-UNNUMBERED-auto-setup-and-delete.md` به‌روز شد.

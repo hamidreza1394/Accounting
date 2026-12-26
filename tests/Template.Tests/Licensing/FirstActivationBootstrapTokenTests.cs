@@ -48,25 +48,119 @@ public sealed class FirstActivationBootstrapTokenTests
     }
 
     [Fact]
-    public void RestrictsAnExistingFileBeforeTrustingIt()
+    public void DoesNotTrustAFileAnotherIdentityCouldReadAndIssuesAFreshCredential()
     {
         if (OperatingSystem.IsWindows()) return;
         using var directory = new TemporaryDirectory();
         var path = Path.Combine(directory.Path, TokenFileName);
-        var value = new string('a', 40);
-        File.WriteAllText(path, value);
+        var stale = new string('a', 40);
+        File.WriteAllText(path, stale);
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite |
             UnixFileMode.GroupRead | UnixFileMode.OtherRead);
         Assert.True((File.GetUnixFileMode(path) & UnixFileMode.OtherRead) != 0);
 
         var token = Create(directory.Path);
 
-        // A file another local identity could read is repaired before it is trusted — and the
-        // repaired file is then accepted with the same value.
+        // A file another local identity could read was never a credential: fixing its permissions
+        // must not make its value acceptable. A fresh credential is issued through the secure
+        // creation path, and the stale value is refused.
         Assert.True(token.TryEnsure());
-        Assert.Equal(value, File.ReadAllText(path).Trim());
-        Assert.True(token.Matches(value));
+        Assert.True(File.Exists(path));
         AssertNoWiderUnixPermissions(path);
+        var fresh = File.ReadAllText(path).Trim();
+        Assert.NotEqual(stale, fresh);
+        Assert.True(token.Matches(fresh));
+        Assert.False(token.Matches(stale));
+    }
+
+    [Fact]
+    public void DoesNotTrustATamperedExistingFile()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, TokenFileName);
+        // A value planted while the file was unprotected: plausible in shape, not a credential.
+        var planted = new string('z', 40);
+        File.WriteAllText(path, planted);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite);
+
+        var token = Create(directory.Path);
+
+        Assert.True(token.TryEnsure());
+        Assert.True(File.Exists(path));
+        AssertNoWiderUnixPermissions(path);
+        var fresh = File.ReadAllText(path).Trim();
+        Assert.NotEqual(planted, fresh);
+        Assert.True(token.Matches(fresh));
+        Assert.False(token.Matches(planted));
+    }
+
+    [Fact]
+    public void AFailedConsumptionMarkerKeepsTheTokenSoARestartCanRecordIt()
+    {
+        using var directory = new TemporaryDirectory();
+        var tokenPath = Path.Combine(directory.Path, TokenFileName);
+        var markerPath = Path.Combine(directory.Path, TokenFileName + ".consumed");
+        var token = Create(directory.Path);
+        Assert.True(token.TryEnsure());
+        var value = File.ReadAllText(tokenPath).Trim();
+
+        // The durable latch cannot be written (a directory occupies the marker path): the token
+        // file must stay, otherwise a restart would find neither marker nor token and mint a fresh
+        // credential, resurrecting the one-time guarantee's failure mode.
+        Directory.CreateDirectory(markerPath);
+        token.Consume();
+        Assert.True(token.IsConsumed);
+        Assert.False(token.Matches(value));
+        Assert.True(File.Exists(tokenPath));
+
+        // A restarted host re-reads the SAME credential — no fresh one is minted — and records the
+        // consumption on the next attempt, after the blocker is gone.
+        Directory.Delete(markerPath);
+        var restarted = Create(directory.Path);
+        Assert.True(restarted.TryEnsure());
+        Assert.True(restarted.Matches(value));
+        Assert.False(restarted.IsConsumed);
+        restarted.Consume();
+        Assert.True(File.Exists(markerPath));
+        Assert.False(File.Exists(tokenPath));
+        Assert.False(restarted.TryEnsure());
+    }
+
+    [Fact]
+    public void AFailedConsumptionMarkerOnAnUnwritableDirectoryKeepsTheToken()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var directory = new TemporaryDirectory();
+        var tokenPath = Path.Combine(directory.Path, TokenFileName);
+        var token = Create(directory.Path);
+        Assert.True(token.TryEnsure());
+        var value = File.ReadAllText(tokenPath).Trim();
+
+        // Access error on the marker write (the directory loses write access): the token file is
+        // kept so the consumption can be recorded after the permission is restored.
+        File.SetUnixFileMode(directory.Path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            token.Consume();
+            Assert.True(token.IsConsumed);
+            Assert.True(File.Exists(tokenPath));
+
+            File.SetUnixFileMode(directory.Path,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var restarted = Create(directory.Path);
+            Assert.True(restarted.TryEnsure());
+            Assert.True(restarted.Matches(value));
+            restarted.Consume();
+            Assert.True(File.Exists(Path.Combine(directory.Path, TokenFileName + ".consumed")));
+            Assert.False(File.Exists(tokenPath));
+        }
+        finally
+        {
+            File.SetUnixFileMode(directory.Path,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]

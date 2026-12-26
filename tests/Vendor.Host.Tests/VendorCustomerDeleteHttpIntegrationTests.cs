@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Signing;
@@ -504,6 +506,257 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         {
             await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// D-171 §3.1: work accepted while the customer was active completes after the archive. The
+    /// full sequence — register a valid request, open its approval, archive the customer, sign the
+    /// accepted request, deliver the signed package, then replay the request — must succeed, and the
+    /// replay must return the stored answer byte-for-byte. A NEW request for the archived customer
+    /// is still refused.
+    /// </summary>
+    [Fact]
+    public async Task AcceptedProvisioningRequestSignsDeliversAndReplaysAfterTheCustomerWasArchived()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorArchiveProvisioning_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            using var licenseSigningKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            await using var factory = CreateSetupFactory(testConnection, services =>
+            {
+                services.RemoveAll<IProvisioningSigningProvider>();
+                services.RemoveAll<ProvisioningPackageSigningTrustStore>();
+                services.AddSingleton<FixedProvisioningSigningProvider>(_ => new FixedProvisioningSigningProvider());
+                services.AddSingleton<IProvisioningSigningProvider>(
+                    provider => provider.GetRequiredService<FixedProvisioningSigningProvider>());
+                services.AddSingleton(provider =>
+                {
+                    var signer = provider.GetRequiredService<FixedProvisioningSigningProvider>();
+                    return new ProvisioningPackageSigningTrustStore(
+                    [
+                        new ProvisioningPackageSigningTrustedKeyOptions
+                        {
+                            KeyId = FixedProvisioningSigningProvider.KeyId,
+                            PublicKeySubjectPublicKeyInfoBase64 =
+                                Convert.ToBase64String(signer.ExportPublicKey())
+                        }
+                    ]);
+                });
+            }).WithWebHostBuilder(webHost =>
+            {
+                webHost.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Licensing:TrustedSigningKeys:test-license-key:PublicKeySubjectPublicKeyInfoBase64"] =
+                            Convert.ToBase64String(licenseSigningKey.ExportSubjectPublicKeyInfo())
+                    }));
+            });
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var permissions = SetupAdminPermissions
+                .Concat([VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsRequest,
+                    VendorPermissionCatalog.ApprovalsReview])
+                .Distinct().ToArray();
+            var adminUserName = await SeedSetupUserAsync(factory, "archprov-admin-", permissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
+
+            // Seed an active customer with an active installation and an issued, really signed
+            // license envelope (the resolver verifies the envelope against the trusted key).
+            var now = DateTimeOffset.UtcNow;
+            var customer = SeedCustomer("ARCH-PROV");
+            var installation = SeedInstallation(customer.Id, "ARCH-PROV-INS");
+            var license = SeedLicense(customer.Id, installation.Id, "ARCH-PROV-LIC", "perpetual", null);
+            license.Status = "Issued";
+            license.LastIssuedSequence = 1;
+            license.MaxCompanies = 10;
+            license.SubsystemsJson = "[\"finance\",\"sales\"]";
+            license.GraceDays = 30;
+            license.ValidFromUtc = now.AddMinutes(-5);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                db.AddRange(customer, installation, license);
+                var licensePayload = new LicensePayload(
+                    LicensePayload.LegacyFormatVersion, license.Id.ToString("D"), installation.InstallationCode,
+                    license.ProductCode, license.LicenseKind, now, license.ValidFromUtc, null,
+                    license.GraceDays, 1, new LicenseLimits(license.MaxCompanies, ["finance", "sales"]));
+                var licensePayloadJson = CanonicalJson.SerializePayload(licensePayload);
+                var licenseSignature = licenseSigningKey.SignData(
+                    Encoding.UTF8.GetBytes(licensePayloadJson), HashAlgorithmName.SHA256,
+                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+                var licenseEnvelope = new LicenseEnvelope(
+                    LicenseAlgorithms.CurrentFormatVersion, "test-license-key", LicenseAlgorithms.EcdsaP256Sha256,
+                    licensePayloadJson, Convert.ToBase64String(licenseSignature));
+                db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+                {
+                    Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = 1,
+                    KeyId = licenseEnvelope.Kid, Algorithm = licenseEnvelope.Algorithm,
+                    EnvelopeJson = JsonSerializer.Serialize(licenseEnvelope),
+                    PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(licensePayloadJson)))
+                        .ToLowerInvariant(),
+                    CreatedAtUtc = now
+                });
+                await db.SaveChangesAsync(ct);
+            }
+
+            // 1. Register a valid provisioning request.
+            var provisioningRequestId = Guid.NewGuid();
+            var provisioningBody = new
+            {
+                requestId = provisioningRequestId,
+                customerId = customer.Id,
+                installationId = installation.Id,
+                licenseId = license.Id,
+                companyName = "Archived Provisioning Company",
+                companyType = "independent",
+                initialAdminUserName = "initial-admin",
+                initialAdminEmail = "admin@example.com",
+                subsystems = new[] { "finance", "sales" },
+                fiscalPeriodTitle = "سال مالی ۱۴۰۵",
+                fiscalPeriodStartDate = new DateOnly(2026, 3, 21),
+                fiscalPeriodEndDate = new DateOnly(2027, 3, 20)
+            };
+            Guid provisioningRecordId;
+            string provisioningRequestRowVersion;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/provisioning-requests/",
+                provisioningBody, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
+                provisioningRecordId = json.RootElement.GetProperty("id").GetGuid();
+                provisioningRequestRowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+                Assert.Equal("AwaitingSigner", json.RootElement.GetProperty("status").GetString());
+            }
+
+            // 2. Open the approval for the accepted request.
+            Guid approvalId;
+            string approvalRowVersion;
+            using (var response = await PostWithTokenAsync(client,
+                $"/api/vendor/provisioning-requests/{provisioningRecordId:D}/approval-request",
+                new { rowVersion = provisioningRequestRowVersion }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                approvalId = json.RootElement.GetProperty("id").GetGuid();
+                approvalRowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            // 3. Archive the customer (removal from the active list; every record stays).
+            string customerRowVersion;
+            using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                customerRowVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == customer.Id, ct)).RowVersion);
+            }
+            using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{customer.Id:D}/delete",
+                new { rowVersion = customerRowVersion }, token, ct))
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+            // 4. Sign the accepted request AFTER the archive: the license resolver must read the
+            //    binding of the accepted exchange (allowArchivedTarget), not refuse as inactive.
+            using (var response = await PostWithTokenAsync(client, $"/api/vendor/approvals/{approvalId:D}/decision",
+                new { decision = "Approved", rowVersion = approvalRowVersion }, token, ct))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+            }
+            using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var signed = await db.ProvisioningRequests.AsNoTracking()
+                    .SingleAsync(value => value.Id == provisioningRecordId, ct);
+                Assert.Equal("PendingDelivery", signed.Status);
+                Assert.False(string.IsNullOrWhiteSpace(signed.SignatureBase64));
+            }
+
+            // 5. Deliver the signed package for the archived customer.
+            using (var response = await PostWithTokenAsync(client,
+                $"/api/vendor/provisioning-requests/{provisioningRecordId:D}/package/export", new { }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+            using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var delivered = await db.ProvisioningRequests.AsNoTracking()
+                    .SingleAsync(value => value.Id == provisioningRecordId, ct);
+                Assert.NotNull(delivered.DeliveredAtUtc);
+            }
+
+            // 6. Replay the same request: the stored answer comes back, byte-for-byte stable across
+            //    replays (the row's status has legitimately moved on to PendingDelivery, so the stored
+            //    answer is compared against itself, never re-executed or re-created).
+            byte[] firstReplayBody;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/provisioning-requests/",
+                provisioningBody, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                firstReplayBody = await response.Content.ReadAsByteArrayAsync(ct);
+            }
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/provisioning-requests/",
+                provisioningBody, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                var secondReplayBody = await response.Content.ReadAsByteArrayAsync(ct);
+                Assert.Equal(firstReplayBody, secondReplayBody);
+            }
+            using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.Equal(1, await db.ProvisioningRequests.CountAsync(
+                    value => value.RequestId == provisioningRequestId.ToString("D"), ct));
+            }
+
+            // A NEW request for the archived customer is still refused.
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/provisioning-requests/",
+                new
+                {
+                    requestId = Guid.NewGuid(),
+                    customerId = customer.Id,
+                    installationId = installation.Id,
+                    licenseId = license.Id,
+                    companyName = "Late Company",
+                    companyType = "independent",
+                    initialAdminUserName = "initial-admin",
+                    initialAdminEmail = "admin@example.com",
+                    subsystems = new[] { "finance" },
+                    fiscalPeriodTitle = "سال مالی ۱۴۰۵",
+                    fiscalPeriodStartDate = new DateOnly(2026, 3, 21),
+                    fiscalPeriodEndDate = new DateOnly(2027, 3, 20)
+                }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
+    /// <summary>A deterministic provisioning signer for the archive/replay test.</summary>
+    private sealed class FixedProvisioningSigningProvider : IProvisioningSigningProvider, IDisposable
+    {
+        public const string KeyId = "test-provisioning-key";
+
+        private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        public ValueTask<LicenseSigningResult> SignAsync(
+            ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var signature = _key.SignData(
+                canonicalPayload.Span, HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return ValueTask.FromResult(
+                LicenseSigningResult.Success(KeyId, LicenseAlgorithms.EcdsaP256Sha256, signature));
+        }
+
+        public byte[] ExportPublicKey() => _key.ExportSubjectPublicKeyInfo();
+
+        public void Dispose() => _key.Dispose();
     }
 
     /// <summary>A minimal accepted-shape registration baseline for evidence seeding.</summary>

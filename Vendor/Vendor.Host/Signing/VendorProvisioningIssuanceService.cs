@@ -92,9 +92,13 @@ public sealed class VendorProvisioningIssuanceService(
             return VendorProvisioningIssuanceResult.Conflict("provisioning_license_binding_required");
 
         // The reference in a v5 payload is only a claim: it must be one granted by the freshly verified
-        // signed license, and the resolved binding must equal the payload exactly.
+        // signed license, and the resolved binding must equal the payload exactly. The target was
+        // already gated as deliverable above, so an archived customer is read here the same way the
+        // export endpoint does: the binding of work accepted while the customer was active stays
+        // readable after the archive (D-171 §3.1), and the resolver still refuses a suspended target.
         var licenseBinding = await licenseResolver.ResolveLatestAsync(
-            licenseId, customer, installation, payload.Subsystems, payload.CompanyReference, cancellationToken);
+            licenseId, customer, installation, payload.Subsystems, payload.CompanyReference,
+            cancellationToken, allowArchivedTarget: true);
         if (!licenseBinding.Succeeded)
             return new VendorProvisioningIssuanceResult(false, licenseBinding.StatusCode, licenseBinding.ErrorCode);
         if (!VendorProvisioningLicenseBindingRules.MatchesCurrentBinding(payload, licenseBinding))

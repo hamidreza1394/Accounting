@@ -22,10 +22,13 @@ namespace Infrastructure.Licensing;
 /// The credential is consumed after an activation that creates the first administrator. Consumption
 /// is durable and independent of the cached value: a marker file stays next to the token directory,
 /// so a restart, a second <see cref="TryEnsure"/> call or a deletion the platform refuses can never
-/// resurrect the consumed value. A file is only ever trusted after its permissions were created or
-/// verified as restricted — a file another local identity could read is not a credential. Every
-/// failure (unresolvable path, unwritable directory, unverifiable ACL) fails closed: the HTTP
-/// surface then refuses every first-activation request instead of degrading to "loopback only".
+/// resurrect the consumed value — and when the marker itself cannot be written, the token file is
+/// kept so a restart records the consumption instead of issuing a fresh credential. An existing
+/// value is trusted only when its permissions are already restricted, the proof of secure creation
+/// and ownership; a file another local identity could read is not a credential — its value is
+/// discarded and a fresh token is created through the secure creation path. Every failure
+/// (unresolvable path, unwritable directory, unverifiable ACL) fails closed: the HTTP surface then
+/// refuses every first-activation request instead of degrading to "loopback only".
 /// </remarks>
 public sealed class FirstActivationBootstrapToken
 {
@@ -100,9 +103,14 @@ public sealed class FirstActivationBootstrapToken
 
     /// <summary>
     /// Creates the token file when needed and loads the current token. Idempotent: an existing
-    /// readable file whose permissions are restricted is reused (the server may restart before the
-    /// operator activates); a consumed credential is never reloaded or reissued. Returns false when
-    /// no trusted token can be established — every HTTP first-activation call then fails closed.
+    /// file whose permissions are ALREADY restricted is reused (the server may restart before the
+    /// operator activates); a consumed credential is never reloaded or reissued. An existing value
+    /// is trusted only when its restricted permissions prove that only SYSTEM, the local
+    /// Administrators and the service identity could have written it: a file another local identity
+    /// could read — or one whose ACL was merely repaired just now — is not a credential, its value
+    /// is discarded and a fresh token is created through the secure creation path. Returns false
+    /// when no trusted token can be established — every HTTP first-activation call then fails
+    /// closed.
     /// </summary>
     public bool TryEnsure()
     {
@@ -144,23 +152,27 @@ public sealed class FirstActivationBootstrapToken
 
                     if (existing.Length >= MinimumTokenLength)
                     {
-                        // An existing file is only reused after its permissions were verified (and,
-                        // where they are merely unverified rather than foreign, repaired). A file
-                        // another local identity can read must never become a credential.
-                        if (!TryRestrictExisting(path))
+                        // Verify-only: the value is accepted exactly when the file's permissions are
+                        // ALREADY restricted, which is the proof of secure creation and ownership.
+                        // A file another local identity could read (or one whose ACL was repaired
+                        // moments ago) is never trusted on content: its value is discarded and a
+                        // fresh credential is issued through the secure creation path below.
+                        if (HasRestrictedPermissions(path))
                         {
-                            _logger?.LogError(
-                                "The activation bootstrap token file at {Path} is readable beyond SYSTEM, the local Administrators and the service identity and its permissions could not be restricted; first activation stays refused.",
-                                path);
-                            return false;
+                            _token = existing;
+                            return true;
                         }
 
-                        _token = existing;
-                        return true;
+                        _logger?.LogWarning(
+                            "The activation bootstrap token file at {Path} was not created with restricted permissions; its value is not a credential and a fresh one is issued.",
+                            path);
+                        File.Delete(path);
                     }
-
-                    // A truncated or empty leftover is not a credential: replace it below.
-                    File.Delete(path);
+                    else
+                    {
+                        // A truncated, empty or otherwise tampered-down leftover is not a credential.
+                        File.Delete(path);
+                    }
                 }
 
                 var directory = Path.GetDirectoryName(path)!;
@@ -219,7 +231,11 @@ public sealed class FirstActivationBootstrapToken
     /// Consumes the one-time credential after a completed activation: the token is dead from this
     /// moment whether or not its file can be removed, and it stays dead across restarts. The durable
     /// latch is written BEFORE the secret is deleted, and if the deletion is refused the secret is
-    /// overwritten in place, so no failure path leaves a usable value behind.
+    /// overwritten in place, so no failure path leaves a usable value behind. When the durable latch
+    /// itself cannot be written (access denied, disk full, an unwritable directory), the token file
+    /// is KEPT: deleting it would leave a restarted instance with neither marker nor token, which
+    /// would mint a fresh credential and break the one-time guarantee. The in-process flag already
+    /// refuses reuse; a restart re-reads the same credential and records the consumption then.
     /// </summary>
     public void Consume()
     {
@@ -244,10 +260,13 @@ public sealed class FirstActivationBootstrapToken
                 exception is IOException or UnauthorizedAccessException or NotSupportedException or
                     System.Security.SecurityException or ArgumentException or PlatformNotSupportedException)
             {
-                // The token file below still has to go; the in-process flag already refuses reuse.
+                // The durable latch is not in place. The token file MUST stay: a restarted instance
+                // must re-read this same credential and retry the consumption instead of finding
+                // neither marker nor token and issuing a fresh one.
                 _logger?.LogError(
-                    "The activation bootstrap consumption marker could not be written ({Error}); the token file is removed instead.",
+                    "The activation bootstrap consumption marker could not be written ({Error}); the token file is kept so a restart records the consumption instead of issuing a fresh credential.",
                     exception.GetType().Name);
+                return;
             }
 
             try
@@ -373,26 +392,17 @@ public sealed class FirstActivationBootstrapToken
         stream.Flush(flushToDisk: true);
     }
 
-    /// <summary>Verifies, and where possible repairs, the permissions of an existing token file.</summary>
-    private static bool TryRestrictExisting(string path)
+    /// <summary>
+    /// Verifies (without modifying) that an existing file's permissions admit only SYSTEM, the local
+    /// Administrators and the service identity. This is the proof of secure creation and ownership
+    /// an existing value needs before it is trusted; a file that fails the check is never repaired
+    /// into a credential — its value is discarded and a fresh token is created securely.
+    /// </summary>
+    private static bool HasRestrictedPermissions(string path)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return HasRestrictedWindowsAcl(path) || (TryApplyWindowsAcl(path) && HasRestrictedWindowsAcl(path));
-        }
-
-        try
-        {
-            File.SetUnixFileMode(path, RestrictedUnixMode);
-        }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or NotSupportedException or
-                System.Security.SecurityException)
-        {
-            return false;
-        }
-
-        return HasRestrictedUnixMode(path);
+        return OperatingSystem.IsWindows()
+            ? HasRestrictedWindowsAcl(path)
+            : HasRestrictedUnixMode(path);
     }
 
     private static bool HasRestrictedUnixMode(string path)
