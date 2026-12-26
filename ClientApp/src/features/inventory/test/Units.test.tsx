@@ -404,6 +404,45 @@ describe('recovering a create whose attempts differ only in their messages', () 
     expect(posts).toBe(2);
     expect(screen.getAllByText('سلام')).toHaveLength(1);
   });
+
+  it('keeps edits made after an unanswered first attempt when a retry finds its late create', async () => {
+    let createId = '';
+    let posts = 0;
+    let lookups = 0;
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        posts += 1;
+        if (posts === 1) throw new TypeError('network');
+        return { status: 409, body: { detail: 'inventory_unit_already_created' } };
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `/api/v1/inventory/units/${createId}` && (init?.method ?? 'GET') === 'GET') {
+        lookups += 1;
+        // The first attempt has committed, but its record is not visible to the retry's preflight read yet.
+        if (lookups === 1) return new Response(JSON.stringify({ detail: 'storage_not_found' }), { status: 404 });
+        return new Response(JSON.stringify({ ...detail, id: createId, shortName: '' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return api(input as string, init);
+    }));
+
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان */), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await save();
+    await screen.findByRole('alert');
+
+    await userEvent.type(screen.getByLabelText('عنوان اختصار'), 'kg');
+    await save();
+
+    await waitFor(() => expect(posts).toBe(2));
+    expect((screen.getByLabelText('عنوان اختصار') as HTMLInputElement).value).toBe('kg');
+    expect(screen.getByText(unitText.storedEarlier)).toBeTruthy();
+  });
 });
 
 describe('exporting a long selection', () => {
