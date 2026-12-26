@@ -9,7 +9,7 @@ export type EditColumn<T> = {
   header?: ReactNode;
   head: string;
   width: string;
-  view: (row: T) => ReactNode;
+  view: (row: T, readOnly: boolean) => ReactNode;
   /** The editor of an open row; `undefined` keeps the read-only content. */
   edit?: (row: T) => ReactNode;
   /** What «جستجو» looks at; a column without it is not offered. */
@@ -113,11 +113,11 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
                 <tr
                   key={index}
                   className="row"
-                  tabIndex={0}
+                  tabIndex={readOnly ? -1 : 0}
                   data-selected={isSelected({ row, index }) || undefined}
                   aria-current={isSelected({ row, index }) || undefined}
-                  onClick={() => select(row, index)}
-                  onFocus={() => select(row, index)}
+                  onClick={readOnly ? undefined : () => select(row, index)}
+                  onFocus={readOnly ? undefined : () => select(row, index)}
                 >
                   {columns.map((column) => {
                     const editor = open ? column.edit?.(row) : undefined;
@@ -125,7 +125,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
                     return (
                       <td key={column.head} className="td">
                         <div className="flex items-center gap-1.5">
-                          <div className="min-w-0 flex-1">{editor ?? column.view(row)}</div>
+                          <div className="min-w-0 flex-1">{editor ?? column.view(row, readOnly)}</div>
                           {problem ? (
                             <span role="img" aria-label={problem} title={problem} className="shrink-0 text-[var(--sc-warn)]">
                               <Icon name="warning" size={16} stroke={2} />
