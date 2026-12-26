@@ -38,7 +38,12 @@ public sealed record CompanyModuleStateItem(
     DateTime? UpdatedAtUtc,
     Guid? UpdatedByUserId,
     string? ChangeReason,
-    string? RowVersion);
+    string? RowVersion,
+    // D-169: effective Development runtime access is reported separately from the persisted
+    // activation above. IsActivatedInCompany/IsEffectivelyEnabled always describe the saved row
+    // and the actual license; this flag only says the Development runtime gate for this module
+    // is open right now. It never creates or rewrites a CompanyModuleActivation row.
+    bool IsDevelopmentBypassAccessible = false);
 
 public sealed record CompanyModulesSnapshot(
     Guid CompanyId,
@@ -47,7 +52,10 @@ public sealed record CompanyModulesSnapshot(
     bool LicenseUsable,
     string? LicenseStatus,
     string? LicenseErrorCode,
-    IReadOnlyList<CompanyModuleStateItem> Modules);
+    IReadOnlyList<CompanyModuleStateItem> Modules,
+    // D-169: whether effective Development runtime access (not license usability) is open.
+    // LicenseUsable above stays the actual installed-license result.
+    bool DevelopmentTestBypassEnabled = false);
 
 public sealed record CompanyModuleQueryResult(
     CompanyModuleQueryStatus Status,
@@ -103,7 +111,12 @@ public sealed record CompanyModuleRuntimeAccessDecision(
 /// </para>
 /// <para>
 /// Commercial-license entitlement and company activation are always evaluated from the installed
-/// license and the persisted activation rows; no environment or configuration flag can soften them.
+/// license and the persisted activation rows. The temporary D-169 Development bypass does not
+/// soften either: it only opens the live runtime gates (<see cref="EvaluateModuleAccessAsync"/>/
+/// <see cref="EvaluateFeatureAccessAsync"/>) as separate effective Development access, is reported
+/// separately (<see cref="CompanyModuleStateItem.IsDevelopmentBypassAccessible"/>), and never
+/// creates, rewrites or misreports a persisted <see cref="CompanyModuleActivation"/> row — writes
+/// stay bounded by the actual license above.
 /// </para>
 /// </remarks>
 public sealed class CompanyModuleActivationService
@@ -123,6 +136,10 @@ public sealed class CompanyModuleActivationService
     private readonly TimeProvider _timeProvider;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
     private readonly string _deploymentMode;
+    // D-169 (temporary, Development only): effective runtime access for module/feature gates.
+    // Captured from the same gate options whose startup validation rejects the switch outside
+    // Development. It never softens persisted-state reporting or activation writes.
+    private readonly bool _developmentTestBypass;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
@@ -139,6 +156,7 @@ public sealed class CompanyModuleActivationService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
         _deploymentMode = runtimeGateOptions?.Value?.DeploymentMode ?? LicenseDeploymentModes.Dedicated;
+        _developmentTestBypass = runtimeGateOptions?.Value?.DevelopmentTestBypass == true;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -166,6 +184,8 @@ public sealed class CompanyModuleActivationService
             items.Add(item);
         }
 
+        // LicenseUsable/Status/ErrorCode report the actual installed license even under the
+        // D-169 Development bypass; effective Development access travels in its own flag.
         var snapshot = new CompanyModulesSnapshot(
             companyScope.CompanyId,
             companyScope.TenantId,
@@ -173,7 +193,8 @@ public sealed class CompanyModuleActivationService
             licenseContext.RuntimeResult.IsUsable,
             licenseContext.RuntimeResult.Status?.ToString(),
             licenseContext.RuntimeResult.ErrorCode,
-            items);
+            items,
+            _developmentTestBypass);
 
         return new CompanyModuleQueryResult(CompanyModuleQueryStatus.Succeeded, snapshot);
     }
@@ -197,6 +218,12 @@ public sealed class CompanyModuleActivationService
         var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        // D-169: effective Development runtime access only. Company/tenant existence above is
+        // still enforced; the persisted activation row and the actual license are untouched
+        // (and are reported truthfully by GetCompanyModulesAsync/SetModuleActivationAsync).
+        if (_developmentTestBypass)
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
 
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
@@ -258,6 +285,12 @@ public sealed class CompanyModuleActivationService
         var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        // D-169: effective Development runtime access only. Company/tenant existence above is
+        // still enforced; the persisted activation row and the actual license are untouched
+        // (and are reported truthfully by GetCompanyModulesAsync/SetModuleActivationAsync).
+        if (_developmentTestBypass)
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
 
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
@@ -772,6 +805,10 @@ public sealed class CompanyModuleActivationService
             : subsystemCode;
         var scope = catalogItem?.EntitlementScope ?? AccessCatalogRegistry.EntitlementScopeCompany;
 
+        // D-169: entitlement/deny code, persisted activation and license-effective enablement
+        // stay truthful under the Development bypass (a saved deactivation therefore reports
+        // IsActivatedInCompany=false here and in the SetModuleActivationAsync response).
+        // Effective Development access is exposed only through the separate last flag.
         return new CompanyModuleStateItem(
             subsystemCode,
             title,
@@ -784,7 +821,8 @@ public sealed class CompanyModuleActivationService
             validRow is null ? null : DateTime.SpecifyKind(validRow.UpdatedAtUtc, DateTimeKind.Utc),
             validRow?.UpdatedByUserId,
             validRow?.ChangeReason,
-            validRow is null ? null : System.Convert.ToBase64String(validRow.RowVersion));
+            validRow is null ? null : System.Convert.ToBase64String(validRow.RowVersion),
+            _developmentTestBypass);
     }
 
     private static string? NormalizeReason(string? rawReason, out bool valid)

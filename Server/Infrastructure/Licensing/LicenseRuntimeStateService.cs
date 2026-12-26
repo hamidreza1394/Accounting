@@ -15,11 +15,23 @@ public sealed record LicenseRuntimeStateSnapshot(
     LicenseStatus? Status,
     string? ErrorCode,
     LicensePayload? ValidatedPayload,
-    DateTimeOffset ResolvedAtUtc)
+    DateTimeOffset ResolvedAtUtc,
+    bool DevelopmentTestBypassEnabled = false)
 {
+    /// <summary>
+    /// Effective Development runtime access (D-169), kept strictly separate from
+    /// <see cref="State"/>/<see cref="ValidatedPayload"/>: when true the Development runtime
+    /// gates may admit the request, but <see cref="State"/> still describes the actual installed
+    /// license (missing stays Unlicensed, invalid stays Invalid, expired stays Restricted) and
+    /// <see cref="ValidatedPayload"/> is present only when a real license passed validation.
+    /// Consumers that must judge the license itself (status endpoint, seat enforcement,
+    /// first-activation phase) read the actual state and ignore this flag.
+    /// </summary>
+    public bool HasDevelopmentRuntimeAccess => DevelopmentTestBypassEnabled;
+
     /// <summary>Metadata-only text for logs; never includes payload or entitlement details.</summary>
     public override string ToString() =>
-        $"LicenseRuntimeStateSnapshot {{ State = {State}, DeploymentMode = {DeploymentMode}, Status = {Status}, ErrorCode = {ErrorCode} }}";
+        $"LicenseRuntimeStateSnapshot {{ State = {State}, DeploymentMode = {DeploymentMode}, Status = {Status}, ErrorCode = {ErrorCode}, DevelopmentTestBypassEnabled = {DevelopmentTestBypassEnabled} }}";
 }
 
 public interface ILicenseRuntimeStateService
@@ -40,6 +52,12 @@ public sealed class LicenseRuntimeStateService(
     public async Task<LicenseRuntimeStateSnapshot> ResolveAsync(CancellationToken cancellationToken = default)
     {
         var deploymentMode = options.Value.NormalisedDeploymentMode;
+        // D-169: the Development bypass is carried as a separate flag and the installed license is
+        // always evaluated for real. It must never short-circuit this projection into a synthetic
+        // Active state or a fabricated/discarded payload: seat enforcement needs the actual
+        // payload when a usable license exists, and every status/diagnostic consumer must keep
+        // seeing the actual installed-license state.
+        var developmentTestBypassEnabled = options.Value.DevelopmentTestBypass;
         var installationId = settings.Value.InstallationId;
         var result = string.IsNullOrWhiteSpace(installationId)
             ? CustomerLicenseRuntimeResult.Rejected("license_missing")
@@ -58,7 +76,8 @@ public sealed class LicenseRuntimeStateService(
                 result.Status,
                 null,
                 result.ValidatedPayload,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                developmentTestBypassEnabled);
         }
 
         // A missing envelope (or a missing installation identity) is Unlicensed; any other
@@ -72,6 +91,7 @@ public sealed class LicenseRuntimeStateService(
             result.Status,
             result.ErrorCode,
             null,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            developmentTestBypassEnabled);
     }
 }

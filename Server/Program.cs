@@ -1,4 +1,4 @@
-﻿// **************************************************
+// **************************************************
 using Infrastructure.Middlewares;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
@@ -206,7 +206,8 @@ builder.Services.AddAntiforgery(options => options.HeaderName = Server.Api.ApiEn
 // Public trust anchors packaged beside the application. Only keys that no configuration source defines yet are
 // added, so configured trust keys win (VendorTrustFile).
 var packagedTrustKeys = Infrastructure.Licensing.VendorTrustFile.Add(
-    builder.Configuration, builder.Configuration, AppContext.BaseDirectory);
+    builder.Configuration, builder.Configuration, AppContext.BaseDirectory,
+    builder.Environment.IsDevelopment() ? Faranou.Licensing.Contracts.VendorTrustLocation.DevelopmentPath : null);
 
 // Standard configuration (User Secrets/environment/appsettings) always wins.
 // Only use the protected local settings file when no connection string was configured.
@@ -552,7 +553,8 @@ if (!setupRequired)
 // runtime gate allow-lists only /DatabaseSetup, and customer APIs are not mapped until setup ends.
 Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
     builder.Services,
-    builder.Configuration);
+    builder.Configuration,
+    builder.Environment.IsDevelopment());
 
 // Anonymous first activation (D-142): default OFF; never implied by the environment.
 if (OperatingSystem.IsWindows())

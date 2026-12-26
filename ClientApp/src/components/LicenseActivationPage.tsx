@@ -36,6 +36,8 @@ type LicensingStatus = {
         errorCode?: string;
         license?: LicenseSummary | null;
         resolvedAtUtc?: string;
+        // D-169: effective Development runtime access, separate from the actual license state above.
+        developmentTestBypassEnabled?: boolean;
 };
 
 type ImportResult = { alreadyInstalled?: boolean; status?: string };
@@ -118,8 +120,13 @@ function detailsOf(status: LicensingStatus | null): StatusDetail[] {
 
 /** The access note appears only when the server returned no license summary at all (not for a summary with empty optional fields). */
 function detailsNoteOf(status: LicensingStatus | null): string | undefined {
-        return (status?.state === 'active' || status?.state === 'restricted') && !status.license
-                ? 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.'
+        if ((status?.state === 'active' || status?.state === 'restricted') && !status.license) {
+                return 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.';
+        }
+        // D-169: the state above stays the actual installed license; say explicitly when
+        // Development runtime access is nevertheless open, so the two are never conflated.
+        return status?.developmentTestBypassEnabled === true
+                ? 'دسترسی اجرای توسعه (D-169) روشن است؛ وضعیت واقعی مجوز همان است که بالا نمایش داده شده است.'
                 : undefined;
 }
 

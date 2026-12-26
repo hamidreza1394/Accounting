@@ -5829,7 +5829,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 - رفع تعارض با `main`، آمادگی fail-closed با امضای آزمایشی، کامل‌بودن فایل راه‌اندازی برای همهٔ شرکت‌ها، رفع نگه‌داشتن دادهٔ فرم قبلی و دسترس‌پذیری دکمهٔ امکانات.
 - جزئیات و محدودیت‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-forms-redesign.md`.
 
-## 2026-12-25 — نوار ابزار مشترک، جدول داخل فرم و واحد سنجش (`UNNUMBERED`، D-169)
+## 2026-12-25 — نوار ابزار مشترک، جدول داخل فرم و واحد سنجش (`UNNUMBERED`، D-171)
 
 - وضعیت: `Implemented`، Push شده در PR #1051. Migration `AddUnitsOfMeasure` دارد و روی پایگاه واقعی اعمال نشده است.
 - آزمون: Template.sln ۳۷۰۵ (۳۶۷۵ موفق، ۰ ناموفق، ۳۰ ردشده)؛ Vitest ۱۶۷۹ (۱۶۷۶ موفق، ۳ ناموفق CSV که روی پایه هم رخ می‌دهد). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-units-and-toolbar.md`.
@@ -5855,7 +5855,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 ## ۲۰۲۶-۱۲-۲۵ — نسخه‌بندی واحد سنجش در دورهٔ مالی و رفع باقی‌ماندهٔ بازبینی PR #1051
 
-- واحد سنجش: هویت ثابت در شرکت و تعریف مستقل در هر دوره؛ واحدهای آخرین دورهٔ قبلی به دورهٔ بازِ خالی منتقل می‌شوند؛ حذف نرم و فقط در همان دوره. Migration به `20261225124524_AddUnitsOfMeasure` بازسازی شد (D-169).
+- واحد سنجش: هویت ثابت در شرکت و تعریف مستقل در هر دوره؛ واحدهای آخرین دورهٔ قبلی به دورهٔ بازِ خالی منتقل می‌شوند؛ حذف نرم و فقط در همان دوره. Migration به `20261225124524_AddUnitsOfMeasure` بازسازی شد (D-171).
 - رفع: خواندن فقط با مجوز مشاهده؛ رسید پیوست تا فایل حذف‌شده برنگردد؛ بازیابی ساخت پس از گم‌شدن پاسخ؛ خروجی دقیقِ ردیف‌های انتخاب‌شده؛ تأیید پیش از دورریختن متن ارسال‌نشده؛ جابه‌جایی و حذف فقط ردیف‌های دیده‌شده؛ برچسب فارسی نوار ابزار.
 - خطای پیداشده در آزمون و رفع‌شده: انتقال هم‌زمان واحدها با تراکنش Serializable بن‌بست می‌داد.
 - تست: `dotnet test Template.sln -c Release` با SQL Server ۳۷۱۲ اجرا، ۳۶۸۲ موفق، ۰ ناموفق، ۳۰ اجرانشده؛ کلاینت ۱۶۹۰ اجرا، ۱۶۸۷ موفق، ۳ ناموفق (CSV گزارش امنیت، روی `main` هم).
@@ -5878,10 +5878,10 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 ## ۲۰۲۶-۱۲-۲۵ — ادغام `main` در شاخهٔ PR #1051
 
-- `main` با PR #1050 جلو رفت و D-169 را گرفت؛ تصمیم این PR اکنون **D-169** است (ثبت‌های بالاتر با شمارهٔ قدیمی نوشته شده‌اند).
+- `main` با PR #1050 جلو رفت و D-171 را گرفت؛ تصمیم این PR اکنون **D-171** است (ثبت‌های بالاتر با شمارهٔ قدیمی نوشته شده‌اند).
 
 ## 2026-12-25 — بستن نکته‌های بازبینی PR #1051 (واحد سنجش و نوار ابزار مشترک)
-- **دامنه:** اصلاح موارد گزارش‌شده در بازبینی PR #1051 روی شاخهٔ `arena/ab1f6e79-accounting` (D-169). هیچ تصمیم تازه‌ای جزئیات D-169 را عوض نمی‌کند؛ همان مدخل به‌روز شد.
+- **دامنه:** اصلاح موارد گزارش‌شده در بازبینی PR #1051 روی شاخهٔ `arena/ab1f6e79-accounting` (D-171). هیچ تصمیم تازه‌ای جزئیات D-171 را عوض نمی‌کند؛ همان مدخل به‌روز شد.
 - **کپی واحدها در نخستین نوشتن دوره:** پیش‌تر کپی داخل تراکنش خودش commit می‌شد، پس درخواستی که بعداً رد می‌شد دوره را مقدارگرفته می‌گذاشت. اکنون تراکنش را صداکننده آغاز می‌کند و کپی در همان تراکنش نوشته و با آن commit می‌شود؛ رد شدن درخواست کپی را هم برمی‌گرداند. تعریف‌های حذف‌شدهٔ مبدأ هم (بدون سابقه) کپی می‌شوند تا دوره‌ای که مبدأش فقط ردیف حذف‌شده دارد هم initialized شود و هرگز به دورهٔ قبل برنگردد. شش صداکننده (`SaveUnitAsync`، `ChangeUnitStatusAsync`، `DeleteUnitAsync`، `ImportUnitsAsync`، `UploadUnitAttachmentAsync`، `DeleteUnitAttachmentAsync`) بازآرایی شدند.
 - **قفل نوبت:** رد شدن `sp_getapplock` (مهلت ۱۵ ثانیه) با `THROW 51401` اعلام می‌شود و `SqlErrorClassifier` آن را به `database_busy` (503، retryable) نگاشت می‌کند. شماره‌های ۵۱۰۰۰/۵۱۲۰۱ عمداً دست‌نخورده ماندند چون Migrationها با آن‌ها Down مخرب را رد می‌کنند.
 - **فرم ساخت برای کاربر فقط-ساخت:** `GET /inventory/units/options` مجوز ساخت را هم می‌پذیرد (`alternativeReadPermissions`) و فقط فرادادهٔ فرم (دوره، `allowsWrites`، `nextCode`، ابعاد) برمی‌گرداند؛ بقیهٔ خواندن‌ها برای او 403 است.
@@ -5899,3 +5899,25 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **تست‌ها:** `ACreateIdOfAnotherCompanyLooksLikeOneOfThisCompany` (روی همهٔ Providerها) و `TwoCreatesThatRaceForOneCreateIdStoreOneUnit` (فقط SQL Server) اضافه شد؛ کلاس `UnitHttpTests` روی InMemory کامل سبز (۱۱ موفق، ۱۰ skip وابسته به SQL Server) و `dotnet build Template.sln --configuration Release` بدون خطا.
 - **اعتبارسنجی:** آزمون‌های وابسته به SQL Server در این sandbox اجرا نشد (بدون docker و بدون مجوز root برای نصب SQL Server) و در CI با سرویس SQL Server اجرا می‌شوند؛ `SqlErrorClassifier` و `ErrorContractTests` ردیف ۵۱۴۰۲ را دارند.
 - **Git:** Branch `arena/ab1f6e79-accounting`؛ SHA پس از push در PR ثبت می‌شود.
+
+## 2026-12-26 — ادغام `main` (PR #1054 و #1056) در شاخهٔ PR #1051 و تغییر شمارهٔ تصمیم به D-171
+
+- `main` با PR #1054 و #1056 جلو رفت و شماره‌های D-169 و D-170 را گرفت؛ تصمیم انبارداری و نوار ابزار این PR اکنون **D-171** است و همهٔ ارجاع‌های سند همین PR به همان شماره بازنویسی شد.
+- شاخهٔ PR در همین ادغام، اصلاح خطای 1205 بدون برندهٔ هویتی را نیز دارد: قربانی deadlock بدون برندهٔ createId دیگر پاسخ `Conflict` بی‌کد نمی‌گیرد و کل تلاش محدودشده از نو اجرا می‌شود (دو آزمون تازهٔ SQL Server).
+
+## 2026-12-26 — اصلاح معماری bypass موقت Development و آماده‌سازی PR #1054 (`UNNUMBERED`، D-169)
+- وضعیت: `Implemented` در شاخهٔ PR #1054 بر پایهٔ آخرین `main`؛ در انتظار نتیجهٔ CI و بررسی نهایی همان PR.
+- تغییر: دسترسی مؤثر Development از اعتبار واقعی لایسنس جدا شد — دیگر `Active` سینتتیک با payload تهی ساخته نمی‌شود؛ استاتوس لایسنس، سقف صندلی، وضعیت ماندگار ماژول‌ها و فاز `RecoveryRequired` از لایسنس/دادهٔ واقعی می‌خوانند و bypass فقط گیت‌های زمان‌اجرا (و ورود شرکت) را در Development باز می‌کند. گارد startup کلید را خارج از Development رد می‌کند.
+- آزمون‌ها و محدودهٔ اجرا‌نشدهٔ محلی در `docs/handoffs/ISSUE-UNNUMBERED-temp-customer-lock-off.md` ثبت شده است.
+
+## 2026-12-26 — تولید خودکار vendor-trust.json (D-170)
+
+- علت: کلید عمومی فروشنده باید دستی تهیه می‌شد؛ بدون آن برنامهٔ مشتری امضای فایل فعال‌سازی را نمی‌پذیرد.
+- تغییر: `VendorTrustFileExport` در Vendor، `VendorTrustLocation` در قراردادها، fallback مخصوص Development در `VendorTrustFile.Add`، برداشت خودکار در اسکریپت‌های publish.
+- آزمون: نتایج در PR و handoff.
+
+## 2026-12-26 — ادغام `main` در PR #1056 و رفع دو نظر باز بازبینی (D-170)
+
+- تداخل `docs/DECISIONS.md` و `docs/WORK_LOG.md` پس از ادغام #1054 رفع شد (هر دو متن حفظ شد).
+- `scripts/publish.sh`: در macOS مسیر خودکار `~/Library/Application Support/Faranou` شد (همان `LocalApplicationData` در .NET) و تعریف‌نشدن `HOME` دیگر اسکریپت را متوقف نمی‌کند.
+- `scripts/tests/publish-output.test.sh`: دو تست تازه؛ پیش از اصلاح ۲ شکست، پس از آن ۴۶ موفق و ۰ ناموفق (شبیه‌سازی `OSTYPE` روی Linux؛ روی macOS واقعی اجرا نشده).

@@ -83,11 +83,17 @@ namespace Server.Pages.Security
 			"در حال حاضر تنها ورود حساب زیرساخت (اپراتور) برای فعال‌سازی یا بازیابی مجوز مجاز است.";
 
 		/// <summary>
-		/// True when the installation state machine says normal operation is allowed. A missing
-		/// licensing stack (first-run Database Setup host) is treated as usable so that page
-		/// behaviour is unchanged; the runtime gate stays the only enforcement point for HTTP.
+		/// True when a company account may sign in on this host. Normally only an actual usable
+		/// license (Active, or Restricted on a Dedicated installation) admits one. D-169 adds one
+		/// explicit, Development-only effective-access case: with the temporary Development test
+		/// bypass enabled a company account may sign in so the customer host can be exercised
+		/// locally, while the reported license state stays the actual installed-license state
+		/// everywhere else. Credential verification, account-active, membership and role rules in
+		/// <see cref="Infrastructure.Security.AuthenticationService"/> are unchanged either way.
+		/// A missing licensing stack (first-run Database Setup host) is treated as usable so that
+		/// page behaviour is unchanged; the runtime gate stays the HTTP enforcement point.
 		/// </summary>
-		private async System.Threading.Tasks.Task<bool> IsInstallationUsableAsync()
+		private async System.Threading.Tasks.Task<bool> IsCompanySignInAllowedAsync()
 		{
 			var stateService = HttpContext.RequestServices
 				.GetService<Infrastructure.Licensing.ILicenseRuntimeStateService>();
@@ -99,7 +105,8 @@ namespace Server.Pages.Security
 			try
 			{
 				var snapshot = await stateService.ResolveAsync(HttpContext.RequestAborted);
-				return snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Active ||
+				return snapshot.HasDevelopmentRuntimeAccess ||
+					snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Active ||
 					(snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Restricted &&
 					 string.Equals(snapshot.DeploymentMode, Infrastructure.Licensing.LicenseDeploymentModes.Dedicated,
 						 System.StringComparison.OrdinalIgnoreCase));
@@ -220,7 +227,7 @@ namespace Server.Pages.Security
 						// Infrastructure operator may sign in, and only to reach activation or
 						// recovery. A company account is refused with the same stable, non-disclosing
 						// message, and no session/login/audit row is written.
-						if (!await IsInstallationUsableAsync() && !isInfrastructureMaster)
+						if (!await IsCompanySignInAllowedAsync() && !isInfrastructureMaster)
 						{
 							policyDenialMessage = InfrastructureRecoveryOnlyMessage;
 							return false;

@@ -28,14 +28,20 @@ public static class VendorTrustFile
 
     /// <summary>Fails start-up on a configured file that is missing, or on any file that is not strictly valid.</summary>
     /// <returns>The key names the file packages (never key material), for the start-up log.</returns>
-    public static IReadOnlyList<string> Add(IConfigurationBuilder builder, IConfiguration configuration, string baseDirectory)
+    public static IReadOnlyList<string> Add(
+        IConfigurationBuilder builder, IConfiguration configuration, string baseDirectory, string? developmentPath = null)
     {
         var path = configuration[PathKey];
         if (string.IsNullOrWhiteSpace(path))
         {
             path = Path.Combine(baseDirectory, FileName);
             if (!File.Exists(path))
-                return [];
+            {
+                // Development only (the caller decides): the file the Vendor panel on this machine exports.
+                if (developmentPath is null || !File.Exists(developmentPath))
+                    return [];
+                path = developmentPath;
+            }
         }
         else if (!File.Exists(path))
         {
