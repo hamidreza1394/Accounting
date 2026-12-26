@@ -66,7 +66,7 @@ public sealed class VendorProvisioningIssuanceService(
         if (customer is null || installation is null || installation.CustomerId != customer.Id)
             return VendorProvisioningIssuanceResult.Conflict("provisioning_installation_mismatch");
         // Signing fulfils a request that was accepted while the target was active, so an archived
-        // customer does not strand it (D-171 §3.1); a suspended target still refuses.
+        // customer does not strand it (D-173 §3.1); a suspended target still refuses.
         if (!VendorProvisioningRequestRules.IsTargetDeliverable(customer.Status, installation.Status))
             return VendorProvisioningIssuanceResult.Conflict("provisioning_target_inactive");
 
@@ -95,7 +95,7 @@ public sealed class VendorProvisioningIssuanceService(
         // signed license, and the resolved binding must equal the payload exactly. The target was
         // already gated as deliverable above, so an archived customer is read here the same way the
         // export endpoint does: the binding of work accepted while the customer was active stays
-        // readable after the archive (D-171 §3.1), and the resolver still refuses a suspended target.
+        // readable after the archive (D-173 §3.1), and the resolver still refuses a suspended target.
         var licenseBinding = await licenseResolver.ResolveLatestAsync(
             licenseId, customer, installation, payload.Subsystems, payload.CompanyReference,
             cancellationToken, allowArchivedTarget: true);

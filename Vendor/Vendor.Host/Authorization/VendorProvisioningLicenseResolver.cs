@@ -40,7 +40,7 @@ public sealed class VendorProvisioningLicenseResolver(
     /// <paramref name="requestedCompanyReference"/> is only a selector for a company-scoped (v2) license; the
     /// returned reference is read from the verified signed payload. It is rejected for legacy v1 licenses.
     /// <paramref name="allowArchivedTarget"/> is only for reading the binding of work that was accepted
-    /// BEFORE the customer was archived (a replay or a signed-package delivery, D-171 §3.1): an archived
+    /// BEFORE the customer was archived (a replay or a signed-package delivery, D-173 §3.1): an archived
     /// customer is a stable, non-active target for exactly that purpose, never for a new issuance.
     /// </summary>
     public Task<VendorProvisioningLicenseBindingResult> ResolveLatestAsync(
@@ -105,7 +105,7 @@ public sealed class VendorProvisioningLicenseResolver(
             return VendorProvisioningLicenseBindingResult.NotFound("provisioning_license_not_found");
 
         // An archived customer is not a target for new work, but it stays a valid owner for reading
-        // the binding of an accepted exchange (replay / signed-package delivery, D-171 §3.1); the
+        // the binding of an accepted exchange (replay / signed-package delivery, D-173 §3.1); the
         // installation itself must always be active.
         var customerStatusOk =
             string.Equals(currentCustomer.Status, "Active", StringComparison.Ordinal) ||

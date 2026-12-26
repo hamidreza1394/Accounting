@@ -4,7 +4,7 @@ import { confirmLockInstallation } from './confirmInstallation';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-describe('confirmAndDeleteCustomer (D-171 archive)', () => {
+describe('confirmAndDeleteCustomer (D-173 archive)', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it('sends nothing when the operator cancels', async () => {
@@ -78,7 +78,7 @@ describe('confirmAndDeleteCustomer (D-171 archive)', () => {
   });
 });
 
-describe('confirmLockInstallation (D-171)', () => {
+describe('confirmLockInstallation (D-173)', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it('sends nothing when the operator cancels', async () => {

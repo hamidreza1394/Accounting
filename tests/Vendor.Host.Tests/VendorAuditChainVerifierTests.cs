@@ -8,7 +8,7 @@ public sealed class VendorAuditChainVerifierTests
     [Fact]
     public void InstallationConfirmationMetadata_KeepsBothEvidenceIdentifiers()
     {
-        // D-171 §4: the recorded confirmation must stay traceable to the installation and to the
+        // D-173 §4: the recorded confirmation must stay traceable to the installation and to the
         // accepted registration (evidence) row, so both identifiers are approved metadata keys and
         // survive the canonical writer.
         const string json =

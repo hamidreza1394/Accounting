@@ -19,7 +19,7 @@ public static class VendorAuditMetadata
 
     /// <summary>
     /// The approved keys. <c>installationId</c> and <c>registrationId</c> carry the evidence
-    /// reference of a recorded installation confirmation (D-171 §4): opaque identifiers, never
+    /// reference of a recorded installation confirmation (D-173 §4): opaque identifiers, never
     /// tokens, keys or payload data, so the confirmed fact stays traceable in the chain.
     /// </summary>
     private static readonly string[] AllowedKeys =

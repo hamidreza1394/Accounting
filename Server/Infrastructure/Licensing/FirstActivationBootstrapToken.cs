@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace Infrastructure.Licensing;
 
 /// <summary>
-/// One-time local bootstrap credential of the anonymous first-activation HTTP surface (D-171).
+/// One-time local bootstrap credential of the anonymous first-activation HTTP surface (D-173).
 /// A loopback peer with a local Host header and no forwarding headers cannot be distinguished from
 /// a same-host port forwarder, so the surface additionally requires this token: a 24-byte random
 /// value kept in a file whose ACL admits only SYSTEM, the local Administrators group and the
@@ -331,7 +331,7 @@ public sealed class FirstActivationBootstrapToken
                         // The default is the licensing data directory, next to
                         // installation-binding.json: the supported installer creates it, grants the
                         // service write access and resets its ACL to SYSTEM, the local
-                        // Administrators and the service SID only (D-171), so a custom DataPath also
+                        // Administrators and the service SID only (D-173), so a custom DataPath also
                         // carries the token.
                         : !string.IsNullOrWhiteSpace(Configuration[InstallationBindingStore.DirectoryKey])
                             ? Configuration[InstallationBindingStore.DirectoryKey]!

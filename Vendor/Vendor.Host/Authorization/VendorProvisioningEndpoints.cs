@@ -200,9 +200,9 @@ public static class VendorProvisioningEndpoints
                 // An already-committed request ID is answered from its STORED row before any rule of
                 // the current build is applied to the new payload: a retry of the same request must
                 // never be turned into a different record, and a validation rule that got stricter
-                // after the original commit (the username shape, D-171 §5) must not break the replay.
+                // after the original commit (the username shape, D-173 §5) must not break the replay.
                 // The comparison uses the stored contract (payload + bound signed license), never the
-                // live customer state, so an archived customer still replays exactly (D-171 §3.1).
+                // live customer state, so an archived customer still replays exactly (D-173 §3.1).
                 return await IsSameRequestAsync(
                     existing, request, customer, installation, licenseResolver, ct)
                     ? Results.Ok(ToResponse(existing))
@@ -214,7 +214,7 @@ public static class VendorProvisioningEndpoints
             if (validationError is not null)
                 return Results.BadRequest(new { error = validationError });
 
-            // A new provisioning request for an archived customer is refused outright (D-171 §3.1),
+            // A new provisioning request for an archived customer is refused outright (D-173 §3.1),
             // before the generic inactivity refusal, so the operator sees the real reason.
             if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, customer.Id, ct)
                 is { } archiveRefusal)
@@ -225,7 +225,7 @@ public static class VendorProvisioningEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             // The pre-transaction refusal above is only the quiet path. The customer lock is the same
             // one the archive takes, so an archive that commits first is always seen here, under a
-            // fresh read inside this transaction (D-171 §3.1/§4); an archive that commits later is
+            // fresh read inside this transaction (D-173 §3.1/§4); an archive that commits later is
             // answered by this request's own committed row, which stays replayable.
             await VendorRowLocks.CustomerAsync(db, customer.Id, ct);
             if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, customer.Id, ct)
@@ -437,7 +437,7 @@ public static class VendorProvisioningEndpoints
             // Suspending or expiring a target still refuses the delivery of a stale signed package,
             // while an ARCHIVED customer does not: the request was accepted while it was active and
             // its signed package stays deliverable, so archiving never strands accepted work
-            // (D-171 §3.1) and an archive racing this export is deterministic in both orders.
+            // (D-173 §3.1) and an archive racing this export is deterministic in both orders.
             if (!VendorProvisioningRequestRules.IsTargetDeliverable(target.CustomerStatus, target.InstallationStatus))
                 return Results.Conflict(new { error = "provisioning_target_inactive" });
 

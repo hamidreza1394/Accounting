@@ -107,7 +107,7 @@ public static class VendorProvisioningRequestRules
         string.Equals(installationStatus, "Active", StringComparison.Ordinal);
 
     /// <summary>
-    /// A target that may still COMPLETE work accepted while it was active (D-171 §3.1): signing an
+    /// A target that may still COMPLETE work accepted while it was active (D-173 §3.1): signing an
     /// approved request and delivering its signed package stay possible after the customer was
     /// archived — otherwise archiving would strand an accepted exchange — while a suspended or
     /// otherwise inactive target keeps refusing a stale package. It never permits new work.

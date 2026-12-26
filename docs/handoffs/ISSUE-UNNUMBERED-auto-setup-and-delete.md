@@ -1,6 +1,6 @@
 # تحویل وظیفه — ISSUE-UNNUMBERED-auto-setup-and-delete
 
-- **Issue:** `UNNUMBERED` (D-171)
+- **Issue:** `UNNUMBERED` (D-173)
 - **Agent/مسئول:** Arena Agent
 - **تاریخ:** 2026-12-26 (بازطراحی؛ نسخهٔ 2026-12-25 با معنای «حذف فیزیکی» منسوخ است)
 - **وضعیت:** پیاده‌سازی کامل در شاخهٔ `arena/f97d82d7-accounting`؛ اعتبارسنجی .NET فقط از راه CI (SDK محلی در sandbox در دسترس نیست)
@@ -35,10 +35,10 @@
 | `npx tsc --noEmit` در Vendor.Web | موفق | پس از اصلاح `disabledReason` (exactOptionalPropertyTypes) |
 | `npx vitest run` در Vendor.Web | موفق | **۷۵۸/۷۵۸** شامل `deleteCustomer.test.ts` بازنویسی‌شده (۱۶ تست آرشیو/تأیید) |
 | `npx tsc --noEmit` در ClientApp | موفق | پس از اصلاح هدر اختیاری `apiGetRaw` |
-| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-171 نیست) |
+| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-173 نیست) |
 | تست‌های .NET (`VendorCustomerDeleteHttpIntegrationTests` بازنویسی، race، FirstActivation) | اجرا نشد محلی | بدون dotnet SDK (TLS sandbox)؛ فقط CI. بازنویسی‌ها: آرشیو بدون حذف وابستگان، رد تأیید بدون مدرک، تأیید idempotent با مدرک، رد آرشیو پس از ابطال/انقضا، بقأ رکوردها، ابطال مشتری آرشیو‌شده، رد صدور/نصب/provisioning آرشیو‌شده، race interleaving |
 | Snapshot/Designer | با `VendorModelSnapshotTests` در CI | فقط-افزودنی؛ سازگار با مدل |
-| گردش‌های CI ۴–۶ (`build-test-package`) | رفع شد | (۱) مشاهدهٔ SQL رقیب در آزمون رقابت → پنجرهٔ سنجش محدود؛ (۲) آزمون‌های V3 بدون اعتبار بوت‌استرپ D-171 → ارائهٔ اعتبار فایل‌محور (`X-Activation-Bootstrap`) با دایرکتوری ایزولهٔ هر Host و دایرکتوری مشترک میان Hostهای ProcessKill؛ سقف ۲۰ annotation چک‌ران در گردش‌های ۴/۵ شکست‌های V3 را زیر شکست‌های race پنهان کرده بود |
+| گردش‌های CI ۴–۶ (`build-test-package`) | رفع شد | (۱) مشاهدهٔ SQL رقیب در آزمون رقابت → پنجرهٔ سنجش محدود؛ (۲) آزمون‌های V3 بدون اعتبار بوت‌استرپ D-173 → ارائهٔ اعتبار فایل‌محور (`X-Activation-Bootstrap`) با دایرکتوری ایزولهٔ هر Host و دایرکتوری مشترک میان Hostهای ProcessKill؛ سقف ۲۰ annotation چک‌ران در گردش‌های ۴/۵ شکست‌های V3 را زیر شکست‌های race پنهان کرده بود |
 
 ## امنیت، داده و سازگاری
 - تنها تغییر مسیر حذف همین endpoint است؛ هیچ داده‌ای دیگر پاک نمی‌شود و هیچ FK غیرفعال نمی‌شود؛ ابطال آیندهٔ مشتری آرشیو‌شده با signer و trust موجود آزمون‌پذیر است.
@@ -65,10 +65,10 @@
 - **اجرا (CI روی همین شاخه، کامل و سبز):** `build-and-test-core` (`Template.sln` + `Template.Tests` شامل `FirstActivationBootstrapTokenTests` و آزمون‌های گارد/توکن)، `build-test-package` (`Vendor.sln` + `Vendor.Host.Tests` روی SQL Server شامل آرشیو، تأیید نصب، Replay و رقابت)، `windows-latest`/`ubuntu-latest checkpoint file-lock regression`، `Windows signer and setup HTTP matrix tests`، `client`، `e2e`، `publish`/`publish-windows`، `Semgrep`، `secret-scan`. سه اصلاح لازم برای سبز شدن: یک بلوک نامتوازن در آزمون `VendorV3SubjectEntitlementTests.FirstActivation.cs:640` (کل بیلد آزمون Vendor را می‌شکست)، امضاهای فراخوانی تازهٔ resolver/token در آزمون‌ها، و ثبت رخداد حسابرسی رد فاز بسته در گارد (`InstallationActivationRejected`) تا تاریخچهٔ ردها مثل قبل حفظ شود.
 - **باز هم دستی:** بازبینی ACL فایل توکن روی ویندوز واقعی و E2E مرورگر گیت توکن (در pipeline) جزو اجراهای این دور نیستند.
 
-## تکمیل نهایی D-169 / D-171 (2026-12-26) — سه ایراد باز CodeAnt در PR #1058
+## تکمیل نهایی D-169 / D-173 (2026-12-26) — سه ایراد باز CodeAnt در PR #1058
 
-- **ادغام شاخهٔ کاری:** شاخهٔ `arena/11aa11a9-accounting` (ریشهٔ `main` @ `e54d83b`) شاخهٔ PR #1058 (سر `e25d2439` = ادغام #1060) را جذب کرد؛ تعارض `DECISIONS.md`/`WORK_LOG.md` برطرف و محتوای هر دو طرف حفظ شد.
-- **بازنام‌گذاری D-173:** تصمیم انبارداری/نوارابزار (PR #1051، پیش‌تر D-171 در `main`) به **D-173** تغییر شماره کرد تا D-171 یکتا بماند و به کار مشتری (مطابق دستورالعمل و ارجاع‌های کد) تخصیص یابد؛ ارجاع‌های مستندات آن بازنویسی شد.
+- **ادغام شاخهٔ کاری:** شاخهٔ `arena/11aa11a9-accounting` (ریشهٔ `main` @ `e54d83b`) شاخهٔ PR #1058 (`arena/f97d82d7-accounting`، سر `59787d3b` = ادغام #1062) را جذب کرد؛ تعارض `DECISIONS.md`/`WORK_LOG.md` برطرف و محتوای هر دو طرف حفظ شد.
+- **شماره‌گذاری نهایی:** مالک در PR #1062 شمارهٔ **D-171** را برای کار انبارداری/نوارابزار (PR #1051) نگه داشت و این کار (نصب خودکار/آرشیو مشتری) را به **D-173** بازنام‌گذاری کرد؛ شاخهٔ کاری همین شماره‌گذاری را پذیرفت و همهٔ ارجاع‌های کد، آزمون و مستند به D-173 هم‌راه شد.
 - **ایراد الف — اعتماد به فایل توکن موجود (Critical):** `TryEnsure` مقدار فایلی را که مجوزهای آن از قبل محدود نیست پذیر نمی‌کند؛ بررسی صرفاً اعتبارسنجی‌کنندهٔ `HasRestrictedPermissions` و ترمیم-از-نه-اعتبار برطرف شد. مقدار نامعتبر دور ریخته و توکن تازه فقط از مسیر امن ساخته می‌شود. آزمون: `DoesNotTrustAFileAnotherIdentityCouldReadAndIssuesAFreshCredential`، `DoesNotTrustATamperedExistingFile`.
 - **ایراد ب — مصرف پایدار (Major):** در `Consume`، شکست نوشتن Marker (دسترسی/پردیسک/دایرکتوری غیرنویسی) به حذف توکن منجر نمی‌شود؛ توکن نگه داشته می‌شود و Restart، همان اعتبار را دوباره می‌خواند و ثبت مصرف را تلاش مجدد می‌کند (که اگر حذف می‌شد، Restart اعتبارنامه تازه صادر می‌کرد). آزمون: `AFailedConsumptionMarkerKeepsTheTokenSoARestartCanRecordIt`، `AFailedConsumptionMarkerOnAnUnwritableDirectoryKeepsTheToken`.
 - **ایراد ج — تکمیل Provisioning پس از آرشیو (Major):** `IssueApprovedAsync` resolution لایسنس را با `allowArchivedTarget: true` انجام می‌دهد؛ درخواست پذیرفته‌شده پیش از آرشیو امضا، به `PendingDelivery` می‌رسد و بسته تحویل می‌شود. آزمون Integration: `AcceptedProvisioningRequestSignsDeliversAndReplaysAfterTheCustomerWasArchived` (ثبت معتبر → تأیید → آرشیو → امضا → تحویل → بازپخش و برابری بایت‌های پاسخ؛ درخواست جدید → `customer_archived`).
