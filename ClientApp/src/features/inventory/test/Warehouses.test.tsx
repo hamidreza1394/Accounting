@@ -11,6 +11,7 @@ import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
 import { EditGrid } from '../storage/EditGrid';
+import { ExtraTool } from '../storage/Toolbar';
 import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
@@ -824,6 +825,22 @@ describe('ItemsTab search and its columns', () => {
 
     expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
     expect(screen.queryByText('ردیفی با این جستجو پیدا نشد.')).toBeNull();
+  });
+});
+
+describe('an unavailable toolbar command', () => {
+  it('still takes the keyboard focus to show its name, and runs nothing', async () => {
+    const run = vi.fn();
+    render(<ExtraTool label="فرمان آزمایشی" disabled onClick={run} />);
+    const user = userEvent.setup();
+
+    await user.tab();
+    const button = screen.getByRole('button', { name: 'فرمان آزمایشی' });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(run).not.toHaveBeenCalled();
   });
 });
 

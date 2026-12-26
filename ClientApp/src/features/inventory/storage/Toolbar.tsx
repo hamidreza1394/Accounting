@@ -130,6 +130,8 @@ export function Toolbar({
     const tool = tools[id];
     const action = actions[id];
     const name = action?.label ?? tool.label;
+    // `aria-disabled`, not `disabled`: the keyboard must still reach the button to read its name.
+    const off = !action || action.disabled === true;
     return (
       <button
         key={id}
@@ -140,8 +142,8 @@ export function Toolbar({
         aria-keyshortcuts={shortcutKeys[tool.shortcut]}
         data-hint={shortcutKeys[tool.shortcut]?.replace('Shift+', '⇧').replace('+', '\n')}
         aria-pressed={action?.pressed}
-        disabled={!action || action.disabled}
-        onClick={action?.run}
+        aria-disabled={off || undefined}
+        onClick={off ? undefined : action.run}
       >
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
@@ -163,7 +165,7 @@ export function Toolbar({
 /** A command only one screen has, drawn from the same sprite and named like the others. */
 export function ExtraTool({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="tbx" aria-label={label} disabled={disabled} onClick={onClick}>
+    <button type="button" className="tbx" aria-label={label} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick}>
       <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
         <use href={`${sprite}#new`} />
       </svg>

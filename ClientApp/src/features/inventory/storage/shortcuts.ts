@@ -84,7 +84,7 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
         if (alwaysTaken.has(pressed)) event.preventDefault();
         return;
       }
-      const target = root.current.querySelector<HTMLElement>(`[data-shortcut="${id}"]:not(:disabled)`);
+      const target = root.current.querySelector<HTMLElement>(`[data-shortcut="${id}"]:not(:disabled):not([aria-disabled="true"])`);
       if (target || alwaysTaken.has(pressed)) event.preventDefault();
       if (!target || event.repeat) return;
       if (target instanceof HTMLInputElement) target.focus();

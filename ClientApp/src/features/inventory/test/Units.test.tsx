@@ -38,8 +38,8 @@ describe('UnitsPage', () => {
 
     expect(await screen.findByRole('button', { name: 'کیلوگرم' })).toBeTruthy();
     expect(screen.getByRole('toolbar', { name: 'ابزار فهرست' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'جدید' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'حذف' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'جدید' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('button', { name: 'حذف' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
@@ -51,8 +51,8 @@ describe('UnitForm for a user who may only create', () => {
 
     // The next code comes from the options answer alone: no unit, note, message or file is read for it.
     expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent?.trim() === 'کد ۲')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'ذخیره' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'حذف' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'ذخیره' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('button', { name: 'حذف' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
@@ -62,7 +62,7 @@ describe('UnitForm', () => {
     inRouter(<UnitForm unitId={null} {...rights} />);
     await screen.findByLabelText(/^عنوان \*/);
 
-    expect(screen.getByRole('button', { name: 'جدید' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'جدید' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('عنوان، بعد سنجش');
@@ -91,7 +91,7 @@ describe('UnitForm', () => {
     const name = await screen.findByLabelText(/^عنوان \*/);
     await waitFor(() => expect(name).toHaveValue('کیلوگرم'));
 
-    expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.type(name, ' صنعتی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
@@ -120,7 +120,7 @@ describe('UnitForm', () => {
 
     await userEvent.type(name, '  ');
 
-    expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('keeps a typed but unsent message from being lost with the tab', async () => {
@@ -315,7 +315,7 @@ describe('attachments after a lost answer', () => {
       return api(input as string, init);
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
     await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
 
@@ -323,7 +323,7 @@ describe('attachments after a lost answer', () => {
 
     // The removal is reported as incomplete, but the pending id is dropped once the record no longer lists it.
     expect((await screen.findByRole('alert')).textContent).toContain(unitText.filesIncomplete);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
     expect(screen.queryByText(unitText.unsaved)).toBeNull();
   });
 
@@ -342,7 +342,7 @@ describe('attachments after a lost answer', () => {
       return api(input as string, init);
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
     await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
