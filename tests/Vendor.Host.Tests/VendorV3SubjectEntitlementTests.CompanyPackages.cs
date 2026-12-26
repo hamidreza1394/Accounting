@@ -42,10 +42,14 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var secondCompany = company
             .Replace(subjectReference, "subject-second", StringComparison.Ordinal)
             .Replace(world.Material.CompanyReference, "company-second", StringComparison.Ordinal);
+        // Canonical order is ordinal by company reference, and the first one is a random GUID.
+        var companies = string.CompareOrdinal(world.Material.CompanyReference, "company-second") < 0
+            ? company + "," + secondCompany
+            : secondCompany + "," + company;
         var payloadJson = envelope.PayloadJson
             .Replace("\"maxCompanies\":1", "\"maxCompanies\":2", StringComparison.Ordinal)
             .Replace(subject, subject + "," + secondSubject, StringComparison.Ordinal)
-            .Replace(company, company + "," + secondCompany, StringComparison.Ordinal);
+            .Replace(company, companies, StringComparison.Ordinal);
         var signature = world.Keys.License.SignData(Encoding.UTF8.GetBytes(payloadJson), HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         envelopeRow.EnvelopeJson = JsonSerializer.Serialize(envelope with
