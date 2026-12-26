@@ -227,6 +227,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
     private sealed class ActivationHost : IAsyncDisposable
     {
         private readonly WebApplicationFactory<CustomerProgram> _factory;
+        private readonly CLic.FirstActivationBootstrapToken _bootstrapToken;
         public HttpClient Client { get; }
         public bool FailRevocationStep { get; set; }
         /// <summary>Simulates an infrastructure failure while the per-package apply writes (after the license import committed).</summary>
@@ -239,6 +240,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ConnectionString"] = database.ConnectionString,
+                // D-171: a per-Host isolated credential directory keeps the suite independent of any
+                // machine-wide token state; the real CustomerProgram start-up creates the file there.
+                ["Licensing:FirstActivation:BootstrapTokenDirectory"] = Path.Combine(
+                    Path.GetTempPath(), "faranou-v3-bootstrap-" + Guid.NewGuid().ToString("N")),
                 ["Licensing:RuntimeGate:Enabled"] = "true",
                 ["Licensing:DeploymentMode"] = mode,
                 ["Licensing:SubjectEntitlementEnforcement:Enabled"] = enforcement ? "true" : "false",
@@ -287,6 +292,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
             {
                 BaseAddress = new Uri("https://localhost"), HandleCookies = true, AllowAutoRedirect = false
             });
+            // The same singleton the endpoints guard with: FilePath resolves the isolated directory above.
+            _bootstrapToken = _factory.Services.GetRequiredService<CLic.FirstActivationBootstrapToken>();
         }
 
         private async Task<(string Header, string Token)> AntiforgeryAsync(CancellationToken ct)
@@ -305,13 +312,46 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 Content = JsonContent.Create(new { bundleJson, confirmSoftwareProviderRisk = false })
             };
             request.Headers.Add(header, token);
+            // D-171: present the one-time local bootstrap credential from its file, like the real local
+            // client does; once the file is gone (the credential was consumed) the activation phase rule
+            // decides, so this client never fabricates a credential.
+            var bootstrap = ReadBootstrapCredential();
+            if (bootstrap is not null)
+                request.Headers.Add(CLic.FirstActivationBootstrapToken.HeaderName, bootstrap);
             using var response = await Client.SendAsync(request, ct);
             return (response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+
+        private string? ReadBootstrapCredential()
+        {
+            try
+            {
+                var path = _bootstrapToken.FilePath!;
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
 
         public async Task<JsonElement> StatusAsync(CancellationToken ct)
         {
             using var response = await Client.GetAsync("/api/v1/licensing/status", ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone();
+        }
+
+        /// <summary>The first-activation state endpoint, called with the file-backed bootstrap credential (D-171).</summary>
+        public async Task<JsonElement> ActivationStateAsync(CancellationToken ct)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
+            // An OPEN bootstrap window answers the phase only to the caller that presents the one-time
+            // credential; the file-backed credential is read per call, exactly like locally.
+            var bootstrap = ReadBootstrapCredential();
+            if (bootstrap is not null)
+                request.Headers.Add(CLic.FirstActivationBootstrapToken.HeaderName, bootstrap);
+            using var response = await Client.SendAsync(request, ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone();
         }
@@ -585,10 +625,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.Contains("provisioning_not_entitled_for_company", rejected.Body);
         Assert.Equal((0, 0, 0), await ActivationCountsAsync(customer, ct));
 
-        using (var state = await host.Client.GetAsync("/api/v1/licensing/activation/state", ct))
+        using (var state = await host.ActivationStateAsync(ct))
         {
-            var text = await state.Content.ReadAsStringAsync(ct);
-            Assert.True(string.Equals("unlicensed", JsonDocument.Parse(text).RootElement.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
+            var text = state.GetRawText();
+            Assert.True(string.Equals("unlicensed", state.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
         }
 
         // Retry with the valid Vendor bundle.

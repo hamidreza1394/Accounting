@@ -7,7 +7,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Xunit;
+using CLic = CustomerServer::Infrastructure.Licensing;
 using CProv = CustomerServer::Infrastructure.Provisioning;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -27,14 +29,16 @@ public sealed partial class VendorV3SubjectEntitlementTests
         private readonly Process _process;
         private readonly StringBuilder _stderr;
         private readonly HttpClient _client;
+        private readonly string _bootstrapTokenDirectory;
         public int ProcessId => _process.Id;
         public bool HasExited => _process.HasExited;
         public int ExitCode => _process.ExitCode;
 
-        private ChildHost(Process process, int port, string address, StringBuilder stderr)
+        private ChildHost(Process process, int port, string address, StringBuilder stderr, string bootstrapTokenDirectory)
         {
             _process = process;
             _stderr = stderr;
+            _bootstrapTokenDirectory = bootstrapTokenDirectory;
             Address = address;
             _client = new HttpClient(new HttpClientHandler { UseCookies = true, AllowAutoRedirect = false })
             {
@@ -62,6 +66,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
             string directory, CustomerDatabase database, ActivationKeys keys, string installationId, string? pauseMarker, CancellationToken ct)
         {
             const int port = 0; // the child binds an OS-assigned free port and reports the real address (no allocate-then-bind race)
+            // D-171: the one-time bootstrap credential lives in a directory shared by hosts A, B and C of
+            // this test: the file outlives the SIGKILLed process (that is its whole point), so every new
+            // process re-ensures and presents the same credential, exactly as in production.
+            var bootstrapTokenDirectory = Path.Combine(directory, "bootstrap-token");
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ConnectionString"] = database.ConnectionString,
@@ -69,6 +77,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 ["Licensing:DeploymentMode"] = "Dedicated",
                 ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
                 ["Licensing:FirstActivation:Enabled"] = "true",
+                ["Licensing:FirstActivation:BootstrapTokenDirectory"] = bootstrapTokenDirectory,
                 ["Licensing:TrustedLicenseKeys:" + ImportKid] = Convert.ToBase64String(keys.License.ExportSubjectPublicKeyInfo()),
                 ["Provisioning:InstallationId"] = installationId,
                 ["Provisioning:CustomerReference"] = ActivationCustomerReference,
@@ -114,7 +123,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 if (line is null) throw new InvalidOperationException("Customer host exited before READY: " + diagnostics);
                 if (line.StartsWith("READY ", StringComparison.Ordinal))
                 {
-                    host = new ChildHost(process, port, line.Split(' ')[2], diagnostics);
+                    host = new ChildHost(process, port, line.Split(' ')[2], diagnostics, bootstrapTokenDirectory);
                     break;
                 }
             }
@@ -138,7 +147,13 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
         public async Task<string> PhaseAsync(CancellationToken ct)
         {
-            using var response = await _client.GetAsync("/api/v1/licensing/activation/state", ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
+            // D-171: an OPEN bootstrap window reveals the phase only with the one-time credential;
+            // the file outlives the killed process, so every host reads and presents it.
+            var bootstrap = ReadBootstrapCredential();
+            if (bootstrap is not null)
+                request.Headers.Add(CLic.FirstActivationBootstrapToken.HeaderName, bootstrap);
+            using var response = await _client.SendAsync(request, ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("phase").GetString()!;
         }
@@ -153,8 +168,30 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 Content = JsonContent.Create(new { bundleJson, confirmSoftwareProviderRisk = false })
             };
             request.Headers.Add(token.GetProperty("headerName").GetString()!, token.GetProperty("requestToken").GetString()!);
+            // D-171: a real local first-activation client reads the one-time bootstrap credential from its
+            // file and presents it in the call; once the file is gone (the credential was consumed) the
+            // activation phase rule decides, so this client never fabricates a credential.
+            var bootstrap = ReadBootstrapCredential();
+            if (bootstrap is not null)
+                request.Headers.Add(CLic.FirstActivationBootstrapToken.HeaderName, bootstrap);
             using var response = await _client.SendAsync(request, ct);
             return (response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+
+        private string? ReadBootstrapCredential()
+        {
+            try
+            {
+                var path = new CLic.FirstActivationBootstrapToken(Options.Create(new CLic.FirstActivationOptions
+                {
+                    BootstrapTokenDirectory = _bootstrapTokenDirectory
+                })).FilePath!;
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
 
         public async ValueTask DisposeAsync()

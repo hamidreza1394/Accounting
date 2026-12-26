@@ -38,6 +38,7 @@
 | `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-171 نیست) |
 | تست‌های .NET (`VendorCustomerDeleteHttpIntegrationTests` بازنویسی، race، FirstActivation) | اجرا نشد محلی | بدون dotnet SDK (TLS sandbox)؛ فقط CI. بازنویسی‌ها: آرشیو بدون حذف وابستگان، رد تأیید بدون مدرک، تأیید idempotent با مدرک، رد آرشیو پس از ابطال/انقضا، بقأ رکوردها، ابطال مشتری آرشیو‌شده، رد صدور/نصب/provisioning آرشیو‌شده، race interleaving |
 | Snapshot/Designer | با `VendorModelSnapshotTests` در CI | فقط-افزودنی؛ سازگار با مدل |
+| گردش‌های CI ۴–۶ (`build-test-package`) | رفع شد | (۱) مشاهدهٔ SQL رقیب در آزمون رقابت → پنجرهٔ سنجش محدود؛ (۲) آزمون‌های V3 بدون اعتبار بوت‌استرپ D-171 → ارائهٔ اعتبار فایل‌محور (`X-Activation-Bootstrap`) با دایرکتوری ایزولهٔ هر Host و دایرکتوری مشترک میان Hostهای ProcessKill؛ سقف ۲۰ annotation چک‌ران در گردش‌های ۴/۵ شکست‌های V3 را زیر شکست‌های race پنهان کرده بود |
 
 ## امنیت، داده و سازگاری
 - تنها تغییر مسیر حذف همین endpoint است؛ هیچ داده‌ای دیگر پاک نمی‌شود و هیچ FK غیرفعال نمی‌شود؛ ابطال آیندهٔ مشتری آرشیو‌شده با signer و trust موجود آزمون‌پذیر است.
