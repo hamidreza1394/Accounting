@@ -34,11 +34,14 @@ public sealed class VendorProvisioningLicenseResolver(
         VendorInstallation installation,
         IReadOnlyList<string>? requestedSubsystems,
         CancellationToken cancellationToken) =>
-        ResolveAsync(licenseId, customer, installation, requestedSubsystems, null, null, true, cancellationToken);
+        ResolveLatestAsync(licenseId, customer, installation, requestedSubsystems, null, cancellationToken);
 
     /// <summary>
     /// <paramref name="requestedCompanyReference"/> is only a selector for a company-scoped (v2) license; the
     /// returned reference is read from the verified signed payload. It is rejected for legacy v1 licenses.
+    /// <paramref name="allowArchivedTarget"/> is only for reading the binding of work that was accepted
+    /// BEFORE the customer was archived (a replay or a signed-package delivery, D-171 §3.1): an archived
+    /// customer is a stable, non-active target for exactly that purpose, never for a new issuance.
     /// </summary>
     public Task<VendorProvisioningLicenseBindingResult> ResolveLatestAsync(
         Guid licenseId,
@@ -46,10 +49,11 @@ public sealed class VendorProvisioningLicenseResolver(
         VendorInstallation installation,
         IReadOnlyList<string>? requestedSubsystems,
         string? requestedCompanyReference,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        bool allowArchivedTarget = false) =>
         ResolveAsync(
             licenseId, customer, installation, requestedSubsystems, requestedCompanyReference, null, true,
-            cancellationToken);
+            allowArchivedTarget, cancellationToken);
 
     public Task<VendorProvisioningLicenseBindingResult> ResolveSequenceAsync(
         Guid licenseId,
@@ -58,7 +62,8 @@ public sealed class VendorProvisioningLicenseResolver(
         VendorInstallation installation,
         IReadOnlyList<string>? requestedSubsystems,
         CancellationToken cancellationToken) =>
-        ResolveAsync(licenseId, customer, installation, requestedSubsystems, null, sequence, false, cancellationToken);
+        ResolveSequenceAsync(licenseId, sequence, customer, installation, requestedSubsystems, null,
+            cancellationToken);
 
     public Task<VendorProvisioningLicenseBindingResult> ResolveSequenceAsync(
         Guid licenseId,
@@ -67,10 +72,11 @@ public sealed class VendorProvisioningLicenseResolver(
         VendorInstallation installation,
         IReadOnlyList<string>? requestedSubsystems,
         string? requestedCompanyReference,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        bool allowArchivedTarget = false) =>
         ResolveAsync(
             licenseId, customer, installation, requestedSubsystems, requestedCompanyReference, sequence, false,
-            cancellationToken);
+            allowArchivedTarget, cancellationToken);
 
     private async Task<VendorProvisioningLicenseBindingResult> ResolveAsync(
         Guid licenseId,
@@ -80,6 +86,7 @@ public sealed class VendorProvisioningLicenseResolver(
         string? requestedCompanyReference,
         int? expectedSequence,
         bool requireLatest,
+        bool allowArchivedTarget,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(customer);
@@ -97,7 +104,14 @@ public sealed class VendorProvisioningLicenseResolver(
             currentInstallation.CustomerId != currentCustomer.Id)
             return VendorProvisioningLicenseBindingResult.NotFound("provisioning_license_not_found");
 
-        if (!string.Equals(currentCustomer.Status, "Active", StringComparison.Ordinal) ||
+        // An archived customer is not a target for new work, but it stays a valid owner for reading
+        // the binding of an accepted exchange (replay / signed-package delivery, D-171 §3.1); the
+        // installation itself must always be active.
+        var customerStatusOk =
+            string.Equals(currentCustomer.Status, "Active", StringComparison.Ordinal) ||
+            allowArchivedTarget &&
+                string.Equals(currentCustomer.Status, VendorCustomerArchive.ArchivedStatus, StringComparison.Ordinal);
+        if (!customerStatusOk ||
             !string.Equals(currentInstallation.Status, "Active", StringComparison.Ordinal))
             return VendorProvisioningLicenseBindingResult.Conflict("provisioning_license_inactive");
 

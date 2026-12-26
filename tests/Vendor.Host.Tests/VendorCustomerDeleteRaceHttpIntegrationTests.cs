@@ -81,17 +81,31 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var firstResponse = await first;
                 using var secondResponse = await second;
                 var (creation, archive) = creationFirst ? (firstResponse, secondResponse) : (secondResponse, firstResponse);
-                var outcome = $"{label}: creation {await DescribeAsync(creation, ct)}; archive {await DescribeAsync(archive, ct)}";
+                var creationText = await creation.Content.ReadAsStringAsync(ct);
+                var outcome = $"{label}: creation {(int)creation.StatusCode} {creationText}; " +
+                    $"archive {await DescribeAsync(archive, ct)}";
 
                 // Archival destroys nothing, so neither order may corrupt the other: no 5xx, no lost
                 // creation, and the archive commits in both orders.
                 Assert.False((int)creation.StatusCode >= 500 || (int)archive.StatusCode >= 500, outcome);
                 Assert.True(archive.StatusCode == HttpStatusCode.NoContent, outcome);
                 if (creationFirst)
+                {
                     Assert.True(creation.IsSuccessStatusCode, outcome);
+                }
+                else if (kind is "installation" or "license")
+                {
+                    // Both creates read the customer status under the same customer lock the archive
+                    // takes, so an archive that committed first MUST be seen: accepting a successful
+                    // create here would let a removed guard go unnoticed.
+                    Assert.Equal(HttpStatusCode.Conflict, creation.StatusCode);
+                    Assert.Contains("customer_archived", creationText, StringComparison.Ordinal);
+                }
                 else
+                {
                     Assert.True(creation.IsSuccessStatusCode ||
                         ((int)creation.StatusCode is >= 400 and < 500), outcome);
+                }
                 await race.AssertArchiveInterleavingAsync(target, before, kind, creation, outcome);
             }
         }, ct);

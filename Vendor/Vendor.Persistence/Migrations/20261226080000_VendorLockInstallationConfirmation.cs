@@ -36,6 +36,12 @@ namespace Faranou.Vendor.Persistence.Migrations
         }
 
         /// <inheritdoc />
+        /// <remarks>
+        /// Rolling schema back is only data-safe while no confirmation exists: these columns are the
+        /// only durable record of "this lock was installed". A code-only rollback is NOT a safe
+        /// substitute either, because the previous build still physically deletes customers; see the
+        /// rollback section of D-171 in docs/DECISIONS.md before running this.
+        /// </remarks>
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropColumn(

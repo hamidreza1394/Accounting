@@ -17,7 +17,13 @@ public static class VendorAuditMetadata
     /// <summary>Hard ceiling for one metadata document.</summary>
     public const int MaxJsonChars = 500;
 
-    private static readonly string[] AllowedKeys = ["field", "from", "plan", "reason", "to"];
+    /// <summary>
+    /// The approved keys. <c>installationId</c> and <c>registrationId</c> carry the evidence
+    /// reference of a recorded installation confirmation (D-171 §4): opaque identifiers, never
+    /// tokens, keys or payload data, so the confirmed fact stays traceable in the chain.
+    /// </summary>
+    private static readonly string[] AllowedKeys =
+        ["field", "from", "installationId", "plan", "reason", "registrationId", "to"];
 
     /// <summary>
     /// The canonical writer keeps non-ASCII (e.g. Persian reasons) literal instead of \uXXXX
@@ -47,7 +53,7 @@ public static class VendorAuditMetadata
             if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             string? field = null, plan = null, reason = null;
-            string? from = null, to = null;
+            string? from = null, to = null, installationId = null, registrationId = null;
 
             foreach (var property in document.RootElement.EnumerateObject())
             {
@@ -68,6 +74,12 @@ public static class VendorAuditMetadata
                     case "from":
                         if (!TryReadBoundedText(property.Value, 64, allowNumber: true, out from)) return false;
                         break;
+                    case "installationId":
+                        if (!TryReadBoundedText(property.Value, 64, allowNumber: false, out installationId)) return false;
+                        break;
+                    case "registrationId":
+                        if (!TryReadBoundedText(property.Value, 64, allowNumber: false, out registrationId)) return false;
+                        break;
                     case "to":
                         if (!TryReadBoundedText(property.Value, 64, allowNumber: true, out to)) return false;
                         break;
@@ -80,6 +92,8 @@ public static class VendorAuditMetadata
             if (field is not null && field.Length is 0) return false;
             if (plan is not null && plan.Length is 0) return false;
             if (reason is not null && reason.Trim().Length == 0) return false;
+            if (installationId is not null && installationId.Length == 0) return false;
+            if (registrationId is not null && registrationId.Length == 0) return false;
 
             using var stream = new MemoryStream();
             using (var writer = new Utf8JsonWriter(stream, CanonicalWriterOptions))
@@ -87,8 +101,10 @@ public static class VendorAuditMetadata
                 writer.WriteStartObject();
                 if (field is not null) writer.WriteString("field", field);
                 if (from is not null) writer.WriteString("from", from);
+                if (installationId is not null) writer.WriteString("installationId", installationId);
                 if (plan is not null) writer.WriteString("plan", plan);
                 if (reason is not null) writer.WriteString("reason", reason);
+                if (registrationId is not null) writer.WriteString("registrationId", registrationId);
                 if (to is not null) writer.WriteString("to", to);
                 writer.WriteEndObject();
             }

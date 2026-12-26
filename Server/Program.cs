@@ -724,10 +724,16 @@ if (!setupRequired && applyMigrationsOnStartup)
         // operator on the server console reads its content (never logged) and the activation page
         // asks for it. A missing file keeps every first-activation call refused (fail-closed).
         var bootstrapToken = app.Services.GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>();
+        // The path is resolved ONCE and before the failure is logged: FilePath never throws (an
+        // invalid configured directory yields NULL plus a resolution error), so a bad
+        // BootstrapTokenDirectory disables the surface without stopping host startup.
+        var tokenPath = bootstrapToken.FilePath;
         if (!bootstrapToken.TryEnsure())
-            app.Logger.LogError("The activation bootstrap token file could not be created in {Path}; first activation stays refused until it can be written.", bootstrapToken.FilePath);
+            app.Logger.LogError(
+                "The activation bootstrap token file could not be created at {Path} (directory error: {DirectoryError}); first activation stays refused until it can be written.",
+                tokenPath ?? "(unresolved)", bootstrapToken.PathError ?? "none");
         else
-            app.Logger.LogInformation("Activation bootstrap token file ready at {Path}; its content must be entered on the activation page.", bootstrapToken.FilePath);
+            app.Logger.LogInformation("Activation bootstrap token file ready at {Path}; its content must be entered on the activation page.", tokenPath);
     }
 }
 

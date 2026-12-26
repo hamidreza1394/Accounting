@@ -764,8 +764,11 @@ public static class VendorBusinessEndpoints
                 return Results.BadRequest(new { error = "invalid_row_version" });
             var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
             if (item is null) return Results.NotFound();
-            if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
-                return Results.Conflict(new { error = "stale_row_version" });
+            // The rowversion is deliberately NOT compared here: the confirmation itself changes it,
+            // so an identical retry of an answer that was lost would be refused as stale before it
+            // could return the stored fact. The comparison happens under the customer lock below,
+            // after the already-confirmed answer, and only decides a request that would create a
+            // confirmation (D-171 §4).
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -800,6 +803,9 @@ public static class VendorBusinessEndpoints
                 });
             if (string.Equals(current.Status, VendorCustomerArchive.ArchivedStatus, StringComparison.Ordinal))
                 return Results.Conflict(new { error = VendorLockInstallationConfirmation.CustomerArchived });
+            // Only a request that would create a new confirmation is subject to the optimistic check.
+            if (!current.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
             var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
                 .Select(value => value.InstallationCode).ToListAsync(ct);
             // Validated evidence decides: without an accepted installation-registration baseline the
@@ -820,13 +826,16 @@ public static class VendorBusinessEndpoints
                 VendorLockInstallationConfirmation.AuditConfirmed,
                 nameof(VendorCustomer), id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
-                // The evidence reference itself lives on the customer row (registration id + the
-                // opaque installation id); the audit carries the allow-listed change context.
+                // The evidence reference lives on the customer row AND in the audit context, so the
+                // recorded fact is traceable even if the row is later superseded: the installation
+                // id and the accepted registration (evidence) id are allow-listed metadata keys.
                 VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(new
                 {
                     field = "lockInstallation",
                     from = "Unconfirmed",
-                    to = "Confirmed"
+                    to = "Confirmed",
+                    installationId = evidence.InstallationId,
+                    registrationId = evidence.Id.ToString("D")
                 }), out var confirmationMetadata) ? confirmationMetadata : null), ct);
             await tx.CommitAsync(ct);
             return Results.Ok(new

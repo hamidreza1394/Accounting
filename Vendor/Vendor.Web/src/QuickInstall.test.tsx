@@ -389,6 +389,28 @@ describe('QuickInstall administrator user name', () => {
     expect(posts).toHaveLength(0);
   });
 
+  it('replays an already-accepted create instead of refusing its stored name', async () => {
+    // A create whose answer was lost is retried with its STORED body, and the server answers that
+    // request id from its row before applying the current username rule; so the retry must not be
+    // refused locally because of a name that an older (3-64) build already accepted.
+    const fetchMock = vi.fn(async () => json({}, 500));
+    vi.stubGlobal('fetch', fetchMock);
+    const stored = {
+      requestId: '9b0d2c4d-53bc-4bb2-a22c-90b30f2b58e8', customerId: 'c1', installationId: 'i1', licenseId: 'l1',
+      companyName: 'x', companyType: 'independent', initialAdminUserName: 'a'.repeat(24),
+      initialAdminEmail: 'admin@example.com', subsystems: ['finance'], fiscalPeriodTitle: '۱۴۰۵',
+      fiscalPeriodStartDate: '2026-03-21', fiscalPeriodEndDate: '2027-03-20', parentCompanyReference: null,
+    };
+    const input = { name: 'x', adminUserName: 'a'.repeat(24), adminEmail: 'admin@example.com' } as QuickInstallInput;
+    const failure: unknown = await runQuickInstall(input,
+      { customerId: 'c1', installationId: 'i1', licenseId: 'l1', companyRequest: stored }, () => {})
+      .then(() => undefined, (reason: unknown) => reason);
+    expect(failure).toBeInstanceOf(Error);
+    // The run goes on to the server (and fails there) instead of stopping at the local name rule.
+    expect(fetchMock).toHaveBeenCalled();
+    expect((failure as Error).message).not.toContain('لاتین');
+  });
+
   it('refuses it on a resumed run too, before the name is stored', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

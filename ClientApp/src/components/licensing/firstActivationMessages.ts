@@ -118,13 +118,17 @@ export const bootstrapGateText = {
 	title: 'اعتبارسنجی دسترسی محلی',
 	intro:
 		'برای شروع فعال‌سازی، محتوای فایل توکن فعال‌سازی را روی همین سرور باز کنید و عیناً این‌جا وارد کنید: ' +
-		'فایل «activation-bootstrap-token.txt» در پوشهٔ دادهٔ لایسنس سرور (کنار installation-binding.json). ' +
+		'فایل «activation-bootstrap-token.txt» به‌طور پیش‌فرض در پوشهٔ دادهٔ لایسنس سرور است ' +
+		'(همان «Licensing:DataDirectory»، به‌طور پیش‌فرض ProgramData\\Faranou\\Customer، کنار installation-binding.json). ' +
+		'اگر اپراتور نصب نشانی دیگری را در «Licensing:FirstActivation:BootstrapTokenDirectory» تنظیم کرده باشد، فایل همان‌جاست. ' +
 		'این توکن فقط برای همین فعال‌سازی است و پس از اتمام باطل می‌شود.',
 	inputLabel: 'محتوای فایل توکن فعال‌سازی',
 	inputPlaceholder: 'محتوای کامل فایل را عیناً این‌جا بچسبانید',
 	missing: 'محتوای فایل توکن فعال‌سازی را وارد کنید.',
 	submit: 'بررسی توکن و ادامه',
 	busy: 'در حال بررسی…',
+	operatorHint: 'نصب شما کامل شده است و فقط می‌خواهید وارد شوید یا مجوز را با حساب اپراتور بارگذاری کنید؟ این صفحه نیازی به توکن ندارد:',
+	operatorAction: 'ورود با حساب اپراتور نصب',
 } as const;
 
 /** The password form of an older file that returned an enrollment token. */

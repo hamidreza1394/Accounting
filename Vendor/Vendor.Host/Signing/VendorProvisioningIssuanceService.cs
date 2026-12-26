@@ -65,8 +65,9 @@ public sealed class VendorProvisioningIssuanceService(
             .SingleOrDefaultAsync(item => item.Id == request.InstallationId, cancellationToken);
         if (customer is null || installation is null || installation.CustomerId != customer.Id)
             return VendorProvisioningIssuanceResult.Conflict("provisioning_installation_mismatch");
-        if (!string.Equals(customer.Status, "Active", StringComparison.Ordinal) ||
-            !string.Equals(installation.Status, "Active", StringComparison.Ordinal))
+        // Signing fulfils a request that was accepted while the target was active, so an archived
+        // customer does not strand it (D-171 §3.1); a suspended target still refuses.
+        if (!VendorProvisioningRequestRules.IsTargetDeliverable(customer.Status, installation.Status))
             return VendorProvisioningIssuanceResult.Conflict("provisioning_target_inactive");
 
         var now = timeProvider.GetUtcNow().ToUniversalTime();

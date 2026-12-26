@@ -117,8 +117,19 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var json = await ReadJsonAsync(response, ct);
                 Assert.Equal("Archived", json.RootElement.GetProperty("status").GetString());
             }
+            // The first archive changed the row version, so the repeated request must send the
+            // CURRENT one: otherwise it is refused as stale and never reaches the already-archived
+            // answer this assertion is about.
+            string archivedVersion;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                archivedVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == mistake.Id, ct)).RowVersion);
+            }
+            Assert.NotEqual(mistake.RowVersion, archivedVersion);
             using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{mistake.Id}/delete",
-                new { rowVersion = mistake.RowVersion }, token, ct))
+                new { rowVersion = archivedVersion }, token, ct))
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_already_archived", ct);
         }
         finally
@@ -195,6 +206,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var scope = factory.Services.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 db.AddRange(customer, installation, contract, license, order);
+                // Archival keeps license subjects too (the counts below expect one per customer);
+                // without this seed the first count assertion compares against zero.
+                db.LicenseSubjects.Add(new VendorLicenseSubject
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, SubjectReference = number + "-SUB",
+                    SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "Individual",
+                    Status = "Active", CreatedAtUtc = now
+                });
                 db.SignedLicenseEnvelopes.Add(SignedEnvelope(license, installation.Id, now.AddDays(10)));
                 db.ProvisioningRequests.Add(SeedAppliedProvisioning(customer.Id, installation.Id, license.Id));
                 await db.SaveChangesAsync(ct);
@@ -328,6 +347,13 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var confirmed = await Seed((db, seeded) => db.InstallationRegistrations.Add(
                 SeedRegistration(seeded.Customer.CustomerNumber, seeded.Installation.InstallationCode, 1,
                     VendorInstallationRegistrationStatuses.Current, "Accepted")));
+            string originalVersion;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                originalVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == confirmed.Customer.Id, ct)).RowVersion);
+            }
             using (var response = await Confirm(installer, installerToken, confirmed.Customer.Id))
             {
                 Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
@@ -359,6 +385,20 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.True(json.RootElement.GetProperty("alreadyConfirmed").GetBoolean());
                 Assert.Equal(registrationId, json.RootElement.GetProperty("registrationId").GetGuid());
             }
+            // An exact retry whose answer was lost still sends the ORIGINAL row version. The
+            // confirmation itself changed that version, so a version check ahead of the stored
+            // answer would turn the retry into 409 stale_row_version and hide the recorded fact.
+            using (var response = await Confirm(installer, installerToken, confirmed.Customer.Id, originalVersion))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.True(json.RootElement.GetProperty("alreadyConfirmed").GetBoolean());
+                Assert.Equal(registrationId, json.RootElement.GetProperty("registrationId").GetGuid());
+            }
+            // A confirmation request that would create a new fact is still refused as stale.
+            using (var response = await Confirm(installer, installerToken, noEvidence.Customer.Id,
+                Convert.ToBase64String(new byte[8])))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "stale_row_version", ct);
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -373,8 +413,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 await db.Licenses.Where(value => value.Id == confirmed.License.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(value => value.Status, "Revoked"));
+                // Only a term license may carry an expiry (CK_VendorLicenses_KindExpiry); the seeded
+                // license is perpetual, so its "expired window" is the ended contract below.
+                await db.Licenses.Where(value => value.Id == confirmed.License.Id &&
+                        value.LicenseKind == "term")
                     .ExecuteUpdateAsync(set => set
-                        .SetProperty(value => value.Status, "Revoked")
                         .SetProperty(value => value.ValidUntilUtc, DateTimeOffset.UtcNow.AddDays(-1)));
                 await db.Contracts.Where(value => value.CustomerId == confirmed.Customer.Id)
                     .ExecuteUpdateAsync(set => set.SetProperty(value => value.EndsAtUtc, DateTimeOffset.UtcNow.AddDays(-1)));

@@ -155,7 +155,15 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 request.Headers.Add(CLic.FirstActivationBootstrapToken.HeaderName, bootstrap);
             using var response = await _client.SendAsync(request, ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("phase").GetString()!;
+            var state = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement;
+            // A closed bootstrap window is answered by the phase-free minimal payload (the phase is
+            // not revealed to a credential-less caller; /api/v1/licensing/status publishes it
+            // without credentials anyway), so a closed installation reads as "closed" here.
+            return state.TryGetProperty("phase", out var phase)
+                ? phase.GetString()!
+                : state.TryGetProperty("bootstrapWindowClosed", out var closed) && closed.GetBoolean()
+                    ? "closed"
+                    : "local-only";
         }
 
         public async Task<(HttpStatusCode Status, string Body)> ActivateAsync(string bundleJson, CancellationToken ct)
@@ -182,10 +190,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
         {
             try
             {
-                var path = new CLic.FirstActivationBootstrapToken(Options.Create(new CLic.FirstActivationOptions
-                {
-                    BootstrapTokenDirectory = _bootstrapTokenDirectory
-                })).FilePath!;
+                var path = new CLic.FirstActivationBootstrapToken(
+                    Options.Create(new CLic.FirstActivationOptions
+                    {
+                        BootstrapTokenDirectory = _bootstrapTokenDirectory
+                    }),
+                    new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()).FilePath!;
                 return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

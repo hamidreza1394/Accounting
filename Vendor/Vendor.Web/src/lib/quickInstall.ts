@@ -102,7 +102,7 @@ const CODE_MESSAGES: Record<string, string> = {
   approval_resource_stale: 'لایسنس در این فاصله تغییر کرده است؛ از صفحهٔ لایسنس‌ها وضعیت آن را بررسی کنید.',
   idempotency_key_mismatch: 'برای این نصب قبلاً لایسنسی با مشخصات دیگر ثبت شده است.',
   license_envelope_not_ready: 'فایل قفل هنوز آماده نیست؛ صدور کامل نشده است.',
-  invalid_provisioning_configuration: 'نام شرکت یا نام کاربری مدیر (۳ تا ۶۴ نویسه) معتبر نیست.',
+  invalid_provisioning_configuration: 'نام شرکت یا نام کاربری مدیر (۳ تا ۲۰ نویسهٔ لاتین، رقم و . _ @ + -) معتبر نیست.',
   invalid_provisioning_admin_email: 'ایمیل مدیر معتبر نیست.',
   invalid_provisioning_subsystems: 'زیرسیستم‌های انتخاب‌شده در بستهٔ راه‌اندازی قابل استفاده نیستند.',
   provisioning_request_id_conflict: 'درخواست راه‌اندازی قبلاً با مشخصات دیگری ثبت شده است؛ آن را در صفحهٔ «راه‌اندازی» ببینید.',

@@ -86,7 +86,7 @@ public static class LicensingActivationEndpoints
             // administrator and the public /api/v1/licensing/status gate already publishes this
             // fact without credentials, so the minimal phase-free answer leaks nothing new. This
             // keeps the operator's fallback page (import + gate-admitted sign-in link) reachable
-            // on a completed installation without a token that no longer exists (D-171).
+            // on a completed installation without a credential that is no longer valid (D-171).
             return TypedResults.Ok(new { localClient = true, bootstrapWindowClosed = true });
         }
 
@@ -151,22 +151,35 @@ public static class LicensingActivationEndpoints
             return (Fail(context, "activation_local_only", StatusCodes.Status403Forbidden), null);
         }
 
+        // The activation phase is evaluated FIRST and it is the same evaluation that authorizes the
+        // activation handler: a closed window (the credential was consumed with the first
+        // administrator, or the installation is in recovery) is answered with activation_closed
+        // before the shared limiter and before any body is read, so an unauthenticated request never
+        // consumes the capacity reserved for the local first activation. The phase is never revealed
+        // beyond what the credential-free /api/v1/licensing/status gate already publishes. Evaluating
+        // it here (never again later) is what closes the tokenless RecoveryRequired -> BootstrapPending
+        // race: a request without the credential can only ever be answered by activation_closed.
+        var phase = (await service.GetStateAsync(cancellationToken)).Phase;
+        if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+        {
+            // The refusal is audited exactly like a service-level refusal (same event type and code,
+            // best effort), so a closed window stays visible in the security audit even though the
+            // request is now answered before the service runs.
+            await service.RecordRefusalAsync(
+                "activation_closed", phase, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+            logger.LogInformation("First activation refused: the activation phase is closed.");
+            return (Fail(context, "activation_closed", StatusCodes.Status409Conflict), null);
+        }
+
         // D-171: the one-time local bootstrap credential closes the same-host forwarder gap the
-        // loopback check cannot close; an unauthenticated request never reaches the shared limiter.
-        // A wrong credential still refuses an OPEN bootstrap window. A closed window (the
-        // credential was consumed with the first administrator) is decided by the activation phase
-        // rule instead — activation_closed / the idempotent repeat — because the credential no
-        // longer exists to present, and the public /api/v1/licensing/status gate already publishes
-        // that fact without credentials.
+        // loopback check cannot close. An open window is only ever served to the caller that presents
+        // it, and an unauthenticated request never reaches the shared limiter or a body read. The
+        // credential is therefore checked exactly against the phase that authorizes activation.
         if (!bootstrapToken.TryEnsure() ||
             !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
         {
-            var phase = (await service.GetStateAsync(cancellationToken)).Phase;
-            if (phase is ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending)
-            {
-                logger.LogWarning("First activation refused: the local bootstrap credential is missing or wrong.");
-                return (Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden), null);
-            }
+            logger.LogWarning("First activation refused: the local bootstrap credential is missing or wrong.");
+            return (Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden), null);
         }
 
         if (!globalLimiter.TryAcquire())
@@ -261,7 +274,8 @@ public static class LicensingActivationEndpoints
             return Fail(context, result.ErrorCode ?? "activation_failed", MapStatus(result.ErrorCode));
 
         // D-171: a completed bootstrap (first administrator created) consumes the one-time
-        // credential; the surface is closed by the phase rule anyway, and the file is gone.
+        // credential. Consumption is durable (a marker latch next to the token file), so a restart,
+        // a retry or a refused file deletion can never make the consumed value valid again.
         if (administrator is not null)
             bootstrapToken.Consume();
 

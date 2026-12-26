@@ -154,6 +154,15 @@ function BootstrapCredentialGate({ showInvalid, onSubmit }: { showInvalid: boole
                                 {missing && <Alert tone="error">{gate.missing}</Alert>}
                                 {showInvalid && <Alert tone="error">{activationErrorMessages.activation_bootstrap_required}</Alert>}
                                 <Button type="submit" disabled={busy}>{busy ? gate.busy : gate.submit}</Button>
+                                {/* Neither the operator sign-in nor the authenticated license import needs the
+                                    anonymous first activation, so this gate must never hide them: a completed
+                                    installation whose credential is already consumed still reaches its
+                                    operator screen from here. */}
+                                <p className="text-sm leading-7 text-sub">
+                                        {gate.operatorHint}{' '}
+                                        <a className="font-extrabold text-lic-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-navy/35"
+                                                href={operatorSignInHref}>{gate.operatorAction}</a>
+                                </p>
                         </form>
                 </ActivationShell>
         );
