@@ -37,7 +37,12 @@ done
 
 # Without the option, package the file the Vendor panel on this machine exported (VendorTrustLocation).
 if [ -z "$vendor_trust" ]; then
-  exported="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/Faranou/vendor-trust.json"
+  # The same folder .NET calls LocalApplicationData on each system.
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) local_data="${LOCALAPPDATA:-}" ;;
+    *) local_data="${XDG_DATA_HOME:-$HOME/.local/share}" ;;
+  esac
+  exported="$local_data/Faranou/vendor-trust.json"
   if [ -f "$exported" ]; then
     vendor_trust="$exported"
     echo "publish: packaging the vendor public keys from $exported"

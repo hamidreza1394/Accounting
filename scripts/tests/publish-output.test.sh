@@ -17,7 +17,7 @@ echo keep > "$sandbox/work/sentinel"
 
 run() { # run <cwd> <args...> -> exit code; HOME points into the sandbox
   local cwd="$1"; shift
-  (cd "$cwd" && HOME="$sandbox/home" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" "$@" >/dev/null 2>"$sandbox/stderr")
+  (cd "$cwd" && HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/home/.local/share" LOCALAPPDATA="$sandbox/home/AppData" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" "$@" >/dev/null 2>"$sandbox/stderr")
 }
 
 expect_refused() { # expect_refused <name> <cwd> <path> <file-that-must-survive>
@@ -156,7 +156,7 @@ done
 default_out="$repo_root/artifacts/publish"
 if [ ! -e "$default_out" ] || [ -f "$default_out/.faranou-publish-output" ]; then
   had_default=0; [ -e "$default_out" ] && had_default=1
-  if (cd "$sandbox/work" && HOME="$sandbox/home" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" >/dev/null 2>"$sandbox/stderr") \
+  if (cd "$sandbox/work" && HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/home/.local/share" LOCALAPPDATA="$sandbox/home/AppData" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" >/dev/null 2>"$sandbox/stderr") \
      && [ -f "$default_out/.faranou-publish-output" ]; then
     echo "ok   default output (artifacts/publish)"; passed=$((passed + 1))
   else

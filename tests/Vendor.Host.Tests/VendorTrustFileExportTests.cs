@@ -3,6 +3,7 @@ extern alias CustomerServer;
 using System.Security.Cryptography;
 using Faranou.Vendor.Host.Signing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using CustomerTrustFile = CustomerServer::Infrastructure.Licensing.VendorTrustFile;
 
@@ -74,6 +75,44 @@ public sealed class VendorTrustFileExportTests
         values[$"Licensing:TrustedSigningKeys:license-1:{Spki}"] = NewKey().Private;
 
         Assert.Null(VendorTrustFileExport.Build(Configuration(values)));
+    }
+
+    [Theory]
+    [InlineData("bad id")]
+    [InlineData("license-private-v1")]
+    [InlineData("VENDOR-1")]
+    public void WhatTheCustomerWouldRefuse_IsNeverExported(string keyId)
+    {
+        var values = Trust();
+        values["ProvisioningSigningTrust:Keys:1:KeyId"] = keyId;
+        values[$"ProvisioningSigningTrust:Keys:1:{Spki}"] = NewKey().Public;
+
+        Assert.Null(VendorTrustFileExport.Build(Configuration(values)));
+    }
+
+    [Fact]
+    public void ACompressedPoint_IsNeverExported()
+    {
+        var values = Trust();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.brainpoolP256r1);
+        values[$"Licensing:TrustedSigningKeys:license-1:{Spki}"] = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+
+        Assert.Null(VendorTrustFileExport.Build(Configuration(values)));
+    }
+
+    [Fact]
+    public void WhenTrustCanNoLongerBeExported_TheOldFileIsRemoved()
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("faranou-export-").FullName, "vendor-trust.json");
+        var values = Trust();
+        values[VendorTrustFileExport.PathKey] = path;
+        VendorTrustFileExport.Export(Configuration(values), NullLogger.Instance);
+        Assert.True(File.Exists(path));
+
+        values["OfflineRevocationSigningTrust:Keys:0:Revoked"] = "true";
+        VendorTrustFileExport.Export(Configuration(values), NullLogger.Instance);
+
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
