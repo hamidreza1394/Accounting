@@ -119,9 +119,16 @@ function sentMatchScore(sent: UnitDraft, stored: UnitDetail): number {
   for (const key of ['name', 'shortName', 'dimension', 'status', 'statusReason'] as const) {
     if (cleaned(String(sent[key])) === cleaned(String(actual[key]))) score += 2;
   }
+  // Stored notes are matched by content, one to one: a newly stored note's key is the server's, not the
+  // draft key the attempt sent, and two alike stay two instead of scoring one twice.
+  const unmatchedNotes = [...actual.notes];
   for (const note of sent.notes) {
-    if (actual.notes.some((other) => other.key === note.key && cleaned(other.title) === cleaned(note.title) &&
-      cleaned(other.text) === cleaned(note.text) && other.isPinned === note.isPinned)) score += 4;
+    const at = unmatchedNotes.findIndex((other) => cleaned(other.title) === cleaned(note.title) &&
+      cleaned(other.text) === cleaned(note.text) && other.isPinned === note.isPinned);
+    if (at >= 0) {
+      unmatchedNotes.splice(at, 1);
+      score += 4;
+    }
   }
   // Message IDs are assigned by the server; match persisted messages by content, not draft keys.
   const unmatchedMessages = [...actual.messages];

@@ -725,11 +725,12 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         using var rival = await SignInAsync(setup);
         var createId = Guid.NewGuid();
 
-        // Two first writes with one id: one is stored, and the other — resent as the client retries a
-        // retryable conflict — is told the record already exists, with nothing added twice.
-        var first = await PostAsync(client, Url, new { periodId = setup.PeriodId, name = "کیلوگرم", dimension = "weight", createId });
-        var second = await PostAsync(rival, Url, new { periodId = setup.PeriodId, name = "گرم", dimension = "weight", createId });
-        var loser = first.IsSuccessStatusCode ? second : first;
+        // Two first writes with one id that really arrive together: one is stored, and the other — resent as
+        // the client retries a retryable conflict — is told the record already exists, with nothing added twice.
+        var responses = await Task.WhenAll(
+            PostAsync(client, Url, new { periodId = setup.PeriodId, name = "کیلوگرم", dimension = "weight", createId }),
+            PostAsync(rival, Url, new { periodId = setup.PeriodId, name = "گرم", dimension = "weight", createId }));
+        var loser = responses.Single(response => !response.IsSuccessStatusCode);
         if (!loser.IsSuccessStatusCode && loser.StatusCode == HttpStatusCode.Conflict
             && (await loser.Content.ReadAsStringAsync(Token)).Contains("concurrency_conflict", StringComparison.Ordinal))
         {
