@@ -271,7 +271,9 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(active).toHaveAttribute('aria-current', 'page');
     expect(active).toHaveClass('faranou-nav-active');
     expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    // Clearing the search restores the folded menu; the highlight comes back with the group open.
     await user.clear(screen.getByRole('searchbox', { name: 'جستجو در منو' }));
+    await user.click(screen.getByRole('button', { name: 'مدیریت سیستم' }));
     expect(screen.getByRole('link', { name: 'مدیریت کاربران' })).toHaveAttribute('aria-current', 'page');
   });
 
