@@ -142,25 +142,24 @@ public sealed class FirstActivationBootstrapToken
                         return RefuseConsumed("the token file carries the consumption marker");
                     }
 
-                    if (existing.Length >= MinimumTokenLength)
+                    // Only a file whose permissions were ALREADY restricted is trusted: repairing the
+                    // permissions of a file that other local identities could read (or plant) does not
+                    // undo the exposure, so such a value is never accepted as a credential and is
+                    // replaced by a freshly created, restricted one below. A truncated or empty
+                    // leftover is replaced for the same reason.
+                    if (existing.Length >= MinimumTokenLength && HasRestrictedPermissions(path))
                     {
-                        // An existing file is only reused after its permissions were verified (and,
-                        // where they are merely unverified rather than foreign, repaired). A file
-                        // another local identity can read must never become a credential.
-                        if (!TryRestrictExisting(path))
-                        {
-                            _logger?.LogError(
-                                "The activation bootstrap token file at {Path} is readable beyond SYSTEM, the local Administrators and the service identity and its permissions could not be restricted; first activation stays refused.",
-                                path);
-                            return false;
-                        }
-
                         _token = existing;
                         return true;
                     }
 
-                    // A truncated or empty leftover is not a credential: replace it below.
-                    File.Delete(path);
+                    if (File.Exists(path))
+                    {
+                        _logger?.LogWarning(
+                            "The activation bootstrap token file at {Path} is not restricted to SYSTEM, the local Administrators and the service identity (or holds no usable value); it is replaced instead of trusted.",
+                            path);
+                        File.Delete(path);
+                    }
                 }
 
                 var directory = Path.GetDirectoryName(path)!;
@@ -233,21 +232,15 @@ public sealed class FirstActivationBootstrapToken
                 return;
             }
 
-            var marker = ConsumedMarkerPath!;
-            try
+            // The durable latch comes first. If it cannot be written the secret file is NOT removed:
+            // a restart would then find neither the marker nor a tombstone and would mint a fresh
+            // credential, which is exactly the resurrection this class must prevent. Instead the file
+            // itself becomes the tombstone (overwritten in place), so any restart sees a consumed
+            // credential whether or not the marker could be written.
+            if (!TryWriteConsumptionMarker())
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
-                File.WriteAllText(marker, ConsumedMarkerContent);
-                RestrictCreatedFile(marker);
-            }
-            catch (Exception exception) when (
-                exception is IOException or UnauthorizedAccessException or NotSupportedException or
-                    System.Security.SecurityException or ArgumentException or PlatformNotSupportedException)
-            {
-                // The token file below still has to go; the in-process flag already refuses reuse.
-                _logger?.LogError(
-                    "The activation bootstrap consumption marker could not be written ({Error}); the token file is removed instead.",
-                    exception.GetType().Name);
+                TryOverwriteWithMarker(path);
+                return;
             }
 
             try
@@ -262,7 +255,7 @@ public sealed class FirstActivationBootstrapToken
                     System.Security.SecurityException)
             {
                 // The platform refused the deletion: overwrite the secret so a restart cannot read it
-                // back. A failure here leaves the marker (or the in-process flag) as the only latch.
+                // back. The marker written above stays the authoritative latch either way.
                 _logger?.LogError(
                     "The consumed activation bootstrap token file could not be deleted ({Error}); its content is overwritten.",
                     exception.GetType().Name);
@@ -373,26 +366,37 @@ public sealed class FirstActivationBootstrapToken
         stream.Flush(flushToDisk: true);
     }
 
-    /// <summary>Verifies, and where possible repairs, the permissions of an existing token file.</summary>
-    private static bool TryRestrictExisting(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return HasRestrictedWindowsAcl(path) || (TryApplyWindowsAcl(path) && HasRestrictedWindowsAcl(path));
-        }
+    /// <summary>
+    /// True only when the file's permissions are ALREADY restricted to the service, SYSTEM and the
+    /// local Administrators. A wider file is never repaired into trust: the exposure it allowed
+    /// cannot be undone, so the value it holds is not a credential (see <see cref="TryEnsure"/>).
+    /// </summary>
+    private static bool HasRestrictedPermissions(string path) =>
+        OperatingSystem.IsWindows() ? HasRestrictedWindowsAcl(path) : HasRestrictedUnixMode(path);
 
+    /// <summary>
+    /// Writes the durable consumption latch. Returns false when it could not be written, so the
+    /// caller keeps the tombstone in the token file itself instead of deleting the only evidence.
+    /// </summary>
+    private bool TryWriteConsumptionMarker()
+    {
         try
         {
-            File.SetUnixFileMode(path, RestrictedUnixMode);
+            var marker = ConsumedMarkerPath!;
+            Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+            File.WriteAllText(marker, ConsumedMarkerContent);
+            RestrictCreatedFile(marker);
+            return true;
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or NotSupportedException or
-                System.Security.SecurityException)
+                System.Security.SecurityException or ArgumentException or PlatformNotSupportedException)
         {
+            _logger?.LogError(
+                "The activation bootstrap consumption marker could not be written ({Error}); the token file is tombstoned instead.",
+                exception.GetType().Name);
             return false;
         }
-
-        return HasRestrictedUnixMode(path);
     }
 
     private static bool HasRestrictedUnixMode(string path)
