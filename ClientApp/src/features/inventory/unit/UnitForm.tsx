@@ -123,8 +123,14 @@ function sentMatchScore(sent: UnitDraft, stored: UnitDetail): number {
     if (actual.notes.some((other) => other.key === note.key && cleaned(other.title) === cleaned(note.title) &&
       cleaned(other.text) === cleaned(note.text) && other.isPinned === note.isPinned)) score += 4;
   }
+  // Message IDs are assigned by the server; match persisted messages by content, not draft keys.
+  const unmatchedMessages = [...actual.messages];
   for (const message of sent.messages) {
-    if (actual.messages.some((other) => other.key === message.key && cleaned(other.text) === cleaned(message.text))) score += 4;
+    const at = unmatchedMessages.findIndex((other) => cleaned(other.text) === cleaned(message.text));
+    if (at >= 0) {
+      unmatchedMessages.splice(at, 1);
+      score += 4;
+    }
   }
   return score;
 }
