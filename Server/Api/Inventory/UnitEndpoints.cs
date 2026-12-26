@@ -3,6 +3,7 @@ using Infrastructure.Access;
 using Infrastructure.Inventory;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Server.Api.Inventory;
 
@@ -33,8 +34,13 @@ public static partial class StorageCenterEndpoints
 	private static void MapUnitEndpoints(RouteGroupBuilder api)
 	{
 		var units = api.MapGroup("/inventory/units");
+		// A refused attempt restarts whole (a new transaction from the copy lock onwards) when SQL Server
+		// made one attempt a deadlock victim; bounded, so a persistent deadlock still ends in its own answer.
+		units.AddEndpointFilter(new DeadlockRestartFilter());
 		Read(units.MapGet("", UnitListAsync));
-		Read(units.MapGet("/options", UnitOptionsAsync));
+		// The form needs the next code and the dimensions before it can create anything, so creating is enough here.
+		// The answer carries form metadata only: no unit, note, message or file is read for it.
+		Read(units.MapGet("/options", UnitOptionsAsync), UnitCreatePermission);
 		Read(units.MapGet("/{unitId:guid}", UnitGetAsync));
 		Read(units.MapGet("/{unitId:guid}/history", UnitHistoryAsync));
 		Read(units.MapGet("/export", UnitExportAsync));
@@ -50,8 +56,9 @@ public static partial class StorageCenterEndpoints
 		Write(units.MapPost("/{unitId:guid}/attachments/{attachmentId:guid}/delete", DeleteUnitAttachmentAsync), UnitEditPermission);
 
 		// Reading takes the view permission and nothing else: being allowed to change units does not show them.
-		static void Read(RouteHandlerBuilder route) => route
-			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read)
+		static void Read(RouteHandlerBuilder route, params string[] alternatives) => route
+			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, UnitViewPermission, CompanyModuleAccessIntent.Read,
+				alternativeReadPermissions: alternatives.Length == 0 ? null : (IReadOnlyList<string>)alternatives)
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
 		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
@@ -109,33 +116,45 @@ public static partial class StorageCenterEndpoints
 	/// <summary>
 	/// Gives the period its own copy of the inherited units, once, as part of its first write: the request has then passed
 	/// the permission, antiforgery and licence checks of a write. Notes, messages and files stay where they were written.
+	/// The rows join the transaction of that write and are committed with it, so a request that is refused afterwards
+	/// leaves neither a copy nor an initialized period behind.
 	/// </summary>
 	private static async Task CarryUnitsForwardAsync(
-		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now, CancellationToken cancellationToken)
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now,
+		Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, CancellationToken cancellationToken)
 	{
-		if (await InheritedFromAsync(database, scope, cancellationToken) is null)
+		var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
+		var sqlServer = transaction is not null && database.Database.IsSqlServer();
+		if (sqlServer)
 		{
-			return;
-		}
-
-		// First writes of a period take turns, so it gets one copy of one source even if the source changes meanwhile.
-		// The lock ends with the transaction; reading again under it shows what the request before this one copied.
-		await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-		if (database.Database.IsSqlServer())
-		{
-			var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
+			// First writes of a period take turns, so it gets one copy of one source even if the source changes
+			// meanwhile. The lock is taken before any read of the unit rows, so a request queuing for it holds no
+			// row locks of its own and cannot deadlock with the request that is copying. It ends with the
+			// transaction; a period that turns out to have rows of its own already releases it at once, so the
+			// writes of an initialized period never queue behind one another. A wait that times out is a busy
+			// database (51401, retryable); one that lost the lock to a deadlock is a rerun (51402).
 			await database.Database.ExecuteSqlAsync(
-				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r < 0 THROW 51000, 'The unit copy of this period is busy.', 1;",
+				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r = -1 THROW 51401, 'The unit copy of this period is busy.', 1; IF @r < -1 THROW 51402, 'The unit copy of this period lost the lock to a deadlock.', 1;",
 				cancellationToken);
 		}
 
+		// Reading again under the lock shows what the request before this one copied.
 		if (await InheritedFromAsync(database, scope, cancellationToken) is not { } source)
 		{
+			if (sqlServer)
+			{
+				await database.Database.ExecuteSqlAsync(
+					$"EXEC sp_releaseapplock @Resource = {resource}, @LockOwner = 'Transaction';",
+					cancellationToken);
+			}
+
 			return;
 		}
 
+		// The whole definition set of the source, removed versions included: a source that only holds removed units still
+		// leaves the period with rows of its own, which is what marks it as initialized from that source for good.
 		var carried = await database.UnitOfMeasureVersions.AsNoTracking()
-			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source && !x.IsRemoved)
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source)
 			.ToListAsync(cancellationToken);
 		foreach (var version in carried)
 		{
@@ -152,22 +171,171 @@ public static partial class StorageCenterEndpoints
 				Dimension = version.Dimension,
 				Status = version.Status,
 				StatusReason = version.StatusReason,
+				IsRemoved = version.IsRemoved,
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
 			database.UnitOfMeasureVersions.Add(copy);
+			if (version.IsRemoved)
+			{
+				// A unit that is gone in the source is not carried in as a new definition, so it is not announced either.
+				continue;
+			}
+
 			AddHistory(database, httpContext, scope, UnitEntity, copy.Id, "UnitCarriedForward", now,
 				[new FieldChange("واحد سنجش", string.Empty, $"{Fa(copy.Code)} - {copy.Name}")]);
 		}
 
 		await database.SaveChangesAsync(cancellationToken);
-		await transaction.CommitAsync(cancellationToken);
 	}
 
 	private static IResult UnitInvalid(IReadOnlyList<string> errors) =>
 		TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["unit"] = errors.ToArray() });
+
+	/// <summary>
+	/// An upload id that is already taken, whether by this company or by another owner: one answer for both cases, so a
+	/// caller can never learn from it that an id belongs to somebody else. The user sends the file again for a new id.
+	/// </summary>
+	private static IResult UploadIdTaken() =>
+		Problem(StatusCodes.Status409Conflict, "storage_upload_taken", "این شناسهٔ بارگذاری پیش‌تر استفاده شده است؛ فایل را دوباره بفرستید.");
+
+	private const int MaxDeadlockRestarts = 2;
+
+	/// <summary>
+	/// Restarts a unit attempt, whole, when SQL Server made it a deadlock victim: a new transaction from the copy
+	/// lock onwards, every check re-read after it, and the request body readable again. A deadlock victim's own
+	/// transaction is already rolled back by SQL Server, so nothing of the failed attempt survives the restart.
+	/// </summary>
+	private sealed class DeadlockRestartFilter : IEndpointFilter
+	{
+		public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+		{
+			var httpContext = context.HttpContext;
+			// The handler reads the body itself, so it is buffered here and rewound for every restart.
+			httpContext.Request.EnableBuffering();
+			for (var attempt = 1; ; attempt++)
+			{
+				try
+				{
+					return await next(context);
+				}
+				catch (Exception exception) when (attempt <= MaxDeadlockRestarts
+					&& !httpContext.Response.HasStarted && RestartWorthy(exception))
+				{
+					httpContext.RequestServices.GetRequiredService<Data.DatabaseContext>().ChangeTracker.Clear();
+					if (httpContext.Request.Body.CanSeek)
+					{
+						httpContext.Request.Body.Position = 0;
+					}
+				}
+			}
+		}
+
+		/// <summary>A deadlock victim anywhere in the attempt: a row deadlock, or the copy lock lost to one, or a
+		/// copy lock wait that could not finish because the holder was deadlocked with someone else.</summary>
+		private static bool RestartWorthy(Exception exception)
+		{
+			for (var current = exception; current is not null; current = current.InnerException)
+			{
+				if (current is Microsoft.Data.SqlClient.SqlException { Number: 1205 or 51401 or 51402 })
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// A create id that is already taken, whether by this company or by another owner: one answer for both cases,
+	/// with the same stable code as an upload id, so a caller can never learn from it that an id belongs to
+	/// somebody else. The user sends the create again with a new id.
+	/// </summary>
+	private static IResult UnitIdTaken() =>
+		Problem(StatusCodes.Status409Conflict, "storage_upload_taken", "این شناسه پیش‌تر استفاده شده است؛ درخواست را با شناسهٔ تازه دوباره بفرستید.");
+
+	private sealed record UnitIdentityOwner(Guid TenantId, Guid CompanyId);
+
+	private static bool OwnUnitIdentity(UnitIdentityOwner owner, Scope scope) =>
+		owner.TenantId == scope.TenantId && owner.CompanyId == scope.CompanyId;
+
+	private static async Task<UnitIdentityOwner?> UnitIdentityOwnerAsync(
+		Data.DatabaseContext database, Guid id, CancellationToken cancellationToken) =>
+		await database.UnitsOfMeasure.AsNoTracking()
+			.Where(x => x.Id == id)
+			.Select(x => new UnitIdentityOwner(x.TenantId, x.CompanyId))
+			.FirstOrDefaultAsync(cancellationToken);
+
+	/// <summary>Did the insert of a new unit's identity lose a race against a request that stored the same id first?</summary>
+	private static bool IdentityClash(DbUpdateException exception) =>
+		exception.Entries.Any(entry => entry.Entity is UnitOfMeasure)
+		&& exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 };
+
+	private static bool DeadlockVictim(Exception exception)
+	{
+		for (var current = exception; current is not null; current = current.InnerException)
+		{
+			if (current is Microsoft.Data.SqlClient.SqlException { Number: 1205 })
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/// <summary>
+	/// Saves a unit write. The id of a new unit is unique across the whole table, so two requests that race for one
+	/// create id cannot both succeed: the loser's insert is refused by SQL Server and the state of the table then
+	/// decides its answer — the record of this company (the same create sent again), or the one generic refusal
+	/// that never says whose id it is. A deadlock victim's transaction is already rolled back by SQL Server, so
+	/// the state is read after it is gone.
+	/// </summary>
+	private static async Task<IResult?> TrySaveUnitAsync(
+		Data.DatabaseContext database, Scope scope, Guid? createId, CancellationToken cancellationToken)
+	{
+		try
+		{
+			await database.SaveChangesAsync(cancellationToken);
+			return null;
+		}
+		catch (DbUpdateException exception) when (createId is { } && IdentityClash(exception))
+		{
+			database.ChangeTracker.Clear();
+			return await UnitIdentityOwnerAsync(database, createId.Value, cancellationToken) is { } winner
+				? OwnUnitIdentity(winner, scope)
+					? Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.")
+					: UnitIdTaken()
+				: Conflict();
+		}
+		catch (DbUpdateException exception) when (createId is { } && database.Database.IsSqlServer() && DeadlockVictim(exception))
+		{
+			database.ChangeTracker.Clear();
+			if (database.Database.CurrentTransaction is { } doomed)
+			{
+				await doomed.RollbackAsync(cancellationToken);
+			}
+
+			return await UnitIdentityOwnerAsync(database, createId.Value, cancellationToken) is { } winner
+				? OwnUnitIdentity(winner, scope)
+					? Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.")
+					: UnitIdTaken()
+				: Conflict();
+		}
+		catch (DbUpdateConcurrencyException)
+		{
+			return Conflict();
+		}
+		catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 547 })
+		{
+			// Another user took the code or name, linked something, or removed a referenced row in the meantime.
+			// A deadlock victim is not swallowed here: it restarts the whole attempt above instead.
+			return Conflict();
+		}
+	}
 
 	private static string UnitStatusName(UnitOfMeasureStatus status) => status switch
 	{
@@ -252,9 +420,9 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var rows = await RowsScopeAsync(database, scope, cancellationToken);
-		// Only what will be carried counts while the period has no rows of its own.
-		var codes = rows == scope ? UnitVersions(database, scope) : Units(database, rows);
-		var last = await codes.MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		// The whole definition set of the period counted here, removed rows included: they are carried in as well, so
+		// their codes stay taken and the number offered is the one the create will really use.
+		var last = await UnitVersions(database, rows).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
 		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
 	}
@@ -353,15 +521,19 @@ public static partial class StorageCenterEndpoints
 			return Problem(StatusCodes.Status403Forbidden, "unit_view_required", "برای تغییر واحد سنجش مجوز مشاهدهٔ آن لازم است.");
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		// The copy of the inherited units is part of this write: it is committed with it, or rolled back with it.
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
-		if (createId is { } repeated
-			&& await database.UnitsOfMeasure.AnyAsync(x => x.Id == repeated, cancellationToken))
+		// The id of a unit is unique across the whole table, so an id another company holds cannot be created again
+		// anywhere. A record of this company is the same create sent again after its answer was lost: nothing is
+		// added, and the client reads the record by this id and saves what differs with its row version. A record of
+		// another owner gets the one generic answer, so no answer reveals whose id it is.
+		if (createId is { } taken && await UnitIdentityOwnerAsync(database, taken, cancellationToken) is { } owner)
 		{
-			// The same create sent again after its answer was lost: nothing is added. The client reads the record by
-			// this id and saves what differs with its row version.
-			return Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.");
+			return OwnUnitIdentity(owner, scope)
+				? Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.")
+				: UnitIdTaken();
 		}
 
 		UnitOfMeasureVersion? unit = null;
@@ -545,7 +717,7 @@ public static partial class StorageCenterEndpoints
 			AddHistory(database, httpContext, scope, UnitEntity, unit.Id, create ? "UnitCreated" : "UnitUpdated", now, changes);
 		}
 
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, createId, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
@@ -588,7 +760,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -626,7 +799,17 @@ public static partial class StorageCenterEndpoints
 		unit.StatusReason = reason;
 		unit.UpdatedAtUtc = now;
 		unit.UpdatedByUserId = scope.UserId;
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 
 	// Nothing refers to a unit yet; the first table that does must add its blocker here.
@@ -650,8 +833,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -806,8 +989,8 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
 		if (names.Count + sheet.Count > MaxUnits)
 		{
@@ -954,8 +1137,8 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
@@ -963,13 +1146,19 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : Guid.NewGuid();
-		// Across every owner on purpose: an id that was used once is never used for another file.
-		var receipt = await database.UnitOfMeasureUploads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == uploadId, cancellationToken);
+		// This company's receipt answers the question; an id that some other owner already took gets the same generic
+		// answer as one taken inside this company, so nothing about another tenant can be inferred from it.
+		var receipt = await UnitUploads(database, scope).AsNoTracking()
+			.SingleOrDefaultAsync(x => x.Id == uploadId && x.UnitOfMeasureVersionId == version.Id, cancellationToken);
 		if (receipt is not null)
 		{
-			return receipt.UnitOfMeasureVersionId == version.Id && receipt.CompanyId == scope.CompanyId
-				? TypedResults.NoContent()
-				: Conflict();
+			return TypedResults.NoContent();
+		}
+
+		if (await database.UnitOfMeasureUploads.AnyAsync(x => x.Id == uploadId, cancellationToken)
+			|| await database.UnitOfMeasureAttachments.AnyAsync(x => x.Id == uploadId, cancellationToken))
+		{
+			return UploadIdTaken();
 		}
 
 		if (await UnitFiles(database, scope).CountAsync(x => x.UnitOfMeasureVersionId == version.Id, cancellationToken) >= MaxAttachments)
@@ -1035,7 +1224,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
@@ -1056,7 +1246,17 @@ public static partial class StorageCenterEndpoints
 		database.UnitOfMeasureAttachments.Remove(file);
 		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 }
 

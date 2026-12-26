@@ -7,6 +7,7 @@ import { resetFormsForTests } from '@/lib/formGuard';
 import type { AccessSnapshot } from '@/lib/permissions';
 import { useParams } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { EditGrid } from '../storage/EditGrid';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 
 const session: Session = { username: 'hamid', fullName: 'حمید رضایی', accountKind: 'User', isAdministrator: false };
@@ -130,5 +131,38 @@ describe('storage center tabs', () => {
     await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
     await close();
     await waitFor(() => expect(window.location.pathname).toBe('/app/'));
+  });
+});
+
+describe('a grid in a form that cannot be changed', () => {
+  it('shows the values as text and refuses to add or remove a row', async () => {
+    type Row = { key: string; name: string };
+    const rows: Row[] = [{ key: 'a', name: 'الف' }];
+    render(
+      <EditGrid<Row>
+        label="ردیف‌ها"
+        noun="ردیف"
+        empty="ردیفی نیست."
+        rows={rows}
+        onAdd={() => undefined}
+        onRemove={() => undefined}
+        readOnly
+        columns={[
+          {
+            head: 'نام',
+            width: '',
+            view: (row) => row.name,
+            edit: (row) => <input aria-label={`نام ${row.key}`} defaultValue={row.name} />,
+          },
+        ]}
+      />,
+    );
+    const user = userEvent.setup();
+
+    // Even the selected row keeps its text: no editor opens at all.
+    await user.click(screen.getAllByRole('row')[1]!);
+    expect(screen.queryByLabelText('نام a')).toBeNull();
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
   });
 });

@@ -42,7 +42,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   /** `null` means every item of the warehouse. */
   const [place, setPlace] = useState<string | null>(null);
   /** Places named here before an item was put in them; a place is stored only through its items. */
-  const [added, setAdded] = useState<string[]>([]);
+  const [added, setAdded] = useState<string[]>(() => [...new Set(items.map((item) => item.location).filter(Boolean))]);
   const [naming, setNaming] = useState<{ old: string | null; name: string } | null>(null);
   const [find, setFind] = useState<GridFind>(null);
   /** The row whose location is being typed stays on screen until the field is left. */
@@ -54,7 +54,14 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   const [columnsOpen, setColumnsOpen] = useState(false);
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
-  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location) || item === moving);
+  // A row without a product blocks saving, so no place filter may hide it: it stays on screen until it is completed
+  // or removed, in every view, exactly as the search never hides an unfinished row.
+  const unfinished = (item: WarehouseItem) => !item.productId;
+  const listedAt = (item: WarehouseItem, name: string | null) =>
+    name === null || !useLocations || item.location === name || unfinished(item);
+  const inPlace = items.filter((item) => listedAt(item, place) || item === moving);
+  /** The number of rows the place shows, so the badge and the table never disagree. */
+  const countAt = (name: string | null) => items.filter((item) => listedAt(item, name) || item === moving).length;
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
   /** Matched by identity: blank rows all have an empty product id. */
   const patch = (row: WarehouseItem, next: Partial<WarehouseItem>) =>
@@ -92,12 +99,13 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     {
       head: 'انتخاب',
       width: 'w-10',
-      view: (item) =>
+      view: (item, isReadOnly) =>
         item.productId ? (
           <input
             type="checkbox"
             aria-label={itemName(item)}
             checked={picked.has(item.productId)}
+            disabled={isReadOnly}
             onChange={(event) => {
               const next = new Set(picked);
               if (event.target.checked) next.add(item.productId);
@@ -176,6 +184,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       type="checkbox"
       aria-label="انتخاب همهٔ کالاها"
       checked={shownIds.length > 0 && shownIds.every((id) => picked.has(id))}
+      disabled={readOnly}
       onChange={(event) => {
         const next = new Set(picked);
         for (const id of shownIds) {
@@ -239,7 +248,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
             {[null, ...places].map((name) => (
               <button key={name ?? ''} type="button" className="mi" aria-pressed={place === name} onClick={() => setPlace(name)}>
                 <span className={place === name ? 'flex-1 font-bold' : 'flex-1'}>{name ?? 'همهٔ کالاهای انبار'}</span>
-                <span className="n">{fa(name === null ? items.length : items.filter((item) => item.location === name).length)}</span>
+                <span className="n">{fa(countAt(name))}</span>
               </button>
             ))}
             <div className="flex gap-1 border-t border-[var(--sc-line)] pt-1">
@@ -355,6 +364,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
               onFind={setFind}
               addRefusal={readOnly ? gridLocked : canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
               removeRefusal={() => (readOnly ? gridLocked : null)}
+              readOnly={readOnly}
               onAdd={addRow}
               onRemove={(item) => {
                 change(items.filter((other) => other !== item));
