@@ -51,7 +51,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             var mistake = await CreateCustomer("Entered By Mistake");
             var recorded = await CreateCustomer("Customer With Records");
-            using (var response = await PostWithTokenAsync(admin, "/api/vendor/installations/",
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
                 new { customerId = recorded.Id, name = "install", environment = "Production", deploymentType = "Dedicated" }, token, ct))
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
