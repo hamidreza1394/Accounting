@@ -36,7 +36,11 @@ public static class VendorBusinessEndpoints
             var pagination = VendorPageRequest.Normalize(page, pageSize);
             var includeProfileDetails = (await authorization.AuthorizeAsync(context.User,
                 VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage))).Succeeded;
-            var query = db.Customers.AsNoTracking().OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id);
+            // D-173: archived customers left the active customer list. Their records and detail
+            // remain reachable by id (history and audit), but the normal list no longer shows them.
+            var query = db.Customers.AsNoTracking()
+                .Where(item => item.Status != VendorCustomerArchive.ArchivedStatus)
+                .OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
             var customersPage = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
             var setupSummaries = await VendorCustomerSetupEndpoints.BuildCustomerListSummariesAsync(
@@ -61,7 +65,13 @@ public static class VendorBusinessEndpoints
             var profileAccess = await authorization.AuthorizeAsync(context.User,
                 new VendorResourceDescriptor("customer", id),
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
-            return Results.Ok(CustomerResponse.From(item, profileAccess.Succeeded));
+            // D-173: the profile view needs to know whether the «تأیید نصب قفل» action may exist at
+            // all: it is offered only with validated evidence (an accepted registration baseline).
+            var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
+                .Select(value => value.InstallationCode).ToListAsync(ct);
+            var evidencePresent = await VendorLockInstallationConfirmation.LatestEvidenceAsync(
+                db, item.CustomerNumber, installationCodes, ct) is not null;
+            return Results.Ok(CustomerResponse.From(item, profileAccess.Succeeded, evidencePresent));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
 
         customers.MapPost("/", async (
@@ -275,10 +285,16 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            // Customer deletion holds this lock while it removes everything the customer owns.
+            // Customer archival holds this lock while it removes the customer from the active list.
             await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
             if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
+            // An archived customer cannot receive new installations (D-173). The fresh read under the
+            // lock decides: a committed archive is always seen here, a concurrent archive is refused
+            // by its own rowversion when it commits after this create.
+            if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, request.CustomerId, ct)
+                is { } archiveRefusal)
+                return Results.Conflict(new { error = archiveRefusal });
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorInstallation { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 InstallationCode = requestedCode ?? string.Empty, Name = name, Environment = environment,
@@ -462,10 +478,15 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            // Customer deletion holds this lock while it removes everything the customer owns.
+            // Customer archival holds this lock while it removes the customer from the active list.
             await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
             if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
+            // An archived customer cannot receive new licenses (D-173): issuance itself stays
+            // fail-closed for non-active owners, and a new draft is refused here under the lock.
+            if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, request.CustomerId, ct)
+                is { } archiveRefusal)
+                return Results.Conflict(new { error = archiveRefusal });
             // One installation carries one live license; changes go through an amendment. The row lock makes
             // concurrent creates and moves for the same installation take turns.
             if (request.InstallationId.HasValue)
@@ -668,12 +689,14 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
-        // Removes a customer whose setup was never finished, with its unfinished records (see
-        // VendorCustomerDeletion). The Restrict foreign keys stay as the safety net for anything missed.
+        // D-173: the removal action archives the customer — it leaves the active customer list while
+        // every record (licenses, signed envelopes, revocations, provisioning, registrations,
+        // commands, payments, audit) stays for revocation authority, reconciliation and history (see
+        // VendorCustomerArchive). Only a confirmed installation blocks it; an issued lock never does.
         customerMutations.MapPost("/{id:guid}/delete", async (
             Guid id, DeleteCustomerRequest request, HttpContext context, IAntiforgery antiforgery,
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
-            IVendorAuditWriter audit, CancellationToken ct) =>
+            IVendorAuditWriter audit, TimeProvider timeProvider, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             // Enforced by exception, not by a caller-derived flag (CWE-807); see the customer status change.
@@ -694,33 +717,137 @@ public static class VendorBusinessEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Refusal decided under the row locks, so a confirmation committing first is always seen
+            // (see VendorCustomerArchive); the customer rowversion is the second line of defense.
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
-            var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
-                .Select(value => value.InstallationCode).ToListAsync(ct);
-            var (refusal, removed) = await VendorCustomerDeletion.StageAsync(db, authorization, context.User, item, ct);
-            if (refusal is not null) return refusal;
+            var refusal = await VendorCustomerArchive.StageAsync(db, id, ct);
+            if (refusal is not null) return Results.Conflict(new { error = refusal });
+            var now = timeProvider.GetUtcNow().ToUniversalTime();
+            item.Status = VendorCustomerArchive.ArchivedStatus;
+            item.UpdatedAtUtc = now;
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
-            catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 547 })
-            {
-                return Results.Conflict(new { error = VendorCustomerDeletion.Records });
-            }
-            if (await VendorCustomerDeletion.HasRegistrationAsync(db, item.CustomerNumber, installationCodes, ct))
-                return Results.Conflict(new { error = VendorCustomerDeletion.IssuedLock });
             var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
-            // One event per removed record, so the trail still says what disappeared with the customer.
-            foreach (var (type, removedId) in removed)
-                await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.dependent-deleted",
-                    type, removedId.ToString("D"), correlationId), ct);
-            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.deleted",
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.archived",
                 nameof(VendorCustomer), id.ToString("D"),
                 correlationId,
-                // The row is gone, so the number (never the name) is what identifies it later.
+                // Archived customers leave the normal list, so the number (never the name) is what
+                // identifies them in the audit trail later.
                 VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(
                     new { field = "customerNumber", from = item.CustomerNumber }), out var metadata) ? metadata : null), ct);
             await tx.CommitAsync(ct);
             return Results.NoContent();
         });
+
+        // D-173: the explicit Vendor-side installation confirmation. An authorized operator records,
+        // once and idempotently, that the customer software was installed and activated, based on
+        // validated installation evidence (an accepted installation-registration baseline). There is
+        // no maker-checker stage: the operator's confirmation IS the final Vendor-side fact, and it
+        // is what later forbids archiving the customer. No evidence, no confirmation.
+        customers.MapPost("/{id:guid}/confirm-lock-installation", async (
+            Guid id, ConfirmLockInstallationRequest request, HttpContext context, IAntiforgery antiforgery,
+            VendorDbContext db, UserManager<VendorAdminUser> users,
+            IVendorAuditWriter audit, TimeProvider timeProvider, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            // Enforced by exception, not by a caller-derived flag (CWE-807); see the customer status change.
+            try { await antiforgery.ValidateRequestAsync(context); }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
+            // The installation operator's existing permission (vendor.installations.manage) decides
+            // (D-173 §2 Step C); it is enforced by the endpoint metadata below, the same way the
+            // installation-registration endpoints enforce it. The evidence itself binds the fact to
+            // this customer's number or installation codes.
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
+            var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            // The rowversion is deliberately NOT compared here: the confirmation itself changes it,
+            // so an identical retry of an answer that was lost would be refused as stale before it
+            // could return the stored fact. The comparison happens under the customer lock below,
+            // after the already-confirmed answer, and only decides a request that would create a
+            // confirmation (D-173 §4).
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // The same customer lock the archive takes: confirmation and archival take turns, so a
+            // confirmed installation can never be archived away and an archive can never commit
+            // after a committed confirmation (D-173 §4).
+            await VendorRowLocks.CustomerAsync(db, id, ct);
+            // Fresh state under the lock: the entity above was read before the transaction began.
+            var current = await db.Customers.AsNoTracking()
+                .Where(value => value.Id == id)
+                .Select(value => new
+                {
+                    value.Status,
+                    value.LockInstallationConfirmedAtUtc,
+                    value.LockInstallationConfirmedInstallationId,
+                    value.LockInstallationConfirmedRegistrationId,
+                    value.RowVersion
+                })
+                .SingleOrDefaultAsync(ct);
+            if (current is null) return Results.NotFound();
+            if (current.LockInstallationConfirmedAtUtc is not null)
+                // Idempotent: the recorded fact is returned unchanged; no second record, no audit
+                // duplicate, and the original evidence is never touched again.
+                return Results.Ok(new
+                {
+                    confirmed = true,
+                    alreadyConfirmed = true,
+                    confirmedAtUtc = current.LockInstallationConfirmedAtUtc,
+                    installationId = current.LockInstallationConfirmedInstallationId,
+                    registrationId = current.LockInstallationConfirmedRegistrationId,
+                    rowVersion = Convert.ToBase64String(current.RowVersion)
+                });
+            if (string.Equals(current.Status, VendorCustomerArchive.ArchivedStatus, StringComparison.Ordinal))
+                return Results.Conflict(new { error = VendorLockInstallationConfirmation.CustomerArchived });
+            // Only a request that would create a new confirmation is subject to the optimistic check.
+            if (!current.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
+            var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
+                .Select(value => value.InstallationCode).ToListAsync(ct);
+            // Validated evidence decides: without an accepted installation-registration baseline the
+            // operator cannot confirm anything (409, nothing written).
+            var evidence = await VendorLockInstallationConfirmation.LatestEvidenceAsync(
+                db, item.CustomerNumber, installationCodes, ct);
+            if (evidence is null)
+                return Results.Conflict(new { error = VendorLockInstallationConfirmation.EvidenceMissing });
+            var now = timeProvider.GetUtcNow().ToUniversalTime();
+            db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            item.LockInstallationConfirmedAtUtc = now;
+            item.LockInstallationConfirmedInstallationId = evidence.InstallationId;
+            item.LockInstallationConfirmedRegistrationId = evidence.Id;
+            item.UpdatedAtUtc = now;
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id,
+                VendorLockInstallationConfirmation.AuditConfirmed,
+                nameof(VendorCustomer), id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
+                // The evidence reference lives on the customer row AND in the audit context, so the
+                // recorded fact is traceable even if the row is later superseded: the installation
+                // id and the accepted registration (evidence) id are allow-listed metadata keys.
+                VendorAuditMetadata.TryNormalize(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    field = "lockInstallation",
+                    from = "Unconfirmed",
+                    to = "Confirmed",
+                    installationId = evidence.InstallationId,
+                    registrationId = evidence.Id.ToString("D")
+                }), out var confirmationMetadata) ? confirmationMetadata : null), ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new
+            {
+                confirmed = true,
+                alreadyConfirmed = false,
+                confirmedAtUtc = item.LockInstallationConfirmedAtUtc,
+                installationId = item.LockInstallationConfirmedInstallationId,
+                registrationId = item.LockInstallationConfirmedRegistrationId,
+                rowVersion = Convert.ToBase64String(item.RowVersion)
+            });
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
 
         var installationMutations = endpoints.MapGroup("/api/vendor/installations")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
@@ -1733,30 +1860,48 @@ public sealed record CustomerResponse(Guid Id, string CustomerNumber, string Leg
     string? Mobile = null, string? Email = null, string? FinanceEmail = null, string? SupportEmail = null,
     string? Country = null, string? Province = null, string? City = null, string? Address = null,
     string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null,
-    CustomerListSetupSummaryResponse? SetupSummary = null)
+    CustomerListSetupSummaryResponse? SetupSummary = null,
+    string LockInstallationStatus = "Unconfirmed", bool? LockInstallationEvidencePresent = null)
 {
-    public static CustomerResponse From(VendorCustomer item, bool includeProfileDetails = false) => new(item.Id, item.CustomerNumber, item.LegalName,
-        item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc,
-        item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion), item.CustomerType,
-        includeProfileDetails ? item.NationalId : null,
-        includeProfileDetails ? item.RegistrationNumber : null,
-        includeProfileDetails ? item.EconomicCode : null,
-        includeProfileDetails ? item.NationalCode : null,
-        includeProfileDetails ? item.ContactName : null,
-        includeProfileDetails ? item.ContactTitle : null,
-        includeProfileDetails ? item.Phone : null,
-        includeProfileDetails ? item.Mobile : null,
-        includeProfileDetails ? item.Email : null,
-        includeProfileDetails ? item.FinanceEmail : null,
-        includeProfileDetails ? item.SupportEmail : null,
-        includeProfileDetails ? item.Country : null,
-        includeProfileDetails ? item.Province : null,
-        includeProfileDetails ? item.City : null,
-        includeProfileDetails ? item.Address : null,
-        includeProfileDetails ? item.PostalCode : null,
-        includeProfileDetails ? item.SitePhone : null,
-        includeProfileDetails ? item.Notes : null,
-        includeProfileDetails ? item.ReferralSource : null);
+    /// <summary>
+    /// D-173: the two UI values of «وضعیت نصب قفل». Only the persisted confirmation on the customer
+    /// row decides; issuance, delivery and pending registration reviews never imply it.
+    /// </summary>
+    public const string LockInstallationConfirmedValue = "Confirmed";
+    public const string LockInstallationUnconfirmedValue = "Unconfirmed";
+
+    public static CustomerResponse From(VendorCustomer item, bool includeProfileDetails = false,
+        bool? lockInstallationEvidencePresent = null)
+    {
+        var lockInstallationStatus = item.LockInstallationConfirmedAtUtc is not null
+            ? LockInstallationConfirmedValue
+            : LockInstallationUnconfirmedValue;
+        return new(item.Id, item.CustomerNumber, item.LegalName,
+            item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc,
+            item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion), item.CustomerType,
+            includeProfileDetails ? item.NationalId : null,
+            includeProfileDetails ? item.RegistrationNumber : null,
+            includeProfileDetails ? item.EconomicCode : null,
+            includeProfileDetails ? item.NationalCode : null,
+            includeProfileDetails ? item.ContactName : null,
+            includeProfileDetails ? item.ContactTitle : null,
+            includeProfileDetails ? item.Phone : null,
+            includeProfileDetails ? item.Mobile : null,
+            includeProfileDetails ? item.Email : null,
+            includeProfileDetails ? item.FinanceEmail : null,
+            includeProfileDetails ? item.SupportEmail : null,
+            includeProfileDetails ? item.Country : null,
+            includeProfileDetails ? item.Province : null,
+            includeProfileDetails ? item.City : null,
+            includeProfileDetails ? item.Address : null,
+            includeProfileDetails ? item.PostalCode : null,
+            includeProfileDetails ? item.SitePhone : null,
+            includeProfileDetails ? item.Notes : null,
+            includeProfileDetails ? item.ReferralSource : null,
+            SetupSummary: null,
+            LockInstallationStatus: lockInstallationStatus,
+            LockInstallationEvidencePresent: lockInstallationEvidencePresent);
+    }
 }
 
 public sealed record VendorSubjectResponse(Guid Id, Guid CustomerId, string SubjectReference, string SubjectKind, string? Descriptor, string Status, DateTimeOffset CreatedAtUtc, string RowVersion)
@@ -1827,3 +1972,6 @@ public sealed record VendorPageResponse<T>(IReadOnlyList<T> Items, int Page, int
 }
 
 public sealed record DeleteCustomerRequest(string? RowVersion);
+
+/// <summary>D-173: the operator's explicit installation confirmation; the customer rowversion serializes it with archival.</summary>
+public sealed record ConfirmLockInstallationRequest(string? RowVersion);

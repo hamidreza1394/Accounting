@@ -112,6 +112,9 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.SitePhone).HasMaxLength(32);
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.ReferralSource).HasMaxLength(100);
+            // D-173: persisted installation-confirmation state. The installation id mirrors the
+            // registration contract's varchar(128) opaque identity; nothing else is configured.
+            entity.Property(item => item.LockInstallationConfirmedInstallationId).HasMaxLength(128).IsUnicode(false);
             entity.HasIndex(item => item.NationalId).IsUnique().HasFilter("[NationalId] IS NOT NULL");
             entity.HasIndex(item => item.NationalCode).IsUnique().HasFilter("[NationalCode] IS NOT NULL");
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");

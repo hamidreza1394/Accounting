@@ -9,6 +9,7 @@ import { SETUP_STATUS_LABELS, SETUP_STEPS, labelOf, progressPercent, type SetupR
 import { commonStatusMessage, getJson, isPageResponse } from '@/lib/vendorApi';
 import { CustomerSummary } from './CustomerSummary';
 import { confirmAndDeleteCustomer } from '@/lib/deleteCustomer';
+import { confirmLockInstallation } from '@/lib/confirmInstallation';
 import type { CustomerDraft } from './CustomerForm';
 import { formatAmount } from '@/lib/amount';
 import { CustomerStatusDialog, type CustomerStatusApproval, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
@@ -32,6 +33,15 @@ type Props = {
   onOpenApprovals?: () => void;
   /** Opens the setup wizard: resume a setup by id, or start/resume for this customer. */
   onOpenSetup: (target: { setupId?: string; customerId: string }) => void;
+};
+
+/** D-173: the persisted installation-confirmation state of the customer («وضعیت نصب قفل»). */
+type LockInstallationState = { lockInstallationStatus?: 'Confirmed' | 'Unconfirmed'; lockInstallationEvidencePresent?: boolean | null };
+type CustomerRecord = CustomerDraft & { id: string; status?: string } & LockInstallationState;
+
+const lockInstallationStatusLabels: Record<string, string> = {
+  Confirmed: 'تأیید شده',
+  Unconfirmed: 'تأیید نشده',
 };
 
 type Row = Record<string, unknown>;
@@ -191,8 +201,9 @@ export function CustomerProfile(props: Props) { return <CustomerProfileContent k
 function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, onOpenApprovals }: Props) {
   const canRead = permissions.includes('vendor.customers.read');
   const canManage = canRead && permissions.includes('vendor.customers.manage');
+  const canManageInstallations = permissions.includes('vendor.installations.manage');
   const [tab, setTab] = useState<TabKey>('summary');
-  const [customer, setCustomer] = useState<(CustomerDraft & { id: string; status?: string }) | null>(null);
+  const [customer, setCustomer] = useState<CustomerRecord | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const [customerLoading, setCustomerLoading] = useState(true);
@@ -208,7 +219,7 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
     if (!canRead) return;
     let active = true;
     setError('');
-    getJson<CustomerDraft & { id: string; status?: string }>(`/api/vendor/customers/${encodeURIComponent(customerId)}`,
+    getJson<CustomerRecord>(`/api/vendor/customers/${encodeURIComponent(customerId)}`,
       status => (status === 404 ? 'مشتری موردنظر یافت نشد.' : commonStatusMessage(status) ?? 'دریافت اطلاعات مشتری ناموفق بود.'))
       .then(next => { if (active) setCustomer(next); })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات مشتری ناموفق بود.'); })
@@ -238,6 +249,18 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
     if (!result) return;
     if (result.deleted) onBack();
     else {
+      if (result.unknown) refreshCustomer();
+      setNotice(result.message);
+    }
+  }
+  async function confirmInstallation() {
+    if (!customer?.rowVersion) return;
+    const result = await confirmLockInstallation(customer.id, customer.displayName, customer.rowVersion);
+    if (!result) return;
+    if (result.confirmed) {
+      setNotice(result.message);
+      refreshCustomer();
+    } else {
       if (result.unknown) refreshCustomer();
       setNotice(result.message);
     }
@@ -272,14 +295,16 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
         <span className="eyebrow">پروندهٔ مشتری</span>
         <h1 id="customer-profile-title" className="mt-1 text-2xl font-bold text-[#193b57]">{title}</h1>
         {customer && <p className="mt-1 text-sm text-muted-foreground">
-          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)} · وضعیت مشتری: {customer.status === 'Suspended' ? 'غیرفعال' : labelOf(STATUS_LABELS, customer.status)}
+          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)} · وضعیت مشتری: {customer.status === 'Suspended' ? 'غیرفعال' : labelOf(STATUS_LABELS, customer.status)} · وضعیت نصب قفل: {labelOf(lockInstallationStatusLabels, customer.lockInstallationStatus ?? 'Unconfirmed')}
         </p>}
       </div>
       <div className="flex flex-wrap gap-2">
         {canManage && permissions.includes('vendor.approvals.request') && customer && (customer.status === 'Active' || customer.status === 'Suspended') &&
           <Button type="button" variant="outline" disabled={!customer.rowVersion || Boolean(statusTarget) || Boolean(editingCustomer) || customerLoading || Boolean(error)} onClick={openStatus}>{customer.status === 'Active' ? 'غیرفعال‌کردن مشتری' : 'فعال‌کردن مجدد مشتری'}</Button>}
+        {canManageInstallations && customer?.rowVersion && customer.lockInstallationStatus !== 'Confirmed' && customer.lockInstallationEvidencePresent === true &&
+          <Button type="button" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading || Boolean(error)} onClick={() => void confirmInstallation()}>تأیید نصب قفل</Button>}
         {canRead && customer && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading} onClick={refreshCustomer}>تازه‌سازی اطلاعات مشتری</Button>}
-        {canManage && customer?.rowVersion && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading || Boolean(error)} onClick={() => void deleteCustomer()}>حذف مشتری</Button>}
+        {canManage && customer?.rowVersion && <Button type="button" variant="outline" disabled={customer.lockInstallationStatus === 'Confirmed' || Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading || Boolean(error)} {...(customer.lockInstallationStatus === 'Confirmed' ? { title: 'نصب قفل این مشتری تأیید شده است و امکان حذف آن وجود ندارد.' } : {})} onClick={() => void deleteCustomer()}>حذف مشتری</Button>}
         <Button type="button" variant="outline" onClick={onBack}><ArrowRight size={16} /> بازگشت به فهرست مشتریان</Button>
       </div>
     </div>

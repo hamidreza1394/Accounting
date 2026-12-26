@@ -923,8 +923,8 @@ export function ProvisioningForm({ customerId, customerName, defaultCompanyName:
           description="رمز عبور در Vendor دریافت یا ذخیره نمی‌شود؛ مدیر مشتری هنگام فعال‌سازی رمز خود را تعیین می‌کند." status={sectionStatus('admin')}>
           <div className="grid gap-4 md:grid-cols-2">
             <FormField id="provisioning-admin-username" label="نام کاربری مدیر اولیه" required error={fieldError('adminUserName')}
-              hint="بین ۳ تا ۶۴ نویسه.">
-              <TextInput required minLength={3} maxLength={64} autoComplete="off" dir="ltr"
+              hint="بین ۳ تا ۲۰ نویسه: حروف لاتین، رقم و . _ @ + -">
+              <TextInput required minLength={3} maxLength={20} autoComplete="off" dir="ltr"
                 value={adminUserName} onChange={event => setAdminUserName(event.target.value)} onBlur={() => markTouched('adminUserName')} disabled={busy}/>
             </FormField>
             <FormField id="provisioning-admin-email" label="ایمیل مدیر اولیه" required error={fieldError('adminEmail')}>

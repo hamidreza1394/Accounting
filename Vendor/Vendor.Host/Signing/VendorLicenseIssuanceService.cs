@@ -61,6 +61,12 @@ public sealed class VendorLicenseIssuanceService(
         // Held until commit, like the subsystem change: no license is signed for a suspended owner (D-159).
         await VendorRowLocks.CustomerAsync(db, license.CustomerId, cancellationToken);
         await VendorRowLocks.InstallationAsync(db, installationId.Value, cancellationToken);
+        // D-173: an archived customer cannot receive a new issuance. The fresh read under the
+        // customer lock decides, so a committed archive is always honored here — even when the
+        // approval was requested before the archive.
+        if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(
+                db, license.CustomerId, cancellationToken) is { } archivedRefusal)
+            return VendorLicenseIssuanceResult.Conflict(archivedRefusal);
         if (!await db.Customers.AnyAsync(item => item.Id == license.CustomerId && item.Status == "Active", cancellationToken))
             return VendorLicenseIssuanceResult.Conflict("license_not_issuable");
 

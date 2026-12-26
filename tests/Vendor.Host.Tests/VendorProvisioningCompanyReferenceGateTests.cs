@@ -5,7 +5,7 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// v5 (company-bound) provisioning issuance stays off unless a deployment explicitly opts in.
+/// v5 (company-bound) provisioning issuance is on by default; a deployment can turn it off.
 /// </summary>
 public sealed class VendorProvisioningCompanyReferenceGateTests
 {
@@ -16,12 +16,12 @@ public sealed class VendorProvisioningCompanyReferenceGateTests
     }
 
     [Fact]
-    public void MissingConfigurationKeepsIssuanceDisabled()
+    public void MissingConfigurationEnablesIssuance()
     {
         var gate = VendorProvisioningCompanyReferenceGate.FromConfiguration(
             new ConfigurationBuilder().Build());
 
-        Assert.False(gate.IsEnabled);
+        Assert.True(gate.IsEnabled);
     }
 
     [Theory]
@@ -30,7 +30,7 @@ public sealed class VendorProvisioningCompanyReferenceGateTests
     [InlineData("yes")]
     [InlineData("1")]
     [InlineData("garbage")]
-    public void OnlyAnExplicitTrueCanEverEnable(string value)
+    public void AConfiguredValueOtherThanTrueKeepsItOff(string value)
     {
         var gate = VendorProvisioningCompanyReferenceGate.FromConfiguration(Configure(value));
 

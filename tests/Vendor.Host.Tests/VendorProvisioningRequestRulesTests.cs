@@ -18,6 +18,37 @@ public sealed class VendorProvisioningRequestRulesTests
     }
 
     [Fact]
+    public void InitialAdminUserName_FollowsTheCustomerSoftwareRule()
+    {
+        // The customer software signs in only ^[a-zA-Z0-9._@+-]{3,20}$ (Constants.RegularExpression.Username);
+        // a wider Vendor rule let the operator fill the whole form and fail after the package was signed.
+        Assert.Equal("invalid_provisioning_configuration",
+            VendorProvisioningRequestRules.Validate(ValidRequest() with { InitialAdminUserName = "ab" }));
+        Assert.Equal("invalid_provisioning_configuration",
+            VendorProvisioningRequestRules.Validate(ValidRequest() with { InitialAdminUserName = new string('a', 21) }));
+        Assert.Null(VendorProvisioningRequestRules.Validate(
+            ValidRequest() with { InitialAdminUserName = new string('a', 20) }));
+        Assert.Equal("invalid_provisioning_configuration",
+            VendorProvisioningRequestRules.Validate(ValidRequest() with { InitialAdminUserName = "مدیر_اول" }));
+        Assert.Null(VendorProvisioningRequestRules.Validate(
+            ValidRequest() with { InitialAdminUserName = "admin.alef" }));
+    }
+
+    [Fact]
+    public void ArchivedCustomer_IsDeliverableButNeverActive()
+    {
+        // An accepted exchange stays completable after the archive (D-173 §3.1) ...
+        Assert.True(VendorProvisioningRequestRules.IsTargetDeliverable("Archived", "Active"));
+        Assert.False(VendorProvisioningRequestRules.IsTargetActive("Archived", "Active"));
+        // ... while a suspended/expired target still refuses a stale signed package, and an archived
+        // customer with a non-active installation is never a delivery target.
+        Assert.False(VendorProvisioningRequestRules.IsTargetDeliverable("Suspended", "Active"));
+        Assert.False(VendorProvisioningRequestRules.IsTargetDeliverable("Archived", "Suspended"));
+        Assert.False(VendorProvisioningRequestRules.IsTargetDeliverable(null, "Active"));
+        Assert.True(VendorProvisioningRequestRules.IsTargetDeliverable("Active", "Active"));
+    }
+
+    [Fact]
     public void ValidConfiguration_IsAccepted()
     {
         var error = VendorProvisioningRequestRules.Validate(ValidRequest());

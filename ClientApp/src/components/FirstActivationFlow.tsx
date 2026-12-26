@@ -18,6 +18,9 @@ import {
 
 export { activationErrorMessage, activationErrorMessages };
 
+/** D-173: every first-activation call must present the one-time local bootstrap credential. */
+export const activationBootstrapHeader = 'X-Activation-Bootstrap';
+
 /**
  * Anonymous first activation (D-142, Issue #929). It talks ONLY to the anonymous endpoints
  * (activation state, anti-forgery token, inspect, activation, enrollment/complete): no session, profile
@@ -149,7 +152,7 @@ function BlockedNotice({ message }: { message: string }) {
 	);
 }
 
-export function FirstActivationFlow({ state }: { state: ActivationState }) {
+export function FirstActivationFlow({ state, bootstrapToken }: { state: ActivationState; bootstrapToken?: string }) {
 	const [bundle, setBundle] = useState('');
 	const [fileName, setFileName] = useState('');
 	const [fileSize, setFileSize] = useState<number | null>(null);
@@ -168,27 +171,43 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 
 	function resetSelection() {
 		++revision.current;
+		discardSelection();
+		setReading(false);
+		setError('');
+		setReference('');
+		setConsent(false);
+	}
+
+	/**
+	 * Drops the picked file and everything derived from it without touching the revision counter or
+	 * the displayed error: a refusal that invalidates the selection (a consumed bootstrap credential)
+	 * must still be readable, and the caller's in-flight read must still recognise itself.
+	 */
+	function discardSelection() {
 		setBundle('');
 		setFileName('');
 		setFileSize(null);
-		setReading(false);
 		setFileError('');
-		setError('');
-		setReference('');
 		setInspection(null);
 		setAdministrator(emptyAdministrator);
-		setConsent(false);
 		setConsentRequested(false);
 	}
 
 	async function post(path: string, body: unknown) {
 		const antiforgery = await loadAntiforgery();
 		if (!antiforgery) throw new Error(m('activation_antiforgery_invalid'));
-		const response = await apiPostJson(path, body, antiforgery);
+		// D-173: the one-time local bootstrap credential travels in its own header; the server
+		// refuses the call without it, so a stale page (credential already consumed) answers with a
+		// clear message instead of any installation detail.
+		const response = await apiPostJson(path, body, antiforgery,
+			bootstrapToken ? { [activationBootstrapHeader]: bootstrapToken } : undefined);
 		if (!response.ok) {
 			const parsed = parseCustomerError(response.status, response.body);
 			setReference(parsed.correlationId ?? '');
 			if (parsed.code === 'software_provider_explicit_consent_required') setConsentRequested(true);
+			// The consumed/lost local credential invalidates the picked file, but the operator still
+			// has to see why: clear the selection without discarding the message below.
+			if (parsed.code === 'activation_bootstrap_required' || parsed.code === 'activation_closed') discardSelection();
 			throw new Error(activationErrorMessage(response.status, parsed.code));
 		}
 		return response.body;
@@ -351,7 +370,7 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 									<fieldset className="flex flex-col gap-3">
 										<legend className="mb-2 text-sm font-bold">{text.administratorLegend}</legend>
 										<FormField label={text.userNameLabel} required>
-											<Input id="first-admin-userName" type="text" autoComplete="username" dir="ltr" maxLength={256}
+											<Input id="first-admin-userName" type="text" autoComplete="username" dir="ltr" maxLength={20}
 												value={administrator.userName} disabled={busy} onChange={setAdministratorValue('userName')} />
 										</FormField>
 										<FormField label={text.emailLabel} required>

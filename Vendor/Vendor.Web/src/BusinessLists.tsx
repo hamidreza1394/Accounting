@@ -49,7 +49,7 @@ type SetupSummary = {
   softwareStatus: string;
   updatedAtUtc: string | null;
 };
-type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'customerStatus' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' | 'setupSummary' };
+type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'customerStatus' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' | 'setupSummary' | 'lockInstallationStatus' };
 type CustomerSortKey = 'customerNumber' | 'legalName' | 'displayName' | 'status' | 'setupSummary' | 'createdAtUtc';
 
 const resources: Record<BusinessSection, { title: string; description: string; endpoint: string; columns: Column[] }> = {
@@ -63,6 +63,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'displayName', label: 'نام نمایشی' },
       { key: 'status', label: 'وضعیت مشتری', kind: 'customerStatus' },
       { key: 'setupSummary', label: 'وضعیت راه‌اندازی', kind: 'setupSummary' },
+      { key: 'lockInstallationStatus', label: 'وضعیت نصب قفل', kind: 'lockInstallationStatus' },
       { key: 'tenantView', label: 'فضای کاری (مشتق از حساب مشتری)', kind: 'tenantView' },
       { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'dateTime' },
     ],
@@ -119,6 +120,11 @@ const statusLabels: Record<string, string> = {
 };
 // A suspended customer is shown as «غیرفعال»; installations, contracts and licenses keep their own wording.
 const customerStatusLabels: Record<string, string> = { ...statusLabels, Suspended: 'غیرفعال' };
+/** D-173: only the persisted installation confirmation decides these two values. */
+const lockInstallationStatusLabels: Record<string, string> = {
+  Confirmed: 'تأیید شده',
+  Unconfirmed: 'تأیید نشده',
+};
 const setupStatusLabels: Record<string, string> = {
   InProgress: 'در حال راه‌اندازی',
   Completed: 'تکمیل‌شده',
@@ -146,6 +152,7 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
   const raw = String(value);
   if (kind === 'status') return statusLabels[raw] ?? raw;
   if (kind === 'customerStatus') return customerStatusLabels[raw] ?? raw;
+  if (kind === 'lockInstallationStatus') return lockInstallationStatusLabels[raw] ?? raw;
   if (kind === 'environment') return environmentLabels[raw] ?? raw;
   if (kind === 'licenseKind') return licenseKindLabels[raw] ?? raw;
   if (kind === 'subsystems') {
@@ -1005,7 +1012,14 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       });
     }
     if (canManageCustomers && typeof row.rowVersion === 'string') {
-      items.push({ id: 'delete', label: 'حذف مشتری', destructive: true, onSelect: () => void deleteCustomer(row) });
+      // D-173: a confirmed installation is recorded permanently, so the removal action is disabled
+      // here and the server refuses the call anyway.
+      const confirmed = row.lockInstallationStatus === 'Confirmed';
+      items.push({
+        id: 'delete', label: 'حذف مشتری', destructive: true, disabled: confirmed,
+        ...(confirmed ? { disabledReason: 'نصب قفل این مشتری تأیید شده است و امکان حذف آن وجود ندارد.' } : {}),
+        onSelect: () => void deleteCustomer(row),
+      });
     }
     return items;
   }
