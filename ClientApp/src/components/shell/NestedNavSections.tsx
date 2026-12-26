@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from 'react';
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronLeft, type LucideIcon } from 'lucide-react';
 import { Link } from '@/lib/router';
+import { NavGlyph, type NavGlyphName } from './navGlyphs';
+import { useFlyoutPosition } from './useFlyoutPosition';
 
 function isActivePath(pathname: string, to: string): boolean {
   if (to === '/') return pathname === '/';
@@ -10,20 +12,24 @@ function isActivePath(pathname: string, to: string): boolean {
 export type NestedNavLeaf = {
   label: string;
   icon: LucideIcon;
+  /** Coloured menu icon; `icon` stays the fallback for entries without one. */
+  glyph?: NavGlyphName;
   to?: string;
   /** Consecutive leaves with the same section name form one collapsible section. */
   section?: string;
   sectionIcon?: LucideIcon;
+  sectionGlyph?: NavGlyphName;
   /** A second fold inside a section; consecutive leaves with the same name share it. */
   subsection?: string;
   subsectionIcon?: LucideIcon;
+  subsectionGlyph?: NavGlyphName;
 };
 
-/** Sub-menu icon: one uniform, slightly smaller glyph (no per-item colour). */
-export function SubNavIcon({ icon: Icon }: { icon: LucideIcon }) {
+/** Sub-menu icon: one uniform size and tile (no per-item tile colour). */
+export function SubNavIcon({ icon: Icon, glyph }: { icon?: LucideIcon | undefined; glyph?: NavGlyphName | undefined }) {
   return (
     <span className="faranou-nav-icon faranou-nav-icon--sub" aria-hidden="true">
-      <Icon size={15} strokeWidth={2} />
+      {glyph ? <NavGlyph name={glyph} size={22} /> : Icon ? <Icon size={15} strokeWidth={2} /> : null}
     </span>
   );
 }
@@ -36,13 +42,13 @@ function SubLink({ leaf, active, onNavigate }: { leaf: NestedNavLeaf & { to: str
       aria-current={active ? 'page' : undefined}
       className={'faranou-nav-leaf faranou-nav-leaf--sub ' + (active ? 'faranou-nav-active' : 'faranou-nav-link')}
     >
-      <SubNavIcon icon={leaf.icon} />
+      <SubNavIcon icon={leaf.icon} glyph={leaf.glyph} />
       <span className="min-w-0 flex-1 whitespace-normal leading-snug">{leaf.label}</span>
     </Link>
   );
 }
 
-type Block = { section?: string; icon?: LucideIcon; leaves: NestedNavLeaf[] };
+type Block = { section?: string; icon?: LucideIcon; glyph?: NavGlyphName; leaves: NestedNavLeaf[] };
 
 /** Splits the leaves into plain leaves and runs of leaves sharing a section name. */
 function toBlocks(leaves: readonly NestedNavLeaf[]): Block[] {
@@ -51,38 +57,101 @@ function toBlocks(leaves: readonly NestedNavLeaf[]): Block[] {
     const last = blocks[blocks.length - 1];
     if (leaf.section && last?.section === leaf.section) {
       last.leaves.push(leaf);
-      if (!last.icon && leaf.sectionIcon) last.icon = leaf.sectionIcon;
-    } else if (leaf.section) {
-      blocks.push({ section: leaf.section, ...(leaf.sectionIcon ? { icon: leaf.sectionIcon } : {}), leaves: [leaf] });
     } else {
-      blocks.push({ leaves: [leaf] });
+      blocks.push(leaf.section ? { section: leaf.section, leaves: [leaf] } : { leaves: [leaf] });
     }
+    // Any leaf of the section may carry its icon (the first ones can be hidden by permissions).
+    const block = blocks[blocks.length - 1]!;
+    if (!block.icon && leaf.sectionIcon) block.icon = leaf.sectionIcon;
+    if (!block.glyph && leaf.sectionGlyph) block.glyph = leaf.sectionGlyph;
   }
   return blocks;
 }
 
+function NavFold({
+  id,
+  name,
+  icon,
+  glyph,
+  open,
+  active,
+  onToggle,
+  onClose,
+  children,
+}: {
+  id: string;
+  name: string;
+  icon: LucideIcon | undefined;
+  glyph: NavGlyphName | undefined;
+  open: boolean;
+  active: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLUListElement>(null);
+  useFlyoutPosition(open, trigger, panel);
+
+  // Escape closes the deepest open flyout only and hands focus back to its button.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!open || event.key !== 'Escape') return;
+    event.stopPropagation();
+    onClose();
+    trigger.current?.focus();
+  };
+
+  return (
+    <li className="faranou-nav-section-item" onKeyDown={onKeyDown}>
+      <button
+        ref={trigger}
+        type="button"
+        className={'faranou-nav-section-toggle' + (open ? ' is-open' : '')}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+      >
+        <SubNavIcon icon={icon} glyph={glyph} />
+        <span className="min-w-0 flex-1 text-start">{name}</span>
+        {active && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
+        <ChevronLeft size={15} className="faranou-nav-chevron faranou-nav-chevron--side" aria-hidden="true" />
+      </button>
+      {open ? (
+        <ul ref={panel} id={id} className="faranou-nav-leaf-list faranou-flyout" aria-label={name}>
+          <li className="faranou-flyout-head" aria-hidden="true">
+            <SubNavIcon icon={icon} glyph={glyph} />
+            <span>{name}</span>
+          </li>
+          {children}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
 /**
- * Renders the leaves of a sidebar group, with collapsible Persian sections
- * (e.g. «ساختار سازمانی» owning واحدها / سمت‌ها / کارکنان). Sections start open once their
- * group is open and can be folded by hand; navigation never changes their state.
+ * Renders the leaves of a sidebar group. A section (e.g. «ساختار سازمانی») and a subsection inside it
+ * open as flyouts BESIDE the menu; on the phone drawer the same lists stay inline. The open chain is
+ * owned by the sidebar (`path`), so only one flyout column per level exists at a time.
  */
 export function NestedNavSections({
   groupLabel,
   leaves,
   pathname,
+  path,
+  onPathChange,
   onNavigate,
   DisabledLeaf,
 }: {
   groupLabel: string;
   leaves: readonly NestedNavLeaf[];
   pathname: string;
+  /** Keys of the open folds, outermost first. */
+  path: readonly string[];
+  onPathChange: (next: string[]) => void;
   onNavigate: () => void;
   DisabledLeaf: (props: { leaf: NestedNavLeaf; nested?: boolean }) => ReactNode;
 }) {
-  // `false` means the user folded the section by hand; navigation never changes it, so the
-  // active route (highlight only) stays independent of what is expanded.
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
-
   // Only the most specific route is highlighted: «…/new» must not also light up the list it lives under.
   const activeTo = leaves
     .flatMap((leaf) => (leaf.to !== undefined && isActivePath(pathname, leaf.to) ? [leaf.to] : []))
@@ -97,41 +166,42 @@ export function NestedNavSections({
       <li key={leaf.label}>{DisabledLeaf({ leaf, nested: true })}</li>
     );
 
-  const renderFold = (key: string, name: string, Icon: LucideIcon | undefined, inside: NestedNavLeaf[], content: ReactNode) => {
-    const open = openSections[key] !== false;
-    const sectionId = `nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`;
-    const active = inside.some((leaf) => leaf.to !== undefined && leaf.to === activeTo);
-    const disabled = inside.every((leaf) => leaf.to === undefined);
-    return (
-      <li key={key} className="faranou-nav-section-item">
-        {disabled ? (
+  const renderFold = (
+    depth: number,
+    key: string,
+    name: string,
+    icon: LucideIcon | undefined,
+    glyph: NavGlyphName | undefined,
+    inside: NestedNavLeaf[],
+    content: () => ReactNode,
+  ) => {
+    if (inside.every((leaf) => leaf.to === undefined)) {
+      return (
+        <li key={key} className="faranou-nav-section-item">
           <div aria-disabled="true" className="faranou-nav-disabled faranou-nav-leaf faranou-nav-leaf--sub">
-            {Icon ? <SubNavIcon icon={Icon} /> : null}
+            <SubNavIcon icon={icon} glyph={glyph} />
             <span className="min-w-0 flex-1 text-start">{name}</span>
             <span className="faranou-nav-soon-badge">به‌زودی</span>
           </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="faranou-nav-section-toggle"
-              aria-expanded={open}
-              aria-controls={sectionId}
-              onClick={() => setOpenSections((previous) => ({ ...previous, [key]: previous[key] === false }))}
-            >
-              {Icon ? <SubNavIcon icon={Icon} /> : null}
-              <span className="min-w-0 flex-1 text-start">{name}</span>
-              {active && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
-              <ChevronDown size={14} className={'faranou-nav-chevron' + (open ? ' faranou-nav-chevron--open' : '')} aria-hidden="true" />
-            </button>
-            {open ? (
-              <ul id={sectionId} className="faranou-nav-leaf-list">
-                {content}
-              </ul>
-            ) : null}
-          </>
-        )}
-      </li>
+        </li>
+      );
+    }
+    const open = path[depth] === key;
+    const close = () => onPathChange(path.slice(0, depth));
+    return (
+      <NavFold
+        key={key}
+        id={`nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`}
+        name={name}
+        icon={icon}
+        glyph={glyph}
+        open={open}
+        active={inside.some((leaf) => leaf.to !== undefined && leaf.to === activeTo)}
+        onToggle={() => (open ? close() : onPathChange([...path.slice(0, depth), key]))}
+        onClose={close}
+      >
+        {content()}
+      </NavFold>
     );
   };
 
@@ -149,7 +219,15 @@ export function NestedNavSections({
       while (inside[end]?.subsection === leaf.subsection) end += 1;
       const run = inside.slice(i, end);
       nodes.push(
-        renderFold(`${sectionKey}::${leaf.subsection}`, leaf.subsection, run.find((item) => item.subsectionIcon)?.subsectionIcon, run, run.map(renderLeaf)),
+        renderFold(
+          1,
+          `${sectionKey}::${leaf.subsection}`,
+          leaf.subsection,
+          run.find((item) => item.subsectionIcon)?.subsectionIcon,
+          run.find((item) => item.subsectionGlyph)?.subsectionGlyph,
+          run,
+          () => run.map(renderLeaf),
+        ),
       );
       i = end;
     }
@@ -161,7 +239,7 @@ export function NestedNavSections({
       {toBlocks(leaves).map((block) => {
         if (!block.section) return block.leaves.map(renderLeaf);
         const key = `${groupLabel}::${block.section}`;
-        return renderFold(key, block.section, block.icon, block.leaves, renderSection(key, block.leaves));
+        return renderFold(0, key, block.section, block.icon, block.glyph, block.leaves, () => renderSection(key, block.leaves));
       })}
     </>
   );

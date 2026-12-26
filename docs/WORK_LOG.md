@@ -5845,3 +5845,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تداخل `docs/DECISIONS.md` و `docs/WORK_LOG.md` پس از ادغام #1054 رفع شد (هر دو متن حفظ شد).
 - `scripts/publish.sh`: در macOS مسیر خودکار `~/Library/Application Support/Faranou` شد (همان `LocalApplicationData` در .NET) و تعریف‌نشدن `HOME` دیگر اسکریپت را متوقف نمی‌کند.
 - `scripts/tests/publish-output.test.sh`: دو تست تازه؛ پیش از اصلاح ۲ شکست، پس از آن ۴۶ موفق و ۰ ناموفق (شبیه‌سازی `OSTYPE` روی Linux؛ روی macOS واقعی اجرا نشده).
+
+## 2026-12-26 — بازطراحی منوی کناری، طرح «الف» (D-171)
+
+- تغییر: زیرمنوی کناری، ریل جمع‌شو، جست‌وجوی منو، آیکون‌های رنگی محلی، استایل تازه در `ClientApp/src/styles/sidebar.css`.
+- آزمون: `vitest` ۱۶۸۰ موفق و ۳ ناموفق از ۱۶۸۳ (هر سه خروجی CSV و پیش از تغییر هم ناموفق بودند)؛ `typecheck`، `build`، `check:offline` و `check_static_assets.py` موفق. آزمون‌های .NET اجرا نشد (کد C# تغییر نکرده).
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-sidebar-design-a.md`.

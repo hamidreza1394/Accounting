@@ -24,6 +24,8 @@ async function openInventory(canAccess: (permission: Permission) => boolean, pat
     </RouterProvider>,
   );
   await user.click(screen.getByRole('button', { name: 'انبار و حسابداری انبار' }));
+  await user.click(screen.getByRole('button', { name: 'اطلاعات پایه' }));
+  await user.click(screen.getByRole('button', { name: 'فهرست‌ها' }));
   return user;
 }
 
