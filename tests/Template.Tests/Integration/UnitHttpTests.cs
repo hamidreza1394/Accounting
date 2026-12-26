@@ -769,7 +769,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             await using var holder = await db.Database.BeginTransactionAsync(Token);
             await db.Database.ExecuteSqlAsync($"SET DEADLOCK_PRIORITY HIGH;", Token);
             await db.Database.ExecuteSqlAsync(
-                $"SELECT Id FROM UnitsOfMeasure WHERE Id = {createId} WITH (UPDLOCK, HOLDLOCK);", Token);
+                $"SELECT Id FROM UnitsOfMeasure WITH (UPDLOCK, HOLDLOCK) WHERE Id = {createId};", Token);
             await db.Database.ExecuteSqlAsync(
                 $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction';", Token);
             write = PostAsync(client, Url, new { periodId = setup.PeriodId, name = "متر", dimension = "length", createId });
