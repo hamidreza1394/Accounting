@@ -481,16 +481,16 @@ describe('WarehouseForm items', () => {
     const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
     const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
 
-    await place(/^الف\\s*[۰-۹]/);
+    await place(/^الف\s*[۰-۹]/);
     await user.click(screen.getByText('پیچ'));
     const location = screen.getByRole('textbox', { name: 'محل پیچ' });
     await user.clear(location);
     await user.type(location, 'ب');
 
     // The row remains visible in «الف» until the editor is left, so its badge counts it too.
-    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۱');
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۱');
     await user.tab();
-    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۰');
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۰');
   });
 
   it('lists its unfinished row in every place and refuses a second one', async () => {
