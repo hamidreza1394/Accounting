@@ -17,6 +17,9 @@ export type NestedNavLeaf = {
   /** A second fold inside a section; consecutive leaves with the same name share it. */
   subsection?: string;
   subsectionIcon?: LucideIcon;
+  /** The section / subsection starts closed and opens only when the user selects it. */
+  sectionFolded?: boolean;
+  subsectionFolded?: boolean;
 };
 
 /** Sub-menu icon: one uniform, slightly smaller glyph (no per-item colour). */
@@ -64,7 +67,7 @@ function toBlocks(leaves: readonly NestedNavLeaf[]): Block[] {
 /**
  * Renders the leaves of a sidebar group, with collapsible Persian sections
  * (e.g. «ساختار سازمانی» owning واحدها / سمت‌ها / کارکنان). Sections start open once their
- * group is open and can be folded by hand; navigation never changes their state.
+ * group is open, unless marked folded, and are toggled by hand; navigation never changes their state.
  */
 export function NestedNavSections({
   groupLabel,
@@ -79,7 +82,7 @@ export function NestedNavSections({
   onNavigate: () => void;
   DisabledLeaf: (props: { leaf: NestedNavLeaf; nested?: boolean }) => ReactNode;
 }) {
-  // `false` means the user folded the section by hand; navigation never changes it, so the
+  // Holds only the folds the user toggled by hand; navigation never changes it, so the
   // active route (highlight only) stays independent of what is expanded.
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
 
@@ -97,8 +100,8 @@ export function NestedNavSections({
       <li key={leaf.label}>{DisabledLeaf({ leaf, nested: true })}</li>
     );
 
-  const renderFold = (key: string, name: string, Icon: LucideIcon | undefined, inside: NestedNavLeaf[], content: ReactNode) => {
-    const open = openSections[key] !== false;
+  const renderFold = (key: string, name: string, Icon: LucideIcon | undefined, inside: NestedNavLeaf[], content: ReactNode, folded: boolean) => {
+    const open = openSections[key] ?? !folded;
     const sectionId = `nav-section-${key.replace(/[^\w؀-ۿ]+/g, '-')}`;
     const active = inside.some((leaf) => leaf.to !== undefined && leaf.to === activeTo);
     const disabled = inside.every((leaf) => leaf.to === undefined);
@@ -117,7 +120,7 @@ export function NestedNavSections({
               className="faranou-nav-section-toggle"
               aria-expanded={open}
               aria-controls={sectionId}
-              onClick={() => setOpenSections((previous) => ({ ...previous, [key]: previous[key] === false }))}
+              onClick={() => setOpenSections((previous) => ({ ...previous, [key]: !open }))}
             >
               {Icon ? <SubNavIcon icon={Icon} /> : null}
               <span className="min-w-0 flex-1 text-start">{name}</span>
@@ -149,7 +152,7 @@ export function NestedNavSections({
       while (inside[end]?.subsection === leaf.subsection) end += 1;
       const run = inside.slice(i, end);
       nodes.push(
-        renderFold(`${sectionKey}::${leaf.subsection}`, leaf.subsection, run.find((item) => item.subsectionIcon)?.subsectionIcon, run, run.map(renderLeaf)),
+        renderFold(`${sectionKey}::${leaf.subsection}`, leaf.subsection, run.find((item) => item.subsectionIcon)?.subsectionIcon, run, run.map(renderLeaf), run.some((item) => item.subsectionFolded === true)),
       );
       i = end;
     }
@@ -161,7 +164,7 @@ export function NestedNavSections({
       {toBlocks(leaves).map((block) => {
         if (!block.section) return block.leaves.map(renderLeaf);
         const key = `${groupLabel}::${block.section}`;
-        return renderFold(key, block.section, block.icon, block.leaves, renderSection(key, block.leaves));
+        return renderFold(key, block.section, block.icon, block.leaves, renderSection(key, block.leaves), block.leaves.some((leaf) => leaf.sectionFolded === true));
       })}
     </>
   );

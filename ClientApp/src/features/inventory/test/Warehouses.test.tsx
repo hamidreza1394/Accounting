@@ -10,6 +10,7 @@ import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
 
@@ -474,6 +475,84 @@ describe('WarehouseForm items', () => {
     expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
   });
 
+  it('keeps the blank rows of two places apart', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
+    await place(/^الف\s*[۰-۹]/);
+    await add();
+    await place(/^ب\s*[۰-۹]/);
+    await add();
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(2);
+
+    // Removing one blank row (the selected one) must leave the other.
+    await place(/^ب\s*[۰-۹]/);
+    await user.click(screen.getByRole('textbox', { name: 'محل ردیف جدید' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('does not move the selection to another blank row when the selected one leaves the place', async () => {
+    const { user } = show([item({ location: 'الف' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    const places = () => screen.getAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
+    // One blank row without a place, then one of place «ب»: both are listed under «ب».
+    await place(/^الف\s*[۰-۹]/);
+    await add();
+    await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
+    await user.type(screen.getByLabelText('نام محل'), 'ب{Enter}');
+    await add();
+    await place(/^الف\s*[۰-۹]/);
+    await user.clear(places()[0]!);
+    await user.tab();
+    await place(/^ب\s*[۰-۹]/);
+    expect(places().map((input) => input.value)).toEqual(['', 'ب']);
+
+    await user.type(places()[0]!, 'ج');
+    await user.tab();
+
+    // The first row now belongs to «ج»; the delete command must not fall on the other one.
+    expect(places().map((input) => input.value)).toEqual(['ب']);
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+  });
+
+  it('selects and clears only the rows the search shows', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'مهره' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+    const all = screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }) as HTMLInputElement;
+
+    await user.click(all);
+    expect(all.checked).toBe(true);
+    await user.click(all);
+    expect(all.checked).toBe(false);
+
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+    expect((screen.getByRole('checkbox', { name: 'مهره' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('never removes a selected row that the search hides', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+
+    await user.click(screen.getByRole('button', { name: 'برداشتن' }));
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+
+    expect(screen.queryByRole('checkbox', { name: 'پیچ' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'مهره' })).toBeTruthy();
+  });
+
   it('locks an open place editor while the warehouse is being saved', async () => {
     const { user } = show([item()]);
     await openItems(user);
@@ -500,6 +579,46 @@ describe('WarehouseForm items', () => {
 
     await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
     expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i1', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+});
+
+describe('WarehouseForm item rows', () => {
+  const show = () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`POST ${base}/items-catalog`]: { status: 200, body: { items: [{ id: 'i9', code: '9001', name: 'واشر', group: '' }], total: 1 } },
+      [`GET ${base}/w1`]: { status: 200, body: detail({ items: [] }) },
+      [`PUT ${base}/w1`]: { status: 200, body: detail() },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+    return { api, user };
+  };
+
+  it('adds an item inside the grid and sends it with the warehouse', async () => {
+    const { api, user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    expect(screen.getByRole('img', { name: 'کالا الزامی است.' })).toBeTruthy();
+    await user.click(save());
+    expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    expect(sent(api, 'PUT')).toHaveLength(0);
+
+    await openItems(user);
+    await user.click(screen.getByRole('combobox', { name: 'انتخاب کالا' }));
+    await user.click(await screen.findByRole('option', { name: /واشر/ }));
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i9', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+
+  it('removes the selected row with the delete button', async () => {
+    const { user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(screen.queryByRole('img', { name: 'کالا الزامی است.' })).toBeNull();
   });
 });
 
@@ -550,6 +669,8 @@ describe('WarehouseForm saving', () => {
     await user.type(chat(), 'پیام نیمه‌کاره');
 
     await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+    // Nothing is sent or dropped before the user decides.
+    await user.click(await screen.findByRole('button', { name: 'دور ریختن و ادامه' }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
 
@@ -609,5 +730,16 @@ describe('exporting a long filtered list', () => {
 
     await waitFor(() => expect(addresses).toEqual([`${base}/export?id=w1&id=w2`]));
     clicked.mockRestore();
+  });
+});
+
+describe('ItemsTab on a read-only warehouse', () => {
+  it('adds, removes and picks nothing', () => {
+    const blank = { productId: '', code: '', name: '', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    render(<ItemsTab items={[blank]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+
+    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
   });
 });

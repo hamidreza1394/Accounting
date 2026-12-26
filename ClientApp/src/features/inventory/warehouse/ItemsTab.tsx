@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { fa, latinDigits } from '../storage/formModel';
-import { fold } from '../storage/listModel';
+import { SearchableCombobox } from '@/components/ui/SearchableCombobox';
+import { EditGrid, matchesFind, type EditColumn, type GridFind } from '../storage/EditGrid';
 import { Icon } from '../storage/icons';
-import { itemName, type WarehouseItem } from './api';
+import { itemName, loadCatalog, type CatalogItem, type WarehouseItem } from './api';
 
 export type ItemsTabProps = {
   items: WarehouseItem[];
@@ -12,7 +13,14 @@ export type ItemsTabProps = {
   openBulk: (mode: 'pick' | 'codes', products?: WarehouseItem[]) => void;
   print: () => void;
   notify: (message: string) => void;
+  /** Without it products cannot be read, so no row can be added. */
+  canChooseProducts: boolean;
 };
+
+/** Numbers the rows added in the grid. */
+let addedRows = 0;
+
+const gridLocked = 'اکنون ردیف‌ها تغییر نمی‌کنند.';
 
 const extraColumns = [
   ['place', 'محل'],
@@ -29,27 +37,155 @@ export function itemsCsv(items: readonly WarehouseItem[]): string {
   return `\uFEFF${[head, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')}`;
 }
 
-export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: ItemsTabProps) {
+export function ItemsTab({ items, change, readOnly, openBulk, print, notify, canChooseProducts }: ItemsTabProps) {
   const [useLocations, setUseLocations] = useState(true);
   /** `null` means every item of the warehouse. */
   const [place, setPlace] = useState<string | null>(null);
   /** Places named here before an item was put in them; a place is stored only through its items. */
   const [added, setAdded] = useState<string[]>([]);
   const [naming, setNaming] = useState<{ old: string | null; name: string } | null>(null);
-  const [search, setSearch] = useState('');
+  const [find, setFind] = useState<GridFind>(null);
+  /** The row whose location is being typed stays on screen until the field is left. */
+  const [moving, setMoving] = useState<WarehouseItem | null>(null);
+  /** The catalog entries offered last, so a choice brings its code and name. */
+  const offered = useRef(new Map<string, CatalogItem>());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [columnsOpen, setColumnsOpen] = useState(false);
 
   const places = [...new Set([...items.map((item) => item.location).filter(Boolean), ...added])].sort((a, b) => a.localeCompare(b, 'fa'));
-  const query = fold(search);
-  const shown = items.filter(
-    (item) => (place === null || !useLocations || item.location === place) && (!query || fold(`${item.code} ${item.name}`).includes(query)),
-  );
-  const chosen = items.filter((item) => picked.has(item.productId));
+  const inPlace = items.filter((item) => place === null || !useLocations || item.location === place || (!item.productId && !item.location) || item === moving);
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
-  const patch = (productId: string, next: Partial<WarehouseItem>) =>
-    change(items.map((item) => (item.productId === productId ? { ...item, ...next } : item)));
+  /** Matched by identity: blank rows all have an empty product id. */
+  const patch = (row: WarehouseItem, next: Partial<WarehouseItem>) =>
+    change(items.map((item) => (item === row ? { ...item, ...next } : item)));
+
+  const loadProducts = async (query: string) => {
+    const found = (await loadCatalog(query)).items.filter((product) => !items.some((item) => item.productId === product.id));
+    for (const product of found) offered.current.set(product.id, product);
+    return found.map((product) => ({ value: product.id, code: product.code, label: product.name }));
+  };
+  const pickProduct = (row: WarehouseItem, id: string | null) => {
+    const product = id ? offered.current.get(id) : undefined;
+    if (product) patch(row, { productId: product.id, code: product.code, name: product.name, group: product.group });
+  };
+  const addRow = () =>
+    change([...items, { key: `new-${++addedRows}`, productId: '', code: '', name: '', group: '', location: place ?? '', minQuantity: '', maxQuantity: '', otherWarehouses: [] }]);
+  const quantity = (item: WarehouseItem, key: 'minQuantity' | 'maxQuantity') => (
+    <input
+      key={key}
+      className="in w-20"
+      dir="ltr"
+      inputMode="decimal"
+      aria-label={`${key === 'minQuantity' ? 'حداقل' : 'حداکثر'} ${item.productId ? itemName(item) : 'ردیف جدید'}`}
+      disabled={readOnly}
+      value={item[key]}
+      onChange={(event) => {
+        const value = latinDigits(event.target.value).replace('٫', '.');
+        if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item, { [key]: value });
+      }}
+    />
+  );
+  const title = (item: WarehouseItem) => (item.productId ? itemName(item) : '');
+
+  const columns: EditColumn<WarehouseItem>[] = [
+    {
+      head: 'انتخاب',
+      width: 'w-10',
+      view: (item) =>
+        item.productId ? (
+          <input
+            type="checkbox"
+            aria-label={itemName(item)}
+            checked={picked.has(item.productId)}
+            onChange={(event) => {
+              const next = new Set(picked);
+              if (event.target.checked) next.add(item.productId);
+              else next.delete(item.productId);
+              setPicked(next);
+            }}
+          />
+        ) : null,
+    },
+    { head: 'کد کالا', width: 'w-[110px]', view: (item) => <bdi dir="ltr">{item.code}</bdi>, text: (item) => item.code },
+    {
+      head: 'عنوان کالا',
+      width: '',
+      view: (item) => <b>{title(item)}</b>,
+      text: title,
+      problem: (item) => (item.productId ? null : 'کالا الزامی است.'),
+      edit: (item) =>
+        item.productId || readOnly ? undefined : (
+          <SearchableCombobox floating aria-label="انتخاب کالا" placeholder="کد یا نام کالا" value={null} loadOptions={loadProducts} onChange={(id) => pickProduct(item, id)} />
+        ),
+    },
+    ...(show('place')
+      ? [
+          {
+            head: 'محل',
+            width: 'w-[140px]',
+            view: (item: WarehouseItem) => item.location || '—',
+            text: (item: WarehouseItem) => item.location,
+            edit: (item: WarehouseItem) => (
+              <input className="in" aria-label={`محل ${title(item) || 'ردیف جدید'}`} maxLength={100} disabled={readOnly} value={item.location} onBlur={() => setMoving(null)} onChange={(event) => {
+                const next = { ...item, location: event.target.value };
+                setMoving(next);
+                change(items.map((other) => (other === item ? next : other)));
+              }} />
+            ),
+          },
+        ]
+      : []),
+    ...(show('limits')
+      ? [
+          {
+            head: 'حداقل / حداکثر',
+            width: 'w-[190px]',
+            view: (item: WarehouseItem) => (
+              <span className="flex items-center gap-1">
+                {quantity(item, 'minQuantity')}
+                {quantity(item, 'maxQuantity')}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(show('others')
+      ? [{ head: 'انبارهای دیگر', width: 'w-[140px]', view: (item: WarehouseItem) => item.otherWarehouses.join('، ') || '—', text: (item: WarehouseItem) => item.otherWarehouses.join(' ') }]
+      : []),
+    {
+      head: 'عملیات',
+      width: 'w-[56px]',
+      header: <span className="sr-only">عملیات</span>,
+      view: (item) =>
+        item.productId ? (
+          <button type="button" className="ib" aria-label={`افزودن ${itemName(item)} به انبارهای دیگر`} title="افزودن به انبارهای دیگر" disabled={readOnly} onClick={() => openBulk('pick', [item])}>
+            <Icon name="plus" />
+          </button>
+        ) : null,
+    },
+  ];
+  const shown = inPlace.filter((item) => matchesFind(columns, item, find));
+  const shownIds = shown.map((item) => item.productId).filter(Boolean);
+  // Moving and removing touch only selected rows that are on screen: another place or a search never hides a change.
+  const chosen = shown.filter((item) => item.productId && picked.has(item.productId));
+  const isChosen = new Set(chosen);
+  /** Select-all needs the rows the search left, so it is added once they are known. */
+  columns[0]!.header = (
+    <input
+      type="checkbox"
+      aria-label="انتخاب همهٔ کالاها"
+      checked={shownIds.length > 0 && shownIds.every((id) => picked.has(id))}
+      onChange={(event) => {
+        const next = new Set(picked);
+        for (const id of shownIds) {
+          if (event.target.checked) next.add(id);
+          else next.delete(id);
+        }
+        setPicked(next);
+      }}
+    />
+  );
 
   const saveName = () => {
     if (!naming || readOnly) return;
@@ -71,7 +207,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
     setPlace(null);
   };
   const move = (target: string) => {
-    change(items.map((item) => (picked.has(item.productId) ? { ...item, location: target } : item)));
+    change(items.map((item) => (isChosen.has(item) ? { ...item, location: target } : item)));
     notify(`${fa(chosen.length)} کالا جابه‌جا شد؛ با «ذخیره» ثبت می‌شود.`);
   };
   const download = () => {
@@ -166,7 +302,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
               title="برداشتن از انبار"
               disabled={readOnly || chosen.length === 0}
               onClick={() => {
-                change(items.filter((item) => !picked.has(item.productId)));
+                change(items.filter((item) => !isChosen.has(item)));
                 setPicked(new Set());
               }}
             >
@@ -174,7 +310,6 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
               برداشتن
             </button>
             <span className="flex-1" />
-            <input className="in w-48" aria-label="جستجو در کالاهای انبار" placeholder="جستجوی کالا" value={search} onChange={(event) => setSearch(event.target.value)} />
             <button type="button" className="ib" aria-label="خروجی Excel" title="خروجی Excel" disabled={shown.length === 0} onClick={download}>
               <Icon name="export" />
             </button>
@@ -207,84 +342,26 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify }: I
               ))}
             </div>
           ) : null}
-          <div className="scroll-x text-xs">
-            <table aria-label="کالاهای انبار" className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th scope="col" className="th w-10">
-                    <input
-                      type="checkbox"
-                      aria-label="انتخاب همهٔ کالاها"
-                      checked={shown.length > 0 && shown.every((item) => picked.has(item.productId))}
-                      onChange={(event) => setPicked(new Set(event.target.checked ? shown.map((item) => item.productId) : []))}
-                    />
-                  </th>
-                  <th scope="col" className="th">کد کالا</th>
-                  <th scope="col" className="th">عنوان کالا</th>
-                  {show('place') ? <th scope="col" className="th">محل</th> : null}
-                  {show('limits') ? <th scope="col" className="th">حداقل / حداکثر</th> : null}
-                  {show('others') ? <th scope="col" className="th">انبارهای دیگر</th> : null}
-                  <th scope="col" className="th">
-                    <span className="sr-only">عملیات</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((item) => (
-                  <tr key={item.productId} className="row">
-                    <td className="td">
-                      <input
-                        type="checkbox"
-                        aria-label={itemName(item)}
-                        checked={picked.has(item.productId)}
-                        onChange={(event) => {
-                          const next = new Set(picked);
-                          if (event.target.checked) next.add(item.productId);
-                          else next.delete(item.productId);
-                          setPicked(next);
-                        }}
-                      />
-                    </td>
-                    <td className="td" dir="ltr">
-                      {item.code}
-                    </td>
-                    <td className="td">
-                      <b>{itemName(item)}</b>
-                    </td>
-                    {show('place') ? <td className="td">{item.location || '—'}</td> : null}
-                    {show('limits') ? (
-                      <td className="td">
-                        <span className="flex items-center gap-1">
-                          {(['minQuantity', 'maxQuantity'] as const).map((key) => (
-                            <input
-                              key={key}
-                              className="in w-20"
-                              dir="ltr"
-                              inputMode="decimal"
-                              aria-label={`${key === 'minQuantity' ? 'حداقل' : 'حداکثر'} ${itemName(item)}`}
-                              disabled={readOnly}
-                              value={item[key]}
-                              onChange={(event) => {
-                                const value = latinDigits(event.target.value).replace('٫', '.');
-                                if (/^(\d{1,9}(\.\d{0,3})?)?$/.test(value)) patch(item.productId, { [key]: value });
-                              }}
-                            />
-                          ))}
-                        </span>
-                      </td>
-                    ) : null}
-                    {show('others') ? <td className="td">{item.otherWarehouses.join('، ') || '—'}</td> : null}
-                    <td className="td">
-                      <button type="button" className="ib" aria-label={`افزودن ${itemName(item)} به انبارهای دیگر`} title="افزودن به انبارهای دیگر" disabled={readOnly} onClick={() => openBulk('pick', [item])}>
-                        <Icon name="plus" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="p-2">
+            <EditGrid
+              key={place ?? ''}
+              label="کالاهای انبار"
+              noun="کالا"
+              empty={items.length === 0 ? 'هنوز کالایی در این انبار نیست.' : 'کالایی در این محل نیست.'}
+              columns={columns}
+              rows={inPlace}
+              rowKey={(item) => item.key ?? item.productId}
+              find={find}
+              onFind={setFind}
+              addRefusal={readOnly ? gridLocked : canChooseProducts ? null : 'برای انتخاب کالا به مجوز مشاهدهٔ کالا نیاز دارید.'}
+              removeRefusal={() => (readOnly ? gridLocked : null)}
+              onAdd={addRow}
+              onRemove={(item) => {
+                change(items.filter((other) => other !== item));
+                setPicked((current) => new Set([...current].filter((id) => id !== item.productId)));
+              }}
+            />
           </div>
-          {shown.length === 0 ? <div className="empty">{items.length === 0 ? 'هنوز کالایی در این انبار نیست.' : 'کالایی در این محل یا با این جستجو نیست.'}</div> : null}
           <div className="px-3 py-1.5 text-xs text-[var(--sc-muted)]">{fa(shown.length)} کالا</div>
         </div>
       </div>

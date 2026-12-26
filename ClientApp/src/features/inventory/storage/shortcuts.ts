@@ -94,7 +94,16 @@ export function useShortcuts(root: RefObject<HTMLElement | null>): void {
         target.click();
       }
     };
+    const hints = (event: Event) => {
+      const held = event instanceof KeyboardEvent && (event.altKey || event.ctrlKey || event.metaKey);
+      root.current?.classList.toggle('keyhints', held);
+    };
     window.addEventListener('keydown', run);
-    return () => window.removeEventListener('keydown', run);
+    for (const type of ['keydown', 'keyup', 'blur']) window.addEventListener(type, hints);
+    return () => {
+      window.removeEventListener('keydown', run);
+      for (const type of ['keydown', 'keyup', 'blur']) window.removeEventListener(type, hints);
+      root.current?.classList.remove('keyhints');
+    };
   }, [active, root]);
 }

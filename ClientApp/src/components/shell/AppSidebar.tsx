@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   Banknote,
   BookOpen,
   Boxes,
@@ -9,6 +10,11 @@ import {
   ChevronDown,
   ClipboardList,
   FileBarChart,
+  FolderTree,
+  LayoutTemplate,
+  PackageCheck,
+  Ruler,
+  Tags,
   FileText,
   Gem,
   Handshake,
@@ -63,6 +69,8 @@ type NavLeaf = {
   /** A second fold inside a section; consecutive leaves with the same name share it. */
   subsection?: string;
   subsectionIcon?: LucideIcon;
+  sectionFolded?: boolean;
+  subsectionFolded?: boolean;
 };
 
 type NavGroup = {
@@ -81,6 +89,9 @@ type NavGroup = {
 export type NavEntry = { kind: 'item'; leaf: NavLeaf } | { kind: 'group'; group: NavGroup };
 export type NavLeafInfo = NavLeaf;
 export type NavGroupInfo = NavGroup;
+
+const inventoryBase = { section: 'اطلاعات پایه', sectionIcon: Boxes, sectionFolded: true } as const;
+const inventoryLists = { ...inventoryBase, subsection: 'فهرست‌ها', subsectionIcon: List, subsectionFolded: true } as const;
 
 export const navigation: NavEntry[] = [
   { kind: 'item', leaf: { label: 'داشبورد', icon: LayoutDashboard, tone: 'sky', to: '/' } },
@@ -102,13 +113,34 @@ export const navigation: NavEntry[] = [
       icon: Boxes,
       tone: 'violet',
       children: [
-        { label: 'مرکز نگهداری کالا', icon: List, to: '/inventory/storage-centers', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
-        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', section: 'اطلاعات پایه', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionIcon: List },
-        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
-        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', section: 'اطلاعات پایه', sectionIcon: Boxes },
-        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', section: 'اطلاعات پایه', sectionIcon: Boxes },
+        { label: 'مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers', ...inventoryLists },
+        { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
+        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', ...inventoryLists },
+        { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
+        { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
+        { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
+        { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
+        { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
+        { label: 'کالا', icon: Package, ...inventoryLists },
+        { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
+        { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
+        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', ...inventoryBase },
+        { label: 'معرفی انبار', icon: Boxes, to: '/inventory/warehouses/new', ...inventoryBase },
+        { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
+        { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
+        { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
+        { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
+        { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryBase },
+        { label: 'معرفی کالا', icon: Package, ...inventoryBase },
+        { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
+        { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
+        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', ...inventoryBase },
+        { label: 'عملیات انبار', icon: Package },
+        { label: 'مدیریت انبار', icon: Package },
+        { label: 'انبارگردانی', icon: Package },
+        { label: 'حسابداری موجودی کالا', icon: FileBarChart },
+        { label: 'گزارش‌ها', icon: FileBarChart },
         { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings' },
-        { label: 'کالا و انبارها', icon: Boxes },
       ],
     },
   },
@@ -307,6 +339,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/units/new':
+          return canAccess('inventory.units.create');
+        case '/inventory/units':
+          return canAccess('inventory.units.view');
         case '/inventory/warehouses/new':
           return canAccess('inventory.warehouses.create');
         case '/inventory/warehouses':
