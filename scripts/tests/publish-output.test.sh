@@ -151,6 +151,27 @@ for case in valid bom; do
   fi
 done
 
+# Without the option the script looks where .NET puts LocalApplicationData. A broken file there
+# must be refused, which proves it was found. On macOS that is Library/Application Support.
+mac_dir="$sandbox/home/Library/Application Support/Faranou"
+mkdir -p "$mac_dir"
+echo 'not json' > "$mac_dir/vendor-trust.json"
+if (cd "$sandbox/work" && HOME="$sandbox/home" OSTYPE=darwin23 FARANOU_PUBLISH_PREPARE_ONLY=1 \
+     bash "$publish" "$sandbox/outside/mac-out" >"$sandbox/stdout" 2>"$sandbox/stderr"); then
+  echo "FAIL macOS discovery: the exported file was not found"; failures=$((failures + 1))
+elif grep -q "packaging the vendor public keys" "$sandbox/stdout"; then
+  echo "ok   macOS discovery"; passed=$((passed + 1))
+else
+  echo "FAIL macOS discovery: $(cat "$sandbox/stderr")"; failures=$((failures + 1))
+fi
+rm -rf -- "$sandbox/home/Library"
+if (cd "$sandbox/work" && env -u HOME -u XDG_DATA_HOME -u LOCALAPPDATA FARANOU_PUBLISH_PREPARE_ONLY=1 \
+     bash "$publish" "$sandbox/outside/nohome-out" >/dev/null 2>"$sandbox/stderr"); then
+  echo "ok   unset HOME"; passed=$((passed + 1))
+else
+  echo "FAIL unset HOME: $(cat "$sandbox/stderr")"; failures=$((failures + 1))
+fi
+
 # The default (artifacts/publish in the repository) must keep working. It is only touched when
 # it does not exist yet or was created by a publish, and it is cleaned up again.
 default_out="$repo_root/artifacts/publish"

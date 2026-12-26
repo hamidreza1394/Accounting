@@ -40,10 +40,11 @@ if [ -z "$vendor_trust" ]; then
   # The same folder .NET calls LocalApplicationData on each system.
   case "${OSTYPE:-}" in
     msys*|cygwin*) local_data="${LOCALAPPDATA:-}" ;;
-    *) local_data="${XDG_DATA_HOME:-$HOME/.local/share}" ;;
+    darwin*) local_data="${HOME:+$HOME/Library/Application Support}" ;;
+    *) local_data="${XDG_DATA_HOME:-${HOME:+$HOME/.local/share}}" ;;
   esac
   exported="$local_data/Faranou/vendor-trust.json"
-  if [ -f "$exported" ]; then
+  if [ -n "$local_data" ] && [ -f "$exported" ]; then
     vendor_trust="$exported"
     echo "publish: packaging the vendor public keys from $exported"
   fi

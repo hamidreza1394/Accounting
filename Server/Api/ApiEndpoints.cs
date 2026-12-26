@@ -864,6 +864,9 @@ public static class ApiEndpoints
         /// <summary>
         /// License-first status projection (D-060): reachable in every gate state and derived only
         /// from the server-resolved signed payload; client input is never trusted here.
+        /// D-169: <c>State</c>/<c>Status</c>/<c>ErrorCode</c>/<c>License</c> always describe the
+        /// actual installed license; effective Development runtime access is reported separately
+        /// as <c>DevelopmentTestBypassEnabled</c> and never upgrades the reported state.
         /// </summary>
         public static async Task<IResult> GetLicensingStatusAsync(
                 HttpContext httpContext,
@@ -915,7 +918,8 @@ public static class ApiEndpoints
                         Status = snapshot.Status?.ToString(),
                         snapshot.ErrorCode,
                         License = license,
-                        snapshot.ResolvedAtUtc
+                        snapshot.ResolvedAtUtc,
+                        snapshot.DevelopmentTestBypassEnabled
                 });
         }
 

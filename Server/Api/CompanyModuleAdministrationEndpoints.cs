@@ -25,7 +25,10 @@ public sealed record CompanyModuleStateResponse(
     DateTime? UpdatedAtUtc,
     Guid? UpdatedByUserId,
     string? ChangeReason,
-    string? RowVersion);
+    string? RowVersion,
+    // D-169: effective Development runtime access, separate from the persisted activation
+    // (IsActivatedInCompany) and license-effective enablement (IsEffectivelyEnabled) above.
+    bool IsDevelopmentBypassAccessible = false);
 
 public sealed record CompanyModulesOverviewResponse(
     Guid CompanyId,
@@ -34,7 +37,10 @@ public sealed record CompanyModulesOverviewResponse(
     bool LicenseUsable,
     string? LicenseStatus,
     string? LicenseErrorCode,
-    IReadOnlyList<CompanyModuleStateResponse> Modules);
+    IReadOnlyList<CompanyModuleStateResponse> Modules,
+    // D-169: LicenseUsable above stays the actual license result; this flag says only whether
+    // effective Development runtime access is open on this host.
+    bool DevelopmentTestBypassEnabled = false);
 
 /// <summary>
 /// Company-scoped administration endpoints for viewing and toggling per-company module activations
@@ -230,7 +236,8 @@ public static class CompanyModuleAdministrationEndpoints
             snapshot.LicenseUsable,
             snapshot.LicenseStatus,
             snapshot.LicenseErrorCode,
-            snapshot.Modules.Select(MapItem).ToArray());
+            snapshot.Modules.Select(MapItem).ToArray(),
+            snapshot.DevelopmentTestBypassEnabled);
 
     private static CompanyModuleStateResponse MapItem(CompanyModuleStateItem item) =>
         new(
@@ -245,7 +252,8 @@ public static class CompanyModuleAdministrationEndpoints
             item.UpdatedAtUtc,
             item.UpdatedByUserId,
             item.ChangeReason,
-            item.RowVersion);
+            item.RowVersion,
+            item.IsDevelopmentBypassAccessible);
 
     private static void SetNoStore(HttpContext httpContext)
     {
