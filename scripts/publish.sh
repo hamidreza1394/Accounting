@@ -35,6 +35,15 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$requested_given" ] || requested="$repo_root/artifacts/publish"
 
+# Without the option, package the file the Vendor panel on this machine exported (VendorTrustLocation).
+if [ -z "$vendor_trust" ]; then
+  exported="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/Faranou/vendor-trust.json"
+  if [ -f "$exported" ]; then
+    vendor_trust="$exported"
+    echo "publish: packaging the vendor public keys from $exported"
+  fi
+fi
+
 if [ -n "$vendor_trust" ]; then
   # The same strict rules Server.exe applies at start (VendorTrustFile.Parse): a file that would stop the
   # installed service is refused before anything is built (scripts/lib/check-vendor-trust-file.mjs).
