@@ -219,6 +219,30 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     outside.remove();
   });
 
+  it('dismisses the open flyout on an unconsumed Escape from the search box and from plain rows', async () => {
+    // CodeRabbit regression: the document-level handler skips every inside-sidebar target, so an
+    // Escape from the search box (or a sibling link) left the card open. Escape inside a nested
+    // flyout is still consumed there first (deepest flyout only).
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: 'انبار و حسابداری انبار' }));
+    const base = await openSection(user, 'اطلاعات پایه');
+    expect(base).toHaveAttribute('aria-expanded', 'true');
+
+    const searchBox = screen.getByRole('searchbox', { name: 'جستجو در منو' });
+    searchBox.focus();
+    await user.keyboard('{Escape}');
+    expect(base).toHaveAttribute('aria-expanded', 'false');
+    // The search box keeps its own Escape behavior (clears the query) while the card closes too.
+    expect(screen.queryByRole('button', { name: 'فهرست‌ها' })).not.toBeInTheDocument();
+
+    await user.click(base);
+    const dashboard = screen.getByRole('link', { name: 'داشبورد' });
+    dashboard.focus();
+    await user.keyboard('{Escape}');
+    expect(base).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('collapses to the icon rail, opens a group beside it and remembers the choice', async () => {
     const user = userEvent.setup();
     const { container, unmount } = setup();

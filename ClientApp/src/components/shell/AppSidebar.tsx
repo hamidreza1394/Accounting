@@ -547,6 +547,11 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
       onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeFlyouts();
       }}
+      onKeyDown={(event) => {
+        // An Escape that a nested flyout did not consume (search box, group rows, plain links) still
+        // dismisses the open card; NavFold's stopPropagation keeps the deepest-flyout-first rule.
+        if (event.key === 'Escape') closeFlyouts();
+      }}
       id="main-navigation"
       className={'faranou-sidebar faranou-sidebar--premium ' + (rail ? 'faranou-sidebar--rail ' : '') + (mobileOpen ? 'is-open' : '')}
       aria-label="ناوبری فرانو"

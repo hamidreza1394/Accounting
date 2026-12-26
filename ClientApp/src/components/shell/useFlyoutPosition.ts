@@ -41,8 +41,12 @@ export function useFlyoutPosition(active: boolean, trigger: RefObject<HTMLElemen
     window.addEventListener('scroll', place, true);
     // Rows that arrive while the flyout is open (e.g. the admin group renders after its permissions
     // finish loading) grow the panel; watch the panel's own size and re-place it in the viewport.
-    const observer = typeof ResizeObserver !== 'undefined' && panel.current ? new ResizeObserver(place) : null;
+    // The column (the parent flyout, else the sidebar) is watched too: when it is clamped upward or
+    // the header height shifts under it, the trigger moves with it and the flyout must follow.
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    const column = trigger.current?.closest('.faranou-flyout') ?? trigger.current?.closest('.faranou-sidebar');
     if (observer && panel.current) observer.observe(panel.current);
+    if (observer && column) observer.observe(column);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', place);
