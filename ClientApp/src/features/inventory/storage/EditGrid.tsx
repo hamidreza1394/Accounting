@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
+import { Tip } from './Toolbar';
 import { fold } from './listModel';
 
 export type GridFind = { text: string; column: string } | null;
@@ -57,6 +58,8 @@ export function matchesFind<T>(columns: EditColumn<T>[], row: T, find: GridFind)
  * to the form's draft, so an unfinished one survives a tab switch and blocks save and close.
  */
 export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, rowKey, readOnly = false, ...search }: EditGridProps<T>) {
+  const addTip = useId();
+  const removeTip = useId();
   const [selected, setSelected] = useState<number | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** `null` while the search box is closed. */
@@ -165,11 +168,13 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
       <div className="eg-bar">
         <button
           type="button"
-          className="tb eg-add"
+          className="tb tbx-sm eg-add"
           aria-label={`افزودن ${noun}`}
-          title={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)}
-          disabled={pending || addRefusal !== null || readOnly}
+          aria-describedby={addTip}
+          // Not `disabled`: the button stays reachable by keyboard and touch, so the reason can be read.
+          aria-disabled={pending || addRefusal !== null || readOnly || undefined}
           onClick={() => {
+            if (pending || addRefusal !== null || readOnly) return;
             focusNew.current = true;
             setFind(null);
             setSelected(rows.length);
@@ -178,34 +183,33 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="plus" stroke={2.5} />
-          <span>افزودن</span>
+          <Tip id={addTip} text={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)} />
         </button>
         <button
           type="button"
-          className="tb eg-del"
+          className="tb tbx-sm eg-del"
           aria-label="حذف ردیف انتخاب‌شده"
-          title={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')}
-          disabled={!current || refusal !== null || readOnly}
+          aria-describedby={removeTip}
+          aria-disabled={!current || refusal !== null || readOnly || undefined}
           onClick={() => {
-            if (!current) return;
+            if (!current || refusal !== null || readOnly) return;
             onRemove(current.row);
             setSelected(null);
             setSelectedKey(null);
           }}
         >
           <Icon name="minus" stroke={2.5} />
-          <span>حذف</span>
+          <Tip id={removeTip} text={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')} />
         </button>
         <button
           type="button"
-          className="tb"
+          className="tb tbx-sm"
           aria-label={`جستجو در ${label}`}
-          title="جستجو"
           aria-expanded={find !== null}
           onClick={() => setFind(find ? null : { text: '', column: '' })}
         >
           <Icon name="search" />
-          <span>جستجو</span>
+          <Tip text="جستجو در ردیف‌ها" />
         </button>
       </div>
     </div>

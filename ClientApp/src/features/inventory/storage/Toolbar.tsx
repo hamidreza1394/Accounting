@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { shortcutKeys, withKeys, type ShortcutId } from './shortcuts';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { shortcutKeys, type ShortcutId } from './shortcuts';
 import sprite from './toolbar.svg?no-inline';
 
 /** The approved buttons of every list and form. Their order and icons are decided here and nowhere else. */
@@ -49,6 +49,67 @@ export type ToolAction = {
   label?: string;
 };
 
+/** A touch held this long was to read the name, not to run the command. */
+const holdToReadMs = 450;
+
+/**
+ * The name of an icon button and its keys, shown on hover, keyboard focus or a long press. Hidden from the
+ * accessibility tree: the button already carries the same words in `aria-label` and `aria-keyshortcuts`, and a button
+ * with a different text (why it is unavailable) points to it with `aria-describedby`. It listens on its button: a long
+ * press and a click on the bubble run nothing, and Escape closes it until the pointer or focus comes back.
+ */
+export function Tip({ text, keys, id }: { text: string; keys?: string; id?: string }) {
+  const own = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const tip = own.current;
+    const button = tip?.parentElement;
+    if (!tip || !button) return undefined;
+    let touchedAt: number | null = null;
+    const down = (event: PointerEvent) => {
+      touchedAt = event.pointerType === 'touch' ? event.timeStamp : null;
+    };
+    const click = (event: MouseEvent) => {
+      // `detail` is 0 for a keyboard or shortcut activation, which no earlier touch may block.
+      const held = event.detail > 0 && touchedAt !== null && event.timeStamp - touchedAt >= holdToReadMs;
+      touchedAt = null;
+      if (!held && !tip.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const cancel = () => {
+      touchedAt = null;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && (button.matches(':hover') || document.activeElement === button)) button.dataset.tipOff = '';
+    };
+    const again = () => {
+      delete button.dataset.tipOff;
+    };
+    button.addEventListener('pointerdown', down);
+    button.addEventListener('pointercancel', cancel);
+    button.addEventListener('click', click, true);
+    button.addEventListener('pointerenter', again);
+    button.addEventListener('focus', again);
+    window.addEventListener('keydown', escape);
+    return () => {
+      button.removeEventListener('pointerdown', down);
+      button.removeEventListener('pointercancel', cancel);
+      button.removeEventListener('click', click, true);
+      button.removeEventListener('pointerenter', again);
+      button.removeEventListener('focus', again);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  return (
+    <span ref={own} className="tip" id={id} aria-hidden="true">
+      {text}
+      {keys ? <kbd dir="ltr">{keys}</kbd> : null}
+    </span>
+  );
+}
+
 /**
  * The one toolbar of the screen. A button the screen cannot use now stays in its place, greyed,
  * so the position of every command is the same everywhere.
@@ -69,24 +130,25 @@ export function Toolbar({
     const tool = tools[id];
     const action = actions[id];
     const name = action?.label ?? tool.label;
+    // `aria-disabled`, not `disabled`: the keyboard must still reach the button to read its name.
+    const off = !action || action.disabled === true;
     return (
       <button
         key={id}
         type="button"
         className="tbx"
-        title={withKeys(name, tool.shortcut)}
         aria-label={name}
         data-shortcut={tool.shortcut}
         aria-keyshortcuts={shortcutKeys[tool.shortcut]}
         data-hint={shortcutKeys[tool.shortcut]?.replace('Shift+', '⇧').replace('+', '\n')}
         aria-pressed={action?.pressed}
-        disabled={!action || action.disabled}
-        onClick={action?.run}
+        aria-disabled={off || undefined}
+        onClick={off ? undefined : action.run}
       >
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
-        <span className="tbx-label">{name}</span>
+        <Tip text={name} keys={shortcutKeys[tool.shortcut]} />
       </button>
     );
   };
@@ -100,14 +162,14 @@ export function Toolbar({
   );
 }
 
-/** A command only one screen has, drawn from the same sprite and labelled like the others. */
+/** A command only one screen has, drawn from the same sprite and named like the others. */
 export function ExtraTool({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="tbx" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+    <button type="button" className="tbx" aria-label={label} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick}>
       <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
         <use href={`${sprite}#new`} />
       </svg>
-      <span className="tbx-label">{label}</span>
+      <Tip text={label} />
     </button>
   );
 }

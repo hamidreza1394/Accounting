@@ -10,6 +10,8 @@ import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { EditGrid } from '../storage/EditGrid';
+import { ExtraTool } from '../storage/Toolbar';
 import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
@@ -48,8 +50,11 @@ describe('WarehousesPage', () => {
   it('shows each command with its key in the tooltip', async () => {
     await page();
 
-    expect(screen.getByRole('button', { name: 'خروجی Excel' }).getAttribute('title')).toBe('خروجی Excel (Alt+X)');
-    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBe('جدید (Alt+N)');
+    // Icon-only buttons: the name and keys are in our own bubble, not a native title that would show a second one.
+    const tip = (name: string) => screen.getByRole('button', { name }).querySelector('.tip');
+    expect(tip('خروجی Excel')?.textContent).toBe('خروجی ExcelAlt+X');
+    expect(tip('جدید')?.textContent).toBe('جدیدAlt+N');
+    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBeNull();
   });
 
   it('runs the toolbar by keyboard and deletes only a selected row', async () => {
@@ -503,7 +508,9 @@ describe('WarehouseForm items', () => {
     await user.click(add());
 
     // One unfinished row is enough, so a second blank row is refused while it blocks saving.
-    expect(add().disabled).toBe(true);
+    expect(add().getAttribute('aria-disabled')).toBe('true');
+    await user.click(add());
+    expect(blanks()).toHaveLength(1);
     await place(/^ب\s*[۰-۹]/);
     expect(blanks()).toHaveLength(1);
     await place(/^همهٔ کالاهای انبار/);
@@ -514,7 +521,7 @@ describe('WarehouseForm items', () => {
     await user.click(blanks()[0]!);
     await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
     expect(blanks()).toHaveLength(0);
-    expect(add().disabled).toBe(false);
+    expect(add().getAttribute('aria-disabled')).toBeNull();
   });
 
   it('keeps the selection on the unfinished row after its place changes', async () => {
@@ -784,15 +791,20 @@ describe('exporting a long filtered list', () => {
 });
 
 describe('ItemsTab on a read-only warehouse', () => {
-  it('adds, removes and picks nothing', () => {
+  it('adds, removes and picks nothing', async () => {
+    const change = vi.fn();
     const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
-    render(<ItemsTab items={[item]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+    render(<ItemsTab items={[item]} change={change} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
 
-    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(change).not.toHaveBeenCalled();
   });
 });
 
@@ -813,5 +825,57 @@ describe('ItemsTab search and its columns', () => {
 
     expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
     expect(screen.queryByText('ردیفی با این جستجو پیدا نشد.')).toBeNull();
+  });
+});
+
+describe('an unavailable toolbar command', () => {
+  it('still takes the keyboard focus to show its name, and runs nothing', async () => {
+    const run = vi.fn();
+    render(<ExtraTool label="فرمان آزمایشی" disabled onClick={run} />);
+    const user = userEvent.setup();
+
+    await user.tab();
+    const button = screen.getByRole('button', { name: 'فرمان آزمایشی' });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('grid buttons without captions', () => {
+  it('give the reason of a refused command to screen readers', () => {
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" addRefusal="برای افزودن مجوز لازم است." onAdd={() => undefined} onRemove={() => undefined} />);
+
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('run nothing after a long press, so the name can be read, and close on Escape', () => {
+    const add = vi.fn();
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" onAdd={add} onRemove={() => undefined} />);
+    const button = screen.getByRole('button', { name: 'افزودن ردیف' });
+    const at = (type: string, time: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, timeStamp: { value: time } });
+      fireEvent(button, event);
+    };
+
+    at('pointerdown', 0);
+    at('click', 800);
+    expect(add).not.toHaveBeenCalled();
+    at('pointerdown', 1000);
+    at('click', 1100);
+    expect(add).toHaveBeenCalledTimes(1);
+
+    // A keyboard activation after an abandoned touch is not mistaken for a long press.
+    at('pointerdown', 2000);
+    fireEvent.click(button, { detail: 0 });
+    expect(add).toHaveBeenCalledTimes(2);
+
+    button.focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(button).toHaveAttribute('data-tip-off');
   });
 });

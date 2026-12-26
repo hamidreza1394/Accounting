@@ -177,7 +177,7 @@ describe('StorageCentersPage', () => {
     const names = () => within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     const before = names();
     expect(before.slice(0, 7)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'چاپ', 'بارگذاری مجدد', 'اعلان تغییرات']);
-    expect((within(toolbar).getByRole('button', { name: 'ویرایش' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(toolbar).getByRole('button', { name: 'ویرایش' })).toHaveAttribute('aria-disabled', 'true');
 
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
     expect(names()).toEqual(before);
@@ -197,7 +197,7 @@ describe('StorageCentersPage', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
     inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
     await screen.findByRole('table');
-    expect((screen.getByRole('button', { name: 'جدید' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'جدید' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
     expect(screen.queryByRole('menuitem', { name: 'حذف' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
@@ -356,7 +356,7 @@ describe('StorageCenterForm', () => {
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('shows the message of the server for an invalid value', async () => {
@@ -383,8 +383,8 @@ describe('StorageCenterForm', () => {
 
     const name = await screen.findByRole('textbox', { name: 'نام *' });
     expect(name.closest('fieldset')?.disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'حذف' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'حذف' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('asks a reason for a status change, sends it with the save and shows field history', async () => {
@@ -414,8 +414,8 @@ describe('StorageCenterForm', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
     form('c1', { canDeactivate: false });
 
-    expect(((await screen.findByRole('button', { name: 'معلق' })) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'غیرفعال' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole('button', { name: 'معلق' }))).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'غیرفعال' })).toBeDisabled();
   });
 
   it('sends a new note and message and uploads a chosen file after saving', async () => {
@@ -484,7 +484,7 @@ describe('StorageCenterForm attachments and new records', () => {
 
     expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
     expect(sent(api, 'POST')).toHaveLength(1);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'ذخیره' }) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
   });
 
   it('keeps a refused file that has the name and size of one just uploaded', async () => {
