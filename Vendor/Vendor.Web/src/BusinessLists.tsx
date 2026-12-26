@@ -120,7 +120,7 @@ const statusLabels: Record<string, string> = {
 };
 // A suspended customer is shown as «غیرفعال»; installations, contracts and licenses keep their own wording.
 const customerStatusLabels: Record<string, string> = { ...statusLabels, Suspended: 'غیرفعال' };
-/** D-169: only the persisted installation confirmation decides these two values. */
+/** D-171: only the persisted installation confirmation decides these two values. */
 const lockInstallationStatusLabels: Record<string, string> = {
   Confirmed: 'تأیید شده',
   Unconfirmed: 'تأیید نشده',
@@ -1012,7 +1012,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       });
     }
     if (canManageCustomers && typeof row.rowVersion === 'string') {
-      // D-169: a confirmed installation is recorded permanently, so the removal action is disabled
+      // D-171: a confirmed installation is recorded permanently, so the removal action is disabled
       // here and the server refuses the call anyway.
       const confirmed = row.lockInstallationStatus === 'Confirmed';
       items.push({

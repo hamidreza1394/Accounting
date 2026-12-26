@@ -5811,7 +5811,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تغییر: ledger توالی ابطال (`VendorOfflineRevocationSequence` + `VendorOfflineRevocationLedgers`) برای تخصیص یکنوای مشترک صدور ابطال و فایل فعال‌سازی؛ اسنپ‌شات کهنه با sequence تازهٔ ثبت‌شده در ledger امضا می‌شود (بدون بازمصرف) و درخواست تکراری همان پاکت را برمی‌گرداند؛ امضای ابطال آفلاین روی Windows CNG Software KSP با کلید اختصاصی `OfflineRevocationKey` (D-168، اصلاح D-055 برای این هدف) و Trust مستقل؛ انتخاب خودکار Software KSP خودِ رضایت ثبت‌شده است (اصلاح بند «کلیدهای محلی» D-166) — پرچم رضایت فقط برای پیکربندی دستی باقی است؛ پنل آمادگی، خروجی کِریمونی و `Signing:Automatic` به‌روزرسانی شدند.
 - آزمون‌ها و محدودیت‌ها در handoff ثبت شده است.
 
-## 2026-12-25 — نصب بدون تنظیم دستی و حذف مشتریِ دارای قفل (`UNNUMBERED`، D-169)
+## 2026-12-25 — نصب بدون تنظیم دستی و حذف مشتریِ دارای قفل (`UNNUMBERED`، D-171)
 
 - وضعیت: `Implemented`؛ بدون Migration و وابستگی تازه.
 - تغییر: پیش‌فرض روشن برای صدور بستهٔ شرکت و فعال‌سازی نخست؛ پیش‌فرض ۳۶۵ روز برای فهرست ابطال؛ حذف مشتری دارای قفل؛ رد نام کاربری غیرلاتین در نصب سریع.
@@ -5841,9 +5841,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - نصب سریعِ ادامه‌ای هم نام کاربری غیرلاتین را پیش از ذخیرهٔ آن رد می‌کند.
 - آزمون: CustomerDelete (۲) و Vendor.Web vitest (۷۴۷) پاس.
 
-## 2026-12-26 — بازطراحی D-169: وضعیت تأیید نصب قفل و آرشیو به‌جای حذف (ادامهٔ PR #1053)
+## 2026-12-26 — بازطراحی تصمیم نصب خودکار/آرشیو مشتری (ادامهٔ PR #1053؛ ثبت نهایی در DECISIONS به‌عنوان D-171 چون D-169 در main به bypass Development تخصیص یافت)
 
-- **دامنه:** بازبینی کامل محصولی D-169 در شاخهٔ `arena/f97d82d7-accounting` (ادغام سر PR #1053 با `e78849857`) بر اساس دستورالعمل نهایی تلفیقی: سه حالت متمایز مشتری، گردش‌کار صریح تأیید نصب قفل، و «حذف» به‌مثابهٔ آرشیو.
+- **دامنه:** بازبینی کامل محصولی تصمیم نصب خودکار (PR #1053) در شاخهٔ `arena/f97d82d7-accounting` (ادغام سر PR #1053 با `e78849857`) بر اساس دستورالعمل نهایی تلفیقی: سه حالت متمایز مشتری، گردش‌کار صریح تأیید نصب قفل، و «حذف» به‌مثابهٔ آرشیو.
 - **سه حالت متمایز:** `CustomerCreated` (ثبت‌نام، بدون قفل) → `LockIssued` (صدور قفل ≠ نصب؛ مانع حذف نیست) → `LockInstallationConfirmed` (نصب+فعال‌سازی واقعی نرم‌افزار با مدرک امضاشدهٔ معتبر و تأیید صریح اپراتور مجاز). حالت سوم به‌صورت پایدار روی ردیف مشتری ذخیره می‌شود و تنها همین حالت حذف را مسدود می‌کند.
 - **میدان‌های پایدار:** سه ستون فقط-افزودنی `LockInstallationConfirmedAtUtc/InstallationId/RegistrationId` روی `VendorCustomers` با Migration `20261226080000_VendorLockInstallationConfirmation` (بدون تغییر جدول/رکورد موجود). وضعیت `Archived` روی ستون موجود `Status` — بدون جدول یا Migration تازه برای آرشیو.
 - **عملیات تأیید:** `POST /api/vendor/customers/{id}/confirm-lock-installation` با مجوز `vendor.installations.manage` (بدون maker-checker طبق مستند)، idempotent، فقط با مدرک معتبر (Baseline ثبت‌نام نصب با `Decision=Accepted` و `Status=Current/Superseded` که شمارهٔ مشتری یا کد نصب را نام می‌برد)؛ مدرک نامعتبر/نامطابق → `installation_evidence_missing` و هیچ رکوردی نوشته نمی‌شود.
@@ -5853,3 +5853,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **نام کاربری Quick Install:** اعتبارسنجی سرورLatin-only `^[a-zA-Z0-9._@+-]{3,20}$` پیش از هر رکورد؛ مسیر فعال‌سازی مشتری هم از قبل با `Constants.RegularExpression.Username` همین را کنترل می‌کرد.
 - **آزمون‌های واقعی اجراشده محلی:** `Vendor.Web`: typecheck موفق، ۷۵۸/۷۵۸ vitest موفق؛ `ClientApp`: typecheck موفق، ۱۶۷۲/۱۶۷۵ vitest (سه شکست CSV-export از قبل در محلی بود و با stash تایید شد — Blob Node/undici، مرتبط با این کار نیست). تست‌های .NET به‌دلیل نبود SDK محلی اجرا نشدند (فقط CI).
 - **Git:** شاخهٔ `arena/f97d82d7-accounting`؛ پوش CI پس از push.
+
+## 2026-12-26 — اصلاح معماری bypass موقت Development و آماده‌سازی PR #1054 (`UNNUMBERED`، D-169)
+- وضعیت: `Implemented` در شاخهٔ PR #1054 بر پایهٔ آخرین `main`؛ در انتظار نتیجهٔ CI و بررسی نهایی همان PR.
+- تغییر: دسترسی مؤثر Development از اعتبار واقعی لایسنس جدا شد — دیگر `Active` سینتتیک با payload تهی ساخته نمی‌شود؛ استاتوس لایسنس، سقف صندلی، وضعیت ماندگار ماژول‌ها و فاز `RecoveryRequired` از لایسنس/دادهٔ واقعی می‌خوانند و bypass فقط گیت‌های زمان‌اجرا (و ورود شرکت) را در Development باز می‌کند. گارد startup کلید را خارج از Development رد می‌کند.
+- آزمون‌ها و محدودهٔ اجرا‌نشدهٔ محلی در `docs/handoffs/ISSUE-UNNUMBERED-temp-customer-lock-off.md` ثبت شده است.
+

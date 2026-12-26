@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 namespace Infrastructure.Licensing;
 
 /// <summary>
-/// One-time local bootstrap credential of the anonymous first-activation HTTP surface (D-169).
+/// One-time local bootstrap credential of the anonymous first-activation HTTP surface (D-171).
 /// A loopback peer with a local Host header and no forwarding headers cannot be distinguished from
 /// a same-host port forwarder, so the surface additionally requires this token: a 24-byte random
 /// value kept in a file whose ACL admits only SYSTEM, the local Administrators group and the

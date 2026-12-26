@@ -40,6 +40,8 @@ type LicensingStatus = {
         errorCode?: string;
         license?: LicenseSummary | null;
         resolvedAtUtc?: string;
+        // D-169: effective Development runtime access, separate from the actual license state above.
+        developmentTestBypassEnabled?: boolean;
 };
 
 type ImportResult = { alreadyInstalled?: boolean; status?: string };
@@ -65,7 +67,7 @@ const cardIntro = text.cardIntro;
  * one-file activation must run. Feature off (404), any error or a completed install answers with the
  * operator screen as before.
  *
- * D-169: a local browser must additionally present the one-time activation bootstrap credential (the
+ * D-171: a local browser must additionally present the one-time activation bootstrap credential (the
  * content of a locally created token file) — a loopback request cannot be told apart from a
  * same-host port forwarder. Without or with a wrong credential the page shows the small local
  * credential gate below; the server reveals nothing about the installation phase to it.
@@ -125,7 +127,7 @@ export function LicenseActivationPage() {
         return <InfrastructureLicenseActivation anonymousClosed={anonymousClosed} remoteBrowser={remoteBrowser} />;
 }
 
-/** D-169: the local bootstrap credential gate — one field, one purpose, no phase information. */
+/** D-171: the local bootstrap credential gate — one field, one purpose, no phase information. */
 function BootstrapCredentialGate({ showInvalid, onSubmit }: { showInvalid: boolean; onSubmit: (token: string) => void }) {
         const [token, setToken] = useState('');
         const [busy, setBusy] = useState(false);
@@ -181,8 +183,13 @@ function detailsOf(status: LicensingStatus | null): StatusDetail[] {
 
 /** The access note appears only when the server returned no license summary at all (not for a summary with empty optional fields). */
 function detailsNoteOf(status: LicensingStatus | null): string | undefined {
-        return (status?.state === 'active' || status?.state === 'restricted') && !status.license
-                ? 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.'
+        if ((status?.state === 'active' || status?.state === 'restricted') && !status.license) {
+                return 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.';
+        }
+        // D-169: the state above stays the actual installed license; say explicitly when
+        // Development runtime access is nevertheless open, so the two are never conflated.
+        return status?.developmentTestBypassEnabled === true
+                ? 'دسترسی اجرای توسعه (D-169) روشن است؛ وضعیت واقعی مجوز همان است که بالا نمایش داده شده است.'
                 : undefined;
 }
 

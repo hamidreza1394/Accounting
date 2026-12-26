@@ -76,10 +76,10 @@ public static class LicensingActivationEndpoints
         context.Response.Headers.CacheControl = "no-store";
         // L-1: a non-local caller learns nothing about the installation phase. Locality is decided
         // BEFORE the shared limiter, so remote traffic never consumes the capacity reserved for the
-        // local first activation (D-169); the per-client activation rate limit still applies to all.
+        // local first activation (D-171); the per-client activation rate limit still applies to all.
         if (!IsLocalRequest(context))
             return TypedResults.Ok(new { localClient = false });
-        // D-169: loopback alone cannot exclude a same-host forwarder, so a local request must also
+        // D-171: loopback alone cannot exclude a same-host forwarder, so a local request must also
         // present the one-time bootstrap credential; without it the endpoint fails closed and never
         // reaches the shared limiter or the activation state.
         if (!bootstrapToken.TryEnsure() ||
@@ -139,7 +139,7 @@ public static class LicensingActivationEndpoints
             return (Fail(context, "activation_local_only", StatusCodes.Status403Forbidden), null);
         }
 
-        // D-169: the one-time local bootstrap credential closes the same-host forwarder gap the
+        // D-171: the one-time local bootstrap credential closes the same-host forwarder gap the
         // loopback check cannot close; an unauthenticated request never reaches the shared limiter.
         if (!bootstrapToken.TryEnsure() ||
             !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
@@ -239,7 +239,7 @@ public static class LicensingActivationEndpoints
         if (!result.Success)
             return Fail(context, result.ErrorCode ?? "activation_failed", MapStatus(result.ErrorCode));
 
-        // D-169: a completed bootstrap (first administrator created) consumes the one-time
+        // D-171: a completed bootstrap (first administrator created) consumes the one-time
         // credential; the surface is closed by the phase rule anyway, and the file is gone.
         if (administrator is not null)
             bootstrapToken.Consume();

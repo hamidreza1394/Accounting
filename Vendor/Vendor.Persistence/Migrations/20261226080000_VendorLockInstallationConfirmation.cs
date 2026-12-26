@@ -10,7 +10,7 @@ namespace Faranou.Vendor.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // D-169: persisted LockInstallationConfirmed state on the customer row. Three purely
+            // D-171: persisted LockInstallationConfirmed state on the customer row. Three purely
             // additive, nullable columns: nothing existing is altered, no row is rewritten and no
             // licensing or security record changes. While the columns are NULL the customer may
             // still be removed from the active list; once the confirmation is recorded the

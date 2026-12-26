@@ -5,7 +5,7 @@ namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
 /// Removing an eligible customer from the active customer list is an archive, never a destructive
-/// delete (D-169). The customer row and every licensing, signing, provisioning, installation-
+/// delete (D-171). The customer row and every licensing, signing, provisioning, installation-
 /// registration, operational-command, payment and audit record stay in place, so the Vendor keeps
 /// the authority to revoke an issued lock later, to reconcile outstanding exchanges and to preserve
 /// replay protection, identity rejections and history. The decision to refuse depends only on the
@@ -29,7 +29,7 @@ public static class VendorCustomerArchive
     /// archive when a confirmation is recorded. Because both this operation and the installation
     /// confirmation serialize on the same customer lock and re-read the state inside their
     /// transaction, a confirmation can never be lost under a concurrent archive and an archive can
-    /// never commit after a committed confirmation (D-169 §4). The optimistic rowversion of the
+    /// never commit after a committed confirmation (D-171 §4). The optimistic rowversion of the
     /// customer row is the second line of defense for anything the locks cannot see.
     /// </summary>
     /// <returns>NULL when the caller may set <see cref="ArchivedStatus"/>, else the refusal error code.</returns>

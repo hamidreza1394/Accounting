@@ -108,7 +108,7 @@ export const firstActivationText = {
 } as const;
 
 /**
- * D-169: the one-time local bootstrap credential gate. A loopback request cannot be told apart
+ * D-171: the one-time local bootstrap credential gate. A loopback request cannot be told apart
  * from a same-host port forwarder, so the server hands activation only to callers that also present
  * the content of a locally created token file (same trust pattern as the first-run database setup
  * token). The operator reads that file on the server console; its content never travels anywhere

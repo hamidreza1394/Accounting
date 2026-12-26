@@ -14,7 +14,7 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Archiving a customer (removal from the active customer list, D-169): every record survives, the
+/// Archiving a customer (removal from the active customer list, D-171): every record survives, the
 /// only refusal is the persisted installation confirmation, and the explicit confirmation operation
 /// works exactly once from validated evidence. Shares the partial harness of
 /// <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
@@ -84,7 +84,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal(2, json.RootElement.GetProperty("items").GetArrayLength());
             }
 
-            // D-169: a pending approval no longer blocks removal from the active list; the records
+            // D-171: a pending approval no longer blocks removal from the active list; the records
             // it points at survive the archive, so the queue can still decide it afterwards.
             var waiting = await CreateCustomer("Waiting For Approval");
             using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",
@@ -251,7 +251,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             // Issued lock, signed envelope, delivered provisioning and an operational command no
             // longer keep the customer: the archive removes it from the active list and KEEPS every
-            // record (D-169 §3.1).
+            // record (D-171 §3.1).
             var issued = await Seed((db, seeded) => db.OperationalCommands.Add(new VendorOperationalCommand
             {
                 Id = Guid.NewGuid(), CommandId = Guid.NewGuid().ToString("D"), CustomerId = seeded.Customer.Id,
@@ -282,7 +282,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             }
 
             // A registration history survives: a pending review, a rejected identity and a consumed
-            // request ledger row all stay (D-169 §3.3 A–H).
+            // request ledger row all stay (D-171 §3.3 A–H).
             var reviewed = await Seed((db, seeded) =>
             {
                 db.InstallationRegistrations.Add(SeedRegistration(seeded.Customer.CustomerNumber,
@@ -368,7 +368,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             }
 
             // The confirmed installation makes the archive impossible — even after the license is
-            // revoked and the subscription/support window has expired (D-169 §3.2).
+            // revoked and the subscription/support window has expired (D-171 §3.2).
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -427,7 +427,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
             Assert.Equal(untouched, await CountsAsync(archivedTarget.Customer.Id));
 
-            // Revocation of an archived customer's issued license still works (D-169 §3.3 A).
+            // Revocation of an archived customer's issued license still works (D-171 §3.3 A).
             var revocable = await Seed();
             using (var response = await Archive(admin, adminToken, revocable.Customer.Id))
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);

@@ -108,6 +108,14 @@ public interface ICompanySeatEnforcementService
 /// the validated payload of the current license; a lowered cap never deactivates existing members
 /// (block-new). The Vendor never reads this database; it receives signed usage reports instead.
 /// </summary>
+/// <remarks>
+/// D-169: this service is deliberately independent of the Development test bypass. It reads only
+/// the actual license snapshot (<see cref="ILicenseRuntimeStateService"/>), so a usable license
+/// keeps enforcing its real <c>MaxUsers</c> cap with the bypass on, and a missing/invalid license
+/// still denies new seats fail-closed — the bypass neither fabricates a payload nor grants
+/// unlimited seats. The only bypass here is the pre-existing opt-in
+/// <see cref="CompanySeatEnforcementOptions.Enabled"/> rollout switch.
+/// </remarks>
 public sealed class CompanySeatEnforcementService(
     Data.DatabaseContext database,
     ILicenseRuntimeStateService licenseState,

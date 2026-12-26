@@ -112,7 +112,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.SitePhone).HasMaxLength(32);
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.ReferralSource).HasMaxLength(100);
-            // D-169: persisted installation-confirmation state. The installation id mirrors the
+            // D-171: persisted installation-confirmation state. The installation id mirrors the
             // registration contract's varchar(128) opaque identity; nothing else is configured.
             entity.Property(item => item.LockInstallationConfirmedInstallationId).HasMaxLength(128).IsUnicode(false);
             entity.HasIndex(item => item.NationalId).IsUnique().HasFilter("[NationalId] IS NOT NULL");

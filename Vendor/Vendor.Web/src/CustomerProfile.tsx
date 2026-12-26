@@ -35,7 +35,7 @@ type Props = {
   onOpenSetup: (target: { setupId?: string; customerId: string }) => void;
 };
 
-/** D-169: the persisted installation-confirmation state of the customer («وضعیت نصب قفل»). */
+/** D-171: the persisted installation-confirmation state of the customer («وضعیت نصب قفل»). */
 type LockInstallationState = { lockInstallationStatus?: 'Confirmed' | 'Unconfirmed'; lockInstallationEvidencePresent?: boolean | null };
 type CustomerRecord = CustomerDraft & { id: string; status?: string } & LockInstallationState;
 

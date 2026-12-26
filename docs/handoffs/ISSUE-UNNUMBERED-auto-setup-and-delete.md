@@ -1,6 +1,6 @@
 # تحویل وظیفه — ISSUE-UNNUMBERED-auto-setup-and-delete
 
-- **Issue:** `UNNUMBERED` (D-169)
+- **Issue:** `UNNUMBERED` (D-171)
 - **Agent/مسئول:** Arena Agent
 - **تاریخ:** 2026-12-26 (بازطراحی؛ نسخهٔ 2026-12-25 با معنای «حذف فیزیکی» منسوخ است)
 - **وضعیت:** پیاده‌سازی کامل در شاخهٔ `arena/f97d82d7-accounting`؛ اعتبارسنجی .NET فقط از راه CI (SDK محلی در sandbox در دسترس نیست)
@@ -35,7 +35,7 @@
 | `npx tsc --noEmit` در Vendor.Web | موفق | پس از اصلاح `disabledReason` (exactOptionalPropertyTypes) |
 | `npx vitest run` در Vendor.Web | موفق | **۷۵۸/۷۵۸** شامل `deleteCustomer.test.ts` بازنویسی‌شده (۱۶ تست آرشیو/تأیید) |
 | `npx tsc --noEmit` در ClientApp | موفق | پس از اصلاح هدر اختیاری `apiGetRaw` |
-| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-169 نیست) |
+| `npx vitest run` در ClientApp | ۱۶۷۲/۱۶۷۵ موفق | سه شکست CSV-export از قبل در محلی بود (با stash تأیید شد؛ `new Response(Blob)` با Node/undici؛ مرتبط با D-171 نیست) |
 | تست‌های .NET (`VendorCustomerDeleteHttpIntegrationTests` بازنویسی، race، FirstActivation) | اجرا نشد محلی | بدون dotnet SDK (TLS sandbox)؛ فقط CI. بازنویسی‌ها: آرشیو بدون حذف وابستگان، رد تأیید بدون مدرک، تأیید idempotent با مدرک، رد آرشیو پس از ابطال/انقضا، بقأ رکوردها، ابطال مشتری آرشیو‌شده، رد صدور/نصب/provisioning آرشیو‌شده، race interleaving |
 | Snapshot/Designer | با `VendorModelSnapshotTests` در CI | فقط-افزودنی؛ سازگار با مدل |
 

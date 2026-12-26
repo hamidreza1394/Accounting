@@ -36,7 +36,7 @@ public static class VendorBusinessEndpoints
             var pagination = VendorPageRequest.Normalize(page, pageSize);
             var includeProfileDetails = (await authorization.AuthorizeAsync(context.User,
                 VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage))).Succeeded;
-            // D-169: archived customers left the active customer list. Their records and detail
+            // D-171: archived customers left the active customer list. Their records and detail
             // remain reachable by id (history and audit), but the normal list no longer shows them.
             var query = db.Customers.AsNoTracking()
                 .Where(item => item.Status != VendorCustomerArchive.ArchivedStatus)
@@ -65,7 +65,7 @@ public static class VendorBusinessEndpoints
             var profileAccess = await authorization.AuthorizeAsync(context.User,
                 new VendorResourceDescriptor("customer", id),
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
-            // D-169: the profile view needs to know whether the «تأیید نصب قفل» action may exist at
+            // D-171: the profile view needs to know whether the «تأیید نصب قفل» action may exist at
             // all: it is offered only with validated evidence (an accepted registration baseline).
             var installationCodes = await db.Installations.AsNoTracking().Where(value => value.CustomerId == id)
                 .Select(value => value.InstallationCode).ToListAsync(ct);
@@ -289,7 +289,7 @@ public static class VendorBusinessEndpoints
             await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
             if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
-            // An archived customer cannot receive new installations (D-169). The fresh read under the
+            // An archived customer cannot receive new installations (D-171). The fresh read under the
             // lock decides: a committed archive is always seen here, a concurrent archive is refused
             // by its own rowversion when it commits after this create.
             if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, request.CustomerId, ct)
@@ -482,7 +482,7 @@ public static class VendorBusinessEndpoints
             await VendorRowLocks.CustomerAsync(db, request.CustomerId, ct);
             if (!await db.Customers.AnyAsync(value => value.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
-            // An archived customer cannot receive new licenses (D-169): issuance itself stays
+            // An archived customer cannot receive new licenses (D-171): issuance itself stays
             // fail-closed for non-active owners, and a new draft is refused here under the lock.
             if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, request.CustomerId, ct)
                 is { } archiveRefusal)
@@ -689,7 +689,7 @@ public static class VendorBusinessEndpoints
             return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
         });
 
-        // D-169: the removal action archives the customer — it leaves the active customer list while
+        // D-171: the removal action archives the customer — it leaves the active customer list while
         // every record (licenses, signed envelopes, revocations, provisioning, registrations,
         // commands, payments, audit) stays for revocation authority, reconciliation and history (see
         // VendorCustomerArchive). Only a confirmed installation blocks it; an issued lock never does.
@@ -739,7 +739,7 @@ public static class VendorBusinessEndpoints
             return Results.NoContent();
         });
 
-        // D-169: the explicit Vendor-side installation confirmation. An authorized operator records,
+        // D-171: the explicit Vendor-side installation confirmation. An authorized operator records,
         // once and idempotently, that the customer software was installed and activated, based on
         // validated installation evidence (an accepted installation-registration baseline). There is
         // no maker-checker stage: the operator's confirmation IS the final Vendor-side fact, and it
@@ -757,7 +757,7 @@ public static class VendorBusinessEndpoints
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             }
             // The installation operator's existing permission (vendor.installations.manage) decides
-            // (D-169 §2 Step C); it is enforced by the endpoint metadata below, the same way the
+            // (D-171 §2 Step C); it is enforced by the endpoint metadata below, the same way the
             // installation-registration endpoints enforce it. The evidence itself binds the fact to
             // this customer's number or installation codes.
             if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
@@ -771,7 +771,7 @@ public static class VendorBusinessEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             // The same customer lock the archive takes: confirmation and archival take turns, so a
             // confirmed installation can never be archived away and an archive can never commit
-            // after a committed confirmation (D-169 §4).
+            // after a committed confirmation (D-171 §4).
             await VendorRowLocks.CustomerAsync(db, id, ct);
             // Fresh state under the lock: the entity above was read before the transaction began.
             var current = await db.Customers.AsNoTracking()
@@ -1855,7 +1855,7 @@ public sealed record CustomerResponse(Guid Id, string CustomerNumber, string Leg
     string LockInstallationStatus = "Unconfirmed", bool? LockInstallationEvidencePresent = null)
 {
     /// <summary>
-    /// D-169: the two UI values of «وضعیت نصب قفل». Only the persisted confirmation on the customer
+    /// D-171: the two UI values of «وضعیت نصب قفل». Only the persisted confirmation on the customer
     /// row decides; issuance, delivery and pending registration reviews never imply it.
     /// </summary>
     public const string LockInstallationConfirmedValue = "Confirmed";
@@ -1964,5 +1964,5 @@ public sealed record VendorPageResponse<T>(IReadOnlyList<T> Items, int Page, int
 
 public sealed record DeleteCustomerRequest(string? RowVersion);
 
-/// <summary>D-169: the operator's explicit installation confirmation; the customer rowversion serializes it with archival.</summary>
+/// <summary>D-171: the operator's explicit installation confirmation; the customer rowversion serializes it with archival.</summary>
 public sealed record ConfirmLockInstallationRequest(string? RowVersion);
