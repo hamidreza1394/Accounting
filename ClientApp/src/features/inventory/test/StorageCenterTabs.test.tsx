@@ -138,13 +138,14 @@ describe('a grid in a form that cannot be changed', () => {
   it('shows the values as text and refuses to add or remove a row', async () => {
     type Row = { key: string; name: string };
     const rows: Row[] = [{ key: 'a', name: 'الف' }];
+    const add = vi.fn();
     render(
       <EditGrid<Row>
         label="ردیف‌ها"
         noun="ردیف"
         empty="ردیفی نیست."
         rows={rows}
-        onAdd={() => undefined}
+        onAdd={add}
         onRemove={() => undefined}
         readOnly
         columns={[
@@ -164,5 +165,31 @@ describe('a grid in a form that cannot be changed', () => {
     expect(screen.queryByLabelText('نام a')).toBeNull();
     expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('button', { name: 'افزودن ردیف' }));
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('does not remove a row selected before the form became read-only', async () => {
+    const remove = vi.fn();
+    const grid = (readOnly: boolean) => (
+      <EditGrid<{ name: string }>
+        label="ردیف‌ها"
+        noun="ردیف"
+        empty="ردیفی نیست."
+        rows={[{ name: 'الف' }]}
+        onAdd={() => undefined}
+        onRemove={remove}
+        readOnly={readOnly}
+        columns={[{ head: 'نام', width: '', view: (row) => row.name }]}
+      />
+    );
+    const { rerender } = render(grid(false));
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('row')[1]!);
+    rerender(grid(true));
+
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+
+    expect(remove).not.toHaveBeenCalled();
   });
 });

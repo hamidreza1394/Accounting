@@ -54,6 +54,7 @@
 .sc .toolbar > .tbx:first-child > .tip::before { left: auto; right: 17px; translate: none; }
 .sc .toolbar > .tbx:last-child > .tip { left: 0; translate: none; }
 .sc .toolbar > .tbx:last-child > .tip::before { left: 17px; translate: none; }
+@media (prefers-reduced-motion: reduce) { .sc .tip { animation-duration: 1ms !important; } }
 @keyframes sc-tip { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 @media (hover: hover) { .sc .tbx:hover > .tip, .sc .tbx-sm:hover > .tip { display: flex; animation: sc-tip .12s .3s both; } }
 .sc .tbx:focus-visible > .tip, .sc .tbx-sm:focus-visible > .tip { display: flex; animation: sc-tip .12s both; }

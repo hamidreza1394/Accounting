@@ -70,11 +70,15 @@ export function Tip({ text, keys, id }: { text: string; keys?: string; id?: stri
       touchedAt = event.pointerType === 'touch' ? event.timeStamp : null;
     };
     const click = (event: MouseEvent) => {
-      const held = touchedAt !== null && event.timeStamp - touchedAt >= holdToReadMs;
+      // `detail` is 0 for a keyboard or shortcut activation, which no earlier touch may block.
+      const held = event.detail > 0 && touchedAt !== null && event.timeStamp - touchedAt >= holdToReadMs;
       touchedAt = null;
       if (!held && !tip.contains(event.target as Node)) return;
       event.preventDefault();
       event.stopPropagation();
+    };
+    const cancel = () => {
+      touchedAt = null;
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && (button.matches(':hover') || document.activeElement === button)) button.dataset.tipOff = '';
@@ -83,12 +87,14 @@ export function Tip({ text, keys, id }: { text: string; keys?: string; id?: stri
       delete button.dataset.tipOff;
     };
     button.addEventListener('pointerdown', down);
+    button.addEventListener('pointercancel', cancel);
     button.addEventListener('click', click, true);
     button.addEventListener('pointerenter', again);
     button.addEventListener('focus', again);
     window.addEventListener('keydown', escape);
     return () => {
       button.removeEventListener('pointerdown', down);
+      button.removeEventListener('pointercancel', cancel);
       button.removeEventListener('click', click, true);
       button.removeEventListener('pointerenter', again);
       button.removeEventListener('focus', again);
