@@ -48,25 +48,42 @@ public sealed class FirstActivationBootstrapTokenTests
     }
 
     [Fact]
-    public void RestrictsAnExistingFileBeforeTrustingIt()
+    public void ReplacesALooselyRestrictedFileInsteadOfTrustingIt()
     {
         if (OperatingSystem.IsWindows()) return;
         using var directory = new TemporaryDirectory();
         var path = Path.Combine(directory.Path, TokenFileName);
-        var value = new string('a', 40);
-        File.WriteAllText(path, value);
+        var planted = new string('a', 40);
+        File.WriteAllText(path, planted);
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite |
             UnixFileMode.GroupRead | UnixFileMode.OtherRead);
         Assert.True((File.GetUnixFileMode(path) & UnixFileMode.OtherRead) != 0);
 
         var token = Create(directory.Path);
 
-        // A file another local identity could read is repaired before it is trusted — and the
-        // repaired file is then accepted with the same value.
+        // A file another local identity could read (or plant) is not a credential: repairing its
+        // permissions does not undo the exposure, so a fresh restricted value replaces it.
         Assert.True(token.TryEnsure());
-        Assert.Equal(value, File.ReadAllText(path).Trim());
+        var value = File.ReadAllText(path).Trim();
+        Assert.NotEqual(planted, value);
+        Assert.True(value.Length >= 32);
+        Assert.False(token.Matches(planted));
         Assert.True(token.Matches(value));
         AssertNoWiderUnixPermissions(path);
+    }
+
+    [Fact]
+    public void TrustsAnExistingFileOnlyWhileItsPermissionsStayRestricted()
+    {
+        using var directory = new TemporaryDirectory();
+        Assert.True(Create(directory.Path).TryEnsure());
+        var value = File.ReadAllText(Path.Combine(directory.Path, TokenFileName)).Trim();
+
+        // The very same file, still restricted, is reused (a restart does not change the credential).
+        var restarted = Create(directory.Path);
+        Assert.True(restarted.TryEnsure());
+        Assert.True(restarted.Matches(value));
+        Assert.Equal(value, File.ReadAllText(Path.Combine(directory.Path, TokenFileName)).Trim());
     }
 
     [Fact]
