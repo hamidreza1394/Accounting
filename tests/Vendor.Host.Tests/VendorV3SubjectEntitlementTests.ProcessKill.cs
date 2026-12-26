@@ -182,10 +182,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
         {
             try
             {
-                var path = new CLic.FirstActivationBootstrapToken(Options.Create(new CLic.FirstActivationOptions
-                {
-                    BootstrapTokenDirectory = _bootstrapTokenDirectory
-                })).FilePath!;
+                var path = new CLic.FirstActivationBootstrapToken(
+                    Options.Create(new CLic.FirstActivationOptions
+                    {
+                        BootstrapTokenDirectory = _bootstrapTokenDirectory
+                    }),
+                    new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()).FilePath!;
                 return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

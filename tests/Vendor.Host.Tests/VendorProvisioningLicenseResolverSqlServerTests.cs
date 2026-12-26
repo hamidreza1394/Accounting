@@ -127,7 +127,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
             // ... while the replay of an accepted exchange resolves the very same binding, so
             // archiving never breaks an exact retry (D-171 §3.1).
             var replay = await resolver.ResolveSequenceAsync(
-                seed.License.Id, 1, seed.Customer, seed.Installation, null,
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
                 TestContext.Current.CancellationToken, allowArchivedTarget: true);
             Assert.True(replay.Succeeded, replay.ErrorCode);
             Assert.Equal(1, replay.Sequence);
@@ -137,7 +137,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
             seed.Customer.Status = "Suspended";
             await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
             var suspended = await resolver.ResolveSequenceAsync(
-                seed.License.Id, 1, seed.Customer, seed.Installation, null,
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
                 TestContext.Current.CancellationToken, allowArchivedTarget: true);
             Assert.False(suspended.Succeeded);
             Assert.Equal("provisioning_license_inactive", suspended.ErrorCode);
@@ -146,7 +146,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
             seed.Installation.Status = "Suspended";
             await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
             var inactiveInstallation = await resolver.ResolveSequenceAsync(
-                seed.License.Id, 1, seed.Customer, seed.Installation, null,
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
                 TestContext.Current.CancellationToken, allowArchivedTarget: true);
             Assert.False(inactiveInstallation.Succeeded);
             Assert.Equal("provisioning_license_inactive", inactiveInstallation.ErrorCode);
