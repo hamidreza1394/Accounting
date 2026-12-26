@@ -171,7 +171,7 @@ describe('company permission hints: modules', () => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
-  const row = (subsystemCode: string, isEffectivelyEnabled: boolean) => ({ subsystemCode, isLicenseEntitled: true, isActivatedInCompany: isEffectivelyEnabled, isEffectivelyEnabled });
+  const row = (subsystemCode: string, isEffectivelyEnabled: boolean, isDevelopmentBypassAccessible = false) => ({ subsystemCode, isLicenseEntitled: true, isActivatedInCompany: isEffectivelyEnabled, isEffectivelyEnabled, isDevelopmentBypassAccessible });
 
   it('exposes the effectively enabled module codes', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [row('finance', true), row('sales', false)] })));
@@ -185,6 +185,21 @@ describe('company permission hints: modules', () => {
     const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
     await waitFor(() => expect(result.current.access.status).toBe('ready'));
     expect(result.current.access.enabledModules).toEqual(['finance']);
+  });
+
+  it('exposes a module accessible only through the separate D-169 Development bypass flag', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [row('finance', false, true)] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toEqual(['finance']);
+  });
+
+  it('is null when a malformed bypass flag poisons the rows (no enabledModules fallback)', async () => {
+    const malformedRow = { subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: false, isEffectivelyEnabled: false, isDevelopmentBypassAccessible: 'yes' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [malformedRow] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toBeNull();
   });
 
   it('is null (nothing enabled) for an old server without module fields', async () => {

@@ -975,12 +975,18 @@ export function parseCompanyDirectory(value: unknown): CompanyDirectoryPage {
   };
 }
 
-/** One module row of `/me/permissions` (`company.modules[]`); the server owns the meaning of the three flags. */
+/**
+ * One module row of `/me/permissions` (`company.modules[]`); the server owns the meaning of the flags.
+ * `isActivatedInCompany`/`isEffectivelyEnabled` describe the persisted activation and the actual
+ * license. `isDevelopmentBypassAccessible` (D-169, absent on old servers) is separate effective
+ * Development runtime access and never rewrites the other flags.
+ */
 export type CompanyModuleStatus = {
   subsystemCode: string;
   isLicenseEntitled: boolean;
   isActivatedInCompany: boolean;
   isEffectivelyEnabled: boolean;
+  isDevelopmentBypassAccessible: boolean;
 };
 
 export type CurrentPermissions = {
@@ -1001,8 +1007,11 @@ function parseModuleStatuses(value: unknown): CompanyModuleStatus[] | null {
     const entitled = row['isLicenseEntitled'];
     const activated = row['isActivatedInCompany'];
     const enabled = row['isEffectivelyEnabled'];
+    // D-169 flag is optional for old servers (absent reads as false) but must be boolean when sent.
+    const bypassAccessible = row['isDevelopmentBypassAccessible'];
     if (typeof code !== 'string' || typeof entitled !== 'boolean' || typeof activated !== 'boolean' || typeof enabled !== 'boolean') return null;
-    result.push({ subsystemCode: code, isLicenseEntitled: entitled, isActivatedInCompany: activated, isEffectivelyEnabled: enabled });
+    if (bypassAccessible !== undefined && typeof bypassAccessible !== 'boolean') return null;
+    result.push({ subsystemCode: code, isLicenseEntitled: entitled, isActivatedInCompany: activated, isEffectivelyEnabled: enabled, isDevelopmentBypassAccessible: bypassAccessible === true });
   }
   return result;
 }
@@ -1017,11 +1026,18 @@ export function parseCurrentPermissions(value: unknown): CurrentPermissions {
     const codes = company['permissionCodes'];
     if (!Array.isArray(codes) || !codes.every((code) => typeof code === 'string')) throw new ContractError(`${what}.permissionCodes`);
     const enabled = company['enabledModules'];
+    const modulesValue = company['modules'];
+    const modules = parseModuleStatuses(modulesValue);
     parsedCompany = {
       id: readString(company, 'id', what),
       permissionCodes: codes,
-      enabledModules: Array.isArray(enabled) && enabled.every((code) => typeof code === 'string') ? (enabled as string[]) : null,
-      modules: parseModuleStatuses(company['modules']),
+      // A present-but-malformed modules[] (including a malformed D-169 bypass flag) fails the
+      // whole module hint closed: never fall back to trusting enabledModules alone. An absent
+      // modules[] (old server) keeps the enabledModules-only compatibility path.
+      enabledModules: modulesValue !== undefined && modules === null
+        ? null
+        : Array.isArray(enabled) && enabled.every((code) => typeof code === 'string') ? (enabled as string[]) : null,
+      modules,
     };
   }
   return { isInstallationAdministrator: readBoolean(value, 'isInstallationAdministrator', what), company: parsedCompany };

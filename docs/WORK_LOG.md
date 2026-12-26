@@ -5828,3 +5828,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 ### تکمیل بازبینی PR #1052 (۲۰۲۶-۱۲-۲۵)
 - رفع تعارض با `main`، آمادگی fail-closed با امضای آزمایشی، کامل‌بودن فایل راه‌اندازی برای همهٔ شرکت‌ها، رفع نگه‌داشتن دادهٔ فرم قبلی و دسترس‌پذیری دکمهٔ امکانات.
 - جزئیات و محدودیت‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-forms-redesign.md`.
+
+## 2026-12-26 — اصلاح معماری bypass موقت Development و آماده‌سازی PR #1054 (`UNNUMBERED`، D-169)
+- وضعیت: `Implemented` در شاخهٔ PR #1054 بر پایهٔ آخرین `main`؛ در انتظار نتیجهٔ CI و بررسی نهایی همان PR.
+- تغییر: دسترسی مؤثر Development از اعتبار واقعی لایسنس جدا شد — دیگر `Active` سینتتیک با payload تهی ساخته نمی‌شود؛ استاتوس لایسنس، سقف صندلی، وضعیت ماندگار ماژول‌ها و فاز `RecoveryRequired` از لایسنس/دادهٔ واقعی می‌خوانند و bypass فقط گیت‌های زمان‌اجرا (و ورود شرکت) را در Development باز می‌کند. گارد startup کلید را خارج از Development رد می‌کند.
+- آزمون‌ها و محدودهٔ اجرا‌نشدهٔ محلی در `docs/handoffs/ISSUE-UNNUMBERED-temp-customer-lock-off.md` ثبت شده است.

@@ -143,6 +143,18 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
             return;
         }
 
+        // D-169 (temporary, Development only): effective runtime access. This opens only this
+        // runtime gate; the actual installed-license state is untouched (the status endpoint,
+        // seat enforcement and the activation phase machine keep reading it for real), the
+        // operational-lock stage above has already been applied, and startup validation rejects
+        // the switch outside Development. Authentication, membership and role checks downstream
+        // are unchanged.
+        if (gate.DevelopmentTestBypass)
+        {
+            await next(context);
+            return;
+        }
+
         var stateService = requestServices.GetRequiredService<ILicenseRuntimeStateService>();
 
         var snapshot = await stateService.ResolveAsync(context.RequestAborted);
@@ -507,9 +519,15 @@ public sealed class CompanyOperationalLockMiddleware(RequestDelegate next)
 /// <summary>DI registration for the license-first runtime gate.</summary>
 public static class LicenseRuntimeGateServiceCollectionExtensions
 {
+    /// <param name="isDevelopment">
+    /// True only when the host environment is Development. The single-argument registration keeps
+    /// the previous (fail-closed) meaning: without positive Development evidence the D-169 bypass
+    /// is rejected at startup.
+    /// </param>
     public static IServiceCollection AddLicenseRuntimeGate(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        bool isDevelopment = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
@@ -530,6 +548,11 @@ public static class LicenseRuntimeGateServiceCollectionExtensions
                 gate => string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Dedicated, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase),
                 "Licensing:DeploymentMode must be either Dedicated or Cloud.")
+            .Validate(
+                gate => !gate.DevelopmentTestBypass || isDevelopment,
+                "Customer host configuration error: Licensing:RuntimeGate:DevelopmentTestBypass is enabled but this host is not running in the Development environment. " +
+                "Either run locally with ASPNETCORE_ENVIRONMENT=Development (and set Licensing__RuntimeGate__DevelopmentTestBypass=false to test the customer lock), " +
+                "or disable the switch: Licensing__RuntimeGate__DevelopmentTestBypass=false.")
             .ValidateOnStart();
 
         services.AddScoped<ILicenseRuntimeStateService, LicenseRuntimeStateService>();

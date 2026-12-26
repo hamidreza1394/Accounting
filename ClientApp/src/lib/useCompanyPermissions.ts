@@ -64,12 +64,14 @@ export function useCompanyPermissions(companyId: string | undefined, onUnauthent
   const codes = useMemo(() => current?.value?.company?.permissionCodes ?? [], [current]);
   const resolvedCompanyId = current?.value?.company?.id ?? null;
   // Fail-closed: a module counts only when `enabledModules` lists it AND, when `modules[]` is sent, that row agrees.
-  // An old server (neither field) yields `null`: no module is enabled.
+  // Agreement means license-effective enablement, or the separate D-169 Development bypass access
+  // (the row still reports its persisted activation truthfully). An old server (neither field)
+  // yields `null`: no module is enabled.
   const enabledModules = useMemo<readonly string[] | null>(() => {
     const company = current?.value?.company;
     if (!company || !company.enabledModules) return null;
     const rows = company.modules;
-    return rows ? company.enabledModules.filter((code) => rows.some((row) => row.subsystemCode === code && row.isEffectivelyEnabled)) : company.enabledModules;
+    return rows ? company.enabledModules.filter((code) => rows.some((row) => row.subsystemCode === code && (row.isEffectivelyEnabled || row.isDevelopmentBypassAccessible === true))) : company.enabledModules;
   }, [current]);
 
   const access = useMemo<AccessSnapshot>(
