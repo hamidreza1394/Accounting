@@ -3,6 +3,7 @@ using Infrastructure.Access;
 using Infrastructure.Inventory;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Server.Api.Inventory;
 
@@ -33,6 +34,9 @@ public static partial class StorageCenterEndpoints
 	private static void MapUnitEndpoints(RouteGroupBuilder api)
 	{
 		var units = api.MapGroup("/inventory/units");
+		// A refused attempt restarts whole (a new transaction from the copy lock onwards) when SQL Server
+		// made one attempt a deadlock victim; bounded, so a persistent deadlock still ends in its own answer.
+		units.AddEndpointFilter(new DeadlockRestartFilter());
 		Read(units.MapGet("", UnitListAsync));
 		// The form needs the next code and the dimensions before it can create anything, so creating is enough here.
 		// The answer carries form metadata only: no unit, note, message or file is read for it.
@@ -110,19 +114,6 @@ public static partial class StorageCenterEndpoints
 		await InheritedFromAsync(database, scope, cancellationToken) is { } source ? scope with { PeriodId = source } : scope;
 
 	/// <summary>
-	/// Whether a write to this period would have to copy the inherited units. Read in autocommit, before the
-	/// caller opens its transaction: a Serializable read here would hold range locks over the rows the copying
-	/// request inserts, and a first write queuing for the copy lock would deadlock with it (SQL 1205). Rows of a
-	/// period are only ever added, never removed, so «no rows of its own» stays true until the copy itself; the
-	/// request that wins the copy lock checks the decision again inside its transaction.
-	/// </summary>
-	private static async Task<bool> WouldCarryUnitsForwardAsync(
-		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
-		scope.AllowsWrites
-			&& !await UnitVersions(database, scope).AnyAsync(cancellationToken)
-			&& await LatestEarlierAsync(database, scope, cancellationToken) is not null;
-
-	/// <summary>
 	/// Gives the period its own copy of the inherited units, once, as part of its first write: the request has then passed
 	/// the permission, antiforgery and licence checks of a write. Notes, messages and files stay where they were written.
 	/// The rows join the transaction of that write and are committed with it, so a request that is refused afterwards
@@ -130,25 +121,33 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static async Task CarryUnitsForwardAsync(
 		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now,
-		Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, bool advisory, CancellationToken cancellationToken)
+		Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, CancellationToken cancellationToken)
 	{
-		if (!advisory || await InheritedFromAsync(database, scope, cancellationToken) is null)
+		var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
+		var sqlServer = transaction is not null && database.Database.IsSqlServer();
+		if (sqlServer)
 		{
-			return;
-		}
-
-		// First writes of a period take turns, so it gets one copy of one source even if the source changes meanwhile.
-		// The lock ends with the transaction; reading again under it shows what the request before this one copied.
-		if (transaction is not null && database.Database.IsSqlServer())
-		{
-			var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
+			// First writes of a period take turns, so it gets one copy of one source even if the source changes
+			// meanwhile. The lock is taken before any read of the unit rows, so a request queuing for it holds no
+			// row locks of its own and cannot deadlock with the request that is copying. It ends with the
+			// transaction; a period that turns out to have rows of its own already releases it at once, so the
+			// writes of an initialized period never queue behind one another. A wait that times out is a busy
+			// database (51401, retryable); one that lost the lock to a deadlock is a rerun (51402).
 			await database.Database.ExecuteSqlAsync(
-				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r < 0 THROW 51401, 'The unit copy of this period is busy.', 1;",
+				$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r = -1 THROW 51401, 'The unit copy of this period is busy.', 1; IF @r < -1 THROW 51402, 'The unit copy of this period lost the lock to a deadlock.', 1;",
 				cancellationToken);
 		}
 
+		// Reading again under the lock shows what the request before this one copied.
 		if (await InheritedFromAsync(database, scope, cancellationToken) is not { } source)
 		{
+			if (sqlServer)
+			{
+				await database.Database.ExecuteSqlAsync(
+					$"EXEC sp_releaseapplock @Resource = {resource}, @LockOwner = 'Transaction';",
+					cancellationToken);
+			}
+
 			return;
 		}
 
@@ -201,6 +200,54 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static IResult UploadIdTaken() =>
 		Problem(StatusCodes.Status409Conflict, "storage_upload_taken", "این شناسهٔ بارگذاری پیش‌تر استفاده شده است؛ فایل را دوباره بفرستید.");
+
+	private const int MaxDeadlockRestarts = 2;
+
+	/// <summary>
+	/// Restarts a unit attempt, whole, when SQL Server made it a deadlock victim: a new transaction from the copy
+	/// lock onwards, every check re-read after it, and the request body readable again. A deadlock victim's own
+	/// transaction is already rolled back by SQL Server, so nothing of the failed attempt survives the restart.
+	/// </summary>
+	private sealed class DeadlockRestartFilter : IEndpointFilter
+	{
+		public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+		{
+			var httpContext = context.HttpContext;
+			// The handler reads the body itself, so it is buffered here and rewound for every restart.
+			httpContext.Request.EnableBuffering();
+			for (var attempt = 1; ; attempt++)
+			{
+				try
+				{
+					return await next(context);
+				}
+				catch (Exception exception) when (attempt <= MaxDeadlockRestarts
+					&& !httpContext.Response.HasStarted && RestartWorthy(exception))
+				{
+					httpContext.RequestServices.GetRequiredService<Data.DatabaseContext>().ChangeTracker.Clear();
+					if (httpContext.Request.Body.CanSeek)
+					{
+						httpContext.Request.Body.Position = 0;
+					}
+				}
+			}
+		}
+
+		/// <summary>A deadlock victim anywhere in the attempt: a row deadlock, or the copy lock lost to one, or a
+		/// copy lock wait that could not finish because the holder was deadlocked with someone else.</summary>
+		private static bool RestartWorthy(Exception exception)
+		{
+			for (var current = exception; current is not null; current = current.InnerException)
+			{
+				if (current is Microsoft.Data.SqlClient.SqlException { Number: 1205 or 51401 or 51402 })
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+	}
 
 	/// <summary>
 	/// A create id that is already taken, whether by this company or by another owner: one answer for both cases,
@@ -474,9 +521,8 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// The copy of the inherited units is part of this write: it is committed with it, or rolled back with it.
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
 		// The id of a unit is unique across the whole table, so an id another company holds cannot be created again
 		// anywhere. A record of this company is the same create sent again after its answer was lost: nothing is
@@ -713,9 +759,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -787,9 +832,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
 		{
@@ -944,9 +988,8 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
 		if (names.Count + sheet.Count > MaxUnits)
 		{
@@ -1093,9 +1136,8 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
@@ -1181,9 +1223,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		var carries = await WouldCarryUnitsForwardAsync(database, scope, cancellationToken);
 		await using var transaction = await SerializableAsync(database, cancellationToken);
-		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, carries, cancellationToken);
+		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
 		{
