@@ -194,6 +194,14 @@ describe('company permission hints: modules', () => {
     expect(result.current.access.enabledModules).toEqual(['finance']);
   });
 
+  it('is null when a malformed bypass flag poisons the rows (no enabledModules fallback)', async () => {
+    const malformedRow = { subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: false, isEffectivelyEnabled: false, isDevelopmentBypassAccessible: 'yes' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [malformedRow] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toBeNull();
+  });
+
   it('is null (nothing enabled) for an old server without module fields', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({})));
     const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));

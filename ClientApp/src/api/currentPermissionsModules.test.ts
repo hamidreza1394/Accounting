@@ -39,9 +39,9 @@ describe('parseCurrentPermissions: modules', () => {
       enabledModules: ['finance'],
       modules: [{ subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true, isDevelopmentBypassAccessible: 'yes' }],
     }));
-    // Malformed rows are dropped as a whole (the pre-existing fail-closed contract):
-    // a non-boolean bypass flag can never smuggle a module through the row check.
-    expect(parsed.company?.modules).toBeNull();
+    // Malformed rows fail the whole module hint closed (D-169 review): a non-boolean bypass
+    // flag can neither smuggle a module through the row check nor fall back to enabledModules.
+    expect(parsed.company).toMatchObject({ enabledModules: null, modules: null });
   });
 
   it('yields null (fail-closed) for an old server response without the module fields', () => {

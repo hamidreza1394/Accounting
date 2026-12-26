@@ -8,7 +8,7 @@
 ## هدف و معیارهای پذیرش
 - [x] برنامهٔ مشتری در Development بدون لایسنس نصب‌شده اجرا و تست شود (دسترسی مؤثر، نه لایسنس جعلی).
 - [x] وضعیت واقعی لایسنس نصب‌شده هیچ‌جا `Active` جعل نشود؛ payload اعتبارسنجی‌شده فقط از لایسنس واقعی بیاید.
-- [x] کنترل صندلی (`MaxUsers`) از bypass جدا بماند: با لایسنس معتبر سقف واقعی اعمال شود، بی‌لایسنس fail-closed بماند.
+- [x] کنترل صندلی (`MaxUsers`) از bypass جدا بماند: با لایسنس معتبر سقف واقعی اعمال شود، بی‌لایسنس، در صورت روشن‌بودن enforcement صندلی، fail-closed بماند؛ enforcement صندلی opt-in است (`Licensing:SeatEnforcement:Enabled`، پیش‌فرض خاموش) و bypass آن را تغییر نمی‌دهد.
 - [x] وضعیت ماندگار فعال‌سازی ماژول حقیقت ذخیره‌شده را گزارش کند و نوشتن آن به لایسنس واقعی مقید بماند.
 - [x] وضعیت فعال‌سازی اولیه بی‌تغییر بماند (`RecoveryRequired` همچنان بازیابی است).
 - [x] کلید خارج از Development در startup رد شود و پیش‌فرض همه‌جا خاموش باشد.
@@ -19,7 +19,7 @@
 - ورود شرکت: با کلید روشن، حساب شرکت با اعتبارسنجی واقعی رمز/عضویت/نقش وارد می‌شود (دسترسی مؤثر صریح)، بدون اینکه وضعیت لایسنس جایی معتبر گزارش شود.
 - ماژول‌ها: `EvaluateModuleAccessAsync`/`EvaluateFeatureAccessAsync` با کلید روشن دسترسی مؤثر Development می‌دهند (با حفظ بررسی شرکت/مستأجر)، اما `IsLicenseEntitled`، `LicenseDenyCode`، `IsActivatedInCompany` و `IsEffectivelyEnabled` همیشه حقیقت لایسنس/ردیف ذخیره‌شده‌اند و فلگ جدا‌ی `IsDevelopmentBypassAccessible` دسترسی مؤثر را نشان می‌دهد. نوشتن فعال‌سازی (`SetModuleActivationAsync`) هیچ bypass ندارد.
 - `GET /api/v1/licensing/status` وضعیت واقعی را گزارش می‌کند و `developmentTestBypassEnabled` را جدا برمی‌گرداند؛ صفحهٔ فعال‌سازی همین تفکیک را به کاربر می‌گوید.
-- کنترل صندلی دست نخورده است (فقط مستندسازی استقلال آن افزوده شد): سقف از payload واقعی می‌آید، نبود/ابطال لایسنس = deny، و bypass نه payload می‌سازد نه صندلی نامحدود.
+- کنترل صندلی دست نخورده است (فقط مستندسازی استقلال آن افزوده شد): enforcement ذاتاً opt-in است (`Licensing:SeatEnforcement:Enabled=false` پیش‌فرض یعنی بدون اعمال سقف، مثل قبل از D-169). وقتی روشن باشد، سقف از payload واقعی می‌آید، نبود/ابطال لایسنس = deny، و bypass نه payload می‌سازد نه صندلی نامحدود.
 - کانفیگ: پیش‌فرض `false` در `appsettings.json`؛ روشن فقط در دو پروفایل `launchSettings.json`. راه‌انداز `Start-TradeDevelopment.ps1` با `--no-launch-profile` اجرا می‌کند و `launchSettings.json` را نمی‌خواند؛ مقدار مؤثرش متغیر محیطی ارث‌برده‌شدهٔ نشست است (پایین).
 
 ## روشن کردن دوبارهٔ قفل (تست خود قفل سمت مشتری)
@@ -27,9 +27,16 @@
 
 - اجرای پروفایل (`dotnet run`/Visual Studio): مقدار `Licensing__RuntimeGate__DevelopmentTestBypass` را در `launchSettings.json` در هر دو پروفایل روی `false` بگذارید.
 - `scripts/Start-TradeDevelopment.ps1`: این اسکریپت با `--no-launch-profile` سرور را اجرا می‌کند، `launchSettings.json` را نمی‌خواند و کلید را خودش تنظیم نمی‌کند؛ مقدار ارث‌برده‌شدهٔ نشست ملاک است (تنظیم‌نشده یعنی `false`). پیش از اجرا در همان نشست:
+  فقط یکی از این دو را اجرا کنید (اجرای هر دو یعنی مقدار دوم برنده است):
+
+  تست قفل:
   ```powershell
-  $env:Licensing__RuntimeGate__DevelopmentTestBypass = "false"   # تست قفل
-  $env:Licensing__RuntimeGate__DevelopmentTestBypass = "true"    # تست بدون لایسنس با راه‌انداز
+  $env:Licensing__RuntimeGate__DevelopmentTestBypass = "false"
+  ```
+
+  تست بدون لایسنس با راه‌انداز:
+  ```powershell
+  $env:Licensing__RuntimeGate__DevelopmentTestBypass = "true"
   ```
 
 ## فایل‌های مهم تغییرکرده
@@ -48,7 +55,7 @@
 
 ## تصمیم‌های فنی
 - جداسازی «دسترسی مؤثر Development» از «اعتبار لایسنس نصب‌شده» (D-169)؛ جایگزین‌ها و پیامدها در ADR ‏D-169.
-- کنترل صندلی و نوشتن فعال‌سازی عمداً bypass ندارند؛ اگر لایسنس معتبری نصب باشد هر دو مثل حالت عادی کار می‌کنند، وگرنه fail-closed می‌مانند.
+- کنترل صندلی (opt-in و پیش‌فرض خاموش) و نوشتن فعال‌سازی عمداً bypass ندارند؛ اگر لایسنس معتبری نصب باشد هر دو مثل حالت عادی کار می‌کنند و نبود/ابطال لایسنس، در صورت روشن‌بودن enforcement صندلی، fail-closed می‌ماند.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
