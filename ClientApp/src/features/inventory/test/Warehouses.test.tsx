@@ -475,6 +475,24 @@ describe('WarehouseForm items', () => {
     expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
   });
 
+  it('keeps the place badge aligned with a row while its location is being edited', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
+
+    await place(/^الف\\s*[۰-۹]/);
+    await user.click(screen.getByText('پیچ'));
+    const location = screen.getByRole('textbox', { name: 'محل پیچ' });
+    await user.clear(location);
+    await user.type(location, 'ب');
+
+    // The row remains visible in «الف» until the editor is left, so its badge counts it too.
+    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۱');
+    await user.tab();
+    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۰');
+  });
+
   it('lists its unfinished row in every place and refuses a second one', async () => {
     const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
     await openItems(user);
