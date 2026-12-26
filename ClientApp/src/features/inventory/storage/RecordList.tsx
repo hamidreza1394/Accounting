@@ -25,6 +25,7 @@ import {
   type Preferences,
 } from './listModel';
 import { requestPrint, type PrintProfile } from './printModel';
+import { ExtraTool, Toolbar, type ToolAction, type ToolId } from './Toolbar';
 import { shortcutKeys, useShortcuts, withKeys, type ShortcutId } from './shortcuts';
 import './storage.css';
 
@@ -67,7 +68,7 @@ export type RecordListConfig<R extends RecordRow> = {
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
   copy?: (row: R, periodId: string, all: readonly R[]) => Promise<string>;
-  exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[]) => string | Promise<string>;
+  exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[], periodId: string) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
   headerActions?: (writes: boolean) => ReactNode;
   rowActions?: (row: R, writes: boolean) => RowAction[];
@@ -101,8 +102,6 @@ function changeSummary(before: ReadonlyMap<string, string>, rows: readonly Recor
 
 type Drawer = 'filter' | 'cols' | 'print' | 'detail' | null;
 type Ask<R> = { rows: R[]; status: CenterStatus } | null;
-
-const statusShortcut = { active: 'statusActive', suspended: 'statusSuspended', inactive: 'statusInactive' } as const;
 
 export function RecordList<R extends RecordRow>({
   config,
@@ -295,7 +294,7 @@ export function RecordList<R extends RecordRow>({
   };
   const exportRows = (rows: R[]) => {
     if (!data) return;
-    void report(async () => config.exportRows(rows, visible, all), false);
+    void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
   };
   const receiveChanges = () => {
     compareWith.current = new Map(all.map((row) => [row.id, row.source.rowVersion]));
@@ -347,18 +346,6 @@ export function RecordList<R extends RecordRow>({
   );
   const keyProps = (label: string, id?: ShortcutId) =>
     id ? { title: withKeys(label, id), 'data-shortcut': id, 'aria-keyshortcuts': shortcutKeys[id] } : { title: label };
-  const barButton = (label: string, icon: IconName, run: () => void, shortcut?: ShortcutId, danger = false) => (
-    <button type="button" className={danger ? 'ib danger' : 'ib'} {...keyProps(label, shortcut)} disabled={busy} onClick={run}>
-      <Icon name={icon} size={17} />
-      {label}
-    </button>
-  );
-  const tool = (label: string, icon: IconName, run: () => void, shortcut?: ShortcutId, pressed?: boolean, disabled?: boolean) => (
-    <button type="button" className="ib" {...keyProps(label, shortcut)} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={run}>
-      <Icon name={icon} size={18} stroke={1.6} />
-    </button>
-  );
-
   const cell = (row: R, id: string): ReactNode => {
     if (id === 'status') {
       const look = statusOf[row.source.status];
@@ -542,6 +529,49 @@ export function RecordList<R extends RecordRow>({
     setViewOpen(false);
   };
 
+  // Edit and copy work on exactly one record; status and delete on one or more.
+  const one = targets.length === 1 ? targets[0] : undefined;
+  const when = (allowed: unknown, run: () => void): ToolAction => ({ run, disabled: !allowed || busy });
+  const toolActions: Partial<Record<ToolId, ToolAction>> = {
+    new: when(canCreate && writes, create),
+    edit: { ...when(one, () => one && open(one.id)), label: writes && canEdit ? 'ویرایش' : 'مشاهده' },
+    // A single record is deleted on its own tab, where it is in full view; several are confirmed here.
+    delete: when(writes && canDelete && targets.length > 0, () => (one ? navigate(`${config.route}/${one.id}?delete`) : setDeleting(targets))),
+    copy: when(writes && canCreate && config.copy && one, () => one && copy(one)),
+    print: { run: () => toggleDrawer('print'), pressed: drawer === 'print' },
+    reload: {
+      run: () => {
+        reload();
+        setToast('فهرست دوباره بارگذاری شد.');
+      },
+    },
+    changes: { run: receiveChanges },
+    ...Object.fromEntries(
+      statusChoices.map((choice) => [choice.value, when(writes && canDeactivate && targets.length > 0, () => askStatus(targets, choice.value))]),
+    ),
+    advancedFilter: { run: () => toggleDrawer('filter'), pressed: drawer === 'filter' },
+    filterRow: { run: () => setFilterRow(!filterRow), pressed: filterRow },
+    columns: { run: () => toggleDrawer('cols'), pressed: drawer === 'cols' },
+    groups: {
+      run: () => {
+        if (group.length === 0) return setToast('ابتدا یک ستون را برای گروه‌بندی بکشید.');
+        const closeAll = shown.some((row) => !folded[groupKey(row)]);
+        setFolded(Object.fromEntries(shown.map((row) => [groupKey(row), closeAll])));
+      },
+    },
+    dense: { run: () => setDense(!dense), pressed: dense },
+    cards: { run: () => setCardMode(!cardMode), pressed: cardMode },
+    selectAll: { run: () => setChecked(new Set(shown.map((row) => row.id))) },
+    count: { run: () => setToast(`${fa(shown.length)} رکورد در ${fa(pages)} صفحه (از ${fa(all.length)} رکورد).`) },
+    import: when(writes && canCreate && config.importFile, () => fileInput.current?.click()),
+    // Ticked rows export exactly themselves; a row that only has the focus does not narrow the export.
+    export: { run: () => exportRows(checkedRows.length > 0 ? checkedRows : shown) },
+    design: { run: () => toPrint(null, null) },
+    help: {
+      run: () => setToast('دوبار کلیک: ویرایش. با نگه داشتن Alt یا Ctrl کلید هر دکمه نمایش داده می‌شود.'),
+    },
+  };
+
   return (
     <div className="sc ls" ref={root}>
       <span className="crumb">{config.crumb}</span>
@@ -578,17 +608,7 @@ export function RecordList<R extends RecordRow>({
           ) : null}
         </div>
         <div className="grow" />
-        <button type="button" className="btn" {...keyProps('طراحی چاپ', 'designPrint')} onClick={() => toPrint(null, null)}>
-          <Icon name="print" size={17} />
-          طراحی چاپ
-        </button>
         {config.headerActions?.(writes)}
-        {canCreate ? (
-          <button type="button" className="btn pri" {...keyProps('جدید', 'new')} disabled={!writes} onClick={create}>
-            <Icon name="plus" size={17} stroke={2} />
-            جدید
-          </button>
-        ) : null}
       </div>
 
       {data && !writes ? (
@@ -640,25 +660,22 @@ export function RecordList<R extends RecordRow>({
           </div>
 
           <div className="tools">
+            <Toolbar
+              kind="list"
+              label="ابزار فهرست"
+              actions={toolActions}
+              extra={config.selectionActions?.(targets, writes).map((action) => (
+                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
+              ))}
+            />
+          </div>
+          <div className="selection-line">
             {targets.length > 0 ? (
-              <div role="toolbar" aria-label="عملیات روی انتخاب‌شده‌ها" className="selection">
+              <>
                 <b>{fa(targets.length)} انتخاب‌شده</b>
-                <span className="sep" />
-                {barButton(writes && canEdit ? 'ویرایش' : 'مشاهده', writes && canEdit ? 'edit' : 'eye', () => targets[0] && open(targets[0].id), 'edit')}
-                {writes && canCreate && config.copy ? barButton('رونوشت', 'copy', () => targets[0] && copy(targets[0]), 'copy') : null}
-                {config.selectionActions?.(targets, writes).map((action) => (
-                  <span key={action.label}>{barButton(action.label, action.icon, action.run)}</span>
-                ))}
-                {writes && canDeactivate
-                  ? statusChoices.map((choice) => (
-                      <span key={choice.value}>{barButton(choice.label, choice.icon, () => askStatus(targets, choice.value), statusShortcut[choice.value])}</span>
-                    ))
-                  : null}
-                {writes && canDelete ? barButton('حذف', 'trash', () => setDeleting(targets), 'delete', true) : null}
-                <div className="grow" />
                 <button
                   type="button"
-                  className="ib"
+                  className="tb"
                   title="لغو انتخاب"
                   aria-label="لغو انتخاب"
                   onClick={() => {
@@ -666,42 +683,11 @@ export function RecordList<R extends RecordRow>({
                     setPicked(null);
                   }}
                 >
-                  <Icon name="x" size={17} />
+                  <Icon name="x" size={15} />
                 </button>
-              </div>
+              </>
             ) : (
-              <div role="toolbar" aria-label="ابزار فهرست" className="plain">
-                <button type="button" className="ib" {...keyProps('فیلتر پیشرفته', 'advancedFilter')} onClick={() => toggleDrawer('filter')}>
-                  <Icon name="filter" size={17} />
-                  فیلتر پیشرفته<span className="n">{filterOn ? fa(live.length) : 'خاموش'}</span>
-                </button>
-                <button type="button" className="ib" {...keyProps('ستون‌ها', 'columns')} onClick={() => toggleDrawer('cols')}>
-                  <Icon name="columns" size={17} />
-                  ستون‌ها
-                </button>
-                <span className="hint">دوبار کلیک روی ردیف: ویرایش</span>
-                <div className="grow" />
-                {tool('بارگذاری مجدد', 'reload', () => {
-                  reload();
-                  setToast('فهرست دوباره بارگذاری شد.');
-                }, 'reload')}
-                {tool('دریافت اطلاعات از تغییرات', 'bell', receiveChanges, 'changes')}
-                {tool('خروجی Excel', 'export', () => exportRows(shown), 'export')}
-                {tool('ردیف فیلتر ستون‌ها', 'filter', () => setFilterRow(!filterRow), 'filterRow', filterRow)}
-                {tool('انتخاب همه برای عملیات گروهی', 'check', () => setChecked(new Set(shown.map((row) => row.id))), 'selectAll')}
-                {writes && canDeactivate ? tool('فعال یا غیرفعال کردن', 'ban', () => setToast('ابتدا ردیف‌ها را انتخاب کنید.'), 'statusToggle') : null}
-                {tool('تعداد رکوردها و صفحات', 'info', () => setToast(`${fa(shown.length)} رکورد در ${fa(pages)} صفحه (از ${fa(all.length)} رکورد).`), 'count')}
-                {writes && canCreate && config.importFile ? tool('دریافت از Excel', 'import', () => fileInput.current?.click(), 'import') : null}
-                {tool('چاپ', 'print', () => toggleDrawer('print'), 'print')}
-                <span className="sep" />
-                {tool('باز و بسته کردن گروه‌ها', 'groups', () => {
-                  if (group.length === 0) return setToast('ابتدا یک ستون را برای گروه‌بندی بکشید.');
-                  const closeAll = shown.some((row) => !folded[groupKey(row)]);
-                  setFolded(Object.fromEntries(shown.map((row) => [groupKey(row), closeAll])));
-                }, 'groups')}
-                {tool('نمای فشرده', 'dense', () => setDense(!dense), 'dense', dense)}
-                {tool('نمای کارتی', 'cards', () => setCardMode(!cardMode), 'cards', cardMode)}
-              </div>
+              <span className="hint">دوبار کلیک روی ردیف: ویرایش</span>
             )}
           </div>
 
