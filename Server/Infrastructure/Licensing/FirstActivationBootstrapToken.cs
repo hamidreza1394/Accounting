@@ -82,7 +82,11 @@ public sealed class FirstActivationBootstrapToken(IOptions<FirstActivationOption
 
                 var directory = Path.GetDirectoryName(path)!;
                 Directory.CreateDirectory(directory);
-                var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+                // System.Convert and System.Security.Cryptography.RandomNumberGenerator are spelled
+                // out on purpose: the repository's own global-namespace Convert class shadows the
+                // BCL one, and implicit usings do not cover cryptography.
+                var token = System.Convert.ToBase64String(
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
                 File.WriteAllText(path, token);
                 RestrictFile(path);
                 HardenWindowsAcl(path);
