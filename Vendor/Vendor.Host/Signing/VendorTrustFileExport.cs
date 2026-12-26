@@ -62,17 +62,15 @@ public static class VendorTrustFileExport
             var content = Build(configuration);
             if (content is null)
             {
-                File.Delete(path);
+                // A missing folder means nothing was ever exported there.
+                if (File.Exists(path))
+                    File.Delete(path);
                 logger.LogWarning("vendor-trust.json was not written and any earlier copy was removed: a public key set is missing or invalid.");
                 return;
             }
 
             Write(path, content);
             logger.LogInformation("The vendor public keys were written to {Path}.", path);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // Nothing was exported there before, so there is nothing to remove.
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                               or ArgumentException or NotSupportedException)

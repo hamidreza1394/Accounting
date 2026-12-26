@@ -94,8 +94,14 @@ public sealed class VendorTrustFileExportTests
     public void ACompressedPoint_IsNeverExported()
     {
         var values = Trust();
-        using var key = ECDsa.Create(ECCurve.NamedCurves.brainpoolP256r1);
-        values[$"Licensing:TrustedSigningKeys:license-1:{Spki}"] = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var point = key.ExportParameters(false).Q;
+        byte[] compressed =
+        [
+            .. Convert.FromHexString("3039301306072A8648CE3D020106082A8648CE3D030107032200"),
+            (byte)(2 + (point.Y![^1] & 1)), .. point.X!
+        ];
+        values[$"Licensing:TrustedSigningKeys:license-1:{Spki}"] = Convert.ToBase64String(compressed);
 
         Assert.Null(VendorTrustFileExport.Build(Configuration(values)));
     }
