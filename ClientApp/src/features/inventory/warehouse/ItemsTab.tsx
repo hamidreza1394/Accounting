@@ -342,7 +342,12 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
                     onChange={(event) => {
                       const next = new Set(hidden);
                       if (event.target.checked) next.delete(id);
-                      else next.add(id);
+                      else {
+                        next.add(id);
+                        // A search left on the column that is going away would match no completed
+                        // row at all; the search returns to all columns.
+                        if (find?.column === label) setFind(null);
+                      }
                       setHidden(next);
                     }}
                   />

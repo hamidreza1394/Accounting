@@ -92,8 +92,16 @@ function reconcile(draft: UnitDraft, sent: UnitDraft, stored: UnitDetail): UnitD
     if (!before) notes.push(note);
     else if (note.title !== before.title || note.text !== before.text || note.isPinned !== before.isPinned) {
       // Changed since the attempt: it goes onto its stored copy, or is kept as a note of its own.
-      if (match) notes[notes.indexOf(match)] = { ...match, title: note.title, text: note.text, isPinned: note.isPinned };
-      else notes.push(note);
+      // Only the fields the user really changed are written, so what a colleague set in between
+      // (a pin, say) survives the recovery instead of being overwritten from the stale attempt.
+      if (match) {
+        notes[notes.indexOf(match)] = {
+          ...match,
+          ...(note.title !== before.title ? { title: note.title } : {}),
+          ...(note.text !== before.text ? { text: note.text } : {}),
+          ...(note.isPinned !== before.isPinned ? { isPinned: note.isPinned } : {}),
+        };
+      } else notes.push(note);
     }
   }
   const later = draft.messages.filter((message) => !sent.messages.some((other) => other.key === message.key));
@@ -164,6 +172,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>('main');
   const [attempt, setAttempt] = useState(0);
+  /** Bumped when a write that leaves the row version unchanged (attachments) still wrote history. */
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [dialog, setDialog] = useState<'delete' | null>(null);
   const [message, setMessage] = useState('');
@@ -175,6 +185,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   /** Names the record a create makes, so it can be found again when the answer is lost. */
   const createId = useRef(newUploadId());
   const createSent = useRef(false);
+  /** Set when reading the record is refused (a user without the view permission), so recovery knows the read can never succeed. */
+  const detailReadForbidden = useRef(false);
   /** Every payload sent with this create id; recovery matches the stored record to the attempt that actually won. */
   const sentDrafts = useRef<UnitDraft[]>([]);
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
@@ -235,6 +247,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         if (controller.signal.aborted) return;
         setOptions(next);
         if (!record) return;
+        if (record.periodId !== openedPeriod.current) {
+          // Another tab moved the context between the two reads, so the record answers in another
+          // period than the form's own: it is not adopted, and the save would be refused anyway.
+          setErrors([contextChangedMessage]);
+          return;
+        }
         if (latestDraft.current !== draftAtStart) setMessage(unitText.refreshKeptEdits);
         else rebase(record);
       })
@@ -261,7 +279,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       },
     );
     return () => controller.abort();
-  }, [unitId, version, failed]);
+    // historyAttempt: an attachment save writes history without changing the row version, so the
+    // version alone would leave the history of a successful attachment sync stale.
+  }, [unitId, version, historyAttempt, failed]);
 
   const closeThisTab = useCallback(() => {
     const own = tabs?.state.tabs.find((entry) => entry.key === tabKey);
@@ -358,9 +378,16 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
       const known = unitId ?? detail?.id ?? null;
+      detailReadForbidden.current = false;
       const findCreated = () =>
         loadUnit(createId.current).catch((error: unknown) => {
           if (error instanceof ApiError && (error.status === 404 || error.problemCode === 'storage_not_found')) return null;
+          if (error instanceof ApiError && error.status === 403) {
+            // Reading needs the view permission; a user without it can never look the record up,
+            // and the answers below decide from what the server itself says instead.
+            detailReadForbidden.current = true;
+            return null;
+          }
           throw error;
         });
       /** Takes over the record an unanswered create stored; null when the rest of the save must wait. */
@@ -410,6 +437,24 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           // The first attempt was stored after all; if it is not to be found, it was removed since.
           const earlier = await findCreated();
           if (!earlier) {
+            if (detailReadForbidden.current) {
+              // A user without the view permission cannot read the stored record, but the server has
+              // just confirmed it by this create id: nothing is duplicated, so the form lets the
+              // stored unit go and opens blank instead of looping on a refusal it cannot pass.
+              storageChanged();
+              createId.current = newUploadId();
+              createSent.current = false;
+              sentDrafts.current = [];
+              const value = blankDraft();
+              setDraft(value);
+              setBaseline(value);
+              setPending([]);
+              setRemoved([]);
+              setGeneration((current) => current + 1);
+              setSaved(true);
+              setMessage(unitText.storedUnread);
+              return;
+            }
             setStale('gone');
             return;
           }
@@ -447,6 +492,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           setFailure(problems[0] ?? null);
           return;
         }
+        // The attachments and their history entries are stored without a new row version, so the
+        // history is read again even though the version the form already has is still current.
+        setHistoryAttempt((current) => current + 1);
       }
       if (unitId) {
         show(hasFiles ? await loadUnit(unitId) : result);

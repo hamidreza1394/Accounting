@@ -795,3 +795,23 @@ describe('ItemsTab on a read-only warehouse', () => {
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
   });
 });
+
+describe('ItemsTab search and its columns', () => {
+  it('returns the search to all columns when the searched column is hidden', async () => {
+    const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: 'الف', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    const user = userEvent.setup();
+    render(<ItemsTab items={[item]} change={() => undefined} readOnly={false} openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+
+    await user.click(screen.getByRole('button', { name: 'جستجو در کالاهای انبار' }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'الف');
+    await user.selectOptions(screen.getByLabelText('ستون جستجو'), 'محل');
+    expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
+
+    // Hiding the column the search is on must not hide every completed row with it.
+    await user.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await user.click(screen.getByRole('checkbox', { name: 'محل' }));
+
+    expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
+    expect(screen.queryByText('ردیفی با این جستجو پیدا نشد.')).toBeNull();
+  });
+});

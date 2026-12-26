@@ -443,6 +443,76 @@ describe('recovering a create whose attempts differ only in their messages', () 
     expect((screen.getByLabelText('عنوان اختصار') as HTMLInputElement).value).toBe('kg');
     expect(screen.getByText(unitText.storedEarlier)).toBeTruthy();
   });
+
+  it('lets a user who may only create finish once the server confirms the create', async () => {
+    let createId = '';
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        if (!createId) {
+          createId = (body as { createId: string }).createId;
+          throw new TypeError('network');
+        }
+        // The record is stored under this create id; reading it is refused to this user.
+        return { status: 409, body: { detail: 'inventory_unit_already_created' } };
+      },
+    });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await screen.findByRole('alert');
+
+    // From here the user can create but never read: the lookup answers 403.
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === `/api/v1/inventory/units/${createId}`
+        ? new Response(JSON.stringify({ detail: 'unit_view_required' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+        : api(input as string, init)));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The server's own answer proves the record is stored; the form lets it go and opens blank
+    // instead of looping on a refusal the retry can never pass. Nothing is sent twice.
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('ثبت شده است'));
+    expect((screen.getByLabelText(/^عنوان \*/) as HTMLInputElement).value).toBe('');
+    expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+  });
+
+  it('keeps a field a colleague set on a note the user renamed during recovery', async () => {
+    let createId = '';
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        throw new TypeError('network');
+      },
+    });
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.type(await screen.findByLabelText('عنوان یادداشت'), 'یادداشت اول');
+    await userEvent.click(screen.getByRole('button', { name: 'افزودن یادداشت' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await screen.findByRole('alert');
+
+    // A colleague pinned the stored note while the answer was lost; the user only renames it.
+    const theirs = { id: 'n1', title: 'یادداشت اول', text: '', isPinned: true, author: 'همکار', createdAtUtc: '2026-12-01T08:00:00Z' };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === `/api/v1/inventory/units/${createId}`
+        ? new Response(JSON.stringify({ ...detail, id: createId, notes: [theirs] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : api(input as string, init)));
+    await userEvent.click(screen.getByRole('button', { name: 'ویرایش یادداشت یادداشت اول' }));
+    await userEvent.clear(screen.getByLabelText('عنوان یادداشت'));
+    await userEvent.type(screen.getByLabelText('عنوان یادداشت'), 'یادداشت دوم');
+    await userEvent.click(screen.getByRole('button', { name: 'ثبت تغییر یادداشت' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // Recovery keeps the pin: only the title the user really changed is written onto the stored note.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'برداشتن سنجاق' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'برداشتن سنجاق' }).getAttribute('aria-pressed')).toBe('true');
+  });
 });
 
 describe('exporting a long selection', () => {

@@ -808,7 +808,7 @@ public static partial class StorageCenterEndpoints
 		unit.StatusReason = reason;
 		unit.UpdatedAtUtc = now;
 		unit.UpdatedByUserId = scope.UserId;
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, null, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
@@ -870,7 +870,7 @@ public static partial class StorageCenterEndpoints
 		unit.NormalizedName = unit.Id.ToString("N");
 		unit.UpdatedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
 		unit.UpdatedByUserId = scope.UserId;
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, null, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
@@ -1076,7 +1076,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid(errors.Take(20).ToList());
 		}
 
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, null, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
@@ -1200,7 +1200,7 @@ public static partial class StorageCenterEndpoints
 		database.UnitOfMeasureUploads.Add(recorded);
 		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentAdded", now,
 			[new FieldChange("پیوست‌ها", string.Empty, fileName)]);
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, null, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
@@ -1255,7 +1255,7 @@ public static partial class StorageCenterEndpoints
 		database.UnitOfMeasureAttachments.Remove(file);
 		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
-		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		if (await TrySaveUnitAsync(database, scope, null, cancellationToken) is { } failure)
 		{
 			return failure;
 		}
