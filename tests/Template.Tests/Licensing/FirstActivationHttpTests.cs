@@ -566,9 +566,11 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
         // Later runs: license validated locally, login reachable without any import request.
         var login = await client.GetAsync("/Account/Login");
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        // The bootstrap window is closed now (the credential was consumed), so the state answers
+        // the minimal phase-free payload and the fallback page stays reachable without a token.
         var state = JsonDocument.Parse(await (await client.GetAsync("/api/v1/licensing/activation/state"))
             .Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("completed", state.GetProperty("phase").GetString());
+        Assert.True(state.GetProperty("bootstrapWindowClosed").GetBoolean());
 
         // Anonymous status no longer leaks license identifiers.
         var status = await (await client.GetAsync("/api/v1/licensing/status")).Content.ReadAsStringAsync();
@@ -1143,7 +1145,9 @@ public sealed class FirstActivationHistoryNoSqlHttpTests : IClassFixture<Activat
 
         var state = JsonDocument.Parse(await (await client.GetAsync("/api/v1/licensing/activation/state"))
             .Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("completed", state.GetProperty("phase").GetString());
+        // The bootstrap window is closed (history exists), so the phase-free minimal payload answers
+        // and the fallback page remains reachable; the anonymous POST stays closed by the phase rule.
+        Assert.True(state.GetProperty("bootstrapWindowClosed").GetBoolean());
 
         // A structurally valid (fully signed) bundle is still refused by the phase rule and writes nothing.
         var post = await _factory.PostActivationAsync(client, _factory.Material.Bundle());

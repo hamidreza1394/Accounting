@@ -51,7 +51,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             var mistake = await CreateCustomer("Entered By Mistake");
             var recorded = await CreateCustomer("Customer With Records");
-            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/installations/",
                 new { customerId = recorded.Id, name = "install", environment = "Production", deploymentType = "Dedicated" }, token, ct))
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
@@ -137,13 +137,6 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         await CreateDatabaseAsync(baseConnection, databaseName, ct);
         try
         {
-            await MigrateSetupDatabaseAsync(factory, ct);
-            var adminName = await SeedSetupUserAsync(factory, "custarc-full-", SetupAdminPermissions);
-            var readerName = await SeedSetupUserAsync(factory, "custarc-reader-", [VendorPermissionCatalog.CustomersRead]);
-            var installerName = await SeedSetupUserAsync(factory, "custarc-inst-",
-                [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.InstallationsManage,
-                 VendorPermissionCatalog.InstallationsRead, VendorPermissionCatalog.LicensesIssue,
-                 VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview]);
             // Revocation of an archived customer's license must keep working, so the archive host
             // gets a real offline-revocation signer plus its trust entry (otherwise the decision
             // fails closed for the wrong reason).
@@ -158,6 +151,13 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 webHost.UseSetting("OfflineRevocationSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64",
                     Convert.ToBase64String(revocationKey.ExportSubjectPublicKeyInfo()));
             });
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminName = await SeedSetupUserAsync(factory, "custarc-full-", SetupAdminPermissions);
+            var readerName = await SeedSetupUserAsync(factory, "custarc-reader-", [VendorPermissionCatalog.CustomersRead]);
+            var installerName = await SeedSetupUserAsync(factory, "custarc-inst-",
+                [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.InstallationsManage,
+                 VendorPermissionCatalog.InstallationsRead, VendorPermissionCatalog.LicensesIssue,
+                 VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview]);
             using var admin = CreateSetupClient(factory);
             var adminToken = await SignInForSetupAsync(factory, admin, adminName, ct);
             using var reader = CreateSetupClient(factory, "198.51.100.12");
@@ -402,8 +402,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var archivedTarget = await Seed();
             using (var response = await Archive(admin, adminToken, archivedTarget.Customer.Id))
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-            var freshRowVersion = Convert.ToBase64String(new byte[8]);
-            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/",
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/licenses/",
                 new
                 {
                     customerId = archivedTarget.Customer.Id, installationId = archivedTarget.Installation.Id,
@@ -411,10 +410,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     subsystems = new[] { "finance" }, validFromUtc = DateTimeOffset.UtcNow
                 }, adminToken, ct))
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
-            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/installations/",
                 new { customerId = archivedTarget.Customer.Id, name = "late", deploymentType = "Dedicated" }, adminToken, ct))
                 await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
-            using (var response = await PostWithTokenAsync(client, "/api/vendor/provisioning-requests",
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/provisioning-requests",
                 new
                 {
                     requestId = Guid.NewGuid(), customerId = archivedTarget.Customer.Id,

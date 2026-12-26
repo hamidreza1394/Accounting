@@ -79,15 +79,26 @@ public static class LicensingActivationEndpoints
         // local first activation (D-171); the per-client activation rate limit still applies to all.
         if (!IsLocalRequest(context))
             return TypedResults.Ok(new { localClient = false });
-        // D-171: loopback alone cannot exclude a same-host forwarder, so a local request must also
-        // present the one-time bootstrap credential; without it the endpoint fails closed and never
-        // reaches the shared limiter or the activation state.
+        var state = await service.GetStateAsync(cancellationToken);
+        if (state.Phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+        {
+            // The anonymous bootstrap window is closed: the credential was consumed with the first
+            // administrator and the public /api/v1/licensing/status gate already publishes this
+            // fact without credentials, so the minimal phase-free answer leaks nothing new. This
+            // keeps the operator's fallback page (import + gate-admitted sign-in link) reachable
+            // on a completed installation without a token that no longer exists (D-171).
+            return TypedResults.Ok(new { localClient = true, bootstrapWindowClosed = true });
+        }
+
+        // D-171: loopback alone cannot exclude a same-host forwarder, so an OPEN bootstrap window
+        // is only ever described to the caller that presents the one-time credential; the phase is
+        // never revealed without it, the shared limiter stays behind the credential, and the page
+        // renders the credential gate until the operator types the file's content.
         if (!bootstrapToken.TryEnsure() ||
             !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
             return Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden);
         if (!globalLimiter.TryAcquire())
             return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
-        var state = await service.GetStateAsync(cancellationToken);
         return TypedResults.Ok(new
         {
             phase = state.Phase switch
