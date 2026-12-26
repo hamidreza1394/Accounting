@@ -741,6 +741,70 @@ public sealed class LoginAuthenticationTests
 	}
 
 	[Fact]
+	public async Task DevelopmentBypassCompanyLogin_UnlicensedButEffectiveDevAccess_SucceedsWithRealCredentials()
+	{
+		// D-169: the Development bypass is effective runtime access, not a license state. A
+		// company account with valid credentials/membership signs in on such a host exactly as
+		// before; authentication itself is unchanged (the wrong-password case below still fails).
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Unlicensed,
+			"Dedicated",
+			null,
+			"license_missing",
+			null,
+			DateTimeOffset.UtcNow,
+			DevelopmentTestBypassEnabled: true);
+		Assert.Equal(Infrastructure.Licensing.LicenseRuntimeState.Unlicensed, snapshot.State);
+		Assert.Null(snapshot.ValidatedPayload);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		harness.AddUser(
+			username: "dev-bypass-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "dev-bypass-user",
+			password: "Correct-Password-1");
+
+		await model.OnPostAsync();
+
+		Assert.Equal(1, harness.Authentication.SignInCount);
+		Assert.Single(harness.Database.UserSessions);
+		Assert.Single(harness.Database.LoginLogs);
+	}
+
+	[Fact]
+	public async Task DevelopmentBypassCompanyLogin_WrongPassword_StillFailsAuthentication()
+	{
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Unlicensed,
+			"Dedicated",
+			null,
+			"license_missing",
+			null,
+			DateTimeOffset.UtcNow,
+			DevelopmentTestBypassEnabled: true);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		harness.AddUser(
+			username: "dev-bypass-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "dev-bypass-user",
+			password: "Wrong-Password-1");
+
+		var result = await model.OnPostAsync();
+
+		// Effective Development access never substitutes for credential verification.
+		Assert.IsType<PageResult>(result);
+		Assert.Equal(0, harness.Authentication.SignInCount);
+		Assert.Empty(harness.Database.UserSessions);
+		var messages = harness.GetMessages(type: PageError);
+		Assert.Contains(Resources.Messages.Errors.InvalidUsernameOrPassword, messages!);
+	}
+
+	[Fact]
 	public async Task RestrictedCloudCompanyLogin_IsDeniedBeforeSessionPersistence()
 	{
 		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(

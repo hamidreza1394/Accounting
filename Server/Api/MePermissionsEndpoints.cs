@@ -99,11 +99,15 @@ public static class MePermissionsEndpoints
                 module.SubsystemCode,
                 module.IsLicenseEntitled,
                 module.IsActivatedInCompany,
-                module.IsEffectivelyEnabled))
+                module.IsEffectivelyEnabled,
+                module.IsDevelopmentBypassAccessible))
             .ToArray();
 
+        // D-169: the UI hint follows effective runtime access — license-effective enablement OR
+        // the separate Development bypass access — while each row above keeps reporting the
+        // persisted activation and the actual entitlement truthfully.
         var enabledModules = modules
-            .Where(module => module.IsEffectivelyEnabled)
+            .Where(module => module.IsEffectivelyEnabled || module.IsDevelopmentBypassAccessible)
             .Select(module => module.SubsystemCode)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -138,9 +142,13 @@ public sealed record MeCompanyPermissionsResponse(
 /// <summary>
 /// Non-sensitive per-module projection for the active work-context company. Intentionally omits
 /// administrative metadata (<c>UpdatedByUserId</c>, <c>ChangeReason</c>, <c>RowVersion</c>, <c>DenyCode</c>).
+/// D-169: <see cref="IsDevelopmentBypassAccessible"/> is effective Development runtime access,
+/// separate from persisted activation (<see cref="IsActivatedInCompany"/>) and license-effective
+/// enablement (<see cref="IsEffectivelyEnabled"/>).
 /// </summary>
 public sealed record MeCompanyModuleStatusResponse(
     string SubsystemCode,
     bool IsLicenseEntitled,
     bool IsActivatedInCompany,
-    bool IsEffectivelyEnabled);
+    bool IsEffectivelyEnabled,
+    bool IsDevelopmentBypassAccessible = false);

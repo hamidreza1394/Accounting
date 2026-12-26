@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { parseCurrentPermissions } from './types';
 
-const row = (code: string, entitled: boolean, activated: boolean) => ({
+const row = (code: string, entitled: boolean, activated: boolean, bypassAccessible = false) => ({
   subsystemCode: code,
   isLicenseEntitled: entitled,
   isActivatedInCompany: activated,
   isEffectivelyEnabled: entitled && activated,
+  isDevelopmentBypassAccessible: bypassAccessible,
 });
 const body = (company: Record<string, unknown>) => ({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [], ...company } });
 
@@ -17,10 +18,30 @@ describe('parseCurrentPermissions: modules', () => {
     }));
     expect(parsed.company?.enabledModules).toEqual(['finance']);
     expect(parsed.company?.modules).toEqual([
-      { subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true },
-      { subsystemCode: 'sales', isLicenseEntitled: true, isActivatedInCompany: false, isEffectivelyEnabled: false },
-      { subsystemCode: 'treasury', isLicenseEntitled: false, isActivatedInCompany: true, isEffectivelyEnabled: false },
+      { subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true, isDevelopmentBypassAccessible: false },
+      { subsystemCode: 'sales', isLicenseEntitled: true, isActivatedInCompany: false, isEffectivelyEnabled: false, isDevelopmentBypassAccessible: false },
+      { subsystemCode: 'treasury', isLicenseEntitled: false, isActivatedInCompany: true, isEffectivelyEnabled: false, isDevelopmentBypassAccessible: false },
     ]);
+  });
+
+  it('reads the separate D-169 Development bypass flag without rewriting persisted activation', () => {
+    const parsed = parseCurrentPermissions(body({
+      enabledModules: ['finance'],
+      modules: [row('finance', false, false, true)],
+    }));
+    expect(parsed.company?.modules).toEqual([
+      { subsystemCode: 'finance', isLicenseEntitled: false, isActivatedInCompany: false, isEffectivelyEnabled: false, isDevelopmentBypassAccessible: true },
+    ]);
+  });
+
+  it('treats a malformed Development bypass flag as absent instead of enabling anything', () => {
+    const parsed = parseCurrentPermissions(body({
+      enabledModules: ['finance'],
+      modules: [{ subsystemCode: 'finance', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true, isDevelopmentBypassAccessible: 'yes' }],
+    }));
+    // Malformed rows are dropped as a whole (the pre-existing fail-closed contract):
+    // a non-boolean bypass flag can never smuggle a module through the row check.
+    expect(parsed.company?.modules).toBeNull();
   });
 
   it('yields null (fail-closed) for an old server response without the module fields', () => {

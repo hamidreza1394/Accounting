@@ -171,7 +171,7 @@ describe('company permission hints: modules', () => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
-  const row = (subsystemCode: string, isEffectivelyEnabled: boolean) => ({ subsystemCode, isLicenseEntitled: true, isActivatedInCompany: isEffectivelyEnabled, isEffectivelyEnabled });
+  const row = (subsystemCode: string, isEffectivelyEnabled: boolean, isDevelopmentBypassAccessible = false) => ({ subsystemCode, isLicenseEntitled: true, isActivatedInCompany: isEffectivelyEnabled, isEffectivelyEnabled, isDevelopmentBypassAccessible });
 
   it('exposes the effectively enabled module codes', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [row('finance', true), row('sales', false)] })));
@@ -182,6 +182,13 @@ describe('company permission hints: modules', () => {
 
   it('never enables a module whose modules[] row says it is not effectively enabled (fail-closed on disagreement)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance', 'sales'], modules: [row('finance', true), row('sales', false)] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toEqual(['finance']);
+  });
+
+  it('exposes a module accessible only through the separate D-169 Development bypass flag', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [row('finance', false, true)] })));
     const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
     await waitFor(() => expect(result.current.access.status).toBe('ready'));
     expect(result.current.access.enabledModules).toEqual(['finance']);
