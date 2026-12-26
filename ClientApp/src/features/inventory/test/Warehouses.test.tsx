@@ -475,51 +475,101 @@ describe('WarehouseForm items', () => {
     expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
   });
 
-  it('keeps the blank rows of two places apart', async () => {
+  it('keeps the place badge aligned with a row while its location is being edited', async () => {
     const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
     await openItems(user);
     const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
-    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
-    const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
-    await place(/^الف\s*[۰-۹]/);
-    await add();
-    await place(/^ب\s*[۰-۹]/);
-    await add();
-    await place(/^همهٔ کالاهای انبار/);
-    expect(warnings()).toHaveLength(2);
+    const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
 
-    // Removing one blank row (the selected one) must leave the other.
-    await place(/^ب\s*[۰-۹]/);
-    await user.click(screen.getByRole('textbox', { name: 'محل ردیف جدید' }));
-    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
-    await place(/^همهٔ کالاهای انبار/);
-    expect(warnings()).toHaveLength(1);
+    await place(/^الف\\s*[۰-۹]/);
+    await user.click(screen.getByText('پیچ'));
+    const location = screen.getByRole('textbox', { name: 'محل پیچ' });
+    await user.clear(location);
+    await user.type(location, 'ب');
+
+    // The row remains visible in «الف» until the editor is left, so its badge counts it too.
+    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۱');
+    await user.tab();
+    expect(badge(/^الف\\s*[۰-۹]/)).toContain('۰');
   });
 
-  it('does not move the selection to another blank row when the selected one leaves the place', async () => {
+  it('lists its unfinished row in every place and refuses a second one', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => screen.getByRole('button', { name: 'افزودن کالا' }) as HTMLButtonElement;
+    const blanks = () => screen.queryAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(add());
+
+    // One unfinished row is enough, so a second blank row is refused while it blocks saving.
+    expect(add().disabled).toBe(true);
+    await place(/^ب\s*[۰-۹]/);
+    expect(blanks()).toHaveLength(1);
+    await place(/^همهٔ کالاهای انبار/);
+    expect(blanks()).toHaveLength(1);
+
+    // Removing it frees the command again.
+    await place(/^ب\s*[۰-۹]/);
+    await user.click(blanks()[0]!);
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(blanks()).toHaveLength(0);
+    expect(add().disabled).toBe(false);
+  });
+
+  it('keeps the selection on the unfinished row after its place changes', async () => {
     const { user } = show([item({ location: 'الف' })]);
     await openItems(user);
     const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
-    const add = () => user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
-    const places = () => screen.getAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
-    // One blank row without a place, then one of place «ب»: both are listed under «ب».
-    await place(/^الف\s*[۰-۹]/);
-    await add();
+    const blanks = () => screen.queryAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
     await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
     await user.type(screen.getByLabelText('نام محل'), 'ب{Enter}');
-    await add();
     await place(/^الف\s*[۰-۹]/);
-    await user.clear(places()[0]!);
-    await user.tab();
-    await place(/^ب\s*[۰-۹]/);
-    expect(places().map((input) => input.value)).toEqual(['', 'ب']);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    expect(blanks().map((input) => input.value)).toEqual(['الف']);
 
-    await user.type(places()[0]!, 'ج');
+    await user.clear(blanks()[0]!);
+    await user.type(blanks()[0]!, 'ج');
     await user.tab();
 
-    // The first row now belongs to «ج»; the delete command must not fall on the other one.
-    expect(places().map((input) => input.value)).toEqual(['ب']);
-    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    // The row stays on screen because it blocks saving, so the selection stays on it and the command removes that row.
+    expect(blanks().map((input) => input.value)).toEqual(['ج']);
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(blanks()).toHaveLength(0);
+    expect(screen.getByRole('checkbox', { name: 'پیچ' })).toBeTruthy();
+  });
+
+  it('never hides an unfinished row of another place, so the row that blocks saving can be found', async () => {
+    const { api, user } = show([item({ location: 'الف' })]);
+    // A change of its own, so removing the unfinished row leaves something to save.
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), ' دیگر');
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
+    const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+
+    // The new row belongs to «الف»; the badge counts what the place shows, and every view lists the row.
+    expect(warnings()).toHaveLength(1);
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۲');
+    expect((screen.getByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement).value).toBe('الف');
+
+    // Saving names the row it refuses, and the row itself is on screen to be completed or removed.
+    await user.click(save());
+    expect((await screen.findByRole('alert')).textContent).toContain('ردیف ناقص');
+    expect(sent(api, 'PUT')).toHaveLength(0);
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(1);
+    await place(/^الف\s*[۰-۹]/);
+    expect(warnings()).toHaveLength(1);
+    await user.click(screen.getByRole('textbox', { name: 'محل ردیف جدید' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(warnings()).toHaveLength(0);
+
+    // Removing it lets the same save through.
+    await user.click(save());
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
   });
 
   it('selects and clears only the rows the search shows', async () => {
@@ -735,11 +785,13 @@ describe('exporting a long filtered list', () => {
 
 describe('ItemsTab on a read-only warehouse', () => {
   it('adds, removes and picks nothing', () => {
-    const blank = { productId: '', code: '', name: '', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
-    render(<ItemsTab items={[blank]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+    const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    render(<ItemsTab items={[item]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
 
     expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
   });
 });

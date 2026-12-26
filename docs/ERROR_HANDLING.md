@@ -55,7 +55,10 @@
 | ۱۱۰۵، ۹۰۰۲ | `database_disk_full` |
 | ۰ (کلاس ≥ ۲۰) | `database_unavailable` |
 | ۱۲۰۵ | `concurrency_conflict` (deadlock — گذرا و retryable) |
+| ۵۱۴۰۱ | `database_busy` (قفل برنامه‌ای در انتظار به پایان رسید؛ تراکنش برگشت خورده است — گذرا و retryable) |
 | ۲۶۰۱، ۲۶۲۷ | `unique_constraint_conflict` (تکراری — توضیح‌پذیر، غیرقابل Retry خودکار) |
+
+`۵۱۴۰۱` شمارهٔ خطای خودِ این کد‌بیس است، نه SQL Server: `sp_getapplock` در `UnitEndpoints` (کپی یک‌بارهٔ واحدها در نخستین نوشتن دوره) وقتی در مهلت مقرر (۱۵ ثانیه) قفل نمی‌گیرد آن را `THROW` می‌کند. چون تراکنش کامل برگشت خورده و هیچ چیز نوشته نشده، پاسخ 503 `database_busy` با `Retry-After` است و تکرار درست است.
 
 ### نگاشت استثنائات (`ErrorClassifier`)
 
@@ -90,7 +93,7 @@
 
 ### قواعد retry
 
-فقط خطاهای گذرا retryable: `network_unreachable`، `network_timeout`، `database_unavailable`، `database_timeout`، `database_connection_closed`، `concurrency_conflict` (deadlock). موارد دیگر **قابل‌تلاش نیستند**: `unique_constraint_conflict` (تکراری)، احراز هویت، مجوز، پیکربندی، فایل‌سیستم، دیسک پر، مهاجرت، اعتبارسنجی.
+فقط خطاهای گذرا retryable: `network_unreachable`، `network_timeout`، `database_unavailable`، `database_timeout`، `database_busy` (انتظار قفل برنامه‌ای)، `database_connection_closed`، `concurrency_conflict` (deadlock). موارد دیگر **قابل‌تلاش نیستند**: `unique_constraint_conflict` (تکراری)، احراز هویت، مجوز، پیکربندی، فایل‌سیستم، دیسک پر، مهاجرت، اعتبارسنجی.
 
 ## سیاست لاگ و حریم خصوصی (لاگ‌گر Safe)
 

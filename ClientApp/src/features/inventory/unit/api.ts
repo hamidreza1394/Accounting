@@ -222,7 +222,10 @@ export function codeBitmap(codes: readonly number[]): string {
     while (bytes.length <= at) bytes.push(0);
     bytes[at] = bytes[at]! | (1 << (bit % 8));
   }
-  const text = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  // Built in pieces: one spread of a long bitmap would pass more arguments than an engine accepts.
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 4096) binary += String.fromCharCode(...bytes.slice(at, at + 4096));
+  const text = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${first}.${text}`;
 }
 

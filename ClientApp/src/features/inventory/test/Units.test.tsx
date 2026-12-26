@@ -43,6 +43,19 @@ describe('UnitsPage', () => {
   });
 });
 
+describe('UnitForm for a user who may only create', () => {
+  it('opens with the form metadata and needs nothing the view permission grants', async () => {
+    stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
+    inRouter(<UnitForm unitId={null} canCreate canEdit={false} canDeactivate={false} canDelete={false} onUnauthenticated={() => true} />);
+    await screen.findByLabelText(/^عنوان \*/);
+
+    // The next code comes from the options answer alone: no unit, note, message or file is read for it.
+    expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent?.trim() === 'کد ۲')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'ذخیره' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'حذف' })).toBeDisabled();
+  });
+});
+
 describe('UnitForm', () => {
   it('keeps «جدید» off on a new unit and names the missing fields', async () => {
     stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
@@ -273,5 +286,179 @@ describe('creating a unit when the answer is lost', () => {
 
     expect(screen.getByRole('textbox', { name: 'پیام' })).toHaveValue('سلام');
     expect(sent(api)).toHaveLength(0);
+  });
+});
+
+describe('attachments after a lost answer', () => {
+  const withFile = { ...detail, attachments: [{ id: 'a1', name: 'report.pdf', size: 12 }] };
+  const routes = (extra: Parameters<typeof stubApi>[0]) => ({
+    ...antiforgeryRoute,
+    'GET /api/v1/inventory/units/options': { status: 200, body: options },
+    'GET /api/v1/inventory/units/u1/history': { status: 200, body: [] },
+    ...extra,
+  });
+
+  it('stops blocking the form for a removal the server has already applied', async () => {
+    const api = stubApi(routes({
+      'GET /api/v1/inventory/units/u1': { status: 200, body: withFile },
+      'PUT /api/v1/inventory/units/u1': { status: 200, body: withFile },
+      // The file is gone on the server, but this answer never arrives.
+      'POST /api/v1/inventory/units/u1/attachments/a1/delete': { status: 500, body: {} },
+    }));
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      // The record read after the failed removal no longer holds the file.
+      if (String(input) === '/api/v1/inventory/units/u1' && (init?.method ?? 'GET') === 'GET') {
+        reads += 1;
+        if (reads > 1) return new Response(JSON.stringify(detail), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return api(input as string, init);
+    }));
+    inRouter(<UnitForm unitId="u1" {...rights} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The removal is reported as incomplete, but the pending id is dropped once the record no longer lists it.
+    expect((await screen.findByRole('alert')).textContent).toContain(unitText.filesIncomplete);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    expect(screen.queryByText(unitText.unsaved)).toBeNull();
+  });
+
+  it('does not send the removal of a file again after the answer was lost', async () => {
+    const api = stubApi(routes({
+      'GET /api/v1/inventory/units/u1': { status: 200, body: withFile },
+      'PUT /api/v1/inventory/units/u1': { status: 200, body: withFile },
+      'POST /api/v1/inventory/units/u1/attachments/a1/delete': { status: 500, body: {} },
+    }));
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/inventory/units/u1' && (init?.method ?? 'GET') === 'GET') {
+        reads += 1;
+        if (reads > 1) return new Response(JSON.stringify(detail), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return api(input as string, init);
+    }));
+    inRouter(<UnitForm unitId="u1" {...rights} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled());
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await screen.findByRole('alert');
+
+    const removals = () => api.mock.calls.filter(([url]) => String(url) === '/api/v1/inventory/units/u1/attachments/a1/delete');
+    expect(removals()).toHaveLength(1);
+
+    // A later save of another change does not repeat it.
+    await userEvent.click(screen.getByRole('tab', { name: /اطلاعات اصلی/ }));
+    await userEvent.type(screen.getByLabelText('عنوان اختصار'), 'kg');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(removals()).toHaveLength(1));
+  });
+});
+
+describe('recovering a create whose attempts differ only in their messages', () => {
+  it('recovers against the message that was actually sent, so it is stored once', async () => {
+    let createId = '';
+    let posts = 0;
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        posts += 1;
+        throw new TypeError('network');
+      },
+    });
+    // Nothing is stored until the second attempt commits, without answering.
+    let stored = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== `/api/v1/inventory/units/${createId}` || !createId) return api(input as string, init);
+      const body = stored
+        ? { ...detail, id: createId, messages: [{ id: 'm1', text: 'سلام', author: 'کاربر', createdAtUtc: '2026-12-01T08:00:00Z' }] }
+        : { detail: 'storage_not_found' };
+      return new Response(JSON.stringify(body), { status: stored ? 200 : 404, headers: { 'Content-Type': 'application/json' } });
+    }));
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The first attempt carries no message and its answer is lost.
+    await save();
+    await screen.findByRole('alert');
+    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
+    await userEvent.click(screen.getByRole('button', { name: 'ارسال' }));
+    // The second attempt carries it, and its answer is lost too.
+    await save();
+    await waitFor(() => expect(posts).toBe(2));
+
+    // The stored record is the second attempt: its message is the one already sent, not one typed later.
+    stored = true;
+    await save();
+
+    await waitFor(() => expect(screen.queryByText(unitText.storedEarlier)).toBeNull());
+    expect(posts).toBe(2);
+    expect(screen.getAllByText('سلام')).toHaveLength(1);
+  });
+
+  it('keeps edits made after an unanswered first attempt when a retry finds its late create', async () => {
+    let createId = '';
+    let posts = 0;
+    let lookups = 0;
+    const api = stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'POST /api/v1/inventory/units': ({ body }) => {
+        createId = (body as { createId: string }).createId;
+        posts += 1;
+        if (posts === 1) throw new TypeError('network');
+        return { status: 409, body: { detail: 'inventory_unit_already_created' } };
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `/api/v1/inventory/units/${createId}` && (init?.method ?? 'GET') === 'GET') {
+        lookups += 1;
+        // The first attempt has committed, but its record is not visible to the retry's preflight read yet.
+        if (lookups === 1) return new Response(JSON.stringify({ detail: 'storage_not_found' }), { status: 404 });
+        return new Response(JSON.stringify({ ...detail, id: createId, shortName: '' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return api(input as string, init);
+    }));
+
+    inRouter(<UnitForm unitId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText(/^عنوان \\*/), 'کیلوگرم');
+    await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await save();
+    await screen.findByRole('alert');
+
+    await userEvent.type(screen.getByLabelText('عنوان اختصار'), 'kg');
+    await save();
+
+    await waitFor(() => expect(posts).toBe(2));
+    expect((screen.getByLabelText('عنوان اختصار') as HTMLInputElement).value).toBe('kg');
+    expect(screen.getByText(unitText.storedEarlier)).toBeTruthy();
+  });
+});
+
+describe('exporting a long selection', () => {
+  it('names more than a hundred codes exactly, and never the codes around them', () => {
+    const codes = Array.from({ length: 150 }, (_, i) => i * 3 + 5);
+    const [first, bits] = codeBitmap(codes).split('.');
+    expect(first).toBe('5');
+    expect(bits!.length).toBeLessThan(80);
+
+    const raw = atob(bits!.replace(/-/g, '+').replace(/_/g, '/'));
+    const decoded: number[] = [];
+    for (let index = 0; index < raw.length; index += 1) {
+      for (let bit = 0; bit < 8; bit += 1) {
+        if ((raw.charCodeAt(index) & (1 << bit)) !== 0) decoded.push(Number(first) + index * 8 + bit);
+      }
+    }
+    expect(decoded).toEqual(codes);
   });
 });

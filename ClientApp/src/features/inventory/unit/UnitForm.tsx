@@ -66,13 +66,6 @@ const draftOf = (detail: UnitDetail): UnitDraft => ({
 /** A title as the server stores it, so what was sent is recognised in what came back. */
 const cleaned = (text: string) => text.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/\s+/g, ' ').trim();
 
-/** Is this the attempt the stored record was made from? */
-const storedFrom = (sent: UnitDraft, stored: UnitDetail) =>
-  cleaned(sent.name) === cleaned(stored.name) &&
-  cleaned(sent.shortName) === cleaned(stored.shortName) &&
-  sent.dimension === stored.dimension &&
-  sent.notes.every((note) => stored.notes.some((other) => cleaned(other.title) === cleaned(note.title) && cleaned(other.text) === cleaned(note.text)));
-
 /**
  * A create that was stored but never answered: the stored record, with only what was typed since that attempt laid
  * over it. What someone else changed meanwhile is kept, never overwritten or removed.
@@ -119,6 +112,23 @@ function reconcile(draft: UnitDraft, sent: UnitDraft, stored: UnitDetail): UnitD
 const comparable = (draft: UnitDraft) =>
   JSON.stringify({ ...draft, name: draft.name.trim(), shortName: draft.shortName.trim(), statusReason: draft.statusReason.trim() });
 
+/** Chooses the attempt whose payload most closely matches the record the server actually stored. */
+function sentMatchScore(sent: UnitDraft, stored: UnitDetail): number {
+  const actual = draftOf(stored);
+  let score = 0;
+  for (const key of ['name', 'shortName', 'dimension', 'status', 'statusReason'] as const) {
+    if (cleaned(String(sent[key])) === cleaned(String(actual[key]))) score += 2;
+  }
+  for (const note of sent.notes) {
+    if (actual.notes.some((other) => other.key === note.key && cleaned(other.title) === cleaned(note.title) &&
+      cleaned(other.text) === cleaned(note.text) && other.isPinned === note.isPinned)) score += 4;
+  }
+  for (const message of sent.messages) {
+    if (actual.messages.some((other) => other.key === message.key && cleaned(other.text) === cleaned(message.text))) score += 4;
+  }
+  return score;
+}
+
 export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: UnitFormProps) {
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
@@ -152,7 +162,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   /** Names the record a create makes, so it can be found again when the answer is lost. */
   const createId = useRef(newUploadId());
   const createSent = useRef(false);
-  /** What each unanswered create held; any one of them may be the one that was stored. */
+  /** Every payload sent with this create id; recovery matches the stored record to the attempt that actually won. */
   const sentDrafts = useRef<UnitDraft[]>([]);
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
   const [leaving, setLeaving] = useState<'now' | 'whenHidden' | null>(null);
@@ -347,9 +357,10 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           setErrors([contextChangedMessage]);
           return null;
         }
-        // With no exact match (someone changed it since), the first attempt is the one a repeat cannot have replaced.
-        const sent = sentDrafts.current.find((attempted) => storedFrom(attempted, earlier)) ?? sentDrafts.current[0];
-        const merged = reconcile(draft, sent ?? draft, earlier);
+        // The exact payload of the attempt whose answer was lost; the record's own id proves which create made it.
+        const sent = sentDrafts.current.reduce<UnitDraft | null>((best, candidate) =>
+          best === null || sentMatchScore(candidate, earlier) > sentMatchScore(best, earlier) ? candidate : best, null) ?? draft;
+        const merged = reconcile(draft, sent, earlier);
         rebase(earlier);
         storageChanged();
         // Anything typed since that attempt stays on screen and is saved only when asked again.
@@ -370,11 +381,19 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       }
       if (!result) {
         createSent.current = !known;
+        // The whole payload, notes and messages included: recovery never falls back to another attempt.
         if (!known) sentDrafts.current.push(draft);
         try {
           result = await saveUnit(known, periodId, detail?.rowVersion ?? null, draft, known ? undefined : createId.current);
         } catch (error) {
-          if (known || !(error instanceof ApiError && error.problemCode === 'inventory_unit_already_created')) throw error;
+          if (known || !(error instanceof ApiError && error.problemCode === 'inventory_unit_already_created')) {
+            // A 4xx answer proves that nothing was stored, so the next attempt is not recovered against this payload.
+            if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+              sentDrafts.current = [];
+              createSent.current = false;
+            }
+            throw error;
+          }
           // The first attempt was stored after all; if it is not to be found, it was removed since.
           const earlier = await findCreated();
           if (!earlier) {
@@ -402,6 +421,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               rebase({ ...result, attachments: fresh.attachments });
               const uploaded = new Set(fresh.attachments.map((item) => item.id));
               setPending((current) => current.filter((entry) => !uploaded.has(entry.id)));
+              // A removal whose answer was lost is done: the file is no longer listed, so it stops blocking the form.
+              setRemoved((current) => current.filter((id) => uploaded.has(id)));
             },
             (reloadError: unknown) => {
               if (failed(reloadError)) return;
