@@ -430,7 +430,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
     }));
 
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \\*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
     const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await save();
