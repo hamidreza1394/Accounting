@@ -744,4 +744,86 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         Task<int> RowsAsync() => factory.WithDatabaseAsync(db => db.UnitOfMeasureVersions.AsNoTracking()
             .CountAsync(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == setup.PeriodId, Token));
     }
+
+    [Fact]
+    public async Task ADeadlockWithoutAnIdentityWinnerRestartsTheWholeAttempt()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "the deadlock needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await CreateAsync(client, setup, "کیلوگرم");
+        var held = await factory.WithDatabaseAsync(async db => await db.UnitOfMeasureVersions.AsNoTracking()
+            .Where(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == setup.PeriodId)
+            .Select(x => (Guid?)x.Id).SingleAsync(Token));
+        var createId = Guid.NewGuid();
+        var resource = $"faranou:uom-carry:{setup.PeriodId:D}";
+        Task<HttpResponseMessage>? write = null;
+
+        await factory.WithDatabaseAsync(async db =>
+        {
+            // A session that outranks the request keeps the empty slot of the create id, parks the request
+            // on the copy lock, and then lets it in. The request runs its reads, parks on the insert of
+            // its create id, and this session's update of the period's row then waits for that parked
+            // request: SQL Server makes the request the victim — a deadlock that leaves no winner for the
+            // create id on the table, so the create must be restarted whole instead of answered once.
+            await using var holder = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SET DEADLOCK_PRIORITY HIGH;", Token);
+            await db.Database.ExecuteSqlAsync(
+                $"SELECT Id FROM UnitsOfMeasure WHERE Id = {createId} WITH (UPDLOCK, HOLDLOCK);", Token);
+            await db.Database.ExecuteSqlAsync(
+                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction';", Token);
+            write = PostAsync(client, Url, new { periodId = setup.PeriodId, name = "متر", dimension = "length", createId });
+            await Task.Delay(TimeSpan.FromSeconds(2), Token);
+            Assert.False(write.IsCompleted);
+            await db.Database.ExecuteSqlAsync(
+                $"EXEC sp_releaseapplock @Resource = {resource}, @LockOwner = 'Transaction';", Token);
+            // The request is parked on its insert now, and its own reads hold this row shared, so this
+            // update only finishes once the victim's attempt has been rolled back and the whole attempt
+            // has been restarted.
+            await Task.Delay(TimeSpan.FromSeconds(1), Token);
+            await db.Database.ExecuteSqlAsync($"UPDATE UnitOfMeasureVersions SET ShortName = N's1' WHERE Id = {held};", Token);
+            await holder.CommitAsync(Token);
+            return true;
+        });
+
+        // The restarted attempt completes the create: not a bare conflict, and nothing is lost.
+        var created = await ReadAsync(await write!);
+        Assert.Equal(createId.ToString(), Id(created));
+        Assert.Equal(2, created.GetProperty("code").GetInt32());
+        var codes = await factory.WithDatabaseAsync(async db => await db.UnitOfMeasureVersions.AsNoTracking()
+            .Where(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == setup.PeriodId)
+            .OrderBy(x => x.Code).Select(x => x.Code).ToListAsync(Token));
+        Assert.Equal(new[] { 1, 2 }, codes);
+    }
+
+    [Fact]
+    public async Task AWriteThatNeverTakesTheCopyLockEndsBusyAfterBoundedRestarts()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "the lock wait needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        await CreateAsync(client, first, "کیلوگرم");
+        var second = await LaterPeriodAsync(first);
+        using var next = await SignInAsync(second);
+        var resource = $"faranou:uom-carry:{second.PeriodId:D}";
+
+        await factory.WithDatabaseAsync(async db =>
+        {
+            // A copy lock that is never released: every attempt waits out its own lock timeout, the
+            // filter restarts the attempt twice, and the last wait ends the request as a busy database —
+            // not as an endless restart and not as a plain conflict.
+            await using var holder = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync(
+                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction';", Token);
+            var write = PostAsync(next, Url, new { periodId = second.PeriodId, name = "متر", dimension = "length" });
+            var response = await write;
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Contains("database_busy", await response.Content.ReadAsStringAsync(Token), StringComparison.Ordinal);
+            await holder.CommitAsync(Token);
+            return true;
+        });
+
+        Assert.Equal(0, await factory.WithDatabaseAsync(db => db.UnitOfMeasureVersions.AsNoTracking()
+            .CountAsync(x => x.CompanyId == second.Company.Id && x.FiscalPeriodId == second.PeriodId, Token)));
+    }
 }

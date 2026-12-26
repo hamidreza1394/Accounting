@@ -319,11 +319,20 @@ public static partial class StorageCenterEndpoints
 				await doomed.RollbackAsync(cancellationToken);
 			}
 
-			return await UnitIdentityOwnerAsync(database, createId.Value, cancellationToken) is { } winner
-				? OwnUnitIdentity(winner, scope)
-					? Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.")
-					: UnitIdTaken()
-				: Conflict();
+			// A deadlock that actually decided the create-id race has its winner on the table now:
+			// the loser answers from the stored state, like any other late loser. With no winner at
+			// all the deadlock was about rows this create never raced for, so swallowing it here
+			// would hide a retryable failure behind a bare conflict; the attempt is thrown again and
+			// the filter restarts the whole request, bounded, instead.
+			var winner = await UnitIdentityOwnerAsync(database, createId.Value, cancellationToken);
+			if (winner is null)
+			{
+				throw;
+			}
+
+			return OwnUnitIdentity(winner, scope)
+				? Problem(StatusCodes.Status409Conflict, "inventory_unit_already_created", "این واحد سنجش پیش‌تر ثبت شده است.")
+				: UnitIdTaken();
 		}
 		catch (DbUpdateConcurrencyException)
 		{
