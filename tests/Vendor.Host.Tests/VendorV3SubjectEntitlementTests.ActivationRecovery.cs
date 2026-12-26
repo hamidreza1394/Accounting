@@ -18,9 +18,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
 {
     private static async Task<string> ActivationPhaseAsync(ActivationHost host, CancellationToken ct)
     {
-        using var response = await host.Client.GetAsync("/api/v1/licensing/activation/state", ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("phase").GetString()!;
+        // D-171: the state endpoint reveals the phase only with the one-time bootstrap credential,
+        // which ActivationHost reads from its file per call.
+        var state = await host.ActivationStateAsync(ct);
+        return state.GetProperty("phase").GetString()!;
     }
 
     [Fact]

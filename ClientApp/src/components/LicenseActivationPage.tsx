@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiGetRaw, apiPostJson } from '@/api/client';
 import { isNetworkFailure, parseCustomerError } from '@/api/errorContract';
-import { FirstActivationFlow, type ActivationState } from '@/components/FirstActivationFlow';
+import { FirstActivationFlow, activationBootstrapHeader, type ActivationState } from '@/components/FirstActivationFlow';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/button';
+import { FormField, Input } from '@/components/ui/FormField';
 import { ActivationCard } from '@/components/licensing/ActivationCard';
 import { ActivationShell } from '@/components/licensing/ActivationShell';
 import { LicenseStatusPanel, type StatusDetail, type StatusTile } from '@/components/licensing/LicenseStatusPanel';
 import { SecurityAssuranceCard } from '@/components/licensing/SecurityAssuranceCard';
+import { activationErrorMessages, bootstrapGateText } from '@/components/licensing/firstActivationMessages';
 import {
         activationStatusMessages,
         importErrorMessage,
@@ -62,16 +66,30 @@ const cardIntro = text.cardIntro;
  * and the authenticated import stay reachable, and the local-only guidance note explains where the
  * one-file activation must run. Feature off (404), any error or a completed install answers with the
  * operator screen as before.
+ *
+ * D-171: a local browser must additionally present the one-time activation bootstrap credential (the
+ * content of a locally created token file) — a loopback request cannot be told apart from a
+ * same-host port forwarder. Without or with a wrong credential the page shows the small local
+ * credential gate below; the server reveals nothing about the installation phase to it.
  */
 export function LicenseActivationPage() {
         const [first, setFirst] = useState<ActivationState | null | undefined>(undefined);
         const [anonymousClosed, setAnonymousClosed] = useState(false);
         const [remoteBrowser, setRemoteBrowser] = useState(false);
+        const [bootstrapRequired, setBootstrapRequired] = useState(false);
+        const [bootstrapToken, setBootstrapToken] = useState('');
+        const [gateSubmission, setGateSubmission] = useState(0);
+        const [gateAttempted, setGateAttempted] = useState(false);
         useEffect(() => {
                 let cancelled = false;
-                apiGetRaw('/licensing/activation/state').then((result) => {
+                setFirst(undefined);
+                setAnonymousClosed(false);
+                setRemoteBrowser(false);
+                setBootstrapRequired(false);
+                apiGetRaw('/licensing/activation/state',
+                        bootstrapToken ? { [activationBootstrapHeader]: bootstrapToken } : undefined).then((result) => {
                         if (cancelled) return;
-                        const body = (result.body ?? {}) as ActivationState;
+                        const body = (result.body ?? {}) as ActivationState & { detail?: string };
                         // A non-local browser gets only { localClient: false } (the server never reveals the phase
                         // to it, L-1), so the anonymous flow is gated on the phase AND on being local. The operator
                         // screen remains the answer for that browser, with the local-only guidance next to the card.
@@ -79,10 +97,11 @@ export function LicenseActivationPage() {
                                 body.localClient !== false;
                         setRemoteBrowser(result.ok && body.localClient === false);
                         setAnonymousClosed(result.status === 404);
+                        setBootstrapRequired(result.status === 403 && body.detail === 'activation_bootstrap_required');
                         setFirst(result.ok && anonymousWindowOpen ? body : null);
                 }).catch(() => { if (!cancelled) setFirst(null); });
                 return () => { cancelled = true; };
-        }, []);
+        }, [bootstrapToken, gateSubmission]);
         if (first === undefined) {
                 return (
                         <ActivationShell title={pageTitle} subtitle={pageSubtitle}>
@@ -92,8 +111,61 @@ export function LicenseActivationPage() {
                         </ActivationShell>
                 );
         }
-        if (first) return <FirstActivationFlow state={first} />;
+        if (bootstrapRequired && !first) {
+                return (
+                        <BootstrapCredentialGate
+                                showInvalid={gateAttempted && bootstrapRequired}
+                                onSubmit={(token) => {
+                                        setGateAttempted(token.trim() !== '');
+                                        setBootstrapToken(token.trim());
+                                        setGateSubmission((current) => current + 1);
+                                }}
+                        />
+                );
+        }
+        if (first) return <FirstActivationFlow state={first} bootstrapToken={bootstrapToken} />;
         return <InfrastructureLicenseActivation anonymousClosed={anonymousClosed} remoteBrowser={remoteBrowser} />;
+}
+
+/** D-171: the local bootstrap credential gate — one field, one purpose, no phase information. */
+function BootstrapCredentialGate({ showInvalid, onSubmit }: { showInvalid: boolean; onSubmit: (token: string) => void }) {
+        const [token, setToken] = useState('');
+        const [busy, setBusy] = useState(false);
+        const [missing, setMissing] = useState(false);
+        const gate = bootstrapGateText;
+        return (
+                <ActivationShell title={gate.title} subtitle={pageSubtitle}>
+                        <form className="flex flex-col gap-4 rounded-[1.75rem] border border-white bg-white p-6 text-base leading-8 text-title shadow-[0_12px_40px_rgb(8_52_130/0.14)] sm:p-8"
+                                onSubmit={(event) => {
+                                        event.preventDefault();
+                                        if (busy) return;
+                                        if (!token.trim()) { setMissing(true); return; }
+                                        setMissing(false);
+                                        setBusy(true);
+                                        try { onSubmit(token); } finally { setBusy(false); }
+                                }}
+                                aria-label={gate.title}>
+                                <p>{gate.intro}</p>
+                                <FormField label={gate.inputLabel} required>
+                                        <Input id="activation-bootstrap-token" type="text" dir="ltr" autoComplete="off" spellCheck={false}
+                                                maxLength={200} value={token} disabled={busy} placeholder={gate.inputPlaceholder}
+                                                onChange={(event) => setToken(event.target.value)} />
+                                </FormField>
+                                {missing && <Alert tone="error">{gate.missing}</Alert>}
+                                {showInvalid && <Alert tone="error">{activationErrorMessages.activation_bootstrap_required}</Alert>}
+                                <Button type="submit" disabled={busy}>{busy ? gate.busy : gate.submit}</Button>
+                                {/* Neither the operator sign-in nor the authenticated license import needs the
+                                    anonymous first activation, so this gate must never hide them: a completed
+                                    installation whose credential is already consumed still reaches its
+                                    operator screen from here. */}
+                                <p className="text-sm leading-7 text-sub">
+                                        {gate.operatorHint}{' '}
+                                        <a className="font-extrabold text-lic-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-navy/35"
+                                                href={operatorSignInHref}>{gate.operatorAction}</a>
+                                </p>
+                        </form>
+                </ActivationShell>
+        );
 }
 
 /** The third fact of the summary strip: the expiry of an active license, otherwise the reason of the state. */

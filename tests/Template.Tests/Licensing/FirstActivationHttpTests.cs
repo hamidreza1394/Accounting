@@ -166,6 +166,32 @@ public class ActivationFactory : FaranouApplicationFactory
     protected virtual string DeploymentMode => "Dedicated";
     protected virtual int ActivationPermitLimit => 100_000;
 
+    /// <summary>
+    /// D-171: the first-activation surface requires the one-time local bootstrap credential, so the
+    /// test host writes it into a private directory (production keeps it next to the installation
+    /// binding) and every local test browser presents it — exactly the flow of the operator's page.
+    /// </summary>
+    public string BootstrapTokenDirectory { get; } = Path.Combine(
+        Path.GetTempPath(), "faranou-activation-bootstrap-" + Guid.NewGuid().ToString("N"));
+
+    /// <summary>The current credential, or NULL while the file has not been created (surface off).</summary>
+    public string? BootstrapToken
+    {
+        get
+        {
+            try
+            {
+                return File.ReadAllText(Path.Combine(BootstrapTokenDirectory, "activation-bootstrap-token.txt")).Trim();
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or ArgumentException or
+                    System.Security.SecurityException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+    }
+
     protected override IDictionary<string, string?> Settings
     {
         get
@@ -175,6 +201,7 @@ public class ActivationFactory : FaranouApplicationFactory
                 ["Licensing:RuntimeGate:Enabled"] = "true",
                 ["Licensing:DeploymentMode"] = DeploymentMode,
                 ["Licensing:FirstActivation:Enabled"] = FirstActivationEnabled ? "true" : "false",
+                ["Licensing:FirstActivation:BootstrapTokenDirectory"] = BootstrapTokenDirectory,
                 ["Provisioning:InstallationId"] = ActivationHttp.InstallationId,
                 ["Provisioning:CustomerReference"] = ActivationHttp.CustomerReference,
                 ["Provisioning:CustomerBoundaryId"] = Guid.NewGuid().ToString("D"),
@@ -224,6 +251,18 @@ public class ActivationFactory : FaranouApplicationFactory
         await scope.ServiceProvider
             .GetRequiredService<Faranou.Modules.Trade.Infrastructure.Persistence.TradeDbContext>()
             .Database.MigrateAsync();
+        // A completed activation consumed the one-time bootstrap credential and left its durable
+        // consumption latch behind; the reset re-opens the bootstrap window (a fresh installation
+        // state), so the latch and the file are cleared first and a fresh credential is created for
+        // the local browsers of the next test (D-171). Without this, TryEnsure would correctly keep
+        // refusing to issue a credential that was already consumed.
+        if (FirstActivationEnabled)
+        {
+            var bootstrapToken = scope.ServiceProvider
+                .GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>();
+            bootstrapToken.ResetForReopenedBootstrapWindow();
+            Assert.True(bootstrapToken.TryEnsure());
+        }
     }
 
     /// <summary>Idle pooled connections of another host of this collection must not block the drop.</summary>
@@ -244,6 +283,11 @@ public class ActivationFactory : FaranouApplicationFactory
     public HttpClient CreateLocalBrowser(string? remoteIp = null)
     {
         var client = CreateBrowser();
+        // The surface's one-time bootstrap credential (D-171): the server wrote the token file at
+        // startup (surface enabled), so a local browser presents it like the operator's page does.
+        // Remote and forwarded requests are refused on locality before the credential is read.
+        if (FirstActivationEnabled && BootstrapToken is { } bootstrapToken)
+            client.DefaultRequestHeaders.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, bootstrapToken);
         if (remoteIp is not null)
             client.DefaultRequestHeaders.Add(RemoteIpStartupFilter.Header, remoteIp);
         return client;
@@ -534,9 +578,11 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
         // Later runs: license validated locally, login reachable without any import request.
         var login = await client.GetAsync("/Account/Login");
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        // The bootstrap window is closed now (the credential was consumed), so the state answers
+        // the minimal phase-free payload and the fallback page stays reachable without a token.
         var state = JsonDocument.Parse(await (await client.GetAsync("/api/v1/licensing/activation/state"))
             .Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("completed", state.GetProperty("phase").GetString());
+        Assert.True(state.GetProperty("bootstrapWindowClosed").GetBoolean());
 
         // Anonymous status no longer leaks license identifiers.
         var status = await (await client.GetAsync("/api/v1/licensing/status")).Content.ReadAsStringAsync();
@@ -879,6 +925,93 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
     }
 
     [Fact]
+    public async Task LocalRequest_WithoutTheBootstrapCredential_IsRefused()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        using var client = _factory.CreateBrowser();
+
+        // Loopback alone is not the trust boundary — a same-host forwarder looks identical — so
+        // without the one-time credential every first-activation call is refused, revealing
+        // nothing, before the limiter and before any body is read (D-171).
+        var state = await client.GetAsync("/api/v1/licensing/activation/state");
+        Assert.Equal(HttpStatusCode.Forbidden, state.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(state));
+
+        var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
+        wrong.Headers.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, new string('0', 32));
+        using var wrongResponse = await client.SendAsync(wrong);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongResponse.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(wrongResponse));
+
+        var inspect = new HttpRequestMessage(HttpMethod.Post, "/api/v1/licensing/activation/inspect")
+        {
+            Content = JsonContent.Create(new { bundleJson = _factory.Material.Bundle() })
+        };
+        using var inspectResponse = await client.SendAsync(inspect);
+        Assert.Equal(HttpStatusCode.Forbidden, inspectResponse.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(inspectResponse));
+
+        Assert.Equal((0, 0, 0, 0, 0), await _factory.CountsAsync());
+    }
+
+    [Fact]
+    public async Task ConsumedBootstrapCredential_IsNotResurrectedByTheNextEnsure()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        var token = Assert.IsType<string>(_factory.BootstrapToken);
+        // A completed administrator activation consumes the credential.
+        _factory.Services.GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>().Consume();
+
+        // The window is still open (no administrator yet), yet the spent value is dead: the state
+        // and every POST answer "credential required" instead of reviving it from the leftover file.
+        using var client = _factory.CreateBrowser();
+        var stale = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
+        stale.Headers.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, token);
+        using var staleState = await client.SendAsync(stale);
+        Assert.Equal(HttpStatusCode.Forbidden, staleState.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(staleState));
+
+        // The next request (and a restart, which creates a new instance) must not mint or reload a
+        // credential: the durable latch refuses before the file can be read again.
+        _factory.Services.GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>().TryEnsure();
+        Assert.Null(_factory.BootstrapToken);
+        var replay = new HttpRequestMessage(HttpMethod.Post, "/api/v1/licensing/activation")
+        {
+            Content = JsonContent.Create(new { bundleJson = _factory.Material.Bundle() })
+        };
+        replay.Headers.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, token);
+        using var post = await client.SendAsync(replay);
+        Assert.Equal(HttpStatusCode.Forbidden, post.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(post));
+        Assert.Equal((0, 0, 0, 0, 0), await _factory.CountsAsync());
+    }
+
+    [Fact]
+    public async Task ClosedWindow_IsRefusedBeforeAntiforgeryAndBody()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        // History closes the bootstrap window (no license, but a user exists).
+        await _factory.WithDatabaseAsync(async db => await TestData.AddUserAsync(db));
+
+        using var client = _factory.CreateLocalBrowser();
+        // No antiforgery header and a non-JSON body: if the guard order were wrong this would be
+        // 400 (antiforgery) or 415 (content type) instead of the phase refusal, and the request
+        // would have consumed the shared limiter first.
+        using var response = await client.PostAsync("/api/v1/licensing/activation",
+            new StringContent("not-json", Encoding.UTF8, "text/plain"));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("activation_closed", await ActivationFactory.ErrorCodeAsync(response));
+
+        using var inspect = await client.PostAsync("/api/v1/licensing/activation/inspect",
+            new StringContent("not-json", Encoding.UTF8, "text/plain"));
+        Assert.Equal(HttpStatusCode.Conflict, inspect.StatusCode);
+        Assert.Equal("activation_closed", await ActivationFactory.ErrorCodeAsync(inspect));
+    }
+
+    [Fact]
     public async Task NonJsonContentType_Is415_BeforeAntiforgery()
     {
         RequireSql();
@@ -1080,7 +1213,9 @@ public sealed class FirstActivationHistoryNoSqlHttpTests : IClassFixture<Activat
 
         var state = JsonDocument.Parse(await (await client.GetAsync("/api/v1/licensing/activation/state"))
             .Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("completed", state.GetProperty("phase").GetString());
+        // The bootstrap window is closed (history exists), so the phase-free minimal payload answers
+        // and the fallback page remains reachable; the anonymous POST stays closed by the phase rule.
+        Assert.True(state.GetProperty("bootstrapWindowClosed").GetBoolean());
 
         // A structurally valid (fully signed) bundle is still refused by the phase rule and writes nothing.
         var post = await _factory.PostActivationAsync(client, _factory.Material.Bundle());

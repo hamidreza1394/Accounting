@@ -23,6 +23,15 @@ public sealed class FirstActivationOptions
 
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// Directory of the one-time activation bootstrap token file (D-171). Empty means the licensing
+    /// data directory — <c>Licensing:DataDirectory</c>, and the same <c>ProgramData\Faranou\Customer</c>
+    /// default when that is unset — so the token always sits next to <c>installation-binding.json</c>
+    /// in the directory the supported installer creates and restricts. An explicit value is honored
+    /// as-is and must itself be restricted to SYSTEM, the local Administrators and the service identity.
+    /// </summary>
+    public string? BootstrapTokenDirectory { get; set; }
+
     /// <summary>Optional expiry: from this instant on the feature behaves as disabled (404).</summary>
     public DateTimeOffset? EnabledUntilUtc { get; set; }
 

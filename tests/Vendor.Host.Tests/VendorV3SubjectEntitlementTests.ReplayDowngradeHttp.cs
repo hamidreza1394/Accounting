@@ -118,7 +118,9 @@ public sealed partial class VendorV3SubjectEntitlementTests
             // ---- process 3: the installation is completed; activation is closed for every bundle ----
             await using (var host3 = await ChildHost.StartAsync(directory, customer, keys, installationId, null, ct))
             {
-                Assert.Equal("completed", await host3.PhaseAsync(ct));
+                // The installation is completed, so the anonymous bootstrap window is closed and the
+                // credential-free state answer is the phase-free closed payload.
+                Assert.Equal("closed", await host3.PhaseAsync(ct));
                 AssertClosed(await host3.ActivateAsync(newer.Bundle(), ct));
                 AssertClosed(await host3.ActivateAsync(older.Bundle(), ct));
                 var final = await SnapshotAsync(customer, ct);

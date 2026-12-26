@@ -294,6 +294,32 @@ describe('First activation flow (anonymous)', () => {
         });
 });
 
+describe('the local bootstrap credential gate (D-171)', () => {
+        const required = { ok: false, status: 403, json: async () => ({ detail: 'activation_bootstrap_required' }) };
+
+        it('still offers the operator sign-in and import path it does not protect', async () => {
+                stubFetch((url) => {
+                        if (url === '/api/v1/licensing/activation/state') return required;
+                });
+                render(<LicenseActivationPage />);
+
+                expect(await screen.findByRole('form', { name: 'اعتبارسنجی دسترسی محلی' })).toBeTruthy();
+                // Neither the operator sign-in nor the authenticated import needs the anonymous flow.
+                const link = screen.getByRole('link', { name: 'ورود با حساب اپراتور نصب' });
+                expect(link.getAttribute('href')).toBe('/Account/Login?ReturnUrl=%2Flicensing%2Factivation');
+        });
+
+        it('names the configured token directory instead of promising one fixed path', async () => {
+                stubFetch((url) => {
+                        if (url === '/api/v1/licensing/activation/state') return required;
+                });
+                render(<LicenseActivationPage />);
+
+                expect(await screen.findByText(/Licensing:FirstActivation:BootstrapTokenDirectory/)).toBeTruthy();
+                expect(await screen.findByText(/Licensing:DataDirectory/)).toBeTruthy();
+        });
+});
+
 describe('a Vendor file that is only a part of the activation', () => {
         it.each([
                 ['lock', { kid: 'k', algorithm: 'a', payloadJson: '{}', signatureBase64: 's' }, /«فایل قفل»/],

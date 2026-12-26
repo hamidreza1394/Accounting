@@ -102,12 +102,12 @@ public sealed class OfflineRevocationSigningTrustStore
 }
 
 /// <summary>
-/// Snapshot freshness is an explicit deployment policy. Zero/unconfigured is invalid and fails
-/// revocation closed; the application never invents an expiry policy for an offline installation.
+/// Snapshot freshness is a deployment policy. D-169: it defaults to the longest validity the validator
+/// accepts, so no manual setup is needed; an explicit out-of-range value still fails revocation closed.
 /// </summary>
 public sealed class VendorOfflineRevocationOptions
 {
-    public int SnapshotValidityDays { get; set; }
+    public int SnapshotValidityDays { get; set; } = OfflineRevocationListValidator.MaxValidityDays;
 }
 
 /// <summary>

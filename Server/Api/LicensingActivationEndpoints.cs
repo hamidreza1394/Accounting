@@ -68,17 +68,37 @@ public static class LicensingActivationEndpoints
         HttpContext context,
         [FromServices] CustomerActivationService service,
         [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        [FromServices] FirstActivationBootstrapToken bootstrapToken,
         CancellationToken cancellationToken)
     {
         if (!IsEnabled(context))
             return TypedResults.NotFound();
         context.Response.Headers.CacheControl = "no-store";
-        if (!globalLimiter.TryAcquire())
-            return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
-        // L-1: a non-local caller learns nothing about the installation phase.
+        // L-1: a non-local caller learns nothing about the installation phase. Locality is decided
+        // BEFORE the shared limiter, so remote traffic never consumes the capacity reserved for the
+        // local first activation (D-171); the per-client activation rate limit still applies to all.
         if (!IsLocalRequest(context))
             return TypedResults.Ok(new { localClient = false });
         var state = await service.GetStateAsync(cancellationToken);
+        if (state.Phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+        {
+            // The anonymous bootstrap window is closed: the credential was consumed with the first
+            // administrator and the public /api/v1/licensing/status gate already publishes this
+            // fact without credentials, so the minimal phase-free answer leaks nothing new. This
+            // keeps the operator's fallback page (import + gate-admitted sign-in link) reachable
+            // on a completed installation without a credential that is no longer valid (D-171).
+            return TypedResults.Ok(new { localClient = true, bootstrapWindowClosed = true });
+        }
+
+        // D-171: loopback alone cannot exclude a same-host forwarder, so an OPEN bootstrap window
+        // is only ever described to the caller that presents the one-time credential; the phase is
+        // never revealed without it, the shared limiter stays behind the credential, and the page
+        // renders the credential gate until the operator types the file's content.
+        if (!bootstrapToken.TryEnsure() ||
+            !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
+            return Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden);
+        if (!globalLimiter.TryAcquire())
+            return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
         return TypedResults.Ok(new
         {
             phase = state.Phase switch
@@ -116,7 +136,9 @@ public static class LicensingActivationEndpoints
         HttpContext context,
         IAntiforgery antiforgery,
         ILoggerFactory loggerFactory,
+        CustomerActivationService service,
         Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        FirstActivationBootstrapToken bootstrapToken,
         CancellationToken cancellationToken)
     {
         if (!IsEnabled(context))
@@ -127,6 +149,37 @@ public static class LicensingActivationEndpoints
         {
             logger.LogWarning("First activation refused: request is not local.");
             return (Fail(context, "activation_local_only", StatusCodes.Status403Forbidden), null);
+        }
+
+        // The activation phase is evaluated FIRST and it is the same evaluation that authorizes the
+        // activation handler: a closed window (the credential was consumed with the first
+        // administrator, or the installation is in recovery) is answered with activation_closed
+        // before the shared limiter and before any body is read, so an unauthenticated request never
+        // consumes the capacity reserved for the local first activation. The phase is never revealed
+        // beyond what the credential-free /api/v1/licensing/status gate already publishes. Evaluating
+        // it here (never again later) is what closes the tokenless RecoveryRequired -> BootstrapPending
+        // race: a request without the credential can only ever be answered by activation_closed.
+        var phase = (await service.GetStateAsync(cancellationToken)).Phase;
+        if (phase is not (ActivationPhase.Unlicensed or ActivationPhase.BootstrapPending))
+        {
+            // The refusal is audited exactly like a service-level refusal (same event type and code,
+            // best effort), so a closed window stays visible in the security audit even though the
+            // request is now answered before the service runs.
+            await service.RecordRefusalAsync(
+                "activation_closed", phase, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+            logger.LogInformation("First activation refused: the activation phase is closed.");
+            return (Fail(context, "activation_closed", StatusCodes.Status409Conflict), null);
+        }
+
+        // D-171: the one-time local bootstrap credential closes the same-host forwarder gap the
+        // loopback check cannot close. An open window is only ever served to the caller that presents
+        // it, and an unauthenticated request never reaches the shared limiter or a body read. The
+        // credential is therefore checked exactly against the phase that authorizes activation.
+        if (!bootstrapToken.TryEnsure() ||
+            !bootstrapToken.Matches(context.Request.Headers[FirstActivationBootstrapToken.HeaderName].ToString()))
+        {
+            logger.LogWarning("First activation refused: the local bootstrap credential is missing or wrong.");
+            return (Fail(context, "activation_bootstrap_required", StatusCodes.Status403Forbidden), null);
         }
 
         if (!globalLimiter.TryAcquire())
@@ -174,10 +227,11 @@ public static class LicensingActivationEndpoints
         [FromServices] CustomerActivationService service,
         [FromServices] ILoggerFactory loggerFactory,
         [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        [FromServices] FirstActivationBootstrapToken bootstrapToken,
         CancellationToken cancellationToken)
     {
         var (refusal, request) = await ReadGuardedRequestAsync(
-            context, antiforgery, loggerFactory, globalLimiter, cancellationToken);
+            context, antiforgery, loggerFactory, service, globalLimiter, bootstrapToken, cancellationToken);
         if (refusal is not null)
             return refusal;
 
@@ -195,10 +249,11 @@ public static class LicensingActivationEndpoints
         [FromServices] CustomerActivationService service,
         [FromServices] ILoggerFactory loggerFactory,
         [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        [FromServices] FirstActivationBootstrapToken bootstrapToken,
         CancellationToken cancellationToken)
     {
         var (refusal, request) = await ReadGuardedRequestAsync(
-            context, antiforgery, loggerFactory, globalLimiter, cancellationToken);
+            context, antiforgery, loggerFactory, service, globalLimiter, bootstrapToken, cancellationToken);
         if (refusal is not null)
             return refusal;
 
@@ -217,6 +272,12 @@ public static class LicensingActivationEndpoints
         context.Response.Headers.Pragma = "no-cache";
         if (!result.Success)
             return Fail(context, result.ErrorCode ?? "activation_failed", MapStatus(result.ErrorCode));
+
+        // D-171: a completed bootstrap (first administrator created) consumes the one-time
+        // credential. Consumption is durable (a marker latch next to the token file), so a restart,
+        // a retry or a refused file deletion can never make the consumed value valid again.
+        if (administrator is not null)
+            bootstrapToken.Consume();
 
         return TypedResults.Ok(new
         {
@@ -237,6 +298,7 @@ public static class LicensingActivationEndpoints
     internal static int MapStatus(string? code) => code switch
     {
         "activation_local_only" => StatusCodes.Status403Forbidden,
+        "activation_bootstrap_required" => StatusCodes.Status403Forbidden,
         "activation_cloud_blocked" => StatusCodes.Status501NotImplemented,
         "activation_payload_too_large" => StatusCodes.Status413PayloadTooLarge,
         "activation_content_type_invalid" => StatusCodes.Status415UnsupportedMediaType,
