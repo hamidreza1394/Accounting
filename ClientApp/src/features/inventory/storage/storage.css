@@ -34,14 +34,25 @@
 .sc .td { padding: 7px 10px; border-bottom: 1px solid var(--sc-soft); min-width: 0; }
 .sc .table { border: 1px solid var(--sc-line); border-radius: 10px; overflow: hidden; }
 .sc .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border: 1px solid #cfd8e3; border-radius: 10px; background: linear-gradient(#fbfcfd, #e9eef4); flex: 1; min-width: 0; }
-.sc .tbx { position: relative; min-width: 48px; min-height: 58px; flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border: 1px solid #c9d3df; border-radius: 8px; background: linear-gradient(#fff, #f0f3f7); padding: 0; }
+.sc .tbx { position: relative; width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #c9d3df; border-radius: 8px; background: linear-gradient(#fff, #f0f3f7); padding: 0; -webkit-touch-callout: none; user-select: none; }
 .sc .tbx:hover:not(:disabled) { border-color: var(--sc-mark); background: linear-gradient(var(--sc-mark-faint), var(--sc-mark-soft)); }
 .sc .tbx[aria-pressed="true"] { border-color: var(--sc-mark); background: var(--sc-mark-soft); }
-.sc .tbx-label { font-size: 10.5px; line-height: 16px; white-space: nowrap; color: var(--sc-head); }
-.sc .tbx:disabled { filter: grayscale(1); opacity: .4; }
+.sc .tbx:disabled { opacity: 1; border-color: #dde4ec; }
+.sc .tbx:disabled > svg { filter: grayscale(1); opacity: .4; }
+.sc .tb.tbx-sm { position: relative; min-width: 44px; -webkit-touch-callout: none; user-select: none; }
+.sc .tb.tbx-sm:disabled { opacity: 1; }
+.sc .tb.tbx-sm:disabled > svg { opacity: .4; }
+.sc .tip { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 40; align-items: center; gap: 8px; width: max-content; max-width: 260px; background: var(--sc-head); color: #fff; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 400; line-height: 18px; pointer-events: none; }
+.sc .tip::before { content: ''; position: absolute; bottom: 100%; left: 50%; translate: -50% 0; border: 5px solid transparent; border-bottom-color: var(--sc-head); }
+.sc .tip kbd { font-size: 11px; white-space: nowrap; color: #ffd978; border: 1px solid #4a6580; border-radius: 4px; padding: 0 5px; }
+@keyframes sc-tip { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+@media (hover: hover) { .sc .tbx:hover > .tip, .sc .tbx-sm:hover > .tip { display: flex; animation: sc-tip .12s .3s both; } }
+.sc .tbx:focus-visible > .tip, .sc .tbx-sm:focus-visible > .tip { display: flex; animation: sc-tip .12s both; }
+@media (hover: none) { .sc .tbx:active > .tip, .sc .tbx-sm:active > .tip { display: flex; animation: sc-tip .12s .45s both; } }
 .sc .tsep { width: 1px; height: 30px; background: #c5ceda; margin: 0 6px; }
 /* While Alt or Ctrl is held, every command shows its keys. */
 .sc.keyhints [data-hint]::after { content: attr(data-hint); position: absolute; bottom: -17px; left: 50%; translate: -50% 0; z-index: 5; direction: ltr; white-space: pre; text-align: center; background: #142f47; color: #ffd978; border-radius: 5px; padding: 1px 4px; font-size: 9px; line-height: 11px; pointer-events: none; }
+.sc.keyhints [data-hint]:hover::after, .sc.keyhints [data-hint]:focus-visible::after { content: none; }
 .sc .empty { text-align: center; color: var(--sc-muted); padding: 18px; }
 /* In-form grid: the selected row is hatched amber, the footer adds, removes and searches. */
 .sc .eg { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

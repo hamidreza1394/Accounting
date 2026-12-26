@@ -5597,3 +5597,11 @@ C# build/tests & SQL Server tests are Not Verified locally
 - بازگشت: برگرداندن کد به‌تنهایی کافی نیست؛ دروازهٔ Schema برای پایگاه جلوتر از برنامه 503 می‌دهد. پیش از استقرار نسخهٔ قبل، اپراتور یا پشتیبان سازگار را بازیابی کند یا، تا وقتی Migration در دسترس است، Downgrade تأییدشده را اجرا کند. `Down` جدول‌ها را حذف می‌کند (دادهٔ واحدها از بین می‌رود) و تعریف مجوزی را که به نقشی داده شده نگه می‌دارد.
 - معیار پذیرش: ترتیب یکسان فرمان‌ها؛ ردیف ناقص ذخیره و بستن تب را می‌بندد؛ تغییر تعریف در دورهٔ بعد دورهٔ قبل را تغییر نمی‌دهد (`UnitHttpTests`).
 - شواهد: `Units.test.tsx`، `Warehouses.test.tsx`، `UnitHttpTests` (از جمله `CreatingTakesTheOptionsWithoutTheViewPermission`، `APeriodWhoseSourceHoldsOnlyRemovedUnitsIsInitializedOnce`، `ARefusedFirstWriteLeavesNeitherACopyNorAnInitializedPeriod`، `AnUploadIdOfAnotherCompanyLooksLikeOneOfThisCompany`، `RequestsThatArriveTogetherCarryTheUnitsOnce`) و `docs/handoffs/` همین PR.
+
+## D-172 — دکمه‌های فقط‌آیکون انبارداری با راهنمای شناور (2026-12-26)
+
+- وضعیت: `Implemented`؛ طرح را مالک پیش از پیاده‌سازی تأیید کرده است.
+- تصمیم: برچسب دیده‌شوندهٔ زیر آیکون در نوار ابزار فهرست‌ها و فرم‌های مرکز نگهداری، انبار و واحد سنجش و در نوار زیر جدول داخل فرم حذف شد. نام فرمان و کلید میانبر در حباب `Tip` هنگام اشارهٔ موس، فوکوس صفحه‌کلید یا نگه‌داشتن انگشت (دستگاه بدون hover) نمایش داده می‌شود. دلیلِ غیرفعال‌بودن دکمه‌های جدول در همان حباب می‌ماند.
+- این تصمیم بخش «برچسب فارسی دیده‌شونده» در D-171 را لغو می‌کند؛ ترتیب و آیکون‌ها تغییر نکرده‌اند. `aria-label` و `aria-keyshortcuts` سر جای خود‌اند.
+- پیامدها: `title` بومی حذف شد تا دو راهنما هم‌زمان دیده نشود. رفتار نگه‌داشتن انگشت روی دستگاه لمسی واقعی آزموده نشده است.
+- بازگشت: برگرداندن همین تغییر کلاینت؛ داده و Schema درگیر نیست.

@@ -5928,3 +5928,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تداخل `docs/DECISIONS.md` و `docs/WORK_LOG.md` پس از ادغام #1054 رفع شد (هر دو متن حفظ شد).
 - `scripts/publish.sh`: در macOS مسیر خودکار `~/Library/Application Support/Faranou` شد (همان `LocalApplicationData` در .NET) و تعریف‌نشدن `HOME` دیگر اسکریپت را متوقف نمی‌کند.
 - `scripts/tests/publish-output.test.sh`: دو تست تازه؛ پیش از اصلاح ۲ شکست، پس از آن ۴۶ موفق و ۰ ناموفق (شبیه‌سازی `OSTYPE` روی Linux؛ روی macOS واقعی اجرا نشده).
+
+## 2026-12-26 — دکمه‌های فقط‌آیکون انبارداری (D-172)
+
+- برچسب زیر آیکون‌ها حذف و حباب نام و میانبر (`Tip`) در `Toolbar.tsx` و `EditGrid.tsx` افزوده شد.
+- گزارش: `docs/handoffs/ISSUE-UNNUMBERED-icon-only-toolbar.md`.

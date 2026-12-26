@@ -48,8 +48,11 @@ describe('WarehousesPage', () => {
   it('shows each command with its key in the tooltip', async () => {
     await page();
 
-    expect(screen.getByRole('button', { name: 'خروجی Excel' }).getAttribute('title')).toBe('خروجی Excel (Alt+X)');
-    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBe('جدید (Alt+N)');
+    // Icon-only buttons: the name and keys are in our own bubble, not a native title that would show a second one.
+    const tip = (name: string) => screen.getByRole('button', { name }).querySelector('.tip');
+    expect(tip('خروجی Excel')?.textContent).toBe('خروجی ExcelAlt+X');
+    expect(tip('جدید')?.textContent).toBe('جدیدAlt+N');
+    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBeNull();
   });
 
   it('runs the toolbar by keyboard and deletes only a selected row', async () => {

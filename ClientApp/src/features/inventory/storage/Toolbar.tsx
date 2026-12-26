@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { shortcutKeys, withKeys, type ShortcutId } from './shortcuts';
+import { shortcutKeys, type ShortcutId } from './shortcuts';
 import sprite from './toolbar.svg?no-inline';
 
 /** The approved buttons of every list and form. Their order and icons are decided here and nowhere else. */
@@ -50,6 +50,19 @@ export type ToolAction = {
 };
 
 /**
+ * The name of an icon button and its keys, shown on hover, keyboard focus or a long press. Hidden from the
+ * accessibility tree: the button already carries the same words in `aria-label` and `aria-keyshortcuts`.
+ */
+export function Tip({ text, keys }: { text: string; keys?: string }) {
+  return (
+    <span className="tip" aria-hidden="true">
+      {text}
+      {keys ? <kbd dir="ltr">{keys}</kbd> : null}
+    </span>
+  );
+}
+
+/**
  * The one toolbar of the screen. A button the screen cannot use now stays in its place, greyed,
  * so the position of every command is the same everywhere.
  */
@@ -74,7 +87,6 @@ export function Toolbar({
         key={id}
         type="button"
         className="tbx"
-        title={withKeys(name, tool.shortcut)}
         aria-label={name}
         data-shortcut={tool.shortcut}
         aria-keyshortcuts={shortcutKeys[tool.shortcut]}
@@ -86,7 +98,7 @@ export function Toolbar({
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
-        <span className="tbx-label">{name}</span>
+        <Tip text={name} keys={shortcutKeys[tool.shortcut]} />
       </button>
     );
   };
@@ -100,14 +112,14 @@ export function Toolbar({
   );
 }
 
-/** A command only one screen has, drawn from the same sprite and labelled like the others. */
+/** A command only one screen has, drawn from the same sprite and named like the others. */
 export function ExtraTool({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="tbx" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+    <button type="button" className="tbx" aria-label={label} disabled={disabled} onClick={onClick}>
       <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
         <use href={`${sprite}#new`} />
       </svg>
-      <span className="tbx-label">{label}</span>
+      <Tip text={label} />
     </button>
   );
 }

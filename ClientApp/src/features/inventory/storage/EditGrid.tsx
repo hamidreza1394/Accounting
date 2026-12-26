@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
+import { Tip } from './Toolbar';
 import { fold } from './listModel';
 
 export type GridFind = { text: string; column: string } | null;
@@ -165,9 +166,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
       <div className="eg-bar">
         <button
           type="button"
-          className="tb eg-add"
+          className="tb tbx-sm eg-add"
           aria-label={`افزودن ${noun}`}
-          title={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)}
           disabled={pending || addRefusal !== null || readOnly}
           onClick={() => {
             focusNew.current = true;
@@ -178,13 +178,12 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="plus" stroke={2.5} />
-          <span>افزودن</span>
+          <Tip text={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)} />
         </button>
         <button
           type="button"
-          className="tb eg-del"
+          className="tb tbx-sm eg-del"
           aria-label="حذف ردیف انتخاب‌شده"
-          title={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')}
           disabled={!current || refusal !== null || readOnly}
           onClick={() => {
             if (!current) return;
@@ -194,18 +193,17 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="minus" stroke={2.5} />
-          <span>حذف</span>
+          <Tip text={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')} />
         </button>
         <button
           type="button"
-          className="tb"
+          className="tb tbx-sm"
           aria-label={`جستجو در ${label}`}
-          title="جستجو"
           aria-expanded={find !== null}
           onClick={() => setFind(find ? null : { text: '', column: '' })}
         >
           <Icon name="search" />
-          <span>جستجو</span>
+          <Tip text="جستجو در ردیف‌ها" />
         </button>
       </div>
     </div>
