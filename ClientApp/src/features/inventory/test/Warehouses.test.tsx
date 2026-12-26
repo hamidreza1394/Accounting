@@ -767,11 +767,13 @@ describe('exporting a long filtered list', () => {
 
 describe('ItemsTab on a read-only warehouse', () => {
   it('adds, removes and picks nothing', () => {
-    const blank = { productId: '', code: '', name: '', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
-    render(<ItemsTab items={[blank]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+    const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    render(<ItemsTab items={[item]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
 
     expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
   });
 });
