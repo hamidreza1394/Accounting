@@ -17,7 +17,7 @@ echo keep > "$sandbox/work/sentinel"
 
 run() { # run <cwd> <args...> -> exit code; HOME points into the sandbox
   local cwd="$1"; shift
-  (cd "$cwd" && HOME="$sandbox/home" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" "$@" >/dev/null 2>"$sandbox/stderr")
+  (cd "$cwd" && HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/home/.local/share" LOCALAPPDATA="$sandbox/home/AppData" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" "$@" >/dev/null 2>"$sandbox/stderr")
 }
 
 expect_refused() { # expect_refused <name> <cwd> <path> <file-that-must-survive>
@@ -151,12 +151,33 @@ for case in valid bom; do
   fi
 done
 
+# Without the option the script looks where .NET puts LocalApplicationData. A broken file there
+# must be refused, which proves it was found. On macOS that is Library/Application Support.
+mac_dir="$sandbox/home/Library/Application Support/Faranou"
+mkdir -p "$mac_dir"
+echo 'not json' > "$mac_dir/vendor-trust.json"
+if (cd "$sandbox/work" && HOME="$sandbox/home" OSTYPE=darwin23 FARANOU_PUBLISH_PREPARE_ONLY=1 \
+     bash "$publish" "$sandbox/outside/mac-out" >"$sandbox/stdout" 2>"$sandbox/stderr"); then
+  echo "FAIL macOS discovery: the exported file was not found"; failures=$((failures + 1))
+elif grep -q "packaging the vendor public keys" "$sandbox/stdout"; then
+  echo "ok   macOS discovery"; passed=$((passed + 1))
+else
+  echo "FAIL macOS discovery: $(cat "$sandbox/stderr")"; failures=$((failures + 1))
+fi
+rm -rf -- "$sandbox/home/Library"
+if (cd "$sandbox/work" && env -u HOME -u XDG_DATA_HOME -u LOCALAPPDATA FARANOU_PUBLISH_PREPARE_ONLY=1 \
+     bash "$publish" "$sandbox/outside/nohome-out" >/dev/null 2>"$sandbox/stderr"); then
+  echo "ok   unset HOME"; passed=$((passed + 1))
+else
+  echo "FAIL unset HOME: $(cat "$sandbox/stderr")"; failures=$((failures + 1))
+fi
+
 # The default (artifacts/publish in the repository) must keep working. It is only touched when
 # it does not exist yet or was created by a publish, and it is cleaned up again.
 default_out="$repo_root/artifacts/publish"
 if [ ! -e "$default_out" ] || [ -f "$default_out/.faranou-publish-output" ]; then
   had_default=0; [ -e "$default_out" ] && had_default=1
-  if (cd "$sandbox/work" && HOME="$sandbox/home" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" >/dev/null 2>"$sandbox/stderr") \
+  if (cd "$sandbox/work" && HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/home/.local/share" LOCALAPPDATA="$sandbox/home/AppData" FARANOU_PUBLISH_PREPARE_ONLY=1 bash "$publish" >/dev/null 2>"$sandbox/stderr") \
      && [ -f "$default_out/.faranou-publish-output" ]; then
     echo "ok   default output (artifacts/publish)"; passed=$((passed + 1))
   else

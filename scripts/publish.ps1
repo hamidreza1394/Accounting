@@ -14,6 +14,18 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 . (Join-Path $PSScriptRoot 'lib/PublishOutput.ps1')
 . (Join-Path $PSScriptRoot 'lib/VendorTrustFile.ps1')
 
+# Without the parameter, package the file the Vendor panel on this machine exported (VendorTrustLocation).
+if (-not $VendorTrustFile) {
+    $localData = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($localData) {
+        $exported = Join-Path $localData 'Faranou/vendor-trust.json'
+        if (Test-Path -LiteralPath $exported -PathType Leaf) {
+            $VendorTrustFile = $exported
+            Write-Host "==> Packaging the vendor public keys from $exported"
+        }
+    }
+}
+
 if ($VendorTrustFile) {
     # The same strict rules Server.exe applies at start (VendorTrustFile.Parse): a file that would stop the
     # installed service is refused before anything is built.
