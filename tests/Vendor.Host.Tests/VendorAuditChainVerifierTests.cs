@@ -6,6 +6,29 @@ namespace Faranou.Vendor.Host.Tests;
 public sealed class VendorAuditChainVerifierTests
 {
     [Fact]
+    public void InstallationConfirmationMetadata_KeepsBothEvidenceIdentifiers()
+    {
+        // D-171 §4: the recorded confirmation must stay traceable to the installation and to the
+        // accepted registration (evidence) row, so both identifiers are approved metadata keys and
+        // survive the canonical writer.
+        const string json =
+            "{\"registrationId\":\"6f0e4c1a-3b2d-4f5a-8c9d-0a1b2c3d4e5f\",\"to\":\"Confirmed\"," +
+            "\"installationId\":\"INS-000042\",\"field\":\"lockInstallation\",\"from\":\"Unconfirmed\"}";
+
+        Assert.True(VendorAuditMetadata.TryNormalize(json, out var normalized));
+        Assert.Equal(
+            "{\"field\":\"lockInstallation\",\"from\":\"Unconfirmed\",\"installationId\":\"INS-000042\"," +
+            "\"registrationId\":\"6f0e4c1a-3b2d-4f5a-8c9d-0a1b2c3d4e5f\",\"to\":\"Confirmed\"}",
+            normalized);
+        Assert.True(normalized!.Length <= VendorAuditMetadata.MaxJsonChars);
+        Assert.True(VendorAuditMetadata.IsApproved(normalized));
+        // Nothing else may ride along: the allow-list stays closed.
+        Assert.False(VendorAuditMetadata.TryNormalize("{\"installationId\":\"INS-1\",\"password\":\"x\"}", out _));
+        Assert.False(VendorAuditMetadata.TryNormalize("{\"registrationId\":\"\"}", out _));
+        Assert.False(VendorAuditMetadata.TryNormalize($"{{\"installationId\":\"{new string('a', 65)}\"}}", out _));
+    }
+
+    [Fact]
     public void VerifyRejectsFreeFormMetadataEvenBeforeHashValidation()
     {
         var auditEvent = new VendorAuditEvent

@@ -107,6 +107,17 @@ public static class VendorProvisioningRequestRules
         string.Equals(installationStatus, "Active", StringComparison.Ordinal);
 
     /// <summary>
+    /// A target that may still COMPLETE work accepted while it was active (D-171 §3.1): signing an
+    /// approved request and delivering its signed package stay possible after the customer was
+    /// archived — otherwise archiving would strand an accepted exchange — while a suspended or
+    /// otherwise inactive target keeps refusing a stale package. It never permits new work.
+    /// </summary>
+    public static bool IsTargetDeliverable(string? customerStatus, string? installationStatus) =>
+        IsTargetActive(customerStatus, installationStatus) ||
+        string.Equals(customerStatus, VendorCustomerArchive.ArchivedStatus, StringComparison.Ordinal) &&
+        string.Equals(installationStatus, "Active", StringComparison.Ordinal);
+
+    /// <summary>
     /// Builds the canonical payload from a resolved binding. Schema v4 for legacy licenses; schema v5 only
     /// when the binding carries a CompanyReference read from the signed license. The browser-supplied
     /// selector is never copied into the payload.

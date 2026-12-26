@@ -94,7 +94,14 @@ export const PROVISIONING_FIELD_LABELS: Record<ProvisioningField, string> = {
 export const COMPANY_TYPES = ['independent', 'parent', 'subsidiary'] as const;
 export const COMPANY_NAME_MAX_LENGTH = 200;
 export const ADMIN_USERNAME_MIN_LENGTH = 3;
-export const ADMIN_USERNAME_MAX_LENGTH = 64;
+/**
+ * The server's single rule (Constants.RegularExpression.Username, mirrored by
+ * VendorProvisioningRequestRules): 3–20 characters of [a-zA-Z0-9._@+-]. A wider client limit only
+ * produced a request the server refuses after the operator filled the whole form.
+ */
+export const ADMIN_USERNAME_MAX_LENGTH = 20;
+/** The same stated shape, so no field accepts something the server rejects. */
+export const ADMIN_USERNAME_SHAPE = /^[a-zA-Z0-9._@+-]{3,20}$/;
 export const ADMIN_EMAIL_MAX_LENGTH = 254;
 
 // eslint-disable-next-line no-control-regex
@@ -128,7 +135,9 @@ export function validateProvisioningDraft(draft: ProvisioningDraft): Provisionin
   if (!userName) errors.adminUserName = 'نام کاربری مدیر اولیه را وارد کنید.';
   else if (userName.length < ADMIN_USERNAME_MIN_LENGTH || userName.length > ADMIN_USERNAME_MAX_LENGTH) {
     errors.adminUserName = `نام کاربری باید بین ${toPersianDigits(ADMIN_USERNAME_MIN_LENGTH)} تا ${toPersianDigits(ADMIN_USERNAME_MAX_LENGTH)} نویسه باشد.`;
-  } else if (CONTROL_CHARS.test(userName)) errors.adminUserName = 'نام کاربری نویسهٔ نامعتبر دارد.';
+  } else if (CONTROL_CHARS.test(userName) || !ADMIN_USERNAME_SHAPE.test(userName)) {
+    errors.adminUserName = 'نام کاربری فقط می‌تواند شامل حروف لاتین، رقم و نویسه‌های . _ @ + - باشد.';
+  }
 
   const email = draft.adminEmail.trim();
   if (!email) errors.adminEmail = 'ایمیل مدیر اولیه را وارد کنید.';

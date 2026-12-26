@@ -174,10 +174,6 @@ public static class VendorProvisioningEndpoints
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
 
-            var validationError = VendorProvisioningRequestRules.Validate(request);
-            if (validationError is not null)
-                return Results.BadRequest(new { error = validationError });
-
             var customer = await db.Customers.AsNoTracking()
                 .SingleOrDefaultAsync(item => item.Id == request.CustomerId, ct);
             var installation = await db.Installations.AsNoTracking()
@@ -201,19 +197,25 @@ public static class VendorProvisioningEndpoints
                 .SingleOrDefaultAsync(item => item.RequestId == requestId, ct);
             if (existing is not null)
             {
-                // The exact same request replays its stored row even when the customer has since been
-                // archived: an outstanding exchange stays reconcilable (D-171 §3.1), and a replayed
-                // answer is the stored metadata, never a new package.
+                // An already-committed request ID is answered from its STORED row before any rule of
+                // the current build is applied to the new payload: a retry of the same request must
+                // never be turned into a different record, and a validation rule that got stricter
+                // after the original commit (the username shape, D-171 §5) must not break the replay.
+                // The comparison uses the stored contract (payload + bound signed license), never the
+                // live customer state, so an archived customer still replays exactly (D-171 §3.1).
                 return await IsSameRequestAsync(
                     existing, request, customer, installation, licenseResolver, ct)
                     ? Results.Ok(ToResponse(existing))
                     : Results.Conflict(new { error = "provisioning_request_id_conflict" });
             }
 
+            // New requests only: the current rules apply from here on.
+            var validationError = VendorProvisioningRequestRules.Validate(request);
+            if (validationError is not null)
+                return Results.BadRequest(new { error = validationError });
+
             // A new provisioning request for an archived customer is refused outright (D-171 §3.1),
-            // before the generic inactivity refusal, so the operator sees the real reason. The later
-            // signing step re-checks the live customer status inside its own transaction, so a
-            // concurrent archive can never be signed over.
+            // before the generic inactivity refusal, so the operator sees the real reason.
             if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, customer.Id, ct)
                 is { } archiveRefusal)
                 return Results.Conflict(new { error = archiveRefusal });
@@ -221,6 +223,14 @@ public static class VendorProvisioningEndpoints
                 return Results.Conflict(new { error = "provisioning_target_inactive" });
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            // The pre-transaction refusal above is only the quiet path. The customer lock is the same
+            // one the archive takes, so an archive that commits first is always seen here, under a
+            // fresh read inside this transaction (D-171 §3.1/§4); an archive that commits later is
+            // answered by this request's own committed row, which stays replayable.
+            await VendorRowLocks.CustomerAsync(db, customer.Id, ct);
+            if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, customer.Id, ct)
+                is { } concurrentArchiveRefusal)
+                return Results.Conflict(new { error = concurrentArchiveRefusal });
 
             if (string.Equals(request.CompanyType?.Trim(), "subsidiary", StringComparison.Ordinal) &&
                 !await VendorProvisioningParentReferenceRules.IsEligibleParentAsync(
@@ -424,7 +434,11 @@ public static class VendorProvisioningEndpoints
             if (target is null)
                 return Results.NotFound();
 
-            if (!VendorProvisioningRequestRules.IsTargetActive(target.CustomerStatus, target.InstallationStatus))
+            // Suspending or expiring a target still refuses the delivery of a stale signed package,
+            // while an ARCHIVED customer does not: the request was accepted while it was active and
+            // its signed package stays deliverable, so archiving never strands accepted work
+            // (D-171 §3.1) and an archive racing this export is deterministic in both orders.
+            if (!VendorProvisioningRequestRules.IsTargetDeliverable(target.CustomerStatus, target.InstallationStatus))
                 return Results.Conflict(new { error = "provisioning_target_inactive" });
 
             var customer = await db.Customers.AsNoTracking()
@@ -453,7 +467,7 @@ public static class VendorProvisioningEndpoints
 
             var exportBinding = await licenseResolver.ResolveLatestAsync(
                 exportLicenseId, customer, installation, exportPayload.Subsystems,
-                exportPayload.CompanyReference, ct);
+                exportPayload.CompanyReference, ct, allowArchivedTarget: true);
             if (!exportBinding.Succeeded)
                 return Results.Json(new { error = exportBinding.ErrorCode }, statusCode: exportBinding.StatusCode);
             if (!VendorProvisioningLicenseBindingRules.MatchesCurrentBinding(exportPayload, exportBinding))
@@ -719,9 +733,11 @@ public static class VendorProvisioningEndpoints
                 payloadLicenseId != request.LicenseId)
                 return false;
 
+            // A replay is a read of an already-accepted exchange: it must not depend on the customer
+            // still being active, otherwise archiving a customer would break its exact retries.
             var binding = await licenseResolver.ResolveSequenceAsync(
                 request.LicenseId, sequence, customer, installation, request.Subsystems,
-                request.CompanyReference, cancellationToken);
+                request.CompanyReference, cancellationToken, allowArchivedTarget: true);
             return binding.Succeeded &&
                    VendorProvisioningRequestRules.MatchesExisting(
                        payload, request, customer.CustomerNumber, installation.InstallationCode, binding);
