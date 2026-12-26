@@ -53,9 +53,9 @@ export type ToolAction = {
  * The name of an icon button and its keys, shown on hover, keyboard focus or a long press. Hidden from the
  * accessibility tree: the button already carries the same words in `aria-label` and `aria-keyshortcuts`.
  */
-export function Tip({ text, keys }: { text: string; keys?: string }) {
+export function Tip({ text, keys, id }: { text: string; keys?: string; id?: string }) {
   return (
-    <span className="tip" aria-hidden="true">
+    <span className="tip" id={id} aria-hidden="true">
       {text}
       {keys ? <kbd dir="ltr">{keys}</kbd> : null}
     </span>

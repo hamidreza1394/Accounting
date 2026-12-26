@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
 import { Tip } from './Toolbar';
 import { fold } from './listModel';
@@ -58,6 +58,8 @@ export function matchesFind<T>(columns: EditColumn<T>[], row: T, find: GridFind)
  * to the form's draft, so an unfinished one survives a tab switch and blocks save and close.
  */
 export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove, addRefusal = null, removeRefusal, rowKey, readOnly = false, ...search }: EditGridProps<T>) {
+  const addTip = useId();
+  const removeTip = useId();
   const [selected, setSelected] = useState<number | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** `null` while the search box is closed. */
@@ -168,6 +170,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           type="button"
           className="tb tbx-sm eg-add"
           aria-label={`افزودن ${noun}`}
+          aria-describedby={addTip}
           disabled={pending || addRefusal !== null || readOnly}
           onClick={() => {
             focusNew.current = true;
@@ -178,12 +181,13 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="plus" stroke={2.5} />
-          <Tip text={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)} />
+          <Tip id={addTip} text={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)} />
         </button>
         <button
           type="button"
           className="tb tbx-sm eg-del"
           aria-label="حذف ردیف انتخاب‌شده"
+          aria-describedby={removeTip}
           disabled={!current || refusal !== null || readOnly}
           onClick={() => {
             if (!current) return;
@@ -193,7 +197,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="minus" stroke={2.5} />
-          <Tip text={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')} />
+          <Tip id={removeTip} text={refusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : 'حذف ردیف انتخاب‌شده')} />
         </button>
         <button
           type="button"

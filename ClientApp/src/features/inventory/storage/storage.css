@@ -45,6 +45,9 @@
 .sc .tip { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 40; align-items: center; gap: 8px; width: max-content; max-width: 260px; background: var(--sc-head); color: #fff; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 400; line-height: 18px; pointer-events: none; }
 .sc .tip::before { content: ''; position: absolute; bottom: 100%; left: 50%; translate: -50% 0; border: 5px solid transparent; border-bottom-color: var(--sc-head); }
 .sc .tip kbd { font-size: 11px; white-space: nowrap; color: #ffd978; border: 1px solid #4a6580; border-radius: 4px; padding: 0 5px; }
+/* The grid bar starts at the edge of the page: its bubbles open inwards so a long reason is not cut off. */
+.sc .eg-bar .tip { left: auto; right: 0; translate: none; }
+.sc .eg-bar .tip::before { left: auto; right: 17px; translate: none; }
 @keyframes sc-tip { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 @media (hover: hover) { .sc .tbx:hover > .tip, .sc .tbx-sm:hover > .tip { display: flex; animation: sc-tip .12s .3s both; } }
 .sc .tbx:focus-visible > .tip, .sc .tbx-sm:focus-visible > .tip { display: flex; animation: sc-tip .12s both; }

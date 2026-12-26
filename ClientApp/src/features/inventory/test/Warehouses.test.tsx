@@ -10,6 +10,7 @@ import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { EditGrid } from '../storage/EditGrid';
 import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
@@ -816,5 +817,13 @@ describe('ItemsTab search and its columns', () => {
 
     expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
     expect(screen.queryByText('ردیفی با این جستجو پیدا نشد.')).toBeNull();
+  });
+});
+
+describe('grid buttons without captions', () => {
+  it('give the reason of a refused command to screen readers', () => {
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" addRefusal="برای افزودن مجوز لازم است." onAdd={() => undefined} onRemove={() => undefined} />);
+
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
   });
 });
