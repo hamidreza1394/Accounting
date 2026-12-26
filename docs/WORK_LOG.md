@@ -5811,6 +5811,12 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تغییر: ledger توالی ابطال (`VendorOfflineRevocationSequence` + `VendorOfflineRevocationLedgers`) برای تخصیص یکنوای مشترک صدور ابطال و فایل فعال‌سازی؛ اسنپ‌شات کهنه با sequence تازهٔ ثبت‌شده در ledger امضا می‌شود (بدون بازمصرف) و درخواست تکراری همان پاکت را برمی‌گرداند؛ امضای ابطال آفلاین روی Windows CNG Software KSP با کلید اختصاصی `OfflineRevocationKey` (D-168، اصلاح D-055 برای این هدف) و Trust مستقل؛ انتخاب خودکار Software KSP خودِ رضایت ثبت‌شده است (اصلاح بند «کلیدهای محلی» D-166) — پرچم رضایت فقط برای پیکربندی دستی باقی است؛ پنل آمادگی، خروجی کِریمونی و `Signing:Automatic` به‌روزرسانی شدند.
 - آزمون‌ها و محدودیت‌ها در handoff ثبت شده است.
 
+## 2026-12-25 — نصب بدون تنظیم دستی و حذف مشتریِ دارای قفل (`UNNUMBERED`، D-173)
+
+- وضعیت: `Implemented`؛ بدون Migration و وابستگی تازه.
+- تغییر: پیش‌فرض روشن برای صدور بستهٔ شرکت و فعال‌سازی نخست؛ پیش‌فرض ۳۶۵ روز برای فهرست ابطال؛ حذف مشتری دارای قفل؛ رد نام کاربری غیرلاتین در نصب سریع.
+- آزمون‌ها و محدودیت‌ها: `docs/handoffs/ISSUE-UNNUMBERED-auto-setup-and-delete.md`.
+
 ## 2026-12-25 — بازطراحی فرم‌های پنل Vendor
 - صفحهٔ مستقل فرم‌ها، «نصب سریع» کارتی با قابلیت‌ها و بررسی آمادگی سرور، و دکمهٔ «فایل کامل» در فهرست لایسنس (شاخهٔ `claude/vendor-forms-redesign`).
 - Vendor.Web: ۷۲۲/۷۲۲ تست موفق. مرحله‌بندی فرم‌های لایسنس و راه‌اندازی نصب انجام نشده است.
@@ -5828,6 +5834,25 @@ C# build/tests & SQL Server tests are Not Verified locally
 ### تکمیل بازبینی PR #1052 (۲۰۲۶-۱۲-۲۵)
 - رفع تعارض با `main`، آمادگی fail-closed با امضای آزمایشی، کامل‌بودن فایل راه‌اندازی برای همهٔ شرکت‌ها، رفع نگه‌داشتن دادهٔ فرم قبلی و دسترس‌پذیری دکمهٔ امکانات.
 - جزئیات و محدودیت‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-forms-redesign.md`.
+
+## 2026-12-26 — رفع نکته‌های بازبینی PR #1053
+
+- حذف مشتریِ دارای فرمان عملیاتی اکنون مجوز `vendor.operational-commands.issue` می‌خواهد.
+- نصب سریعِ ادامه‌ای هم نام کاربری غیرلاتین را پیش از ذخیرهٔ آن رد می‌کند.
+- آزمون: CustomerDelete (۲) و Vendor.Web vitest (۷۴۷) پاس.
+
+## 2026-12-26 — بازطراحی تصمیم نصب خودکار/آرشیو مشتری (ادامهٔ PR #1053؛ ثبت نهایی در DECISIONS به‌عنوان D-173 چون D-169 در main به bypass Development تخصیص یافت)
+
+- **دامنه:** بازبینی کامل محصولی تصمیم نصب خودکار (PR #1053) در شاخهٔ `arena/f97d82d7-accounting` (ادغام سر PR #1053 با `e78849857`) بر اساس دستورالعمل نهایی تلفیقی: سه حالت متمایز مشتری، گردش‌کار صریح تأیید نصب قفل، و «حذف» به‌مثابهٔ آرشیو.
+- **سه حالت متمایز:** `CustomerCreated` (ثبت‌نام، بدون قفل) → `LockIssued` (صدور قفل ≠ نصب؛ مانع حذف نیست) → `LockInstallationConfirmed` (نصب+فعال‌سازی واقعی نرم‌افزار با مدرک امضاشدهٔ معتبر و تأیید صریح اپراتور مجاز). حالت سوم به‌صورت پایدار روی ردیف مشتری ذخیره می‌شود و تنها همین حالت حذف را مسدود می‌کند.
+- **میدان‌های پایدار:** سه ستون فقط-افزودنی `LockInstallationConfirmedAtUtc/InstallationId/RegistrationId` روی `VendorCustomers` با Migration `20261226080000_VendorLockInstallationConfirmation` (بدون تغییر جدول/رکورد موجود). وضعیت `Archived` روی ستون موجود `Status` — بدون جدول یا Migration تازه برای آرشیو.
+- **عملیات تأیید:** `POST /api/vendor/customers/{id}/confirm-lock-installation` با مجوز `vendor.installations.manage` (بدون maker-checker طبق مستند)، idempotent، فقط با مدرک معتبر (Baseline ثبت‌نام نصب با `Decision=Accepted` و `Status=Current/Superseded` که شمارهٔ مشتری یا کد نصب را نام می‌برد)؛ مدرک نامعتبر/نامطابق → `installation_evidence_missing` و هیچ رکوردی نوشته نمی‌شود.
+- **آرشیو:** همان endpoint حذف (`/delete`) حالا فقط `Status=Archived` می‌گذارد؛ همهٔ رکوردها (لایسنس، پاکت امضاشده، ابطال، provisioning و ack، ثبت‌نام نصب و ledger replay، فرمان‌های عملیاتی، پرداخت، حسابرسی) باقی می‌مانند؛ برگشت‌پذیری از مسیر تغییر وضعیت عمداً باز نشده است. ردیف‌های ابطال/لایسنس/رویدادهای متکی به FK دست‌نخورده می‌مانند.
+- **رقابت:** تأیید و آرشیو هر دو روی قفل ردیف مشتری (`VendorRowLocks.CustomerAsync`) سری می‌شوند و وضعیت را داخل تراکنش دوباره می‌خوانند؛ صدور لایسنس/نصب/provisioning برای مشتری آرشیو‌شده با `customer_archived` رد می‌شود؛ ابطال لایسنس مشتری آرشیو‌شده همچنان کار می‌کند.
+- **امنیت فعال‌سازی نخست:** توکن بوت‌استرپ یک‌بارمصرف (`FirstActivationBootstrapToken`، فایل `activation-bootstrap-token.txt` با ACL محدود) همهٔ فراخوانی‌های ناشناس را فراتر از loopback می‌بندد (شکاف فورواردر same-host)؛ ترتیب گاردها: فعال‌بودن → no-store → محلی‌بودن → توکن → لیمتر (رفع یافتهٔ I)؛ UI ClientApp گیت ورود توکن دارد.
+- **نام کاربری Quick Install:** اعتبارسنجی سرورLatin-only `^[a-zA-Z0-9._@+-]{3,20}$` پیش از هر رکورد؛ مسیر فعال‌سازی مشتری هم از قبل با `Constants.RegularExpression.Username` همین را کنترل می‌کرد.
+- **آزمون‌های واقعی اجراشده محلی:** `Vendor.Web`: typecheck موفق، ۷۵۸/۷۵۸ vitest موفق؛ `ClientApp`: typecheck موفق، ۱۶۷۲/۱۶۷۵ vitest (سه شکست CSV-export از قبل در محلی بود و با stash تایید شد — Blob Node/undici، مرتبط با این کار نیست). تست‌های .NET به‌دلیل نبود SDK محلی اجرا نشدند (فقط CI).
+- **Git:** شاخهٔ `arena/f97d82d7-accounting`؛ پوش CI پس از push.
 
 ## 2026-12-25 — نوار ابزار مشترک، جدول داخل فرم و واحد سنجش (`UNNUMBERED`، D-171)
 
@@ -5911,6 +5936,7 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 - `main` با PR #1054 و #1056 جلو رفت و شماره‌های D-169 و D-170 را گرفت؛ تصمیم انبارداری و نوار ابزار این PR اکنون **D-171** است و همهٔ ارجاع‌های سند همین PR به همان شماره بازنویسی شد.
 - شاخهٔ PR در همین ادغام، اصلاح خطای 1205 بدون برندهٔ هویتی را نیز دارد: قربانی deadlock بدون برندهٔ createId دیگر پاسخ `Conflict` بی‌کد نمی‌گیرد و کل تلاش محدودشده از نو اجرا می‌شود (دو آزمون تازهٔ SQL Server).
+origin/main
 
 ## 2026-12-26 — اصلاح معماری bypass موقت Development و آماده‌سازی PR #1054 (`UNNUMBERED`، D-169)
 - وضعیت: `Implemented` در شاخهٔ PR #1054 بر پایهٔ آخرین `main`؛ در انتظار نتیجهٔ CI و بررسی نهایی همان PR.
@@ -5928,6 +5954,29 @@ C# build/tests & SQL Server tests are Not Verified locally
 - تداخل `docs/DECISIONS.md` و `docs/WORK_LOG.md` پس از ادغام #1054 رفع شد (هر دو متن حفظ شد).
 - `scripts/publish.sh`: در macOS مسیر خودکار `~/Library/Application Support/Faranou` شد (همان `LocalApplicationData` در .NET) و تعریف‌نشدن `HOME` دیگر اسکریپت را متوقف نمی‌کند.
 - `scripts/tests/publish-output.test.sh`: دو تست تازه؛ پیش از اصلاح ۲ شکست، پس از آن ۴۶ موفق و ۰ ناموفق (شبیه‌سازی `OSTYPE` روی Linux؛ روی macOS واقعی اجرا نشده).
+
+## 2026-12-26 — رفع شکست‌های `build-test-package` در CI (گردش‌های ۴ تا ۶) و هم‌راستاسازی آزمون‌های V3 با قرارداد توکن بوت‌استرپ D-173
+
+- **یافته:** در `build-test-package` (Vendor CI) دو دسته شکست وجود داشت: (۱) آزمون رقابت `CreationAndCustomerArchiveInterleavingsStayConsistent` — وقتی درخواستِ دوم پیش از ثبت هر SQL رقیب روی قفل ردیف می‌ایستاد، مشاهدهٔ ۲۰ثانیه‌ایِ «رقیب» TimeoutException می‌گرفت؛ (۲) آزمون‌های FirstActivation مجموعهٔ V3 (`FirstActivation`/`ActivationRecovery`/`ProcessKill`) درخواست‌های activate/state را بدون اعتبار بوت‌استرپ D-173 می‌فرستادند و روی پنجرهٔ باز با `activation_bootstrap_required` (۴۰۳) رد می‌شدند. این شکست‌ها از گردش ۴ (نخستین اجرای گام تست پس از سه شکست بیلد در گردش‌های ۱ تا ۳) وجود داشتند و در گردش‌های ۴/۵ به‌دلیل سقف ۲۰تایی annotations چک‌ران، زیر شکست‌های race پنهان مانده بودند.
+- **رفع رقابت (`c539e9fad`):** به‌جای انتظار برای ظهور SQL رقیب در لاگ، درخواست دوم فقط یک پنجرهٔ سنجش محدود (`RaceWindow`) برای رسیدن به فرمانش می‌گیرد و گیت آزاد می‌شود؛ ادعاهای پس از Release (بدون 5xx، بدون گم‌شدن رکورد تازه، commit آرشیو در هر دو ترتیب) ماهیتاً order-agnostic است و هر سه سرنوشت درخواست دوم (اتمام، رد، یا در-انتظار-ماندن) را پوشش می‌دهد.
+- **هم‌راستاسازی V3 با D-173 (بدون تغییر محصول):** `ActivationHost` برای هر Host دایرکتوری ایزولهٔ `Licensing:FirstActivation:BootstrapTokenDirectory` می‌دهد (مستقل از وضعیت ماشینی فایل مشترک) و در `ActivateAsync`/`ActivationStateAsync` اعتبار فایل‌محور را در هر فراخوانی از فایل می‌خواند و با `X-Activation-Bootstrap` می‌فرستد. `ChildHost` (ProcessKill واقعی) دایرکتوری مشترک میان Hostهای A/B/C دارد تا فایل از SIGKILL جان سالم به در بَرد و هر پروسهٔ تازه همان اعتبار را ارائه کند؛ `PhaseAsync` هم با اعتبار می‌خواند. دروازه‌ها فقط اعتبار را کنترل می‌کنند و پس از مصرف توکن، قاعدهٔ فاز (`activation_closed`/idempotent) تصمیم می‌گیرد — دقیقاً رفتار کلاینت واقعی محلی که فایل را می‌خواند.
+
+## 2026-12-26 — رفع ایرادهای بازبینی PR #1058 (D-173): توکن بوت‌استرپ، ترتیب گارد، آرشیو/Replay، تأیید نصب و نام کاربری
+
+- **توکن بوت‌استرپ (امنیت):** مصرف پایدار شد (نشانهٔ `activation-bootstrap-token.txt.consumed` + بازنویسی درجا در صورت شکست حذف) تا Restart یا شکست حذف توکن مصرف‌شده را زنده نکند؛ فایل تازه پیش از نوشتن راز با مجوز محدود ساخته می‌شود؛ فایل موجود فقط پس از بازبینی/ترمیم ACL معتبر است و شکست آن Fail-Closed است؛ `FilePath` استثنا پرتاب نمی‌کند و پیش‌فرض از `Licensing:DataDirectory` می‌آید؛ لاگ راه‌اندازی دیگر در مسیر نامعتبر Host را متوقف نمی‌کند.
+- **ترتیب گارد فعال‌سازی:** فاز پیش از توکن/limiter/body ارزیابی می‌شود؛ پنجرهٔ بسته `409 activation_closed` می‌گیرد و پنجرهٔ باز تنها با توکن معتبر ادامه می‌یابد؛ رقابت توکن‌نداشتن در RecoveryRequired بسته شد.
+- **تأیید نصب:** بررسی RowVersion پس از پاسخ «قبلاً تأیید شده» و داخل قفل انجام می‌شود؛ متادیتای Audit شامل `installationId`/`registrationId` شد و allow-list `VendorAuditMetadata` گسترش یافت.
+- **آرشیو/Provisioning:** Replay درخواست commit‌شده مستقل از فعال‌بودن مشتری و پیش از اعتبارسنجی نسخهٔ فعلی انجام می‌شود؛ درخواست تازه زیر قفل مشتری `customer_archived` می‌گیرد؛ امضای تأییدشده و تحویل بستهٔ امضاشده پس از آرشیو کامل‌شدنی ماندند (`IsTargetDeliverable`).
+- **نام کاربری و UI:** Vendor.Web به قاعدهٔ ۳–۲۰ هم‌تراز شد و باندل `Vendor.Host/wwwroot` از سورس بازسازی شد؛ گیت توکن، ورود اپراتور را پنهان نمی‌کند؛ خطای توکن مصرف‌شده با پاک‌شدن انتخاب از بین نمی‌رود.
+- **آزمون:** Vendor.Web typecheck + ۷۵۸ vitest + build سبز؛ ClientApp typecheck + vitest سبز (به‌جز ۳ شکست از پیش موجود CSV Audit در محیط Node)؛ آزمون‌های .NET/SQL Server در این sandbox اجرا نشد (بدون SDK) و به CI سپرده شد. جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-auto-setup-and-delete.md` و D-173.
+
+## 2026-12-26 — سبز شدن کامل CI برای D-173 در PR #1060 (اصلاح دور بازبینی #1058)
+
+- **علت واقعی شکست‌های قبلی:** یک بلوک `{` تکراری در `tests/Vendor.Host.Tests/VendorV3SubjectEntitlementTests.FirstActivation.cs:640` کل بیلد پروژهٔ آزمون Vendor را می‌شکست و چهار گردش (`build-test-package`، هر دو checkpoint و Windows signer matrix) را با `} expected` از کار می‌انداخت. رفع شد و توازن بلوک‌های همهٔ فایل‌های C# تغییریافته با یک بازرس مستقل بررسی شد.
+- **خطاهای امضای فراخوانی:** آزمون‌های resolver باید پارامتر ارجاع شرکت و آزمون ProcessKill باید `IConfiguration` را به سازندهٔ جدید توکن بدهند؛ هر دو اصلاح شد.
+- **رفتار فاز بسته:** پاسخ بدون‌فاز `GET /state` در تست‌های چندپروسه‌ای حالا به‌صورت «closed» خوانده می‌شود، و رد فاز بسته پیش از سرویس هم همان رخداد حسابرسی `InstallationActivationRejected` را ثبت می‌کند تا تاریخچهٔ ردها (که آزمون‌ها دقیقاً می‌شمارند) حفظ شود.
+- **قیید CHECK لایسنس:** آزمون آرشیو دیگر `ValidUntilUtc` را برای لایسنس perpetual ست نمی‌کند (نقض `CK_VendorLicenses_KindExpiry`)، به‌جای آن لایسنس را باطل و قرارداد را منقضی می‌کند.
+- **نتیجه:** همهٔ بررسی‌های CI روی شاخه سبز شد: `build-and-test-core`، `build-test-package` (SQL Server)، `checkpoint file-lock` (ubuntu ویندوز)، `Windows signer and setup HTTP matrix`، `client`، `e2e`، `publish`/`publish-windows`، `Semgrep`، `secret-scan`.
 
 ## 2026-12-26 — دکمه‌های فقط‌آیکون انبارداری (D-172)
 

@@ -106,6 +106,58 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
     }
 
     [Fact]
+    public async Task ArchivedCustomerStaysResolvableForItsExistingBindingOnly()
+    {
+        var fixture = await OpenAsync();
+        if (fixture is null) return;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        try
+        {
+            var seed = await SeedAsync(fixture.Db, key, 1, ["finance"]);
+            var resolver = CreateResolver(fixture.Db, key);
+            seed.Customer.Status = "Archived";
+            await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+            // A new request (latest resolution) is refused for an archived customer ...
+            var latest = await resolver.ResolveLatestAsync(
+                seed.License.Id, seed.Customer, seed.Installation, null, TestContext.Current.CancellationToken);
+            Assert.False(latest.Succeeded);
+            Assert.Equal("provisioning_license_inactive", latest.ErrorCode);
+
+            // ... while the replay of an accepted exchange resolves the very same binding, so
+            // archiving never breaks an exact retry (D-173 §3.1).
+            var replay = await resolver.ResolveSequenceAsync(
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
+                TestContext.Current.CancellationToken, allowArchivedTarget: true);
+            Assert.True(replay.Succeeded, replay.ErrorCode);
+            Assert.Equal(1, replay.Sequence);
+
+            // The relaxation is exactly the archived status: another inactive status stays refused,
+            // and an archived customer with a non-active installation is never a target either.
+            seed.Customer.Status = "Suspended";
+            await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            var suspended = await resolver.ResolveSequenceAsync(
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
+                TestContext.Current.CancellationToken, allowArchivedTarget: true);
+            Assert.False(suspended.Succeeded);
+            Assert.Equal("provisioning_license_inactive", suspended.ErrorCode);
+
+            seed.Customer.Status = "Archived";
+            seed.Installation.Status = "Suspended";
+            await fixture.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            var inactiveInstallation = await resolver.ResolveSequenceAsync(
+                seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
+                TestContext.Current.CancellationToken, allowArchivedTarget: true);
+            Assert.False(inactiveInstallation.Succeeded);
+            Assert.Equal("provisioning_license_inactive", inactiveInstallation.ErrorCode);
+        }
+        finally
+        {
+            await CleanupAsync(fixture);
+        }
+    }
+
+    [Fact]
     public async Task LatestResolutionRejectsStaleSequenceButHistoricalResolutionCanVerifyAnExistingBinding()
     {
         var fixture = await OpenAsync();

@@ -43,8 +43,11 @@ public static class VendorProvisioningRequestRules
         if (string.IsNullOrWhiteSpace(companyName) || companyName.Length > 200 ||
             companyName.Any(char.IsControl) ||
             string.IsNullOrWhiteSpace(companyType) || !CompanyTypes.Contains(companyType) ||
-            string.IsNullOrWhiteSpace(adminUserName) || adminUserName.Length is < 3 or > 64 ||
-            adminUserName.Any(char.IsControl))
+            // The customer software only signs in Latin user names (Constants.RegularExpression.Username,
+            // mirrored by the quick-install form): reject anything else here, before any record is
+            // created, instead of letting the customer activation fail after the package was signed.
+            adminUserName is null ||
+            !System.Text.RegularExpressions.Regex.IsMatch(adminUserName, "^[a-zA-Z0-9._@+-]{3,20}$"))
             return "invalid_provisioning_configuration";
 
         var adminEmail = request.InitialAdminEmail?.Trim();
@@ -101,6 +104,17 @@ public static class VendorProvisioningRequestRules
 
     public static bool IsTargetActive(string? customerStatus, string? installationStatus) =>
         string.Equals(customerStatus, "Active", StringComparison.Ordinal) &&
+        string.Equals(installationStatus, "Active", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A target that may still COMPLETE work accepted while it was active (D-173 §3.1): signing an
+    /// approved request and delivering its signed package stay possible after the customer was
+    /// archived — otherwise archiving would strand an accepted exchange — while a suspended or
+    /// otherwise inactive target keeps refusing a stale package. It never permits new work.
+    /// </summary>
+    public static bool IsTargetDeliverable(string? customerStatus, string? installationStatus) =>
+        IsTargetActive(customerStatus, installationStatus) ||
+        string.Equals(customerStatus, VendorCustomerArchive.ArchivedStatus, StringComparison.Ordinal) &&
         string.Equals(installationStatus, "Active", StringComparison.Ordinal);
 
     /// <summary>

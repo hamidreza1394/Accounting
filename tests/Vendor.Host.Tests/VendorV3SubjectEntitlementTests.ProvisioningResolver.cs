@@ -70,7 +70,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.False(closed.Succeeded);
         Assert.Equal("provisioning_company_reference_mapping_required", closed.ErrorCode);
 
-        // Without the deployment flag the gate stays closed.
-        Assert.False(VendorProvisioningCompanyReferenceGate.FromConfiguration(new ConfigurationBuilder().Build()).IsEnabled);
+        // D-169: no deployment flag is needed to open the gate.
+        Assert.True(VendorProvisioningCompanyReferenceGate.FromConfiguration(new ConfigurationBuilder().Build()).IsEnabled);
     }
 }

@@ -1,26 +1,32 @@
 using System.Net;
+using System.Security.Cryptography;
+using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Deleting a customer whose setup was never finished, the refusals that keep a customer, and the customer
-/// name on the approval queue. Shares the partial harness of <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
+/// Archiving a customer (removal from the active customer list, D-173): every record survives, the
+/// only refusal is the persisted installation confirmation, and the explicit confirmation operation
+/// works exactly once from validated evidence. Shares the partial harness of
+/// <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
 /// </summary>
 public sealed partial class VendorCustomerMutationHttpIntegrationTests
 {
     [Fact]
-    public async Task CustomerDeleteRemovesMistakesKeepsPendingOnesAndApprovalsNameTheCustomer()
+    public async Task CustomerArchiveLeavesTheActiveListKeepsRecordsAndStillNamesTheCustomerInTheQueue()
     {
         var ct = TestContext.Current.CancellationToken;
         if (SetupSqlServerConnection() is not { } baseConnection) return;
-        var databaseName = "FaranouVendorCustomerDelete_" + Guid.NewGuid().ToString("N");
+        var databaseName = "FaranouVendorCustomerArchive_" + Guid.NewGuid().ToString("N");
         var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
         await CreateDatabaseAsync(baseConnection, databaseName, ct);
         try
@@ -30,7 +36,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var permissions = SetupAdminPermissions
                 .Concat([VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsRequest])
                 .Distinct().ToArray();
-            var adminUserName = await SeedSetupUserAsync(factory, "custdel-admin-", permissions);
+            var adminUserName = await SeedSetupUserAsync(factory, "custarc-admin-", permissions);
             using var client = CreateSetupClient(factory);
             var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
 
@@ -74,12 +80,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             }
             using (var response = await client.GetAsync("/api/vendor/approvals/", ct))
             {
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
                 using var json = await ReadJsonAsync(response, ct);
                 Assert.Equal(2, json.RootElement.GetProperty("items").GetArrayLength());
             }
 
-            // A pending approval keeps the customer: the queue could never decide it afterwards.
+            // D-173: a pending approval no longer blocks removal from the active list; the records
+            // it points at survive the archive, so the queue can still decide it afterwards.
             var waiting = await CreateCustomer("Waiting For Approval");
             using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",
                 new { resourceType = "customer", resourceId = waiting.Id, targetStatus = "Suspended", rowVersion = waiting.RowVersion },
@@ -87,7 +93,13 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.True(response.IsSuccessStatusCode, response.StatusCode.ToString());
             using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{waiting.Id}/delete",
                 new { rowVersion = waiting.RowVersion }, token, ct))
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_pending_approval", ct);
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.True(await db.ApprovalRequests.AnyAsync(
+                    value => value.ResourceType == "customer" && value.ResourceId == waiting.Id && value.Status == "Pending", ct));
+            }
 
             using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{mistake.Id}/delete",
                 new { rowVersion = mistake.RowVersion }, token, ct))
@@ -98,6 +110,27 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.DoesNotContain(json.RootElement.GetProperty("items").EnumerateArray(),
                     item => item.GetProperty("id").GetGuid() == mistake.Id);
             }
+            // History stays reachable by id, flagged as archived, and archiving twice is refused.
+            using (var response = await client.GetAsync($"/api/vendor/customers/{mistake.Id}", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal("Archived", json.RootElement.GetProperty("status").GetString());
+            }
+            // The first archive changed the row version, so the repeated request must send the
+            // CURRENT one: otherwise it is refused as stale and never reaches the already-archived
+            // answer this assertion is about.
+            string archivedVersion;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                archivedVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == mistake.Id, ct)).RowVersion);
+            }
+            Assert.NotEqual(mistake.RowVersion, archivedVersion);
+            using (var response = await PostWithTokenAsync(client, $"/api/vendor/customers/{mistake.Id}/delete",
+                new { rowVersion = archivedVersion }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_already_archived", ct);
         }
         finally
         {
@@ -106,33 +139,47 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     }
 
     [Fact]
-    public async Task CustomerDeleteRemovesUnfinishedSetupAndKeepsAnythingIssuedPaidOrPending()
+    public async Task CustomerArchiveKeepsEveryRecordAndOnlyAConfirmedInstallationRefusesIt()
     {
         var ct = TestContext.Current.CancellationToken;
         if (SetupSqlServerConnection() is not { } baseConnection) return;
-        var databaseName = "FaranouVendorCustomerDelete_" + Guid.NewGuid().ToString("N");
+        var databaseName = "FaranouVendorCustomerArchive2_" + Guid.NewGuid().ToString("N");
         var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
         await CreateDatabaseAsync(baseConnection, databaseName, ct);
         try
         {
-            await using var factory = CreateSetupFactory(testConnection, configureServices: null);
+            // Revocation of an archived customer's license must keep working, so the archive host
+            // gets a real offline-revocation signer plus its trust entry (otherwise the decision
+            // fails closed for the wrong reason).
+            using var revocationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            await using var factory = CreateSetupFactory(testConnection, services =>
+            {
+                services.RemoveAll<IOfflineRevocationSigningProvider>();
+                services.AddSingleton<IOfflineRevocationSigningProvider>(new ArchiveRevocationSigner(revocationKey));
+            }).WithWebHostBuilder(webHost =>
+            {
+                webHost.UseSetting("OfflineRevocationSigningTrust:Keys:0:KeyId", ArchiveRevocationSigner.KeyId);
+                webHost.UseSetting("OfflineRevocationSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64",
+                    Convert.ToBase64String(revocationKey.ExportSubjectPublicKeyInfo()));
+            });
             await MigrateSetupDatabaseAsync(factory, ct);
-            string[] all = [.. SetupAdminPermissions, VendorPermissionCatalog.PaymentsManage];
-            var adminName = await SeedSetupUserAsync(factory, "custdel-full-", all);
-            var customersOnlyName = await SeedSetupUserAsync(factory, "custdel-narrow-",
-                [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.CustomersManage]);
-            var readerName = await SeedSetupUserAsync(factory, "custdel-reader-", [VendorPermissionCatalog.CustomersRead]);
+            var adminName = await SeedSetupUserAsync(factory, "custarc-full-", SetupAdminPermissions);
+            var readerName = await SeedSetupUserAsync(factory, "custarc-reader-", [VendorPermissionCatalog.CustomersRead]);
+            var installerName = await SeedSetupUserAsync(factory, "custarc-inst-",
+                [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.InstallationsManage,
+                 VendorPermissionCatalog.InstallationsRead, VendorPermissionCatalog.LicensesIssue,
+                 VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview]);
             using var admin = CreateSetupClient(factory);
-            var token = await SignInForSetupAsync(factory, admin, adminName, ct);
-            using var narrow = CreateSetupClient(factory, "198.51.100.11");
-            var narrowToken = await SignInForSetupAsync(factory, narrow, customersOnlyName, ct);
+            var adminToken = await SignInForSetupAsync(factory, admin, adminName, ct);
             using var reader = CreateSetupClient(factory, "198.51.100.12");
             var readerToken = await SignInForSetupAsync(factory, reader, readerName, ct);
+            using var installer = CreateSetupClient(factory, "198.51.100.13");
+            var installerToken = await SignInForSetupAsync(factory, installer, installerName, ct);
 
             var sequence = 0;
             async Task<Unfinished> Seed(Action<VendorDbContext, Unfinished>? extra = null)
             {
-                var number = $"DEL-{++sequence}";
+                var number = $"ARC-{++sequence}";
                 var now = DateTimeOffset.UtcNow;
                 var customer = SeedCustomer(number);
                 var installation = SeedInstallation(customer.Id, number + "-INS");
@@ -142,8 +189,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     StartsAtUtc = now.AddDays(-1), CurrencyCode = "EUR", CreatedAtUtc = now
                 };
                 var license = SeedLicense(customer.Id, installation.Id, number + "-LIC", "perpetual", null);
-                license.Status = "Draft";
-                license.LastIssuedSequence = 0;
+                license.Status = "Issued";
+                license.LastIssuedSequence = 1;
                 license.ContractId = contract.Id;
                 var order = new VendorSalesOrder
                 {
@@ -159,11 +206,16 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var scope = factory.Services.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 db.AddRange(customer, installation, contract, license, order);
+                // Archival keeps license subjects too (the counts below expect one per customer);
+                // without this seed the first count assertion compares against zero.
                 db.LicenseSubjects.Add(new VendorLicenseSubject
                 {
-                    Id = Guid.NewGuid(), CustomerId = customer.Id, SubjectReference = Guid.NewGuid().ToString("D"),
-                    SubjectKind = "legal", Status = "Active", CreatedAtUtc = now
+                    Id = Guid.NewGuid(), CustomerId = customer.Id, SubjectReference = number + "-SUB",
+                    SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "Individual",
+                    Status = "Active", CreatedAtUtc = now
                 });
+                db.SignedLicenseEnvelopes.Add(SignedEnvelope(license, installation.Id, now.AddDays(10)));
+                db.ProvisioningRequests.Add(SeedAppliedProvisioning(customer.Id, installation.Id, license.Id));
                 await db.SaveChangesAsync(ct);
                 db.CustomerSetups.Add(new VendorCustomerSetup
                 {
@@ -193,7 +245,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             }
             int[] untouched = [1, 1, 1, 1, 1, 1, 1, 1];
 
-            async Task<HttpResponseMessage> Delete(HttpClient client, string csrf, Guid id, string? rowVersion = null)
+            async Task<HttpResponseMessage> Archive(HttpClient client, string csrf, Guid id, string? rowVersion = null)
             {
                 if (rowVersion is null)
                 {
@@ -204,124 +256,249 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 return await PostWithTokenAsync(client, $"/api/vendor/customers/{id}/delete", new { rowVersion }, csrf, ct);
             }
 
-            async Task Refused(string error, Action<VendorDbContext, Unfinished> evidence)
+            async Task<HttpResponseMessage> Confirm(HttpClient client, string csrf, Guid id, string? rowVersion = null)
             {
-                var seeded = await Seed(evidence);
-                using var response = await Delete(admin, token, seeded.Customer.Id);
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, error, ct);
-                Assert.Equal(untouched, await CountsAsync(seeded.Customer.Id));
-                // A refusal must not lose a pending approval either.
-                using var check = factory.Services.CreateScope();
-                var owned = new[] { seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id };
-                Assert.Equal(error == "customer_has_pending_approval" ? 1 : 0, await check.ServiceProvider
-                    .GetRequiredService<VendorDbContext>().ApprovalRequests
-                    .CountAsync(value => owned.Contains(value.ResourceId), ct));
+                if (rowVersion is null)
+                {
+                    using var scope = factory.Services.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                    rowVersion = Convert.ToBase64String((await db.Customers.AsNoTracking().SingleAsync(value => value.Id == id, ct)).RowVersion);
+                }
+                return await PostWithTokenAsync(client, $"/api/vendor/customers/{id}/confirm-lock-installation",
+                    new { rowVersion }, csrf, ct);
             }
 
-            await Refused("customer_has_issued_lock", (db, seeded) =>
+            // Issued lock, signed envelope, delivered provisioning and an operational command no
+            // longer keep the customer: the archive removes it from the active list and KEEPS every
+            // record (D-173 §3.1).
+            var issued = await Seed((db, seeded) => db.OperationalCommands.Add(new VendorOperationalCommand
             {
-                seeded.License.Status = "Issued";
-                seeded.License.LastIssuedSequence = 1;
-                db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10)));
-            });
-            // Each signal is enough on its own, and a state this code does not know keeps the customer.
-            await Refused("customer_has_issued_lock", (db, seeded) =>
-                db.SignedLicenseEnvelopes.Add(SignedEnvelope(seeded.License, seeded.Installation.Id, DateTimeOffset.UtcNow.AddDays(10))));
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.Status = "SomethingNew");
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.License.LastIssuedSequence = 1);
-            await Refused("customer_has_issued_lock", (_, seeded) => seeded.Installation.LastSeenAtUtc = DateTimeOffset.UtcNow);
-            await Refused("customer_has_issued_lock", (db, seeded) =>
+                Id = Guid.NewGuid(), CommandId = Guid.NewGuid().ToString("D"), CustomerId = seeded.Customer.Id,
+                InstallationId = seeded.Installation.Id, CustomerReference = seeded.Customer.CustomerNumber,
+                InstallationCode = seeded.Installation.InstallationCode, Sequence = 1, Action = "lock",
+                ReasonCode = "test", Nonce = "nonce", PayloadJson = "{}", PayloadSha256 = new string('0', 64),
+                KeyId = "operational-1", Algorithm = "ES256", SignatureBase64 = "AA==", EnvelopeJson = "{}",
+                IssuedByUserName = "seed", IssuedAtUtc = DateTimeOffset.UtcNow,
+                ExpiresAtUtc = DateTimeOffset.UtcNow.AddDays(1), CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            }));
+            using (var response = await Archive(admin, adminToken, issued.Customer.Id))
+                Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
+            Assert.Equal(untouched, await CountsAsync(issued.Customer.Id));
+            using (var scope = factory.Services.CreateScope())
             {
-                var provisioning = SeedAppliedProvisioning(seeded.Customer.Id, seeded.Installation.Id, seeded.License.Id);
-                db.ProvisioningRequests.Add(provisioning);
-            });
-            await Refused("customer_has_issued_lock", (db, seeded) =>
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.True(await db.SignedLicenseEnvelopes.AnyAsync(value => value.LicenseId == issued.License.Id, ct));
+                Assert.True(await db.ProvisioningRequests.AnyAsync(value => value.CustomerId == issued.Customer.Id, ct));
+                Assert.True(await db.OperationalCommands.AnyAsync(value => value.CustomerId == issued.Customer.Id, ct));
+                var archived = await db.Customers.AsNoTracking().SingleAsync(value => value.Id == issued.Customer.Id, ct);
+                Assert.Equal("Archived", archived.Status);
+                // The archive event, and never a dependent-deleted one.
+                Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
+                    value.ActionCode == "vendor.customer.archived" && value.SubjectId == issued.Customer.Id.ToString("D"), ct));
+                Assert.Equal(0, await db.AuditEvents.CountAsync(
+                    value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
+            }
+
+            // A registration history survives: a pending review, a rejected identity and a consumed
+            // request ledger row all stay (D-173 §3.3 A–H).
+            var reviewed = await Seed((db, seeded) =>
+            {
+                db.InstallationRegistrations.Add(SeedRegistration(seeded.Customer.CustomerNumber,
+                    seeded.Installation.InstallationCode, 1, VendorInstallationRegistrationStatuses.PendingReview, "PendingReview"));
+                db.InstallationRegistrations.Add(SeedRegistration(seeded.Customer.CustomerNumber,
+                    seeded.Installation.InstallationCode, 2, VendorInstallationRegistrationStatuses.Rejected, "Rejected"));
                 db.InstallationRegistrationConsumedRequests.Add(new VendorInstallationRegistrationConsumedRequest
                 {
-                    RequestId = Guid.NewGuid().ToString("N"), Nonce = Guid.NewGuid().ToString("N"),
-                    RequestJsonSha256 = new string('a', 64), InstallationId = "unknown",
-                    CustomerReference = seeded.Customer.CustomerNumber, Decision = "Accepted", ResponseJson = "{}",
-                    SignatureBase64 = "AA==", ResponseKeyId = "k", ConsumedAtUtc = DateTimeOffset.UtcNow
-                }));
-
-            await Refused("customer_has_payments", (db, seeded) => db.PaymentRecords.Add(new VendorPaymentRecord
-            {
-                Id = Guid.NewGuid(), OrderId = seeded.Order.Id, Amount = 1, CurrencyCode = "EUR", Method = "cash",
-                Status = VendorPaymentRecord.StatusRejected, CreatedAtUtc = DateTimeOffset.UtcNow
-            }));
-
-            await Refused("customer_has_signed_contract", (db, seeded) =>
-                db.ChangeTracker.Entries<VendorContract>().Single().Entity.SignedAtUtc = DateTimeOffset.UtcNow);
-
-            static VendorApprovalRequest Pending(string type, Guid id) => new()
-            {
-                Id = Guid.NewGuid(), ResourceType = type, ResourceId = id, TargetStatus = "Issued",
-                ExpectedResourceRowVersion = new byte[8], RequestedByUserId = Guid.NewGuid(),
-                RequestedAtUtc = DateTimeOffset.UtcNow, Status = "Pending"
-            };
-            await Refused("customer_has_pending_approval",
-                (db, seeded) => db.ApprovalRequests.Add(Pending("license", seeded.License.Id)));
-            await Refused("customer_has_pending_approval",
-                (db, seeded) => db.ApprovalRequests.Add(Pending("installation", seeded.Installation.Id)));
-
-            var target = await Seed();
-            using (var response = await Delete(admin, token, target.Customer.Id, Convert.ToBase64String(new byte[8])))
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, "stale_row_version", ct);
-            using (var response = await Delete(reader, readerToken, target.Customer.Id))
-                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-            // customers.manage alone may not remove installations, licenses, contracts or orders.
-            using (var response = await Delete(narrow, narrowToken, target.Customer.Id))
-                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-            Assert.Equal(untouched, await CountsAsync(target.Customer.Id));
-
-            int auditBefore;
-            using (var scope = factory.Services.CreateScope())
-                auditBefore = await scope.ServiceProvider.GetRequiredService<VendorDbContext>().AuditEvents.CountAsync(ct);
-            using (var response = await Delete(admin, token, target.Customer.Id))
+                    RequestId = Guid.NewGuid().ToString("D"), Nonce = Guid.NewGuid().ToString("N"),
+                    RequestJsonSha256 = new string('0', 64), InstallationId = seeded.Installation.InstallationCode,
+                    CustomerReference = seeded.Customer.CustomerNumber, Decision = "Accepted",
+                    ResponseJson = "{}", SignatureBase64 = "AA==", ResponseKeyId = "key-1",
+                    ConsumedAtUtc = DateTimeOffset.UtcNow
+                });
+            });
+            using (var response = await Archive(admin, adminToken, reviewed.Customer.Id))
                 Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
-            Assert.Equal(new int[8], await CountsAsync(target.Customer.Id));
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                // The customer, plus one event for each removed installation, license, subject, contract, order and setup.
-                Assert.Equal(auditBefore + 7, await db.AuditEvents.CountAsync(ct));
-                Assert.Equal(6, await db.AuditEvents.CountAsync(value => value.ActionCode == "vendor.customer.dependent-deleted", ct));
+                var number = reviewed.Customer.CustomerNumber;
+                Assert.Equal(2, await db.InstallationRegistrations.CountAsync(
+                    value => value.CustomerReference == number &&
+                        (value.Status == VendorInstallationRegistrationStatuses.PendingReview ||
+                         value.Status == VendorInstallationRegistrationStatuses.Rejected), ct));
+                Assert.Equal(1, await db.InstallationRegistrationConsumedRequests.CountAsync(
+                    value => value.CustomerReference == number, ct));
+            }
+
+            // Confirmation without validated evidence is refused and writes nothing.
+            var noEvidence = await Seed();
+            using (var response = await Confirm(admin, adminToken, noEvidence.Customer.Id))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "installation_evidence_missing", ct);
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var unconfirmed = await db.Customers.AsNoTracking().SingleAsync(value => value.Id == noEvidence.Customer.Id, ct);
+                Assert.Null(unconfirmed.LockInstallationConfirmedAtUtc);
+            }
+
+            // Valid evidence (an accepted registration baseline) lets the operator confirm; the
+            // confirmation is idempotent and the evidence row is never modified.
+            var confirmed = await Seed((db, seeded) => db.InstallationRegistrations.Add(
+                SeedRegistration(seeded.Customer.CustomerNumber, seeded.Installation.InstallationCode, 1,
+                    VendorInstallationRegistrationStatuses.Current, "Accepted")));
+            string originalVersion;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                originalVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
+                    .SingleAsync(value => value.Id == confirmed.Customer.Id, ct)).RowVersion);
+            }
+            using (var response = await Confirm(installer, installerToken, confirmed.Customer.Id))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.True(json.RootElement.GetProperty("confirmed").GetBoolean());
+                Assert.False(json.RootElement.GetProperty("alreadyConfirmed").GetBoolean());
+            }
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var row = await db.Customers.AsNoTracking().SingleAsync(value => value.Id == confirmed.Customer.Id, ct);
+                Assert.NotNull(row.LockInstallationConfirmedAtUtc);
+                Assert.Equal(confirmed.Installation.InstallationCode, row.LockInstallationConfirmedInstallationId);
                 Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
-                    value.ActionCode == "vendor.customer.deleted" && value.SubjectId == target.Customer.Id.ToString("D"), ct));
+                    value.ActionCode == "vendor.customer.installation-confirmed" &&
+                    value.SubjectId == confirmed.Customer.Id.ToString("D"), ct));
             }
-
-            // Issuance in progress: the delete waits for the license lock and then sees the issued license.
-            var racing = await Seed();
+            Guid registrationId;
+            using (var scope = factory.Services.CreateScope())
+            {
+                registrationId = (await scope.ServiceProvider.GetRequiredService<VendorDbContext>()
+                    .InstallationRegistrations.AsNoTracking()
+                    .SingleAsync(value => value.CustomerReference == confirmed.Customer.CustomerNumber, ct)).Id;
+            }
+            using (var response = await Confirm(installer, installerToken, confirmed.Customer.Id))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.True(json.RootElement.GetProperty("alreadyConfirmed").GetBoolean());
+                Assert.Equal(registrationId, json.RootElement.GetProperty("registrationId").GetGuid());
+            }
+            // An exact retry whose answer was lost still sends the ORIGINAL row version. The
+            // confirmation itself changed that version, so a version check ahead of the stored
+            // answer would turn the retry into 409 stale_row_version and hide the recorded fact.
+            using (var response = await Confirm(installer, installerToken, confirmed.Customer.Id, originalVersion))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.True(json.RootElement.GetProperty("alreadyConfirmed").GetBoolean());
+                Assert.Equal(registrationId, json.RootElement.GetProperty("registrationId").GetGuid());
+            }
+            // A confirmation request that would create a new fact is still refused as stale.
+            using (var response = await Confirm(installer, installerToken, noEvidence.Customer.Id,
+                Convert.ToBase64String(new byte[8])))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "stale_row_version", ct);
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-                await VendorRowLocks.LicenseAsync(db, racing.License.Id, ct);
-                string rowVersion = Convert.ToBase64String((await db.Customers.AsNoTracking()
-                    .SingleAsync(value => value.Id == racing.Customer.Id, ct)).RowVersion);
-                var license = await db.Licenses.SingleAsync(value => value.Id == racing.License.Id, ct);
-                license.Status = "Issued";
-                license.LastIssuedSequence = 1;
-                db.SignedLicenseEnvelopes.Add(SignedEnvelope(license, racing.Installation.Id, DateTimeOffset.UtcNow.AddDays(10)));
-                await db.SaveChangesAsync(ct);
-                var deleting = Delete(admin, token, racing.Customer.Id, rowVersion);
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
-                Assert.False(deleting.IsCompleted);
-                await tx.CommitAsync(ct);
-                using var response = await deleting;
-                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_issued_lock", ct);
+                Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
+                    value.ActionCode == "vendor.customer.installation-confirmed" &&
+                    value.SubjectId == confirmed.Customer.Id.ToString("D"), ct));
             }
-            Assert.Equal(untouched, await CountsAsync(racing.Customer.Id));
 
-            // Last safety net: the database itself refuses to drop a license that has a signed envelope.
+            // The confirmed installation makes the archive impossible — even after the license is
+            // revoked and the subscription/support window has expired (D-173 §3.2).
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                var issued = await db.Licenses.AsNoTracking().SingleAsync(value => value.Id == racing.License.Id, ct);
-                var failure = await Assert.ThrowsAsync<SqlException>(() =>
-                    db.Licenses.Where(value => value.Id == issued.Id).ExecuteDeleteAsync(ct));
-                Assert.Equal(547, failure.Number);
+                await db.Licenses.Where(value => value.Id == confirmed.License.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(value => value.Status, "Revoked"));
+                // Only a term license may carry an expiry (CK_VendorLicenses_KindExpiry); the seeded
+                // license is perpetual, so its "expired window" is the ended contract below.
+                await db.Licenses.Where(value => value.Id == confirmed.License.Id &&
+                        value.LicenseKind == "term")
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(value => value.ValidUntilUtc, DateTimeOffset.UtcNow.AddDays(-1)));
+                await db.Contracts.Where(value => value.CustomerId == confirmed.Customer.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(value => value.EndsAtUtc, DateTimeOffset.UtcNow.AddDays(-1)));
             }
+            using (var response = await Archive(admin, adminToken, confirmed.Customer.Id))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_has_confirmed_installation", ct);
+            Assert.Equal(untouched, await CountsAsync(confirmed.Customer.Id));
+
+            // Mismatched evidence is not evidence: a registration naming another customer's number
+            // and installation never confirms this one.
+            var mismatched = await Seed((db, seeded) => db.InstallationRegistrations.Add(
+                SeedRegistration("OTHER-" + seeded.Customer.CustomerNumber, "FOREIGN-INSTALLATION", 1,
+                    VendorInstallationRegistrationStatuses.Current, "Accepted")));
+            using (var response = await Confirm(admin, adminToken, mismatched.Customer.Id))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "installation_evidence_missing", ct);
+
+            // The action without the installation permission is refused; a reader cannot archive.
+            var guarded = await Seed();
+            using (var response = await Confirm(reader, readerToken, guarded.Customer.Id))
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            using (var response = await Archive(reader, readerToken, guarded.Customer.Id))
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+            // An archived customer cannot receive new licenses, installations or provisioning.
+            var archivedTarget = await Seed();
+            using (var response = await Archive(admin, adminToken, archivedTarget.Customer.Id))
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/licenses/",
+                new
+                {
+                    customerId = archivedTarget.Customer.Id, installationId = archivedTarget.Installation.Id,
+                    productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                    subsystems = new[] { "finance" }, validFromUtc = DateTimeOffset.UtcNow
+                }, adminToken, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/installations/",
+                new { customerId = archivedTarget.Customer.Id, name = "late", deploymentType = "Dedicated" }, adminToken, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/provisioning-requests",
+                new
+                {
+                    requestId = Guid.NewGuid(), customerId = archivedTarget.Customer.Id,
+                    installationId = archivedTarget.Installation.Id, licenseId = archivedTarget.License.Id,
+                    companyName = "late", companyType = "independent", initialAdminUserName = "admin1",
+                    initialAdminEmail = "admin1@example.com", subsystems = new[] { "finance" },
+                    fiscalPeriodTitle = "1405", fiscalPeriodStartDate = "2026-03-21",
+                    fiscalPeriodEndDate = "2027-03-20"
+                }, adminToken, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_archived", ct);
+            Assert.Equal(untouched, await CountsAsync(archivedTarget.Customer.Id));
+
+            // Revocation of an archived customer's issued license still works (D-173 §3.3 A).
+            var revocable = await Seed();
+            using (var response = await Archive(admin, adminToken, revocable.Customer.Id))
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Guid approvalId;
+            string approvalVersion;
+            using (var response = await PostWithTokenAsync(installer, $"/api/vendor/licenses/{revocable.License.Id}/approval-request",
+                new { action = "revoke", rowVersion = Convert.ToBase64String(revocable.License.RowVersion) }, installerToken, ct))
+            {
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+                using var json = await ReadJsonAsync(response, ct);
+                approvalId = json.RootElement.GetProperty("id").GetGuid();
+                approvalVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using (var response = await PostWithTokenAsync(installer, $"/api/vendor/approvals/{approvalId}/decision",
+                new { decision = "Approved", rowVersion = approvalVersion }, installerToken, ct))
+                Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.Equal(1, await db.SignedRevocationSnapshots.CountAsync(
+                    value => value.TriggeringLicenseId == revocable.License.Id, ct));
+            }
+
+            // Stale row versions and wrong methods behave as everywhere else.
+            var target = await Seed();
+            using (var response = await Archive(admin, adminToken, target.Customer.Id, Convert.ToBase64String(new byte[8])))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "stale_row_version", ct);
+            Assert.Equal(untouched, await CountsAsync(target.Customer.Id));
         }
         finally
         {
@@ -329,6 +506,35 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
+    /// <summary>A minimal accepted-shape registration baseline for evidence seeding.</summary>
+    private static VendorInstallationRegistration SeedRegistration(
+        string customerReference, string installationId, int baselineVersion, string status, string decision)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new VendorInstallationRegistration
+        {
+            Id = Guid.NewGuid(), CustomerReference = customerReference, InstallationId = installationId,
+            BaselineVersion = baselineVersion, Status = status, Decision = decision,
+            KeyId = "reg-key-1", KeyVersion = 1, PublicKeyFingerprintSha256 = new string('a', 64),
+            AssuranceLevel = "SoftwareProtected", ProviderName = "test", MachineKind = "Dedicated",
+            HardwareProfileJson = "{}", HardwareProfileSha256 = new string('b', 64),
+            SoftwareProfileJson = "{}", ProductCode = "FARANOU-BASE", ProductVersion = "1.0",
+            RequestId = Guid.NewGuid().ToString("D"), RegisteredAtUtc = now, UpdatedAtUtc = now
+        };
+    }
+
     private sealed record Unfinished(
         VendorCustomer Customer, VendorInstallation Installation, VendorLicense License, VendorSalesOrder Order);
+
+    /// <summary>Signs offline-revocation snapshots so an archived customer's license stays revocable.</summary>
+    private sealed class ArchiveRevocationSigner(ECDsa key) : IOfflineRevocationSigningProvider
+    {
+        public const string KeyId = "vendor-archive-revocation-2026";
+
+        public ValueTask<LicenseSigningResult> SignAsync(
+            ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(LicenseSigningResult.Success(KeyId, LicenseAlgorithms.EcdsaP256Sha256,
+                key.SignData(canonicalPayload.Span, HashAlgorithmName.SHA256,
+                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+    }
 }

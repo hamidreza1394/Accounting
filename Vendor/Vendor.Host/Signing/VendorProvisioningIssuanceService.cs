@@ -65,8 +65,9 @@ public sealed class VendorProvisioningIssuanceService(
             .SingleOrDefaultAsync(item => item.Id == request.InstallationId, cancellationToken);
         if (customer is null || installation is null || installation.CustomerId != customer.Id)
             return VendorProvisioningIssuanceResult.Conflict("provisioning_installation_mismatch");
-        if (!string.Equals(customer.Status, "Active", StringComparison.Ordinal) ||
-            !string.Equals(installation.Status, "Active", StringComparison.Ordinal))
+        // Signing fulfils a request that was accepted while the target was active, so an archived
+        // customer does not strand it (D-173 §3.1); a suspended target still refuses.
+        if (!VendorProvisioningRequestRules.IsTargetDeliverable(customer.Status, installation.Status))
             return VendorProvisioningIssuanceResult.Conflict("provisioning_target_inactive");
 
         var now = timeProvider.GetUtcNow().ToUniversalTime();
@@ -91,9 +92,13 @@ public sealed class VendorProvisioningIssuanceService(
             return VendorProvisioningIssuanceResult.Conflict("provisioning_license_binding_required");
 
         // The reference in a v5 payload is only a claim: it must be one granted by the freshly verified
-        // signed license, and the resolved binding must equal the payload exactly.
+        // signed license, and the resolved binding must equal the payload exactly. Signing is the
+        // completion of a request that was accepted while the target was active, so it reads the
+        // binding of an archived customer too (D-173 §3.1) — the deliverability gate above already
+        // decided that this is accepted work; a suspended target never reaches this line.
         var licenseBinding = await licenseResolver.ResolveLatestAsync(
-            licenseId, customer, installation, payload.Subsystems, payload.CompanyReference, cancellationToken);
+            licenseId, customer, installation, payload.Subsystems, payload.CompanyReference, cancellationToken,
+            allowArchivedTarget: true);
         if (!licenseBinding.Succeeded)
             return new VendorProvisioningIssuanceResult(false, licenseBinding.StatusCode, licenseBinding.ErrorCode);
         if (!VendorProvisioningLicenseBindingRules.MatchesCurrentBinding(payload, licenseBinding))

@@ -46,10 +46,15 @@ describe('provisioning validation', () => {
     expect(validateProvisioningDraft({ ...valid, companyType: 'holding' }).companyType).toBeTruthy();
   });
 
-  it('mirrors the server length and email rules without being stricter', () => {
+  it('mirrors the server username and email rules without being stricter', () => {
     expect(validateProvisioningDraft({ ...valid, adminUserName: 'ab' }).adminUserName).toBeTruthy();
-    expect(validateProvisioningDraft({ ...valid, adminUserName: 'a'.repeat(65) }).adminUserName).toBeTruthy();
-    expect(validateProvisioningDraft({ ...valid, adminUserName: 'مدیر_اول' }).adminUserName).toBeUndefined();
+    // The server's rule is ^[a-zA-Z0-9._@+-]{3,20}$ (VendorProvisioningRequestRules): 21..64
+    // characters and non-Latin letters are refused by the server, so the form refuses them too.
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'a'.repeat(21) }).adminUserName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'a'.repeat(20) }).adminUserName).toBeUndefined();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'مدیر_اول' }).adminUserName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'a b' }).adminUserName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'admin.alef' }).adminUserName).toBeUndefined();
     expect(validateProvisioningDraft({ ...valid, companyName: 'x'.repeat(201) }).companyName).toBeTruthy();
     expect(validateProvisioningDraft({ ...valid, companyName: 'bad\u0007name' }).companyName).toBeTruthy();
     expect(validateProvisioningDraft({ ...valid, adminEmail: 'not-an-email' }).adminEmail).toBeTruthy();

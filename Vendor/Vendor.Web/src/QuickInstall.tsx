@@ -96,7 +96,12 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
     // Without one of these no company can be set up, and the customer would get only half of the install.
     if (form.deploymentType === 'Dedicated' && !(Number.isInteger(form.maxUsers) && form.maxUsers >= 1)) return setError({ step: 'بررسی فرم', message: 'سقف کاربران باید عددی از ۱ به بالا باشد.' });
     if (packageSubsystems(form.subsystems).length === 0) return setError({ step: 'بررسی فرم', message: 'حقوق و دستمزد هنوز به‌تنهایی قابل راه‌اندازی نیست؛ حداقل یکی از زیرسیستم‌های مالی، فروش، انبار یا خزانه‌داری را هم انتخاب کنید.' });
-    if (form.adminUserName.trim().length < 3) return setError({ step: 'بررسی فرم', message: 'نام کاربری مدیر حداقل ۳ نویسه است.' });
+    // A create whose answer was lost is retried with its STORED body, and the server answers that
+    // request id from its saved row before applying today's rules; so a rule that got stricter here
+    // (the username) must not block the retry of a request that was already accepted.
+    const replayingStoredRequest = Boolean(progress.companyRequest);
+    // The same rule the server enforces (3-20 Latin characters); a wider form only fails later.
+    if (!replayingStoredRequest && !/^[a-zA-Z0-9._@+-]{3,20}$/.test(form.adminUserName.trim())) return setError({ step: 'بررسی فرم', message: 'نام کاربری مدیر باید بین ۳ تا ۲۰ نویسه و فقط شامل حروف لاتین، رقم و نویسه‌های . _ @ + - باشد.' });
     if (!EMAIL_SHAPE.test(form.adminEmail.trim())) return setError({ step: 'بررسی فرم', message: 'ایمیل مدیر برنامهٔ مشتری را درست وارد کنید.' });
     // Everything the server would reject later is checked before the first record is created.
     const dateError = dateProblem();
@@ -302,7 +307,7 @@ export function QuickInstall({ canSupport = true }: { canSupport?: boolean }) {
         <fieldset disabled={busy || progress.uncertain?.step === COMPANY_STEP || Boolean(progress.provisioningId)} className="grid gap-4 sm:grid-cols-2">
           <legend className="sr-only">مدیر برنامهٔ مشتری</legend>
           <label className="text-sm">نام کاربری مدیر برنامهٔ مشتری
-            <input className={INPUT} dir="ltr" maxLength={64} value={form.adminUserName} onChange={e => set({ adminUserName: e.target.value })} />
+            <input className={INPUT} dir="ltr" maxLength={20} value={form.adminUserName} onChange={e => set({ adminUserName: e.target.value })} />
           </label>
           <label className="text-sm">ایمیل مدیر برنامهٔ مشتری
             <input className={INPUT} dir="ltr" type="email" maxLength={254} value={form.adminEmail} onChange={e => set({ adminEmail: e.target.value })} />
