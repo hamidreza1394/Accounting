@@ -72,8 +72,13 @@ public sealed class WindowsCngLicenseSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngLicenseSigningProvider> logger) : ILicenseSigningProvider
+    ILogger<WindowsCngLicenseSigningProvider> logger) : ILicenseSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.LicenseKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default) =>
@@ -90,8 +95,13 @@ public sealed class WindowsCngProvisioningSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngProvisioningSigningProvider> logger) : IProvisioningSigningProvider
+    ILogger<WindowsCngProvisioningSigningProvider> logger) : IProvisioningSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.ProvisioningKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default) =>
@@ -142,8 +152,13 @@ public sealed class WindowsCngOfflineRevocationSigningProvider(
     IWindowsCngSigningModule module,
     IOptions<WindowsCngSigningOptions> options,
     IVendorAuditWriter auditWriter,
-    ILogger<WindowsCngOfflineRevocationSigningProvider> logger) : IOfflineRevocationSigningProvider
+    ILogger<WindowsCngOfflineRevocationSigningProvider> logger) : IOfflineRevocationSigningProvider, ISigningReadinessProbe
 {
+    public ValueTask<LicenseSigningResult> ProbeSignAsync(ReadOnlyMemory<byte> probePayload, CancellationToken cancellationToken) =>
+        options.Value.OfflineRevocationKey is { } key
+            ? module.SignAsync(key, probePayload, cancellationToken)
+            : ValueTask.FromResult(LicenseSigningResult.Unavailable());
+
     public ValueTask<LicenseSigningResult> SignAsync(
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default)

@@ -2267,6 +2267,12 @@ export default function App() {
                 // page's inline form or list rows.
                 section={activeSection}
                 permissions={permissions}
+                {...(route.form ? { routeForm: route.recordId ? { mode: route.form, recordId: route.recordId } : { mode: route.form } } : {})}
+                onFormRoute={target => navigate(activeSection,
+                  target ? { form: target.mode, ...(target.recordId ? { recordId: target.recordId } : {}) } : {},
+                  // The form page refines the current history entry, so Back keeps leaving the section as before.
+                  { replace: true })}
+                guardLeave={action => navGuard.guard(action, UNSAVED_LEAVE_MESSAGE)}
                 onNavigateSection={(target, hopOptions) => navGuard.guard(() => {
                   // The form's prerequisite hop is recorded only after the guard accepted the move,
                   // so a cancelled dialog leaves no retained hop behind.

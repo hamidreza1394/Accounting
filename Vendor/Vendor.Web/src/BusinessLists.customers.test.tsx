@@ -163,9 +163,11 @@ describe('customer list management', () => {
 
   it('returns keyboard focus to the operations trigger before running a row action', async () => {
     installListApi();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     render(<BusinessLists
       section="customers"
       permissions={['vendor.customers.read', 'vendor.customers.manage']}
+      onFormRoute={() => {}}
     />);
 
     const trigger = await screen.findByRole('button', { name: 'عملیات مشتری الف' });
@@ -173,7 +175,7 @@ describe('customer list management', () => {
     fireEvent.click(trigger);
 
     const menu = await screen.findByRole('menu', { name: 'عملیات مشتری الف' });
-    const edit = within(menu).getByRole('menuitem', { name: 'ویرایش اطلاعات' });
+    const edit = within(menu).getByRole('menuitem', { name: 'ویرایش در تب جدید' });
     edit.focus();
     expect(document.activeElement).toBe(edit);
 
@@ -183,6 +185,8 @@ describe('customer list management', () => {
     // as its focus-return target, so focus goes back to the still-mounted trigger first.
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(trigger);
+    expect(open).toHaveBeenCalledWith('#/customers?form=edit&recordId=customer-1', '_blank', 'noopener');
+    open.mockRestore();
   });
 
   it('hides every row write from a read-only session', async () => {

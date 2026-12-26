@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { exportActivationBundle } from '@/lib/quickInstall';
+import { buildVendorHash } from '@/lib/vendorRoutes';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { issueLicense } from '@/lib/quickInstall';
 import { commonStatusMessage, getJson } from '@/lib/vendorApi';
-import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket, ArrowRight, Download, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CustomerDraft } from './CustomerForm';
@@ -110,6 +112,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
 const statusLabels: Record<string, string> = {
   Active: 'فعال',
   Draft: 'پیش‌نویس',
+  Issued: 'صادرشده',
   Suspended: 'تعلیق‌شده',
   Expired: 'منقضی',
   Revoked: 'لغوشده',
@@ -169,6 +172,13 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
   if (kind === 'date') return formatDateOnly(raw);
   if (kind === 'dateTime') return formatDateTime(raw);
   return raw;
+}
+
+/** A company-scoped license keeps its modules per company; the list shows their union instead of «none». */
+function cellValue(row: Row, column: Column): unknown {
+  const value = row[column.key];
+  if (column.kind !== 'subsystems' || (Array.isArray(value) && value.length > 0) || !Array.isArray(row.companies)) return value;
+  return [...new Set(row.companies.flatMap(company => (company as { modules?: string[] } | null)?.modules ?? []))];
 }
 
 function setupSummaryFor(row: Row): SetupSummary | null | undefined {
@@ -239,9 +249,27 @@ type BusinessListsProps = {
   onOpenApprovals?: () => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
   onStartSetup?: (customerId?: string) => void;
+  /** The form page the address asks for (deep link, new tab, Back/Forward). */
+  routeForm?: FormRoute;
+  /** Keeps the address in step with the form page on screen. */
+  onFormRoute?: (target: FormRoute | null) => void;
+  /** Runs `action` only when unsaved edits may be discarded. */
+  guardLeave?: (action: () => void) => void;
 };
 
-export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onOpenApprovals, onStartSetup }: BusinessListsProps) {
+export type FormRoute = { mode: 'new' | 'edit'; recordId?: string };
+
+// Tells a form's late callbacks whether that same form is still on screen.
+function FormScope({ children }: { children: (isCurrent: () => boolean) => ReactNode }) {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  return <>{children(() => alive.current)}</>;
+}
+
+export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onOpenApprovals, onStartSetup, routeForm, onFormRoute, guardLeave }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -351,6 +379,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingCustomer(null);
     setShowCustomerForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'new' });
   }
 
   function openEditCustomer(row: Row) {
@@ -371,6 +400,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
     setShowCustomerForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'edit', recordId: row.id });
   }
 
   function openProvisioning(row: Row) {
@@ -402,13 +432,18 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setReloadKey(current => current + 1);
   }
   function closeCustomerForm() {
+    onFormRoute?.(null);
     setShowCustomerForm(false);
     setEditingCustomer(null);
   }
 
-  function customerSaved() {
-    setShowCustomerForm(false);
-    setEditingCustomer(null);
+  function customerSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowCustomerForm(false);
+      setEditingCustomer(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingCustomer ? 'اطلاعات مشتری به‌روزرسانی شد.' : 'مشتری تجاری ثبت شد.');
     setPage(1);
     setData(null);
@@ -420,6 +455,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingInstallation(null);
     setShowInstallationForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'new' });
   }
 
   function openEditInstallation(row: Row) {
@@ -445,16 +481,22 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
     setShowInstallationForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'edit', recordId: row.id });
   }
 
   function closeInstallationForm() {
+    onFormRoute?.(null);
     setShowInstallationForm(false);
     setEditingInstallation(null);
   }
 
-  function installationSaved() {
-    setShowInstallationForm(false);
-    setEditingInstallation(null);
+  function installationSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowInstallationForm(false);
+      setEditingInstallation(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingInstallation ? 'اطلاعات نصب به‌روزرسانی شد.' : 'نصب جدید ثبت شد.');
     setPage(1);
     setData(null);
@@ -466,6 +508,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingContract(null);
     setShowContractForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'new' });
   }
 
   function openEditContract(row: Row) {
@@ -494,16 +537,22 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
     setShowContractForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'edit', recordId: row.id });
   }
 
   function closeContractForm() {
+    onFormRoute?.(null);
     setShowContractForm(false);
     setEditingContract(null);
   }
 
-  function contractSaved() {
-    setShowContractForm(false);
-    setEditingContract(null);
+  function contractSaved(isCurrent: boolean) {
+    // A save that finishes after its form closed must not navigate away from what is open now.
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowContractForm(false);
+      setEditingContract(null);
+    } else if (previousSectionRef.current !== section) return;
     setNotice(editingContract ? 'قرارداد پیش‌نویس به‌روزرسانی شد.' : 'قرارداد پیش‌نویس ثبت شد.');
     setPage(1);
     setData(null);
@@ -515,6 +564,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
     setShowLicenseForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'new' });
   }
 
   function openEditLicense(row: Row) {
@@ -550,12 +600,107 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     });
     setShowLicenseForm(true);
     setNotice('');
+    onFormRoute?.({ mode: 'edit', recordId: row.id });
   }
 
   function closeLicenseForm() {
+    onFormRoute?.(null);
     setShowLicenseForm(false);
     setEditingLicense(null);
   }
+
+  const openForm = showCustomerForm && canManageCustomers ? (editingCustomer ? 'ویرایش مشتری' : 'ثبت مشتری جدید')
+    : showInstallationForm && canManageInstallations ? (editingInstallation ? 'ویرایش نصب' : 'ثبت نصب جدید')
+    : showContractForm && canManageContracts ? (editingContract ? 'ویرایش قرارداد' : 'ثبت قرارداد جدید')
+    : showLicenseForm && canManageLicenses ? (editingLicense ? 'ویرایش لایسنس' : 'ثبت لایسنس جدید')
+    : subsystemsLicense && canManageLicenses ? 'زیرسیستم‌های لایسنس'
+    : provisioningCustomer && section === provisioningOriginSection ? 'تنظیم راه‌اندازی نصب'
+    : null;
+
+  function leaveForm() {
+    const leave = () => {
+      closeCustomerForm();
+      closeInstallationForm();
+      closeContractForm();
+      closeLicenseForm();
+      closeProvisioningForm();
+      // The panel cannot report its outcome here, so reload the list in case it saved.
+      if (subsystemsLicense) setReloadKey(current => current + 1);
+      setSubsystemsLicense(null);
+    };
+    if (guardLeave) guardLeave(leave); else leave();
+  }
+
+  // The control that opened the form page is gone with the list; keep keyboard users on the page.
+  const formTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const hadForm = useRef(false);
+  useEffect(() => {
+    // Opening or closing removes the control that had focus; move it to the page title.
+    if ((openForm || hadForm.current) && document.activeElement === document.body) formTitleRef.current?.focus();
+    hadForm.current = Boolean(openForm);
+  }, [openForm]);
+
+  // The address drives the form page: a deep link or new tab opens it, Back closes it.
+  const addressedFormRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  // Each address change gets a new number, so an answer for an earlier visit to the same address is dropped.
+  const lookupRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // Every address-driven change starts clean, so a record edited earlier never reappears as a «new» form.
+  function resetRecordForms() {
+    setShowCustomerForm(false);
+    setEditingCustomer(null);
+    setShowInstallationForm(false);
+    setEditingInstallation(null);
+    setShowContractForm(false);
+    setEditingContract(null);
+    setShowLicenseForm(false);
+    setEditingLicense(null);
+  }
+  // True when the form already on screen is the one the address names (a click opens it, then writes the address).
+  function showsAddressedForm(target: FormRoute): boolean {
+    const [shown, editing] = section === 'customers' ? [showCustomerForm, editingCustomer]
+      : section === 'installations' ? [showInstallationForm, editingInstallation]
+        : section === 'contracts' ? [showContractForm, editingContract]
+          : [showLicenseForm, editingLicense];
+    return shown && (target.mode === 'new' ? !editing : editing?.id === target.recordId);
+  }
+  useEffect(() => {
+    const key = routeForm ? `${section}:${routeForm.mode}:${routeForm.recordId ?? ''}` : null;
+    if (key === addressedFormRef.current) return;
+    const previous = addressedFormRef.current;
+    addressedFormRef.current = key;
+    const lookup = ++lookupRef.current;
+    if (!routeForm) {
+      if (previous) resetRecordForms();
+      return;
+    }
+    if (showsAddressedForm(routeForm)) return;
+    resetRecordForms();
+    if (routeForm.mode === 'new') {
+      if (section === 'customers') setShowCustomerForm(true);
+      else if (section === 'installations') setShowInstallationForm(true);
+      else if (section === 'contracts') setShowContractForm(true);
+      else if (section === 'licenses') setShowLicenseForm(true);
+      return;
+    }
+    // Only customers can be read one by one; another edit address falls back to its list.
+    if (section !== 'customers' || !routeForm.recordId) {
+      onFormRoute?.(null);
+      return;
+    }
+    void getJson<Row>(`/api/vendor/customers/${encodeURIComponent(routeForm.recordId)}`, status => commonStatusMessage(status) ?? 'دریافت مشتری ناموفق بود.')
+      .then(row => { if (mountedRef.current && lookupRef.current === lookup) openEditCustomer(row); })
+      .catch(reason => {
+        if (!mountedRef.current || lookupRef.current !== lookup) return;
+        // Forget the address so that «تلاش دوباره» (which changes reloadKey) reads this customer again.
+        addressedFormRef.current = null;
+        setError(reason instanceof Error ? reason.message : 'دریافت مشتری ناموفق بود.');
+      });
+  }, [section, routeForm?.mode, routeForm?.recordId, reloadKey]);
 
   async function autoIssue(licenseId: string) {
     // The answer may arrive after the operator moved to another section; it belongs only to this one.
@@ -584,9 +729,32 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     if (here()) setReloadKey(current => current + 1);
   }
 
-  function licenseSaved(saved?: { id?: string }) {
-    setShowLicenseForm(false);
-    setEditingLicense(null);
+  async function downloadBundle(row: Row) {
+    const licenseId = String(row.id);
+    // The answer may arrive after the operator left; the error belongs to the license list only.
+    const fail = (message: string) => { if (previousSectionRef.current === 'licenses') setIssueErrors(current => ({ ...current, [licenseId]: message })); };
+    fail('');
+    setIssuing(current => [...current, licenseId]);
+    try {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([await exportActivationBundle(licenseId)], { type: 'application/json' }));
+      link.download = `faranou-activation-${String(row.licenseNumber ?? licenseId)}.json`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (reason) {
+      fail(`دریافت فایل راه‌اندازی ناموفق بود: ${reason instanceof Error ? reason.message : 'خطای ناشناخته در مرورگر.'}`);
+    } finally {
+      setIssuing(current => current.filter(id => id !== licenseId));
+    }
+  }
+
+  function licenseSaved(isCurrent: boolean, saved?: { id?: string }) {
+    if (isCurrent) {
+      onFormRoute?.(null);
+      setShowLicenseForm(false);
+      setEditingLicense(null);
+    }
+    // The license is saved even if the operator has moved on, so it is still issued below.
     setNotice(editingLicense ? 'اطلاعات لایسنس پیش‌نویس به‌روزرسانی شد.' : 'لایسنس پیش‌نویس ثبت شد.');
     // A new license is issued right away; the server still records the request and its approval.
     // The issue permission is enough for one's own request (D-109).
@@ -712,7 +880,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       if (!needle) return true;
       const ordinaryText = resource.columns
         .filter(column => column.kind !== 'setupSummary')
-        .map(column => `${formatValue(row[column.key], column.kind)} ${String(row[column.key] ?? '')}`)
+        .map(column => `${formatValue(cellValue(row, column), column.kind)} ${String(row[column.key] ?? '')}`)
         .join(' ');
       const text = `${ordinaryText} ${section === 'customers' ? setupSummarySearchText(row) : ''}`;
       return text.toLocaleLowerCase('fa').includes(needle);
@@ -824,6 +992,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     }
     if (canManageCustomers) {
       items.push({ id: 'edit', label: 'ویرایش اطلاعات', onSelect: () => openEditCustomer(row) });
+      if (onFormRoute && typeof row.id === 'string') {
+        items.push({ id: 'edit-tab', label: 'ویرایش در تب جدید', onSelect: () => { window.open(buildVendorHash('customers', { form: 'edit', recordId: String(row.id) }), '_blank', 'noopener'); } });
+      }
     }
     if (canChangeCustomerStatus && (row.status === 'Active' || row.status === 'Suspended')) {
       items.push({
@@ -840,10 +1011,21 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   }
 
   return <section className="space-y-5" aria-labelledby="business-page-title" dir="rtl">
-    <div className="flex flex-wrap items-start justify-between gap-3">
+    {openForm ? <div className="flex flex-wrap items-center gap-3">
+      <Button type="button" variant="outline" onClick={leaveForm}><ArrowRight size={16} aria-hidden="true"/> بازگشت به فهرست</Button>
+      <div className="me-auto">
+        <h1 ref={formTitleRef} tabIndex={-1} id="business-page-title" className="mt-1 outline-none text-2xl font-bold text-[#193b57]">{resource.title}</h1>
+        <p className="text-sm font-semibold text-muted-foreground">{openForm}</p>
+      </div>
+      {showCustomerForm && !editingCustomer && onStartSetup && canReadCustomers && <Button type="button" variant="outline" onClick={() => onStartSetup()}><Rocket size={16} aria-hidden="true"/> راه‌اندازی گام‌به‌گام</Button>}
+      {/* Offered only when the new tab can load the same record: a new form, or a customer edit. */}
+      {routeForm && (routeForm.mode === 'new' || section === 'customers') && <a className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm text-[#0f6a73] hover:underline" target="_blank" rel="noopener noreferrer"
+        href={buildVendorHash(section, { form: routeForm.mode, ...(routeForm.recordId ? { recordId: routeForm.recordId } : {}) })}>
+        <ExternalLink size={16} aria-hidden="true"/> باز کردن در تب جدید</a>}
+    </div> : <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <span className="eyebrow">مدیریت تجاری</span>
-        <h1 id="business-page-title" className="mt-1 text-2xl font-bold text-[#193b57]">{resource.title}</h1>
+        <h1 ref={formTitleRef} tabIndex={-1} id="business-page-title" className="mt-1 outline-none text-2xl font-bold text-[#193b57]">{resource.title}</h1>
         <p className="mt-2 text-sm leading-7 text-muted-foreground">{resource.description}</p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -856,25 +1038,25 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
           <RefreshCw size={16}/> تازه‌سازی
         </Button>
       </div>
-    </div>
+    </div>}
 
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     {Object.entries(issueErrors).filter(([, message]) => message).map(([id, message]) =>
       <p key={id} role="alert" className="text-sm leading-7 text-destructive">{message}</p>)}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
-      {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
+      {showCustomerForm && canManageCustomers && <FormScope key={editingCustomer?.id ?? 'new'}>{isCurrent => <CustomerForm key={editingCustomer?.id ?? 'new'} {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={() => customerSaved(isCurrent())} />}</FormScope>}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
         <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} defaultCompanyName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
-      {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
-      {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
+      {showInstallationForm && canManageInstallations && <FormScope key={editingInstallation?.id ?? 'new'}>{isCurrent => <InstallationForm key={editingInstallation?.id ?? 'new'} {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={() => installationSaved(isCurrent())} />}</FormScope>}
+      {showContractForm && canManageContracts && <FormScope key={editingContract?.id ?? 'new'}>{isCurrent => <ContractForm key={editingContract?.id ?? 'new'} {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={() => contractSaved(isCurrent())} />}</FormScope>}
       {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
         onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
-      {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
+      {showLicenseForm && canManageLicenses && <FormScope key={editingLicense?.id ?? 'new'}>{isCurrent => <LicenseForm key={editingLicense?.id ?? 'new'} {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
-        onCancel={closeLicenseForm} onSaved={licenseSaved} />}
+        onCancel={closeLicenseForm} onSaved={saved => licenseSaved(isCurrent(), saved)} />}</FormScope>}
     </Suspense>
 
-    <Card>
+    {!openForm && <Card>
       <CardHeader className="border-b">
         <CardTitle>{resource.title}</CardTitle>
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
@@ -966,7 +1148,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                       {lastStep ? `آخرین مرحلهٔ تأییدشده: ${new Intl.NumberFormat('fa-IR').format(lastStep.step)}. ${lastStep.title}` : 'هنوز مرحله‌ای تأیید نشده است.'}
                     </p>
                   </div>;
-                })() : formatValue(row[column.key], column.kind)}
+                })() : formatValue(cellValue(row, column), column.kind)}
               </td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
@@ -978,6 +1160,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Issued' && row.formatVersion === 1 && typeof row.id === 'string' && typeof row.rowVersion === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => setSubsystemsLicense({ id: String(row.id), number: String(row.licenseNumber ?? ''), rowVersion: String(row.rowVersion), subsystems: Array.isArray(row.subsystems) ? row.subsystems.filter((item): item is string => typeof item === 'string') : [] })} aria-label={`زیرسیستم‌های لایسنس ${String(row.licenseNumber ?? '')}`}>زیرسیستم‌ها</Button>}
                 {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Draft' && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" disabled={issuing.includes(row.id)} onClick={() => void autoIssue(String(row.id))} aria-label={`صدور لایسنس ${String(row.licenseNumber ?? '')}`}>صدور</Button>}
+                {canManageLicenses && permissions.includes('vendor.licenses.issue') && row.status === 'Issued' && typeof row.id === 'string' && typeof row.installationId === 'string' && typeof row.customerId === 'string' && Array.isArray(row.companies) && row.companies.length > 0 && <Button type="button" variant="outline" size="sm" disabled={issuing.includes(row.id)} onClick={() => void downloadBundle(row)} aria-label={`فایل راه‌اندازی کامل لایسنس ${String(row.licenseNumber ?? '')}`}><Download size={15}/> فایل کامل</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
               </div>}</td>}
             </tr>)}</tbody>
@@ -999,7 +1182,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
           </div>
         </div>}
       </CardContent>
-    </Card>
+    </Card>}
 
     <CustomerStatusDialog
       customer={statusTarget}

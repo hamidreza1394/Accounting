@@ -175,6 +175,10 @@ public sealed class VendorActivationBundleAssembler(
         if (payload.Limits.MaxCompanies is int maxCompanies && packages.Count > maxCompanies)
             return VendorActivationBundleResult.Failure("activation_bundle_company_capacity_exceeded");
 
+        // A «complete» activation file never leaves a licensed company out silently.
+        if (seenCompanies.Count != companies.Count)
+            return VendorActivationBundleResult.Failure("activation_bundle_companies_incomplete");
+
         // ---- signed revocation snapshot: latest stored one, else the persisted bundle snapshot, else a new one ----
         var snapshotRow = await db.SignedRevocationSnapshots.AsNoTracking()
             .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
@@ -209,6 +213,63 @@ public sealed class VendorActivationBundleAssembler(
             actorUserId, "vendor.activation-bundle.assembled", nameof(VendorLicense),
             licenseId.ToString("D"), correlationId), cancellationToken);
         return VendorActivationBundleResult.Success(bundle, json);
+    }
+
+    /// <summary>
+    /// The newest package of every licensed company that is signed, still valid, trusted and bound to this license, its
+    /// current sequence and this installation. Empty when any company has none; <see cref="AssembleAsync"/> verifies again.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> SelectCompanyPackagesAsync(Guid licenseId, CancellationToken cancellationToken)
+    {
+        var license = await db.Licenses.AsNoTracking().SingleOrDefaultAsync(item => item.Id == licenseId, cancellationToken);
+        if (license is null || license.InstallationId is not Guid installationId) return [];
+        var stored = await db.SignedLicenseEnvelopes.AsNoTracking()
+            .Where(item => item.LicenseId == licenseId && item.Sequence == license.LastIssuedSequence)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (stored is null) return [];
+
+        LicensePayload? payload;
+        try
+        {
+            var envelope = JsonSerializer.Deserialize<LicenseEnvelope>(stored.EnvelopeJson, EnvelopeJson);
+            payload = envelope?.PayloadJson is null ? null
+                : JsonSerializer.Deserialize<LicensePayload>(envelope.PayloadJson, JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        var companies = (payload?.CompanyEntitlements ?? [])
+            .Select(item => item?.CompanyReference)
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .ToHashSet(StringComparer.Ordinal);
+        if (companies.Count == 0) return [];
+
+        var candidates = await db.ProvisioningRequests.AsNoTracking()
+            .Where(item => item.CustomerId == license.CustomerId && item.InstallationId == installationId &&
+                           (item.Status == "PendingDelivery" || item.Status == "Delivered"))
+            .OrderByDescending(item => item.CreatedAtUtc).ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var now = timeProvider.GetUtcNow().ToUniversalTime();
+        var chosen = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var request in candidates)
+        {
+            if (request.KeyId is null || request.Algorithm is null || request.SignatureBase64 is null ||
+                !provisioningTrustStore.TryGetTrustedPublicKey(request.KeyId, out var key))
+                continue;
+            var package = new CustomerProvisioningPackage(
+                CustomerProvisioningPackageValidator.CurrentFormatVersion, request.KeyId, request.Algorithm,
+                request.PayloadJson, request.SignatureBase64);
+            if (CustomerProvisioningPackageValidator.TryValidateAndVerify(
+                    package, key.Span, now, out var verified, out _, allowCompanyReference: true) &&
+                verified?.CompanyReference is { } company && companies.Contains(company) &&
+                string.Equals(verified.LicenseId, payload!.LicenseId, StringComparison.Ordinal) &&
+                verified.Sequence == payload.Sequence)
+                chosen.TryAdd(company, request.Id);
+        }
+
+        return chosen.Count == companies.Count ? chosen.Values.ToArray() : [];
     }
 
     /// <summary>
