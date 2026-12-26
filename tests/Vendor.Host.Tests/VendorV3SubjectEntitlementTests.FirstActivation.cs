@@ -625,7 +625,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
         Assert.Contains("provisioning_not_entitled_for_company", rejected.Body);
         Assert.Equal((0, 0, 0), await ActivationCountsAsync(customer, ct));
 
-        using (var state = await host.ActivationStateAsync(ct))
+        var state = await host.ActivationStateAsync(ct);
+        {
         {
             var text = state.GetRawText();
             Assert.True(string.Equals("unlicensed", state.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
