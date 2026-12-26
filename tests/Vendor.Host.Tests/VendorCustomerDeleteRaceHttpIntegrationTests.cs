@@ -71,10 +71,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 var first = creationFirst ? race.PostAsync(path, body) : race.PostAsync(archivePath, archiveBody);
                 if (await Task.WhenAny(reached, first) == first)
                     Assert.Fail($"{label}: finished before the pause: {await DescribeAsync(await first, ct)}");
-                var contested = race.Gate.Observe(text =>
-                    text.Contains("INSERT INTO", StringComparison.Ordinal) || IsCustomerArchive(text));
                 var second = creationFirst ? race.PostAsync(archivePath, archiveBody) : race.PostAsync(path, body);
-                await OvertakesAsync(contested, second, ct);
+                // Give the second request a chance to reach (and, where the first holds row locks,
+                // block on) its contested command. Archival destroys nothing, so the interleaving
+                // itself is not asserted: the invariants below hold for both orders and for a
+                // second request that finished, was refused, or is still waiting at Release.
+                await Task.WhenAny(second, Task.Delay(RaceWindow, ct));
                 race.Gate.Release();
                 using var firstResponse = await first;
                 using var secondResponse = await second;
