@@ -331,9 +331,10 @@ function saveRail(rail: boolean) {
   }
 }
 
-/** Persian-aware matching: Arabic «ي/ك» typed by some keyboards must find «ی/ک». */
+/** Persian-aware matching: Arabic «ي/ك» typed by some keyboards must find «ی/ک», and a ZWNJ that the
+ * user typed or omitted must not hide a match («پروندههای» finds «پرونده‌های واردات»). */
 function normalize(text: string): string {
-  return text.replace(/ي/g, 'ی').replace(/ك/g, 'ک').trim();
+  return text.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, '').trim();
 }
 
 function SidebarGroup({

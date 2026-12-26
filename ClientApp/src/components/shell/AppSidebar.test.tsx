@@ -277,6 +277,19 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toBeInTheDocument();
   });
 
+  it('finds labels with a half-space (ZWNJ) even when the query omits it', async () => {
+    // CodeRabbit regression: «درخواست‌های عضویت» contains U+200C; a query typed without it
+    // («درخواستهای») must still match instead of showing «موردی پیدا نشد.»
+    const user = userEvent.setup();
+    setup(companyMember(['users.membership.approve']));
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'درخواستهای عضویت');
+    expect(screen.getByRole('link', { name: 'درخواست‌های عضویت' })).toBeInTheDocument();
+    // The ZWNJ typed in the query must not break the match either.
+    await user.clear(screen.getByRole('searchbox', { name: 'جستجو در منو' }));
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'درخواست‌های');
+    expect(screen.getByRole('link', { name: 'درخواست‌های عضویت' })).toBeInTheDocument();
+  });
+
   it('never offers a page in search that the menu would hide', async () => {
     const user = userEvent.setup();
     setup(companyMember([]));
