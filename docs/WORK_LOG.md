@@ -5885,3 +5885,11 @@ C# build/tests & SQL Server tests are Not Verified locally
 - **آرشیو/Provisioning:** Replay درخواست commit‌شده مستقل از فعال‌بودن مشتری و پیش از اعتبارسنجی نسخهٔ فعلی انجام می‌شود؛ درخواست تازه زیر قفل مشتری `customer_archived` می‌گیرد؛ امضای تأییدشده و تحویل بستهٔ امضاشده پس از آرشیو کامل‌شدنی ماندند (`IsTargetDeliverable`).
 - **نام کاربری و UI:** Vendor.Web به قاعدهٔ ۳–۲۰ هم‌تراز شد و باندل `Vendor.Host/wwwroot` از سورس بازسازی شد؛ گیت توکن، ورود اپراتور را پنهان نمی‌کند؛ خطای توکن مصرف‌شده با پاک‌شدن انتخاب از بین نمی‌رود.
 - **آزمون:** Vendor.Web typecheck + ۷۵۸ vitest + build سبز؛ ClientApp typecheck + vitest سبز (به‌جز ۳ شکست از پیش موجود CSV Audit در محیط Node)؛ آزمون‌های .NET/SQL Server در این sandbox اجرا نشد (بدون SDK) و به CI سپرده شد. جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-auto-setup-and-delete.md` و D-171.
+
+## 2026-12-26 — سبز شدن کامل CI برای D-171 در PR #1060 (اصلاح دور بازبینی #1058)
+
+- **علت واقعی شکست‌های قبلی:** یک بلوک `{` تکراری در `tests/Vendor.Host.Tests/VendorV3SubjectEntitlementTests.FirstActivation.cs:640` کل بیلد پروژهٔ آزمون Vendor را می‌شکست و چهار گردش (`build-test-package`، هر دو checkpoint و Windows signer matrix) را با `} expected` از کار می‌انداخت. رفع شد و توازن بلوک‌های همهٔ فایل‌های C# تغییریافته با یک بازرس مستقل بررسی شد.
+- **خطاهای امضای فراخوانی:** آزمون‌های resolver باید پارامتر ارجاع شرکت و آزمون ProcessKill باید `IConfiguration` را به سازندهٔ جدید توکن بدهند؛ هر دو اصلاح شد.
+- **رفتار فاز بسته:** پاسخ بدون‌فاز `GET /state` در تست‌های چندپروسه‌ای حالا به‌صورت «closed» خوانده می‌شود، و رد فاز بسته پیش از سرویس هم همان رخداد حسابرسی `InstallationActivationRejected` را ثبت می‌کند تا تاریخچهٔ ردها (که آزمون‌ها دقیقاً می‌شمارند) حفظ شود.
+- **قیید CHECK لایسنس:** آزمون آرشیو دیگر `ValidUntilUtc` را برای لایسنس perpetual ست نمی‌کند (نقض `CK_VendorLicenses_KindExpiry`)، به‌جای آن لایسنس را باطل و قرارداد را منقضی می‌کند.
+- **نتیجه:** همهٔ بررسی‌های CI روی شاخه سبز شد: `build-and-test-core`، `build-test-package` (SQL Server)، `checkpoint file-lock` (ubuntu ویندوز)، `Windows signer and setup HTTP matrix`، `client`، `e2e`، `publish`/`publish-windows`، `Semgrep`، `secret-scan`.
