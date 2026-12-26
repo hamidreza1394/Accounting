@@ -42,7 +42,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
   /** `null` means every item of the warehouse. */
   const [place, setPlace] = useState<string | null>(null);
   /** Places named here before an item was put in them; a place is stored only through its items. */
-  const [added, setAdded] = useState<string[]>([]);
+  const [added, setAdded] = useState<string[]>(() => [...new Set(items.map((item) => item.location).filter(Boolean))]);
   const [naming, setNaming] = useState<{ old: string | null; name: string } | null>(null);
   const [find, setFind] = useState<GridFind>(null);
   /** The row whose location is being typed stays on screen until the field is left. */
