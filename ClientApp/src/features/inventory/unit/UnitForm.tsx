@@ -353,7 +353,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       const known = unitId ?? detail?.id ?? null;
       const findCreated = () =>
         loadUnit(createId.current).catch((error: unknown) => {
-          if (error instanceof ApiError && error.problemCode === 'storage_not_found') return null;
+          if (error instanceof ApiError && (error.status === 404 || error.problemCode === 'storage_not_found')) return null;
           throw error;
         });
       /** Takes over the record an unanswered create stored; null when the rest of the save must wait. */
