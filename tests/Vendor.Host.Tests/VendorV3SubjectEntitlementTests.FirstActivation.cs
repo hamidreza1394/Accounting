@@ -627,7 +627,6 @@ public sealed partial class VendorV3SubjectEntitlementTests
 
         var state = await host.ActivationStateAsync(ct);
         {
-        {
             var text = state.GetRawText();
             Assert.True(string.Equals("unlicensed", state.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
         }
