@@ -167,7 +167,7 @@ public class ActivationFactory : FaranouApplicationFactory
     protected virtual int ActivationPermitLimit => 100_000;
 
     /// <summary>
-    /// D-171: the first-activation surface requires the one-time local bootstrap credential, so the
+    /// D-173: the first-activation surface requires the one-time local bootstrap credential, so the
     /// test host writes it into a private directory (production keeps it next to the installation
     /// binding) and every local test browser presents it — exactly the flow of the operator's page.
     /// </summary>
@@ -254,7 +254,7 @@ public class ActivationFactory : FaranouApplicationFactory
         // A completed activation consumed the one-time bootstrap credential and left its durable
         // consumption latch behind; the reset re-opens the bootstrap window (a fresh installation
         // state), so the latch and the file are cleared first and a fresh credential is created for
-        // the local browsers of the next test (D-171). Without this, TryEnsure would correctly keep
+        // the local browsers of the next test (D-173). Without this, TryEnsure would correctly keep
         // refusing to issue a credential that was already consumed.
         if (FirstActivationEnabled)
         {
@@ -283,7 +283,7 @@ public class ActivationFactory : FaranouApplicationFactory
     public HttpClient CreateLocalBrowser(string? remoteIp = null)
     {
         var client = CreateBrowser();
-        // The surface's one-time bootstrap credential (D-171): the server wrote the token file at
+        // The surface's one-time bootstrap credential (D-173): the server wrote the token file at
         // startup (surface enabled), so a local browser presents it like the operator's page does.
         // Remote and forwarded requests are refused on locality before the credential is read.
         if (FirstActivationEnabled && BootstrapToken is { } bootstrapToken)
@@ -933,7 +933,7 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
 
         // Loopback alone is not the trust boundary — a same-host forwarder looks identical — so
         // without the one-time credential every first-activation call is refused, revealing
-        // nothing, before the limiter and before any body is read (D-171).
+        // nothing, before the limiter and before any body is read (D-173).
         var state = await client.GetAsync("/api/v1/licensing/activation/state");
         Assert.Equal(HttpStatusCode.Forbidden, state.StatusCode);
         Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(state));

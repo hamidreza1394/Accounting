@@ -66,7 +66,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             string directory, CustomerDatabase database, ActivationKeys keys, string installationId, string? pauseMarker, CancellationToken ct)
         {
             const int port = 0; // the child binds an OS-assigned free port and reports the real address (no allocate-then-bind race)
-            // D-171: the one-time bootstrap credential lives in a directory shared by hosts A, B and C of
+            // D-173: the one-time bootstrap credential lives in a directory shared by hosts A, B and C of
             // this test: the file outlives the SIGKILLed process (that is its whole point), so every new
             // process re-ensures and presents the same credential, exactly as in production.
             var bootstrapTokenDirectory = Path.Combine(directory, "bootstrap-token");
@@ -148,7 +148,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
         public async Task<string> PhaseAsync(CancellationToken ct)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
-            // D-171: an OPEN bootstrap window reveals the phase only with the one-time credential;
+            // D-173: an OPEN bootstrap window reveals the phase only with the one-time credential;
             // the file outlives the killed process, so every host reads and presents it.
             var bootstrap = ReadBootstrapCredential();
             if (bootstrap is not null)
@@ -176,7 +176,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 Content = JsonContent.Create(new { bundleJson, confirmSoftwareProviderRisk = false })
             };
             request.Headers.Add(token.GetProperty("headerName").GetString()!, token.GetProperty("requestToken").GetString()!);
-            // D-171: a real local first-activation client reads the one-time bootstrap credential from its
+            // D-173: a real local first-activation client reads the one-time bootstrap credential from its
             // file and presents it in the call; once the file is gone (the credential was consumed) the
             // activation phase rule decides, so this client never fabricates a credential.
             var bootstrap = ReadBootstrapCredential();

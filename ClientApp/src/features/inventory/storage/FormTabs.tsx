@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import { LoadingState } from '@/components/Feedback';
 import { Alert } from '@/components/ui/Alert';
 import { formatDateTime } from '@/lib/format';
@@ -64,12 +64,25 @@ export function AuditTab({ history }: { history: HistoryState }) {
 
 type DraftProps = { draft: CenterDraft; change: (patch: Partial<CenterDraft>) => void };
 /** Chat and notes are the same for every record that keeps them. */
-type TalkProps = { draft: Pick<CenterDraft, 'messages' | 'notes'>; change: (patch: Partial<Pick<CenterDraft, 'messages' | 'notes'>>) => void };
+type TalkProps = {
+  draft: Pick<CenterDraft, 'messages' | 'notes'>;
+  change: (patch: Partial<Pick<CenterDraft, 'messages' | 'notes'>>) => void;
+  /** Text typed but not yet added to the record; closing the tab would lose it. */
+  onUnsent?: (unsent: boolean) => void;
+};
+
+function useUnsent(unsent: boolean, report: TalkProps['onUnsent']) {
+  useEffect(() => {
+    report?.(unsent);
+    return () => report?.(false);
+  }, [unsent, report]);
+}
 let localSequence = 0;
 const localKey = () => `new-${(localSequence += 1)}`;
 
-export function ChatTab({ draft, change }: TalkProps) {
+export function ChatTab({ draft, change, onUnsent }: TalkProps) {
   const [text, setText] = useState('');
+  useUnsent(text.trim() !== '', onUnsent);
   const send = () => {
     if (!text.trim()) return;
     change({ messages: [...draft.messages, { key: localKey(), id: null, text: text.trim(), author: 'کاربر فعلی', createdAtUtc: null }] });
@@ -106,11 +119,14 @@ export function ChatTab({ draft, change }: TalkProps) {
   );
 }
 
-export function NotesTab({ draft, change, notify }: TalkProps & { notify: (message: string) => void }) {
+export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { notify: (message: string) => void }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  // Opening a note for editing only copies it: that is unsent once it differs from what is saved.
+  const saved = draft.notes.find((note) => note.key === editing);
+  useUnsent(saved ? title !== saved.title || text !== saved.text : title.trim() !== '' || text.trim() !== '', onUnsent);
   const reset = () => {
     setTitle('');
     setText('');

@@ -9,7 +9,7 @@ public sealed class VendorCustomer
     public string DisplayName { get; set; } = string.Empty;
     public string Status { get; set; } = "Active";
     /// <summary>
-    /// Persisted <c>LockInstallationConfirmed</c> state (D-171): NULL while installation is unconfirmed,
+    /// Persisted <c>LockInstallationConfirmed</c> state (D-173): NULL while installation is unconfirmed,
     /// a timestamp once an authorized operator confirmed it from validated evidence. Customer creation
     /// and lock issuance never set it; only the explicit confirmation operation does. While NULL the
     /// customer can still be removed from the active customer list; once set, archival is refused — even

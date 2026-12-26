@@ -66,7 +66,7 @@ public sealed class VendorProvisioningIssuanceService(
         if (customer is null || installation is null || installation.CustomerId != customer.Id)
             return VendorProvisioningIssuanceResult.Conflict("provisioning_installation_mismatch");
         // Signing fulfils a request that was accepted while the target was active, so an archived
-        // customer does not strand it (D-171 §3.1); a suspended target still refuses.
+        // customer does not strand it (D-173 §3.1); a suspended target still refuses.
         if (!VendorProvisioningRequestRules.IsTargetDeliverable(customer.Status, installation.Status))
             return VendorProvisioningIssuanceResult.Conflict("provisioning_target_inactive");
 

@@ -294,7 +294,7 @@ describe('First activation flow (anonymous)', () => {
         });
 });
 
-describe('the local bootstrap credential gate (D-171)', () => {
+describe('the local bootstrap credential gate (D-173)', () => {
         const required = { ok: false, status: 403, json: async () => ({ detail: 'activation_bootstrap_required' }) };
 
         it('still offers the operator sign-in and import path it does not protect', async () => {

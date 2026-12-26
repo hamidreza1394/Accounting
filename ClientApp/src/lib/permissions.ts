@@ -48,6 +48,11 @@ export type Permission =
   | 'inventory.warehouses.edit'
   | 'inventory.warehouses.deactivate'
   | 'inventory.warehouses.delete'
+  | 'inventory.units.view'
+  | 'inventory.units.create'
+  | 'inventory.units.edit'
+  | 'inventory.units.deactivate'
+  | 'inventory.units.delete'
   // Module availability of the active company (licensed AND activated, server-computed). Not even an installation
   // administrator passes without it: the module itself is off for the company.
   | `module.${ModuleCode}`
@@ -182,6 +187,13 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
         case 'inventory.warehouses.edit':
         case 'inventory.warehouses.deactivate':
         case 'inventory.warehouses.delete':
+          return has(permission);
+        case 'inventory.units.view':
+          return ['view', 'create', 'edit', 'deactivate', 'delete'].some((action) => has(`inventory.units.${action}`));
+        case 'inventory.units.create':
+        case 'inventory.units.edit':
+        case 'inventory.units.deactivate':
+        case 'inventory.units.delete':
           return has(permission);
         case 'inventory.settings.view':
           // As on the server: whoever may create or edit the settings may also read them.

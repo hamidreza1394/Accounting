@@ -240,7 +240,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ConnectionString"] = database.ConnectionString,
-                // D-171: a per-Host isolated credential directory keeps the suite independent of any
+                // D-173: a per-Host isolated credential directory keeps the suite independent of any
                 // machine-wide token state; the real CustomerProgram start-up creates the file there.
                 ["Licensing:FirstActivation:BootstrapTokenDirectory"] = Path.Combine(
                     Path.GetTempPath(), "faranou-v3-bootstrap-" + Guid.NewGuid().ToString("N")),
@@ -312,7 +312,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 Content = JsonContent.Create(new { bundleJson, confirmSoftwareProviderRisk = false })
             };
             request.Headers.Add(header, token);
-            // D-171: present the one-time local bootstrap credential from its file, like the real local
+            // D-173: present the one-time local bootstrap credential from its file, like the real local
             // client does; once the file is gone (the credential was consumed) the activation phase rule
             // decides, so this client never fabricates a credential.
             var bootstrap = ReadBootstrapCredential();
@@ -342,7 +342,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone();
         }
 
-        /// <summary>The first-activation state endpoint, called with the file-backed bootstrap credential (D-171).</summary>
+        /// <summary>The first-activation state endpoint, called with the file-backed bootstrap credential (D-173).</summary>
         public async Task<JsonElement> ActivationStateAsync(CancellationToken ct)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");

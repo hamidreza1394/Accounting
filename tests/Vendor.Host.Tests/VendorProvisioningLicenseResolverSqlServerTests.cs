@@ -125,7 +125,7 @@ public sealed class VendorProvisioningLicenseResolverSqlServerTests
             Assert.Equal("provisioning_license_inactive", latest.ErrorCode);
 
             // ... while the replay of an accepted exchange resolves the very same binding, so
-            // archiving never breaks an exact retry (D-171 §3.1).
+            // archiving never breaks an exact retry (D-173 §3.1).
             var replay = await resolver.ResolveSequenceAsync(
                 seed.License.Id, 1, seed.Customer, seed.Installation, null, null,
                 TestContext.Current.CancellationToken, allowArchivedTarget: true);

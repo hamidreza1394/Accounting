@@ -10,7 +10,7 @@ namespace Faranou.Vendor.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // D-171: persisted LockInstallationConfirmed state on the customer row. Three purely
+            // D-173: persisted LockInstallationConfirmed state on the customer row. Three purely
             // additive, nullable columns: nothing existing is altered, no row is rewritten and no
             // licensing or security record changes. While the columns are NULL the customer may
             // still be removed from the active list; once the confirmation is recorded the
@@ -40,7 +40,7 @@ namespace Faranou.Vendor.Persistence.Migrations
         /// Rolling schema back is only data-safe while no confirmation exists: these columns are the
         /// only durable record of "this lock was installed". A code-only rollback is NOT a safe
         /// substitute either, because the previous build still physically deletes customers; see the
-        /// rollback section of D-171 in docs/DECISIONS.md before running this.
+        /// rollback section of D-173 in docs/DECISIONS.md before running this.
         /// </remarks>
         protected override void Down(MigrationBuilder migrationBuilder)
         {

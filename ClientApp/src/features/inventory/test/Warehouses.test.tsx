@@ -10,6 +10,9 @@ import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
+import { EditGrid } from '../storage/EditGrid';
+import { ExtraTool } from '../storage/Toolbar';
+import { ItemsTab } from '../warehouse/ItemsTab';
 import { WarehouseForm } from '../warehouse/WarehouseForm';
 import { WarehousesPage } from '../warehouse/WarehousesPage';
 
@@ -47,8 +50,11 @@ describe('WarehousesPage', () => {
   it('shows each command with its key in the tooltip', async () => {
     await page();
 
-    expect(screen.getByRole('button', { name: 'خروجی Excel' }).getAttribute('title')).toBe('خروجی Excel (Alt+X)');
-    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBe('جدید (Alt+N)');
+    // Icon-only buttons: the name and keys are in our own bubble, not a native title that would show a second one.
+    const tip = (name: string) => screen.getByRole('button', { name }).querySelector('.tip');
+    expect(tip('خروجی Excel')?.textContent).toBe('خروجی ExcelAlt+X');
+    expect(tip('جدید')?.textContent).toBe('جدیدAlt+N');
+    expect(screen.getByRole('button', { name: 'جدید' }).getAttribute('title')).toBeNull();
   });
 
   it('runs the toolbar by keyboard and deletes only a selected row', async () => {
@@ -474,6 +480,136 @@ describe('WarehouseForm items', () => {
     expect(screen.getByRole('button', { name: /^-/ }).textContent).toContain('۱');
   });
 
+  it('keeps the place badge aligned with a row while its location is being edited', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
+
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(screen.getByText('پیچ'));
+    const location = screen.getByRole('textbox', { name: 'محل پیچ' });
+    await user.clear(location);
+    await user.type(location, 'ب');
+
+    // The row remains visible in «الف» until the editor is left, so its badge counts it too.
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۱');
+    await user.tab();
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۰');
+  });
+
+  it('lists its unfinished row in every place and refuses a second one', async () => {
+    const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const add = () => screen.getByRole('button', { name: 'افزودن کالا' }) as HTMLButtonElement;
+    const blanks = () => screen.queryAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(add());
+
+    // One unfinished row is enough, so a second blank row is refused while it blocks saving.
+    expect(add().getAttribute('aria-disabled')).toBe('true');
+    await user.click(add());
+    expect(blanks()).toHaveLength(1);
+    await place(/^ب\s*[۰-۹]/);
+    expect(blanks()).toHaveLength(1);
+    await place(/^همهٔ کالاهای انبار/);
+    expect(blanks()).toHaveLength(1);
+
+    // Removing it frees the command again.
+    await place(/^ب\s*[۰-۹]/);
+    await user.click(blanks()[0]!);
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(blanks()).toHaveLength(0);
+    expect(add().getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('keeps the selection on the unfinished row after its place changes', async () => {
+    const { user } = show([item({ location: 'الف' })]);
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const blanks = () => screen.queryAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
+    await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
+    await user.type(screen.getByLabelText('نام محل'), 'ب{Enter}');
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    expect(blanks().map((input) => input.value)).toEqual(['الف']);
+
+    await user.clear(blanks()[0]!);
+    await user.type(blanks()[0]!, 'ج');
+    await user.tab();
+
+    // The row stays on screen because it blocks saving, so the selection stays on it and the command removes that row.
+    expect(blanks().map((input) => input.value)).toEqual(['ج']);
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(blanks()).toHaveLength(0);
+    expect(screen.getByRole('checkbox', { name: 'پیچ' })).toBeTruthy();
+  });
+
+  it('never hides an unfinished row of another place, so the row that blocks saving can be found', async () => {
+    const { api, user } = show([item({ location: 'الف' })]);
+    // A change of its own, so removing the unfinished row leaves something to save.
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), ' دیگر');
+    await openItems(user);
+    const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
+    const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
+    const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
+    await place(/^الف\s*[۰-۹]/);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+
+    // The new row belongs to «الف»; the badge counts what the place shows, and every view lists the row.
+    expect(warnings()).toHaveLength(1);
+    expect(badge(/^الف\s*[۰-۹]/)).toContain('۲');
+    expect((screen.getByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement).value).toBe('الف');
+
+    // Saving names the row it refuses, and the row itself is on screen to be completed or removed.
+    await user.click(save());
+    expect((await screen.findByRole('alert')).textContent).toContain('ردیف ناقص');
+    expect(sent(api, 'PUT')).toHaveLength(0);
+    await place(/^همهٔ کالاهای انبار/);
+    expect(warnings()).toHaveLength(1);
+    await place(/^الف\s*[۰-۹]/);
+    expect(warnings()).toHaveLength(1);
+    await user.click(screen.getByRole('textbox', { name: 'محل ردیف جدید' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(warnings()).toHaveLength(0);
+
+    // Removing it lets the same save through.
+    await user.click(save());
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+  });
+
+  it('selects and clears only the rows the search shows', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'مهره' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+    const all = screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }) as HTMLInputElement;
+
+    await user.click(all);
+    expect(all.checked).toBe(true);
+    await user.click(all);
+    expect(all.checked).toBe(false);
+
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+    expect((screen.getByRole('checkbox', { name: 'مهره' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('never removes a selected row that the search hides', async () => {
+    const { user } = show([item(), item({ productId: 'i2', code: '1002', name: 'مهره' })]);
+    await openItems(user);
+    await user.click(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' }));
+    await user.click(screen.getByRole('button', { name: /^جستجو در/ }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'پیچ');
+
+    await user.click(screen.getByRole('button', { name: 'برداشتن' }));
+    await user.clear(screen.getByLabelText('عبارت جستجو'));
+
+    expect(screen.queryByRole('checkbox', { name: 'پیچ' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'مهره' })).toBeTruthy();
+  });
+
   it('locks an open place editor while the warehouse is being saved', async () => {
     const { user } = show([item()]);
     await openItems(user);
@@ -500,6 +636,46 @@ describe('WarehouseForm items', () => {
 
     await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
     expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i1', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+});
+
+describe('WarehouseForm item rows', () => {
+  const show = () => {
+    const api = stubApi({
+      ...formRoutes,
+      [`POST ${base}/items-catalog`]: { status: 200, body: { items: [{ id: 'i9', code: '9001', name: 'واشر', group: '' }], total: 1 } },
+      [`GET ${base}/w1`]: { status: 200, body: detail({ items: [] }) },
+      [`PUT ${base}/w1`]: { status: 200, body: detail() },
+    });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
+    return { api, user };
+  };
+
+  it('adds an item inside the grid and sends it with the warehouse', async () => {
+    const { api, user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    expect(screen.getByRole('img', { name: 'کالا الزامی است.' })).toBeTruthy();
+    await user.click(save());
+    expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    expect(sent(api, 'PUT')).toHaveLength(0);
+
+    await openItems(user);
+    await user.click(screen.getByRole('combobox', { name: 'انتخاب کالا' }));
+    await user.click(await screen.findByRole('option', { name: /واشر/ }));
+    await user.click(save());
+
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
+    expect(sent(api, 'PUT')[0].items).toEqual([{ productId: 'i9', location: '', minQuantity: null, maxQuantity: null }]);
+  });
+
+  it('removes the selected row with the delete button', async () => {
+    const { user } = show();
+    await openItems(user);
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(screen.queryByRole('img', { name: 'کالا الزامی است.' })).toBeNull();
   });
 });
 
@@ -550,6 +726,8 @@ describe('WarehouseForm saving', () => {
     await user.type(chat(), 'پیام نیمه‌کاره');
 
     await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
+    // Nothing is sent or dropped before the user decides.
+    await user.click(await screen.findByRole('button', { name: 'دور ریختن و ادامه' }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
 
@@ -609,5 +787,95 @@ describe('exporting a long filtered list', () => {
 
     await waitFor(() => expect(addresses).toEqual([`${base}/export?id=w1&id=w2`]));
     clicked.mockRestore();
+  });
+});
+
+describe('ItemsTab on a read-only warehouse', () => {
+  it('adds, removes and picks nothing', async () => {
+    const change = vi.fn();
+    const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    render(<ItemsTab items={[item]} change={change} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+
+    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    expect(change).not.toHaveBeenCalled();
+  });
+});
+
+describe('ItemsTab search and its columns', () => {
+  it('returns the search to all columns when the searched column is hidden', async () => {
+    const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: 'الف', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
+    const user = userEvent.setup();
+    render(<ItemsTab items={[item]} change={() => undefined} readOnly={false} openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
+
+    await user.click(screen.getByRole('button', { name: 'جستجو در کالاهای انبار' }));
+    await user.type(screen.getByLabelText('عبارت جستجو'), 'الف');
+    await user.selectOptions(screen.getByLabelText('ستون جستجو'), 'محل');
+    expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
+
+    // Hiding the column the search is on must not hide every completed row with it.
+    await user.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await user.click(screen.getByRole('checkbox', { name: 'محل' }));
+
+    expect(screen.getByRole('cell', { name: '001' })).toBeTruthy();
+    expect(screen.queryByText('ردیفی با این جستجو پیدا نشد.')).toBeNull();
+  });
+});
+
+describe('an unavailable toolbar command', () => {
+  it('still takes the keyboard focus to show its name, and runs nothing', async () => {
+    const run = vi.fn();
+    render(<ExtraTool label="فرمان آزمایشی" disabled onClick={run} />);
+    const user = userEvent.setup();
+
+    await user.tab();
+    const button = screen.getByRole('button', { name: 'فرمان آزمایشی' });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('grid buttons without captions', () => {
+  it('give the reason of a refused command to screen readers', () => {
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" addRefusal="برای افزودن مجوز لازم است." onAdd={() => undefined} onRemove={() => undefined} />);
+
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('run nothing after a long press, so the name can be read, and close on Escape', () => {
+    const add = vi.fn();
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" onAdd={add} onRemove={() => undefined} />);
+    const button = screen.getByRole('button', { name: 'افزودن ردیف' });
+    const at = (type: string, time: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, timeStamp: { value: time } });
+      fireEvent(button, event);
+    };
+
+    at('pointerdown', 0);
+    at('click', 800);
+    expect(add).not.toHaveBeenCalled();
+    at('pointerdown', 1000);
+    at('click', 1100);
+    expect(add).toHaveBeenCalledTimes(1);
+
+    // A keyboard activation after an abandoned touch is not mistaken for a long press.
+    at('pointerdown', 2000);
+    fireEvent.click(button, { detail: 0 });
+    expect(add).toHaveBeenCalledTimes(2);
+
+    button.focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(button).toHaveAttribute('data-tip-off');
   });
 });

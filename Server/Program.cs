@@ -579,7 +579,7 @@ builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
         }
     });
 
-// D-171: one-time local bootstrap credential of the first-activation HTTP surface
+// D-173: one-time local bootstrap credential of the first-activation HTTP surface
 // (Infrastructure.Licensing.FirstActivationBootstrapToken). Registered unconditionally; the token
 // file is only created while the surface is enabled, and every first-activation call fails closed
 // without presenting it — a same-host forwarder cannot read a local file, so the loopback check

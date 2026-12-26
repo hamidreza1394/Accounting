@@ -37,7 +37,7 @@ public sealed class VendorProvisioningRequestRulesTests
     [Fact]
     public void ArchivedCustomer_IsDeliverableButNeverActive()
     {
-        // An accepted exchange stays completable after the archive (D-171 §3.1) ...
+        // An accepted exchange stays completable after the archive (D-173 §3.1) ...
         Assert.True(VendorProvisioningRequestRules.IsTargetDeliverable("Archived", "Active"));
         Assert.False(VendorProvisioningRequestRules.IsTargetActive("Archived", "Active"));
         // ... while a suspended/expired target still refuses a stale signed package, and an archived
