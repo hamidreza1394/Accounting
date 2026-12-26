@@ -61,7 +61,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     name === null || !useLocations || item.location === name || unfinished(item);
   const inPlace = items.filter((item) => listedAt(item, place) || item === moving);
   /** The number of rows the place shows, so the badge and the table never disagree. */
-  const countAt = (name: string | null) => items.filter((item) => listedAt(item, name)).length;
+  const countAt = (name: string | null) => items.filter((item) => listedAt(item, name) || item === moving).length;
   const show = (id: string) => !hidden.has(id) && (id !== 'place' || useLocations);
   /** Matched by identity: blank rows all have an empty product id. */
   const patch = (row: WarehouseItem, next: Partial<WarehouseItem>) =>
@@ -99,12 +99,13 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
     {
       head: 'انتخاب',
       width: 'w-10',
-      view: (item) =>
+      view: (item, isReadOnly) =>
         item.productId ? (
           <input
             type="checkbox"
             aria-label={itemName(item)}
             checked={picked.has(item.productId)}
+            disabled={isReadOnly}
             onChange={(event) => {
               const next = new Set(picked);
               if (event.target.checked) next.add(item.productId);
@@ -183,6 +184,7 @@ export function ItemsTab({ items, change, readOnly, openBulk, print, notify, can
       type="checkbox"
       aria-label="انتخاب همهٔ کالاها"
       checked={shownIds.length > 0 && shownIds.every((id) => picked.has(id))}
+      disabled={readOnly}
       onChange={(event) => {
         const next = new Set(picked);
         for (const id of shownIds) {
