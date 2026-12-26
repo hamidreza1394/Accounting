@@ -611,8 +611,9 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         var first = await SeedAsync();
         using var client = await SignInAsync(first);
         var kilo = await CreateAsync(client, first, "کیلوگرم");
-        await ReadAsync(await PostAsync(client, $"{Url}/{Id(kilo)}/delete",
-            new { periodId = first.PeriodId, rowVersion = Version(kilo) }));
+        // The delete answers 204 with no body, like every other removal here.
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, $"{Url}/{Id(kilo)}/delete",
+            new { periodId = first.PeriodId, rowVersion = Version(kilo) })).StatusCode);
 
         // The source now holds one removed definition and nothing else. The accepted write copies that row alone, so
         // the period has a definition set of its own and never reads the earlier one again.
@@ -690,5 +691,56 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             HttpStatusCode.Conflict, "storage_upload_taken");
         var stored = await ReadAsync(await stranger.GetAsync($"{Url}/{Id(theirs)}", Token));
         Assert.Equal(0, stored.GetProperty("attachments").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ACreateIdOfAnotherCompanyLooksLikeOneOfThisCompany()
+    {
+        var owner = await SeedAsync();
+        using var first = await SignInAsync(owner);
+        var taken = Guid.NewGuid();
+        var created = await ReadAsync(await PostAsync(first, Url,
+            new { periodId = owner.PeriodId, name = "کیلوگرم", dimension = "weight", createId = taken }));
+        Assert.Equal(taken.ToString(), Id(created));
+
+        // The same id in another company: the one generic answer, with no hint that somebody else holds it.
+        var other = await SeedAsync();
+        using var stranger = await SignInAsync(other);
+        await RefusedAsync(await PostAsync(stranger, Url,
+                new { periodId = other.PeriodId, name = "کیلوگرم", dimension = "weight", createId = taken }),
+            HttpStatusCode.Conflict, "storage_upload_taken");
+        Assert.Empty(await ListAsync(stranger));
+
+        // The stranger's own next create works, so the refusal never blocked the form itself.
+        await CreateAsync(stranger, other, "متر", "length");
+        Assert.Single(await ListAsync(stranger));
+    }
+
+    [Fact]
+    public async Task TwoCreatesThatRaceForOneCreateIdStoreOneUnit()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "the race needs a real database (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        using var rival = await SignInAsync(setup);
+        var createId = Guid.NewGuid();
+
+        // Two first writes with one id: one is stored, and the other — resent as the client retries a
+        // retryable conflict — is told the record already exists, with nothing added twice.
+        var first = await PostAsync(client, Url, new { periodId = setup.PeriodId, name = "کیلوگرم", dimension = "weight", createId });
+        var second = await PostAsync(rival, Url, new { periodId = setup.PeriodId, name = "گرم", dimension = "weight", createId });
+        var loser = first.IsSuccessStatusCode ? second : first;
+        if (!loser.IsSuccessStatusCode && loser.StatusCode == HttpStatusCode.Conflict
+            && (await loser.Content.ReadAsStringAsync(Token)).Contains("concurrency_conflict", StringComparison.Ordinal))
+        {
+            loser = await PostAsync(rival, Url, new { periodId = setup.PeriodId, name = "گرم", dimension = "weight", createId });
+        }
+
+        await RefusedAsync(loser, HttpStatusCode.Conflict, "inventory_unit_already_created");
+        Assert.Single(await ListAsync(client));
+        Assert.Equal(1, await RowsAsync());
+
+        Task<int> RowsAsync() => factory.WithDatabaseAsync(db => db.UnitOfMeasureVersions.AsNoTracking()
+            .CountAsync(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == setup.PeriodId, Token));
     }
 }
