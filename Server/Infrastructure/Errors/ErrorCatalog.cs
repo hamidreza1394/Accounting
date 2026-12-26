@@ -12,7 +12,7 @@ namespace Infrastructure.Errors;
 /// Retryability rules:
 /// <list type="bullet">
 /// <item>Transient network and database failures may be retried (<c>network_unavailable</c>,
-/// <c>network_timeout</c>, <c>database_unavailable</c>, <c>database_timeout</c>,
+/// <c>network_timeout</c>, <c>database_unavailable</c>, <c>database_timeout</c>, <c>database_busy</c>,
 /// <c>database_connection_closed</c>, <c>concurrency_conflict</c>).</item>
 /// <item>Everything else (authentication, permissions, configuration, file system, disk full,
 /// migration, validation) is not retryable: retrying never fixes the root cause.</item>
@@ -27,6 +27,7 @@ public static class ErrorCatalog
     public const string NetworkTlsUntrusted = "network_tls_untrusted";
     public const string DatabaseUnavailable = "database_unavailable";
     public const string DatabaseTimeout = "database_timeout";
+    public const string DatabaseBusy = "database_busy";
     public const string DatabaseConnectionClosed = "database_connection_closed";
     public const string DatabaseAuthenticationFailed = "database_authentication_failed";
     public const string DatabaseInstanceNotFound = "database_instance_not_found";
@@ -86,6 +87,10 @@ public static class ErrorCatalog
         (DatabaseTimeout, ErrorCategory.Database, ErrorSeverity.High, 503, true,
             "مهلت اتصال به دیتابیس به پایان رسید.",
             "شبکه، بار سرور و مهلت اتصال را بررسی کنید و دوباره تلاش کنید."),
+
+        (DatabaseBusy, ErrorCategory.Database, ErrorSeverity.Medium, 503, true,
+            "دیتابیس در حال انجام درخواست دیگری روی همین داده است.",
+            "چند لحظه بعد دوباره تلاش کنید؛ اگر ادامه یافت، درخواست‌های هم‌زمان را کم کنید."),
 
         (DatabaseConnectionClosed, ErrorCategory.Database, ErrorSeverity.High, 503, true,
             "اتصال به دیتابیس قطع شد.",

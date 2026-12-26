@@ -23,6 +23,9 @@ export type NestedNavLeaf = {
   subsection?: string;
   subsectionIcon?: LucideIcon;
   subsectionGlyph?: NavGlyphName;
+  /** Kept for compatibility with menu data authored before the D-173 flyout redesign: every fold opens on demand, so this flag is informational only. */
+  sectionFolded?: boolean;
+  subsectionFolded?: boolean;
 };
 
 /** Sub-menu icon: one uniform size and tile (no per-item tile colour). */

@@ -29,29 +29,43 @@ async function openInventory(canAccess: (permission: Permission) => boolean, pat
   return user;
 }
 
+async function openBaseLists(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'اطلاعات پایه' }));
+  await user.click(screen.getByRole('button', { name: 'فهرست‌ها' }));
+}
+
 describe('AppSidebar inventory menu', () => {
-  it('nests the lists under the base information, beside the definition forms', async () => {
+  it('opens the base information, then the lists, only when each is selected', async () => {
     const user = await openInventory(() => true);
     const base = screen.getByRole('button', { name: 'اطلاعات پایه' });
+    expect(base).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'فهرست‌ها' })).not.toBeInTheDocument();
+
+    await user.click(base);
     const lists = screen.getByRole('button', { name: 'فهرست‌ها' });
-    expect(screen.getByRole('link', { name: 'مرکز نگهداری کالا' })).toBeInTheDocument();
+    expect(lists).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).toBeInTheDocument();
-    await user.click(lists);
     expect(screen.queryByRole('link', { name: 'مرکز نگهداری کالا' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).toBeInTheDocument();
+
+    await user.click(lists);
+    expect(screen.getByRole('link', { name: 'مرکز نگهداری کالا' })).toBeInTheDocument();
+    expect(lists.compareDocumentPosition(screen.getByRole('link', { name: 'معرفی مرکز نگهداری کالا' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     await user.click(base);
     expect(screen.queryByRole('button', { name: 'فهرست‌ها' })).not.toBeInTheDocument();
   });
 
   it('hides the definition form from a user who may only view', async () => {
-    await openInventory((permission) => permission === 'inventory.storage-centers.view');
+    const user = await openInventory((permission) => permission === 'inventory.storage-centers.view');
+    await openBaseLists(user);
     expect(screen.getByRole('link', { name: 'مرکز نگهداری کالا' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'تعریف بخش‌ها' })).toBeInTheDocument();
   });
 
   it('highlights only the definition form, not the list its address lives under', async () => {
-    await openInventory(() => true, '/inventory/storage-centers/new');
+    const user = await openInventory(() => true, '/inventory/storage-centers/new');
+    await openBaseLists(user);
     expect(screen.getByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'مرکز نگهداری کالا' })).not.toHaveAttribute('aria-current');
   });

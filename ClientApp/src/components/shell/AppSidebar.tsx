@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   Banknote,
   BookOpen,
   Boxes,
@@ -9,6 +10,11 @@ import {
   ChevronDown,
   ClipboardList,
   FileBarChart,
+  FolderTree,
+  LayoutTemplate,
+  PackageCheck,
+  Ruler,
+  Tags,
   FileText,
   Gem,
   Handshake,
@@ -72,6 +78,9 @@ type NavLeaf = {
   subsection?: string;
   subsectionIcon?: LucideIcon;
   subsectionGlyph?: NavGlyphName;
+  /** Kept for compatibility with menu data authored before the D-173 flyout redesign: every fold opens on demand, so this flag is informational only. */
+  sectionFolded?: boolean;
+  subsectionFolded?: boolean;
 };
 
 type NavGroup = {
@@ -91,6 +100,9 @@ type NavGroup = {
 export type NavEntry = { kind: 'item'; leaf: NavLeaf } | { kind: 'group'; group: NavGroup };
 export type NavLeafInfo = NavLeaf;
 export type NavGroupInfo = NavGroup;
+
+const inventoryBase = { section: 'اطلاعات پایه', sectionIcon: Boxes, sectionGlyph: 'base', sectionFolded: true } as const;
+const inventoryLists = { ...inventoryBase, subsection: 'فهرست‌ها', subsectionIcon: List, subsectionGlyph: 'lists', subsectionFolded: true } as const;
 
 export const navigation: NavEntry[] = [
   { kind: 'item', leaf: { label: 'داشبورد', icon: LayoutDashboard, tone: 'sky', to: '/', glyph: 'dash' } },
@@ -113,13 +125,35 @@ export const navigation: NavEntry[] = [
       icon: Boxes,
       tone: 'violet',
       children: [
-        { label: 'مرکز نگهداری کالا', icon: List, to: '/inventory/storage-centers', glyph: 'store', section: 'اطلاعات پایه', sectionGlyph: 'base', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionGlyph: 'lists', subsectionIcon: List },
-        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', section: 'اطلاعات پایه', sectionGlyph: 'base', sectionIcon: Boxes, subsection: 'فهرست‌ها', subsectionGlyph: 'lists', subsectionIcon: List },
-        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', section: 'اطلاعات پایه', sectionGlyph: 'base', sectionIcon: Boxes },
-        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', section: 'اطلاعات پایه', sectionGlyph: 'base', sectionIcon: Boxes },
-        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', section: 'اطلاعات پایه', sectionGlyph: 'base', sectionIcon: Boxes },
+        { label: 'مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers', glyph: 'store', ...inventoryLists },
+        { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
+        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', ...inventoryLists },
+        { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
+        { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
+        { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
+        { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
+        { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
+        { label: 'کالا', icon: Package, ...inventoryLists },
+        { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
+        { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
+        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
+        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
+        { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
+        { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
+        { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
+        { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
+        { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryBase },
+        { label: 'معرفی کالا', icon: Package, ...inventoryBase },
+        { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
+        { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
+        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', ...inventoryBase },
+        { label: 'عملیات انبار', icon: Package },
+        { label: 'مدیریت انبار', icon: Package },
+        { label: 'انبارگردانی', icon: Package },
+        { label: 'حسابداری موجودی کالا', icon: FileBarChart },
+        { label: 'گزارش‌ها', icon: FileBarChart },
         { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings', glyph: 'settings' },
-        { label: 'کالا و انبارها', glyph: 'goods', icon: Boxes },
+
       ],
     },
   },
@@ -461,6 +495,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/units/new':
+          return canAccess('inventory.units.create');
+        case '/inventory/units':
+          return canAccess('inventory.units.view');
         case '/inventory/warehouses/new':
           return canAccess('inventory.warehouses.create');
         case '/inventory/warehouses':
@@ -494,6 +532,13 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         .flatMap((entry) => (entry.kind === 'item' ? [entry.leaf] : (visibleGroupLeaves(entry.group) ?? [])))
         .filter((leaf): leaf is NavLeaf & { to: string } => leaf.to !== undefined && normalize(leaf.label).includes(needle))
     : [];
+
+  // The same most-specific route-prefix match as the normal menu: a detail route (/admin/users/123)
+  // keeps its parent entry highlighted in the results, and «…/new» never also lights up the list it lives under.
+  const activeResultTo = entries
+    .flatMap((entry) => (entry.kind === 'item' ? [entry.leaf] : (visibleGroupLeaves(entry.group) ?? [])))
+    .flatMap((leaf) => (leaf.to !== undefined && isActivePath(pathname, leaf.to) ? [leaf.to] : []))
+    .sort((a, b) => b.length - a.length)[0];
 
   return (
     <aside
@@ -555,8 +600,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
                 <Link
                   to={leaf.to}
                   onClick={navigate}
-                  aria-current={pathname === leaf.to ? 'page' : undefined}
-                  className={'faranou-nav-row ' + (pathname === leaf.to ? 'faranou-nav-active' : 'faranou-nav-link')}
+                  aria-current={leaf.to === activeResultTo ? 'page' : undefined}
+                  className={'faranou-nav-row ' + (leaf.to === activeResultTo ? 'faranou-nav-active' : 'faranou-nav-link')}
                 >
                   <NavIcon icon={leaf.icon} glyph={leaf.glyph} tone={leaf.tone} />
                   <span className="faranou-nav-label">{leaf.label}</span>

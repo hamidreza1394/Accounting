@@ -260,6 +260,36 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.queryByRole('link', { name: 'مدیریت کاربران' })).not.toBeInTheDocument();
   });
 
+  it('keeps the active highlight and aria-current in search results on a detail route', async () => {
+    // CodeRabbit regression: on /admin/users/123 the exact-equality check removed the highlight
+    // from «مدیریت کاربران» as soon as the search results replaced the menu.
+    window.history.pushState(null, '', '/app/admin/users/123');
+    const user = userEvent.setup();
+    setup();
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'مدیریت کاربران');
+    const active = screen.getByRole('link', { name: 'مدیریت کاربران' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(active).toHaveClass('faranou-nav-active');
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    await user.clear(screen.getByRole('searchbox', { name: 'جستجو در منو' }));
+    expect(screen.getByRole('link', { name: 'مدیریت کاربران' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marks only the most specific search result active: the list never lights up for its create form', async () => {
+    // CodeRabbit regression: with the menu open on /inventory/warehouses/new, searching «انبار»
+    // must highlight «معرفی انبار» and must NOT also mark the «انبار» list active.
+    window.history.pushState(null, '', '/app/inventory/warehouses/new');
+    const user = userEvent.setup();
+    setup();
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'انبار');
+    const active = screen.getByRole('link', { name: 'معرفی انبار' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(active).toHaveClass('faranou-nav-active');
+    expect(screen.getByRole('link', { name: 'انبار' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'انبار' })).toHaveClass('faranou-nav-link');
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  });
+
   it('renders the menu as one landmark inside a single frame with the footer after it', () => {
     const { container } = setup();
     const aside = container.querySelector('aside.faranou-sidebar') as HTMLElement;

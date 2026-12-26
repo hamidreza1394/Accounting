@@ -10,6 +10,7 @@ const MARGIN = 8;
 export function useFlyoutPosition(active: boolean, trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     if (!active) return undefined;
+    const placed = { top: '', right: '', max: '' };
     const place = () => {
       const button = trigger.current;
       const list = panel.current;
@@ -19,20 +20,31 @@ export function useFlyoutPosition(active: boolean, trigger: RefObject<HTMLElemen
       if (!sidebar || !column) return;
       // The sidebar starts under the header and tab bar; a flyout never goes higher, so nothing hides its first rows.
       const highest = Math.max(MARGIN, sidebar.getBoundingClientRect().top);
-      list.style.setProperty('--flyout-max', `${window.innerHeight - highest - MARGIN}px`);
+      const max = `${window.innerHeight - highest - MARGIN}px`;
       const lowest = window.innerHeight - list.offsetHeight - MARGIN;
-      const top = Math.max(highest, Math.min(button.getBoundingClientRect().top, lowest));
+      const top = `${Math.max(highest, Math.min(button.getBoundingClientRect().top, lowest))}px`;
       // The sidebar sits on the right edge (RTL), so a flyout opens towards the page: to the column's left.
       // When there is no room left (deep chain on a narrow tablet) it overlaps its parent instead of leaving the screen.
       const beside = window.innerWidth - column.getBoundingClientRect().left + MARGIN;
-      const right = Math.max(MARGIN, Math.min(beside, window.innerWidth - list.offsetWidth - MARGIN));
-      list.style.setProperty('--flyout-top', `${top}px`);
-      list.style.setProperty('--flyout-right', `${right}px`);
+      const right = `${Math.max(MARGIN, Math.min(beside, window.innerWidth - list.offsetWidth - MARGIN))}px`;
+      // A ResizeObserver on the panel itself re-runs this after every write; writing only a changed
+      // value keeps that cycle from turning into a resize loop (same value → no mutation → no callback).
+      if (placed.max !== max) list.style.setProperty('--flyout-max', max);
+      if (placed.top !== top) list.style.setProperty('--flyout-top', top);
+      if (placed.right !== right) list.style.setProperty('--flyout-right', right);
+      placed.max = max;
+      placed.top = top;
+      placed.right = right;
     };
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
+    // Rows that arrive while the flyout is open (e.g. the admin group renders after its permissions
+    // finish loading) grow the panel; watch the panel's own size and re-place it in the viewport.
+    const observer = typeof ResizeObserver !== 'undefined' && panel.current ? new ResizeObserver(place) : null;
+    if (observer && panel.current) observer.observe(panel.current);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };

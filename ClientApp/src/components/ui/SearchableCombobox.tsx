@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isAbortError } from '@/lib/staleGuard';
@@ -62,6 +62,8 @@ export type SearchableComboboxProps = {
   searchDelayMs?: number;
   /** The most options rendered at once; the rest is reached by typing. */
   maxVisible?: number;
+  /** For an input inside a scrolling box: the list is placed against the window, so the box does not clip it. */
+  floating?: boolean;
 };
 
 const arabicIndicDigits = '٠١٢٣٤٥٦٧٨٩';
@@ -127,6 +129,7 @@ export function SearchableCombobox({
   className,
   searchDelayMs = 300,
   maxVisible = 300,
+  floating = false,
   ...aria
 }: SearchableComboboxProps) {
   const generatedId = useId();
@@ -141,6 +144,32 @@ export function SearchableCombobox({
   const [remote, setRemote] = useState<Remote>({ status: 'idle', options: [], query: '' });
   const [attempt, setAttempt] = useState(0);
   const lastChosen = useRef<ComboboxOption | null>(null);
+  const [place, setPlace] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    if (!floating || !open) return undefined;
+    const follow = () => {
+      const box = containerRef.current?.getBoundingClientRect();
+      if (!box) return;
+      // Upwards when the room below is small and there is more above.
+      const up = window.innerHeight - box.bottom < 320 && box.top > window.innerHeight - box.bottom;
+      const width = Math.min(Math.max(box.width, 240), window.innerWidth - 16);
+      setPlace({
+        position: 'fixed',
+        width,
+        left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
+        right: 'auto',
+        ...(up ? { top: 'auto', bottom: window.innerHeight - box.top + 4 } : { top: box.bottom + 4, bottom: 'auto' }),
+        marginTop: 0,
+      });
+    };
+    follow();
+    window.addEventListener('scroll', follow, true);
+    window.addEventListener('resize', follow);
+    return () => {
+      window.removeEventListener('scroll', follow, true);
+      window.removeEventListener('resize', follow);
+    };
+  }, [floating, open]);
 
   const isRemote = loadOptions !== undefined;
   const searchText = query ?? '';
@@ -327,7 +356,7 @@ export function SearchableCombobox({
         </div>
       </div>
       {open ? (
-        <div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-white shadow-lg">
+        <div style={floating ? place : undefined} className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-white shadow-lg">
           {failed ? (
             <div role="alert" className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-danger">
               <span>{errorText}</span>

@@ -269,6 +269,10 @@ public sealed class ErrorContractTests
     [InlineData(2601, ErrorCatalog.UniqueConstraintConflict)]
     [InlineData(1205, ErrorCatalog.ConcurrencyConflict)]
     [InlineData(2627, ErrorCatalog.UniqueConstraintConflict)]
+    // 51401: this code base's own "busy" signal for a transaction that could not take its application lock;
+    // 51402: the same lock lost to a deadlock, the transient failure class of SQL Server's own 1205.
+    [InlineData(51401, ErrorCatalog.DatabaseBusy)]
+    [InlineData(51402, ErrorCatalog.ConcurrencyConflict)]
     public void SqlErrorNumbers_MapToStableCatalogCodes(int number, string expected)
     {
         Assert.Equal(expected, SqlErrorClassifier.MapNumber(number, 1));
@@ -286,6 +290,7 @@ public sealed class ErrorContractTests
     [InlineData(ErrorCatalog.NetworkTimeout, true)]
     [InlineData(ErrorCatalog.DatabaseUnavailable, true)]
     [InlineData(ErrorCatalog.DatabaseTimeout, true)]
+    [InlineData(ErrorCatalog.DatabaseBusy, true)]
     [InlineData(ErrorCatalog.DatabaseConnectionClosed, true)]
     [InlineData(ErrorCatalog.ConcurrencyConflict, true)]
     [InlineData(ErrorCatalog.UniqueConstraintConflict, false)]

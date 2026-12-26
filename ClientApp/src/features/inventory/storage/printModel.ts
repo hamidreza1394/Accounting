@@ -35,7 +35,7 @@ export type PrintElement = {
 export type PrintColumn = string;
 export type CardSection = string;
 export type CardData = { code: string; sections: Partial<Record<CardSection, [string, string][]>> };
-export type PrintKindId = 'centers' | 'warehouses';
+export type PrintKindId = 'centers' | 'warehouses' | 'units';
 
 /** Everything the one print designer needs to know about a kind of record. Must be a stable object. */
 export type PrintProfile = {
@@ -204,6 +204,7 @@ export function scopePrintRequests(context: string): void {
   requestContext = context;
   delete requests.centers;
   delete requests.warehouses;
+  delete requests.units;
 }
 /** A new object per request, so a designer tab that is already open sees it. */
 export function requestPrint(next: PrintRequest): void {

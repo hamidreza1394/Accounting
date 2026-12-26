@@ -611,9 +611,10 @@
 .faranou-sidebar {
   /* Issue #442 review: `<aside>` always carries `faranou-sidebar--premium` alongside this
      class (AppShell.tsx), so the compound selector `.faranou-sidebar.faranou-sidebar--premium`
-     in premium-dashboard.css (higher specificity, loaded after this file) is the single real
-     source of truth for width/flex/background/border-inline-start — removed here rather than
-     kept as a second, easy-to-drift copy of the same numbers. */
+     in sidebar.css (loaded after this file) is the single real source of truth for width/flex/
+     background/border-inline-start — removed here rather than kept as a second, easy-to-drift
+     copy of the same numbers. This file keeps only the shell position/height rules below and
+     the phone-drawer transform/scrim rules in the 767px media query. */
   position: sticky;
   /* The frame sits right under the REAL header (--faranou-header-height is measured in AppShell;
      the pixel value is only the fallback) and ends exactly at the bottom of the viewport, so its

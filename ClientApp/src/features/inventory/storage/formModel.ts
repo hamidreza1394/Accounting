@@ -67,3 +67,24 @@ export const phoneMessage = (phone: string) =>
     : '';
 export const postalMessage = (postal: string) =>
   postal && !/^\d{10}$/.test(latinDigits(postal).replace(/[-\s]/g, '')) ? 'کد پستی باید ۱۰ رقم باشد.' : '';
+
+/** Why a dock row of the in-form list cannot be stored yet. */
+export function dockProblem(draft: CenterDraft, dock: CenterDraft['docks'][number]): string | null {
+  const name = dock.name.trim();
+  if (!name) return 'نام جایگاه الزامی است.';
+  return draft.docks.some((other) => other !== dock && other.name.trim() === name) ? 'نام جایگاه تکراری است.' : null;
+}
+
+export function pairProblem(draft: CenterDraft, pair: CenterDraft['dockPairs'][number]): string | null {
+  const same = (other: typeof pair) => other !== pair && other.warehouseId === pair.warehouseId && other.dockName === pair.dockName;
+  return pair.warehouseId && pair.dockName && draft.dockPairs.some(same) ? 'این اتصال تکراری است.' : null;
+}
+
+/** The titles of the in-form lists that still hold an unfinished row; save and tab close wait for them. */
+export function incompleteLists(draft: CenterDraft): string[] {
+  return [
+    draft.docks.some((dock) => dockProblem(draft, dock)) && 'جایگاه ارسال و دریافت',
+    draft.warehouseIds.includes('') && 'انبار',
+    draft.dockPairs.some((pair) => !pair.warehouseId || !pair.dockName || pairProblem(draft, pair)) && 'جایگاه–انبار',
+  ].filter((title): title is string => Boolean(title));
+}

@@ -7,6 +7,7 @@ import { resetFormsForTests } from '@/lib/formGuard';
 import type { AccessSnapshot } from '@/lib/permissions';
 import { useParams } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { EditGrid } from '../storage/EditGrid';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 
 const session: Session = { username: 'hamid', fullName: 'حمید رضایی', accountKind: 'User', isAdministrator: false };
@@ -94,5 +95,101 @@ describe('storage center tabs', () => {
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
     expect((screen.getByRole('textbox', { name: 'نام *' }) as HTMLInputElement).value).toBe('');
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
+  });
+
+  it('opens the delete question on the record tab and keeps the address clean', async () => {
+    api();
+    window.history.pushState(null, '', '/app/inventory/storage-centers/c1?delete');
+    render(
+      <AppShell session={session} context={context} access={access} routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn()}>
+        <main />
+      </AppShell>,
+    );
+
+    expect(await screen.findByRole('alertdialog', { name: /حذف مرکز/ })).toBeTruthy();
+    await waitFor(() => expect(window.location.search).toBe(''));
+  });
+
+  it('does not close a tab while a list row is incomplete', async () => {
+    api();
+    window.history.pushState(null, '', '/app/inventory/storage-centers/c1');
+    render(
+      <AppShell session={session} context={context} access={access} routes={routes} workspaceTabs onChangeContext={vi.fn()} onLogout={vi.fn()}>
+        <main />
+      </AppShell>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    const close = () => user.click(tabbar().querySelector<HTMLElement>('.faranou-tab-close')!);
+    await close();
+
+    const dialog = screen.getByRole('dialog', { name: 'خطا' });
+    expect(within(dialog).getByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'قبول' }));
+    expect(tabNames()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+    await close();
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'));
+  });
+});
+
+describe('a grid in a form that cannot be changed', () => {
+  it('shows the values as text and refuses to add or remove a row', async () => {
+    type Row = { key: string; name: string };
+    const rows: Row[] = [{ key: 'a', name: 'الف' }];
+    const add = vi.fn();
+    render(
+      <EditGrid<Row>
+        label="ردیف‌ها"
+        noun="ردیف"
+        empty="ردیفی نیست."
+        rows={rows}
+        onAdd={add}
+        onRemove={() => undefined}
+        readOnly
+        columns={[
+          {
+            head: 'نام',
+            width: '',
+            view: (row) => row.name,
+            edit: (row) => <input aria-label={`نام ${row.key}`} defaultValue={row.name} />,
+          },
+        ]}
+      />,
+    );
+    const user = userEvent.setup();
+
+    // Even the selected row keeps its text: no editor opens at all.
+    await user.click(screen.getAllByRole('row')[1]!);
+    expect(screen.queryByLabelText('نام a')).toBeNull();
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('button', { name: 'افزودن ردیف' }));
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('does not remove a row selected before the form became read-only', async () => {
+    const remove = vi.fn();
+    const grid = (readOnly: boolean) => (
+      <EditGrid<{ name: string }>
+        label="ردیف‌ها"
+        noun="ردیف"
+        empty="ردیفی نیست."
+        rows={[{ name: 'الف' }]}
+        onAdd={() => undefined}
+        onRemove={remove}
+        readOnly={readOnly}
+        columns={[{ head: 'نام', width: '', view: (row) => row.name }]}
+      />
+    );
+    const { rerender } = render(grid(false));
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('row')[1]!);
+    rerender(grid(true));
+
+    await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
+
+    expect(remove).not.toHaveBeenCalled();
   });
 });

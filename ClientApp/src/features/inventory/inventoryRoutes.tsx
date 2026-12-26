@@ -5,6 +5,7 @@ import { useParams, type Route } from '@/lib/router';
 import { centersPrint } from './storage/centersPrint';
 import { scopePrintRequests } from './storage/printModel';
 import { warehousesPrint } from './warehouse/print';
+import { unitsPrint } from './unit/print';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -34,6 +35,8 @@ const LazyStorageCenterForm = lazy(() =>
 );
 const LazyWarehousesPage = lazy(() => import('./warehouse/WarehousesPage').then((module) => ({ default: module.WarehousesPage })));
 const LazyWarehouseForm = lazy(() => import('./warehouse/WarehouseForm').then((module) => ({ default: module.WarehouseForm })));
+const LazyUnitsPage = lazy(() => import('./unit/UnitsPage').then((module) => ({ default: module.UnitsPage })));
+const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ default: module.UnitForm })));
 const LazyPrintDesigner = lazy(() => import('./storage/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
@@ -67,6 +70,53 @@ function useWarehouseRoute() {
     canDelete: can(data.access, 'inventory.warehouses.delete', companyId),
     onUnauthenticated: data.onUnauthenticated,
   };
+}
+
+function useUnitRoute() {
+  const data = useContext(AppRouteDataContext);
+  if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
+  const companyId = data.context.company.id;
+  scopePrintRequests(`${companyId}:${data.context.fiscalPeriod.id}`);
+  return {
+    contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    canCreate: can(data.access, 'inventory.units.create', companyId),
+    canEdit: can(data.access, 'inventory.units.edit', companyId),
+    canDeactivate: can(data.access, 'inventory.units.deactivate', companyId),
+    canDelete: can(data.access, 'inventory.units.delete', companyId),
+    onUnauthenticated: data.onUnauthenticated,
+  };
+}
+
+function UnitsRoute() {
+  const { contextKey, ...props } = useUnitRoute();
+  return <LazyUnitsPage key={contextKey} storageKey={`farano.units:${contextKey.split(':')[0]}`} {...props} />;
+}
+
+function NewUnitRoute() {
+  const { contextKey, ...props } = useUnitRoute();
+  return <LazyUnitForm key={contextKey} unitId={null} {...props} />;
+}
+
+function UnitRoute() {
+  const { contextKey, ...props } = useUnitRoute();
+  const unitId = useParams()['unitId'] ?? '';
+  return <LazyUnitForm key={`${contextKey}:${unitId}`} unitId={unitId} {...props} />;
+}
+
+function UnitPrintRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, onUnauthenticated } = useUnitRoute();
+  return (
+    <LazyPrintDesigner
+      key={contextKey}
+      profile={unitsPrint}
+      companyName={data!.context.company.name}
+      periodTitle={data!.context.fiscalPeriod.title}
+      userName={data!.session.fullName || data!.session.username}
+      storageKey={`farano.units:${data!.context.company.id}`}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
 }
 
 /** The center form can also create a warehouse, which needs the warehouse permission. */
@@ -156,6 +206,10 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/warehouses/new', element: NewWarehouseRoute, title: 'انبار جدید', permission: 'inventory.warehouses.create' },
   { path: '/inventory/warehouses/print', element: WarehousePrintRoute, title: 'طراحی چاپ انبارها', permission: 'inventory.warehouses.view' },
   { path: '/inventory/warehouses/:warehouseId', element: WarehouseRoute, title: 'انبار', permission: 'inventory.warehouses.view' },
+  { path: '/inventory/units', element: UnitsRoute, title: 'واحدهای سنجش', permission: 'inventory.units.view' },
+  { path: '/inventory/units/new', element: NewUnitRoute, title: 'واحد سنجش جدید', permission: 'inventory.units.create' },
+  { path: '/inventory/units/print', element: UnitPrintRoute, title: 'طراحی چاپ واحدهای سنجش', permission: 'inventory.units.view' },
+  { path: '/inventory/units/:unitId', element: UnitRoute, title: 'واحد سنجش', permission: 'inventory.units.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },
 ];
