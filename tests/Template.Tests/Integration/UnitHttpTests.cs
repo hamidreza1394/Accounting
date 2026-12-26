@@ -588,7 +588,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         using var client = await SignInAsync(setup);
 
         var options = await ReadAsync(await client.GetAsync($"{Url}/options", Token));
-        Assert.Equal(setup.PeriodId, options.GetProperty("periodId").GetString());
+        Assert.Equal(setup.PeriodId, options.GetProperty("periodId").GetGuid());
         Assert.Equal(1, options.GetProperty("nextCode").GetInt32());
         Assert.True(options.GetProperty("dimensions").GetArrayLength() > 0);
         // No unit, note, message or file travels with it.
