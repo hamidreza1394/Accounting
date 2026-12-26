@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuickInstall } from './QuickInstall';
+import { runQuickInstall, type QuickInstallInput } from '@/lib/quickInstall';
 import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -386,5 +387,13 @@ describe('QuickInstall administrator user name', () => {
     await fillAndSubmit();
     expect(await screen.findByRole('alert')).toHaveTextContent('لاتین');
     expect(posts).toHaveLength(0);
+  });
+
+  it('refuses it on a resumed run too, before the name is stored', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const input = { name: 'x', adminUserName: 'مدیر سیستم' } as QuickInstallInput;
+    await expect(runQuickInstall(input, { customerId: 'c1' }, () => {})).rejects.toThrow('لاتین');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

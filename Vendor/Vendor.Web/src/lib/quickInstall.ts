@@ -274,7 +274,8 @@ export async function runQuickInstall(
   };
   const name = input.name.trim();
   // The customer software only signs in Latin user names; refuse before anything is created.
-  if (!progress.customerId && !ADMIN_USER_NAME.test(input.adminUserName.trim())) {
+  // Checked on a resumed run too, until the name is stored in the company request.
+  if (!progress.companyRequest && !progress.provisioningId && !ADMIN_USER_NAME.test(input.adminUserName.trim())) {
     throw new QuickInstallError('مدیر برنامهٔ مشتری',
       'نام کاربری مدیر باید ۳ تا ۲۰ نویسهٔ لاتین باشد (حروف انگلیسی، عدد و . _ - @ +)، مثلاً admin1.');
   }

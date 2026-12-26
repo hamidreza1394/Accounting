@@ -5834,3 +5834,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 ### تکمیل بازبینی PR #1052 (۲۰۲۶-۱۲-۲۵)
 - رفع تعارض با `main`، آمادگی fail-closed با امضای آزمایشی، کامل‌بودن فایل راه‌اندازی برای همهٔ شرکت‌ها، رفع نگه‌داشتن دادهٔ فرم قبلی و دسترس‌پذیری دکمهٔ امکانات.
 - جزئیات و محدودیت‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-forms-redesign.md`.
+
+## 2026-12-26 — رفع نکته‌های بازبینی PR #1053
+
+- حذف مشتریِ دارای فرمان عملیاتی اکنون مجوز `vendor.operational-commands.issue` می‌خواهد.
+- نصب سریعِ ادامه‌ای هم نام کاربری غیرلاتین را پیش از ذخیرهٔ آن رد می‌کند.
+- آزمون: CustomerDelete (۲) و Vendor.Web vitest (۷۴۷) پاس.
