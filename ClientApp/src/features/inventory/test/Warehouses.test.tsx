@@ -507,7 +507,7 @@ describe('WarehouseForm items', () => {
     await user.click(add());
 
     // One unfinished row is enough, so a second blank row is refused while it blocks saving.
-    expect(add().disabled).toBe(true);
+    expect(add().getAttribute('aria-disabled')).toBe('true');
     await place(/^ب\s*[۰-۹]/);
     expect(blanks()).toHaveLength(1);
     await place(/^همهٔ کالاهای انبار/);
@@ -518,7 +518,7 @@ describe('WarehouseForm items', () => {
     await user.click(blanks()[0]!);
     await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
     expect(blanks()).toHaveLength(0);
-    expect(add().disabled).toBe(false);
+    expect(add().getAttribute('aria-disabled')).toBeNull();
   });
 
   it('keeps the selection on the unfinished row after its place changes', async () => {
@@ -792,8 +792,8 @@ describe('ItemsTab on a read-only warehouse', () => {
     const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
     render(<ItemsTab items={[item]} change={() => undefined} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
 
-    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
@@ -825,5 +825,28 @@ describe('grid buttons without captions', () => {
     render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" addRefusal="برای افزودن مجوز لازم است." onAdd={() => undefined} onRemove={() => undefined} />);
 
     expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
+    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('run nothing after a long press, so the name can be read, and close on Escape', () => {
+    const add = vi.fn();
+    render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" onAdd={add} onRemove={() => undefined} />);
+    const button = screen.getByRole('button', { name: 'افزودن ردیف' });
+    const at = (type: string, time: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, timeStamp: { value: time } });
+      fireEvent(button, event);
+    };
+
+    at('pointerdown', 0);
+    at('click', 800);
+    expect(add).not.toHaveBeenCalled();
+    at('pointerdown', 1000);
+    at('click', 1100);
+    expect(add).toHaveBeenCalledTimes(1);
+
+    button.focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(button).toHaveAttribute('data-tip-off');
   });
 });

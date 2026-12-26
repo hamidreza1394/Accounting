@@ -40,18 +40,25 @@
 .sc .tbx:disabled { opacity: 1; border-color: #dde4ec; }
 .sc .tbx:disabled > svg { filter: grayscale(1); opacity: .4; }
 .sc .tb.tbx-sm { position: relative; min-width: 44px; -webkit-touch-callout: none; user-select: none; }
-.sc .tb.tbx-sm:disabled { opacity: 1; }
-.sc .tb.tbx-sm:disabled > svg { opacity: .4; }
-.sc .tip { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 40; align-items: center; gap: 8px; width: max-content; max-width: 260px; background: var(--sc-head); color: #fff; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 400; line-height: 18px; pointer-events: none; }
+.sc .tb.tbx-sm[aria-disabled="true"] { cursor: default; background: none; }
+.sc .tb.tbx-sm[aria-disabled="true"] > svg { opacity: .4; }
+.sc .tip { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 40; align-items: center; gap: 8px; width: max-content; max-width: 260px; background: var(--sc-head); color: #fff; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 400; line-height: 18px; }
 .sc .tip::before { content: ''; position: absolute; bottom: 100%; left: 50%; translate: -50% 0; border: 5px solid transparent; border-bottom-color: var(--sc-head); }
 .sc .tip kbd { font-size: 11px; white-space: nowrap; color: #ffd978; border: 1px solid #4a6580; border-radius: 4px; padding: 0 5px; }
 /* The grid bar starts at the edge of the page: its bubbles open inwards so a long reason is not cut off. */
 .sc .eg-bar .tip { left: auto; right: 0; translate: none; }
 .sc .eg-bar .tip::before { left: auto; right: 17px; translate: none; }
+/* Covers the gap, so the pointer can move onto the bubble without closing it. */
+.sc .tip::after { content: ''; position: absolute; bottom: 100%; left: 0; right: 0; height: 9px; }
+.sc .toolbar > .tbx:first-child > .tip { left: auto; right: 0; translate: none; }
+.sc .toolbar > .tbx:first-child > .tip::before { left: auto; right: 17px; translate: none; }
+.sc .toolbar > .tbx:last-child > .tip { left: 0; translate: none; }
+.sc .toolbar > .tbx:last-child > .tip::before { left: 17px; translate: none; }
 @keyframes sc-tip { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 @media (hover: hover) { .sc .tbx:hover > .tip, .sc .tbx-sm:hover > .tip { display: flex; animation: sc-tip .12s .3s both; } }
 .sc .tbx:focus-visible > .tip, .sc .tbx-sm:focus-visible > .tip { display: flex; animation: sc-tip .12s both; }
 @media (hover: none) { .sc .tbx:active > .tip, .sc .tbx-sm:active > .tip { display: flex; animation: sc-tip .12s .45s both; } }
+.sc [data-tip-off] > .tip { display: none !important; }
 .sc .tsep { width: 1px; height: 30px; background: #c5ceda; margin: 0 6px; }
 /* While Alt or Ctrl is held, every command shows its keys. */
 .sc.keyhints [data-hint]::after { content: attr(data-hint); position: absolute; bottom: -17px; left: 50%; translate: -50% 0; z-index: 5; direction: ltr; white-space: pre; text-align: center; background: #142f47; color: #ffd978; border-radius: 5px; padding: 1px 4px; font-size: 9px; line-height: 11px; pointer-events: none; }

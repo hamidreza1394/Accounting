@@ -171,8 +171,10 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           className="tb tbx-sm eg-add"
           aria-label={`افزودن ${noun}`}
           aria-describedby={addTip}
-          disabled={pending || addRefusal !== null || readOnly}
+          // Not `disabled`: the button stays reachable by keyboard and touch, so the reason can be read.
+          aria-disabled={pending || addRefusal !== null || readOnly || undefined}
           onClick={() => {
+            if (pending || addRefusal !== null || readOnly) return;
             focusNew.current = true;
             setFind(null);
             setSelected(rows.length);
@@ -188,9 +190,9 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           className="tb tbx-sm eg-del"
           aria-label="حذف ردیف انتخاب‌شده"
           aria-describedby={removeTip}
-          disabled={!current || refusal !== null || readOnly}
+          aria-disabled={!current || refusal !== null || readOnly || undefined}
           onClick={() => {
-            if (!current) return;
+            if (!current || refusal !== null || readOnly) return;
             onRemove(current.row);
             setSelected(null);
             setSelectedKey(null);

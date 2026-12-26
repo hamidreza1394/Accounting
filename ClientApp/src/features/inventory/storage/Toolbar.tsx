@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { shortcutKeys, type ShortcutId } from './shortcuts';
 import sprite from './toolbar.svg?no-inline';
 
@@ -49,13 +49,55 @@ export type ToolAction = {
   label?: string;
 };
 
+/** A touch held this long was to read the name, not to run the command. */
+const holdToReadMs = 450;
+
 /**
  * The name of an icon button and its keys, shown on hover, keyboard focus or a long press. Hidden from the
- * accessibility tree: the button already carries the same words in `aria-label` and `aria-keyshortcuts`.
+ * accessibility tree: the button already carries the same words in `aria-label` and `aria-keyshortcuts`, and a button
+ * with a different text (why it is unavailable) points to it with `aria-describedby`. It listens on its button: a long
+ * press and a click on the bubble run nothing, and Escape closes it until the pointer or focus comes back.
  */
 export function Tip({ text, keys, id }: { text: string; keys?: string; id?: string }) {
+  const own = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const tip = own.current;
+    const button = tip?.parentElement;
+    if (!tip || !button) return undefined;
+    let touchedAt: number | null = null;
+    const down = (event: PointerEvent) => {
+      touchedAt = event.pointerType === 'touch' ? event.timeStamp : null;
+    };
+    const click = (event: MouseEvent) => {
+      const held = touchedAt !== null && event.timeStamp - touchedAt >= holdToReadMs;
+      touchedAt = null;
+      if (!held && !tip.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && (button.matches(':hover') || document.activeElement === button)) button.dataset.tipOff = '';
+    };
+    const again = () => {
+      delete button.dataset.tipOff;
+    };
+    button.addEventListener('pointerdown', down);
+    button.addEventListener('click', click, true);
+    button.addEventListener('pointerenter', again);
+    button.addEventListener('focus', again);
+    window.addEventListener('keydown', escape);
+    return () => {
+      button.removeEventListener('pointerdown', down);
+      button.removeEventListener('click', click, true);
+      button.removeEventListener('pointerenter', again);
+      button.removeEventListener('focus', again);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+
   return (
-    <span className="tip" id={id} aria-hidden="true">
+    <span ref={own} className="tip" id={id} aria-hidden="true">
       {text}
       {keys ? <kbd dir="ltr">{keys}</kbd> : null}
     </span>
