@@ -99,6 +99,7 @@ public static class VendorCustomerDeletion
             (licenses.Count > 0 || subjects.Count > 0, VendorPermissionCatalog.LicensesManage),
             (installations.Count > 0 || provisioning.Count > 0 || commands.Count > 0 || registrations.Count > 0,
                 VendorPermissionCatalog.InstallationsManage),
+            (commands.Count > 0, VendorPermissionCatalog.OperationalCommandsIssue),
             (contracts.Count > 0, VendorPermissionCatalog.ContractsManage),
             (orders.Count > 0 || amendments.Count > 0, VendorPermissionCatalog.PaymentsManage)
         };

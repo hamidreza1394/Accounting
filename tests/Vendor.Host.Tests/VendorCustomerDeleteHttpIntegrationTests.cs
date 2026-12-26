@@ -122,6 +122,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var customersOnlyName = await SeedSetupUserAsync(factory, "custdel-narrow-",
                 [VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.CustomersManage]);
             var readerName = await SeedSetupUserAsync(factory, "custdel-reader-", [VendorPermissionCatalog.CustomersRead]);
+            var operatorName = await SeedSetupUserAsync(factory, "custdel-ops-",
+                [.. all, VendorPermissionCatalog.OperationalCommandsIssue]);
             using var admin = CreateSetupClient(factory);
             var token = await SignInForSetupAsync(factory, admin, adminName, ct);
             using var narrow = CreateSetupClient(factory, "198.51.100.11");
@@ -286,6 +288,26 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal(1, await db.AuditEvents.CountAsync(value =>
                     value.ActionCode == "vendor.customer.deleted" && value.SubjectId == target.Customer.Id.ToString("D"), ct));
             }
+
+            // Operational commands are removed only by someone who may issue them.
+            var commanded = await Seed((db, seeded) => db.OperationalCommands.Add(new VendorOperationalCommand
+            {
+                Id = Guid.NewGuid(), CommandId = Guid.NewGuid().ToString("D"), CustomerId = seeded.Customer.Id,
+                InstallationId = seeded.Installation.Id, CustomerReference = seeded.Customer.CustomerNumber,
+                InstallationCode = seeded.Installation.InstallationCode, Sequence = 1, Action = "lock",
+                ReasonCode = "test", Nonce = "nonce", PayloadJson = "{}", PayloadSha256 = new string('0', 64),
+                KeyId = "operational-1", Algorithm = "ES256", SignatureBase64 = "AA==", EnvelopeJson = "{}",
+                IssuedByUserName = "seed", IssuedAtUtc = DateTimeOffset.UtcNow,
+                ExpiresAtUtc = DateTimeOffset.UtcNow.AddDays(1), CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            }));
+            using (var response = await Delete(admin, token, commanded.Customer.Id))
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(untouched, await CountsAsync(commanded.Customer.Id));
+            using var operations = CreateSetupClient(factory, "198.51.100.13");
+            var operationsToken = await SignInForSetupAsync(factory, operations, operatorName, ct);
+            using (var response = await Delete(operations, operationsToken, commanded.Customer.Id))
+                Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
 
             // Issuance in progress: the delete waits for the license lock and then removes the issued license too.
             var racing = await Seed();
