@@ -329,9 +329,10 @@ public static partial class StorageCenterEndpoints
 		{
 			return Conflict();
 		}
-		catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 547 or 1205 })
+		catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 547 })
 		{
 			// Another user took the code or name, linked something, or removed a referenced row in the meantime.
+			// A deadlock victim is not swallowed here: it restarts the whole attempt above instead.
 			return Conflict();
 		}
 	}
