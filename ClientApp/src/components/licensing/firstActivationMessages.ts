@@ -12,6 +12,7 @@
 /** Server error codes of the activation endpoints, mapped to one customer sentence each. */
 export const activationErrorMessages: Record<string, string> = {
 	activation_local_only: 'فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.',
+	activation_bootstrap_required: 'اعتبار محلی فعال‌سازی پذیرفته نشد؛ محتوای فایل توکن فعال‌سازی را عیناً وارد کنید.',
 	activation_closed: 'فعال‌سازی این نصب پیش‌تر انجام شده و دیگر از این مسیر ممکن نیست؛ با حساب مدیر وارد شوید.',
 	activation_busy: 'فعال‌سازی دیگری در جریان است؛ چند لحظه بعد دوباره تلاش کنید.',
 	activation_file_is_lock: 'این «فایل قفل» است و به‌تنهایی کافی نیست؛ این صفحه «فایل راه‌اندازی کامل» می‌خواهد. آن را از فروشنده بگیرید.',
@@ -104,6 +105,26 @@ export const firstActivationText = {
 	goToLogin: 'رفتن به صفحه ورود',
 	referenceLabel: 'شناسهٔ پیگیری: ',
 	referenceSuffix: ' — برای پشتیبانی.',
+} as const;
+
+/**
+ * D-169: the one-time local bootstrap credential gate. A loopback request cannot be told apart
+ * from a same-host port forwarder, so the server hands activation only to callers that also present
+ * the content of a locally created token file (same trust pattern as the first-run database setup
+ * token). The operator reads that file on the server console; its content never travels anywhere
+ * except this same-origin page.
+ */
+export const bootstrapGateText = {
+	title: 'اعتبارسنجی دسترسی محلی',
+	intro:
+		'برای شروع فعال‌سازی، محتوای فایل توکن فعال‌سازی را روی همین سرور باز کنید و عیناً این‌جا وارد کنید: ' +
+		'فایل «activation-bootstrap-token.txt» در پوشهٔ دادهٔ لایسنس سرور (کنار installation-binding.json). ' +
+		'این توکن فقط برای همین فعال‌سازی است و پس از اتمام باطل می‌شود.',
+	inputLabel: 'محتوای فایل توکن فعال‌سازی',
+	inputPlaceholder: 'محتوای کامل فایل را عیناً این‌جا بچسبانید',
+	missing: 'محتوای فایل توکن فعال‌سازی را وارد کنید.',
+	submit: 'بررسی توکن و ادامه',
+	busy: 'در حال بررسی…',
 } as const;
 
 /** The password form of an older file that returned an enrollment token. */

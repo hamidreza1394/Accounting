@@ -8,6 +8,18 @@ public sealed class VendorCustomer
     public string LegalName { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string Status { get; set; } = "Active";
+    /// <summary>
+    /// Persisted <c>LockInstallationConfirmed</c> state (D-169): NULL while installation is unconfirmed,
+    /// a timestamp once an authorized operator confirmed it from validated evidence. Customer creation
+    /// and lock issuance never set it; only the explicit confirmation operation does. While NULL the
+    /// customer can still be removed from the active customer list; once set, archival is refused — even
+    /// after the license is later revoked or the subscription expires.
+    /// </summary>
+    public DateTimeOffset? LockInstallationConfirmedAtUtc { get; set; }
+    /// <summary>The opaque installation identity of the evidence the confirmation was based on.</summary>
+    public string? LockInstallationConfirmedInstallationId { get; set; }
+    /// <summary>The accepted installation-registration baseline row the confirmation was based on.</summary>
+    public Guid? LockInstallationConfirmedRegistrationId { get; set; }
     /// <summary><c>Individual</c> or <c>Legal</c>; NULL only for rows created before D-127 ("unknown").</summary>
     public string? CustomerType { get; set; }
     /// <summary>Legal-entity national identifier (11 digits); personal/identifying data, never logged or audited.</summary>

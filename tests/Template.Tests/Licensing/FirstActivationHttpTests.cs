@@ -166,6 +166,32 @@ public class ActivationFactory : FaranouApplicationFactory
     protected virtual string DeploymentMode => "Dedicated";
     protected virtual int ActivationPermitLimit => 100_000;
 
+    /// <summary>
+    /// D-169: the first-activation surface requires the one-time local bootstrap credential, so the
+    /// test host writes it into a private directory (production keeps it next to the installation
+    /// binding) and every local test browser presents it — exactly the flow of the operator's page.
+    /// </summary>
+    public string BootstrapTokenDirectory { get; } = Path.Combine(
+        Path.GetTempPath(), "faranou-activation-bootstrap-" + Guid.NewGuid().ToString("N"));
+
+    /// <summary>The current credential, or NULL while the file has not been created (surface off).</summary>
+    public string? BootstrapToken
+    {
+        get
+        {
+            try
+            {
+                return File.ReadAllText(Path.Combine(BootstrapTokenDirectory, "activation-bootstrap-token.txt")).Trim();
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or ArgumentException or
+                    System.Security.SecurityException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+    }
+
     protected override IDictionary<string, string?> Settings
     {
         get
@@ -175,6 +201,7 @@ public class ActivationFactory : FaranouApplicationFactory
                 ["Licensing:RuntimeGate:Enabled"] = "true",
                 ["Licensing:DeploymentMode"] = DeploymentMode,
                 ["Licensing:FirstActivation:Enabled"] = FirstActivationEnabled ? "true" : "false",
+                ["Licensing:FirstActivation:BootstrapTokenDirectory"] = BootstrapTokenDirectory,
                 ["Provisioning:InstallationId"] = ActivationHttp.InstallationId,
                 ["Provisioning:CustomerReference"] = ActivationHttp.CustomerReference,
                 ["Provisioning:CustomerBoundaryId"] = Guid.NewGuid().ToString("D"),
@@ -244,6 +271,11 @@ public class ActivationFactory : FaranouApplicationFactory
     public HttpClient CreateLocalBrowser(string? remoteIp = null)
     {
         var client = CreateBrowser();
+        // The surface's one-time bootstrap credential (D-169): the server wrote the token file at
+        // startup (surface enabled), so a local browser presents it like the operator's page does.
+        // Remote and forwarded requests are refused on locality before the credential is read.
+        if (FirstActivationEnabled && BootstrapToken is { } bootstrapToken)
+            client.DefaultRequestHeaders.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, bootstrapToken);
         if (remoteIp is not null)
             client.DefaultRequestHeaders.Add(RemoteIpStartupFilter.Header, remoteIp);
         return client;
@@ -876,6 +908,37 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
         var text = await (await client.GetAsync("/api/v1/licensing/activation/state")).Content.ReadAsStringAsync();
 
         Assert.Equal("{\"localClient\":false}", text);
+    }
+
+    [Fact]
+    public async Task LocalRequest_WithoutTheBootstrapCredential_IsRefused()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        using var client = _factory.CreateBrowser();
+
+        // Loopback alone is not the trust boundary — a same-host forwarder looks identical — so
+        // without the one-time credential every first-activation call is refused, revealing
+        // nothing, before the limiter and before any body is read (D-169).
+        var state = await client.GetAsync("/api/v1/licensing/activation/state");
+        Assert.Equal(HttpStatusCode.Forbidden, state.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(state));
+
+        var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/v1/licensing/activation/state");
+        wrong.Headers.Add(Infrastructure.Licensing.FirstActivationBootstrapToken.HeaderName, new string('0', 32));
+        using var wrongResponse = await client.SendAsync(wrong);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongResponse.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(wrongResponse));
+
+        var inspect = new HttpRequestMessage(HttpMethod.Post, "/api/v1/licensing/activation/inspect")
+        {
+            Content = JsonContent.Create(new { bundleJson = _factory.Material.Bundle() })
+        };
+        using var inspectResponse = await client.SendAsync(inspect);
+        Assert.Equal(HttpStatusCode.Forbidden, inspectResponse.StatusCode);
+        Assert.Equal("activation_bootstrap_required", await ActivationFactory.ErrorCodeAsync(inspectResponse));
+
+        Assert.Equal((0, 0, 0, 0, 0), await _factory.CountsAsync());
     }
 
     [Fact]

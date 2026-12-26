@@ -268,8 +268,10 @@ async function toRawResult(response: Response): Promise<RawApiResult> {
  * Same-origin GET for the pre-sign-in provisioning pages, which have no session and map statuses
  * to their own messages. It does not throw for an unsuccessful status (only for a network failure).
  */
-export async function apiGetRaw(path: string): Promise<RawApiResult> {
-  return toRawResult(await fetch(`${apiBase}${path}`, { credentials: 'same-origin', cache: 'no-store' }));
+export async function apiGetRaw(path: string, headers?: Record<string, string>): Promise<RawApiResult> {
+  return toRawResult(await fetch(`${apiBase}${path}`, {
+    credentials: 'same-origin', cache: 'no-store', ...(headers ? { headers } : {}),
+  }));
 }
 
 /**
@@ -277,12 +279,21 @@ export async function apiGetRaw(path: string): Promise<RawApiResult> {
  * (from its own endpoint) and sends it back in the header. Unlike {@link sendJson} it does not
  * throw for an unsuccessful status: those pages show status-specific messages themselves.
  */
-export async function apiPostJson(path: string, body: unknown, antiforgery: AntiforgeryToken): Promise<RawApiResult> {
+export async function apiPostJson(
+  path: string,
+  body: unknown,
+  antiforgery: AntiforgeryToken,
+  headers?: Record<string, string>,
+): Promise<RawApiResult> {
   const response = await fetch(`${apiBase}${path}`, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', [antiforgery.headerName]: antiforgery.requestToken },
+    headers: {
+      'Content-Type': 'application/json',
+      [antiforgery.headerName]: antiforgery.requestToken,
+      ...(headers ?? {}),
+    },
     body: JSON.stringify(body),
   });
   return toRawResult(response);

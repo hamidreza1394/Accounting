@@ -51,70 +51,46 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     [InlineData("installationStatusApproval")]
     [InlineData("licenseApproval")]
     [InlineData("operationalCommand")]
-    public async Task DependentCreationAndCustomerDeletionNeverLeaveAnOrphan(string kind)
+    public async Task CreationAndCustomerArchiveInterleavingsStayConsistent(string kind)
     {
         var ct = TestContext.Current.CancellationToken;
         await RunRaceHostAsync(async race =>
         {
             foreach (var creationFirst in new[] { true, false })
             {
-                var label = $"{kind}, {(creationFirst ? "creation" : "deletion")} first";
+                var label = $"{kind}, {(creationFirst ? "creation" : "archive")} first";
                 var target = await race.SeedDeletableAsync(kind);
+                var before = await race.DependentCountsAsync(target);
                 var (path, body, insertInto) = CreationRequest(kind, target);
-                var deleteBody = new { rowVersion = target.CustomerVersion };
-                var deletePath = $"/api/vendor/customers/{target.CustomerId}/delete";
+                var archivePath = $"/api/vendor/customers/{target.CustomerId}/delete";
+                var archiveBody = new { rowVersion = target.CustomerVersion };
 
                 var reached = race.Gate.Arm(creationFirst
                     ? text => text.Contains($"INSERT INTO [{insertInto}]", StringComparison.Ordinal)
-                    : text => text.Contains("DELETE FROM", StringComparison.Ordinal));
-                // A license created while deletion runs is refused only if deletion listed the licenses before it:
-                // its license lock, taken right after that list, is the proof.
-                var listed = kind == "license" && creationFirst
-                    ? race.Gate.Observe(text => text.Contains("FROM VendorLicenses WITH (UPDLOCK", StringComparison.Ordinal))
-                    : Task.CompletedTask;
-                var first = creationFirst ? race.PostAsync(path, body) : race.PostAsync(deletePath, deleteBody);
+                    : IsCustomerArchive);
+                var first = creationFirst ? race.PostAsync(path, body) : race.PostAsync(archivePath, archiveBody);
                 if (await Task.WhenAny(reached, first) == first)
                     Assert.Fail($"{label}: finished before the pause: {await DescribeAsync(await first, ct)}");
-                var contested = race.Gate.Observe(text => text.Contains("WITH (UPDLOCK", StringComparison.Ordinal) ||
-                    text.Contains("DELETE FROM", StringComparison.Ordinal) || text.Contains("INSERT INTO", StringComparison.Ordinal));
-                var second = creationFirst ? race.PostAsync(deletePath, deleteBody) : race.PostAsync(path, body);
-                await listed.WaitAsync(TimeSpan.FromSeconds(20), ct);
-                var overtook = await OvertakesAsync(contested, second, ct);
+                var contested = race.Gate.Observe(text =>
+                    text.Contains("INSERT INTO", StringComparison.Ordinal) || IsCustomerArchive(text));
+                var second = creationFirst ? race.PostAsync(archivePath, archiveBody) : race.PostAsync(path, body);
+                await OvertakesAsync(contested, second, ct);
                 race.Gate.Release();
                 using var firstResponse = await first;
                 using var secondResponse = await second;
-                var (creation, deletion) = creationFirst ? (firstResponse, secondResponse) : (secondResponse, firstResponse);
-                var outcome = $"{label}: creation {await DescribeAsync(creation, ct)}; deletion {await DescribeAsync(deletion, ct)}";
+                var (creation, archive) = creationFirst ? (firstResponse, secondResponse) : (secondResponse, firstResponse);
+                var outcome = $"{label}: creation {await DescribeAsync(creation, ct)}; archive {await DescribeAsync(archive, ct)}";
 
-                await race.AssertNoOrphanAsync(target, outcome);
-                if (kind == "operationalCommand")
-                {
-                    // Foreign keys and the serializable issuance already protect it: the customer stays.
-                    Assert.True(creation.IsSuccessStatusCode, outcome);
-                    Assert.True(deletion.StatusCode == HttpStatusCode.Conflict, outcome);
-                    continue;
-                }
-                Assert.False(overtook, $"{outcome}: the second request did not wait for the first one.");
+                // Archival destroys nothing, so neither order may corrupt the other: no 5xx, no lost
+                // creation, and the archive commits in both orders.
+                Assert.False((int)creation.StatusCode >= 500 || (int)archive.StatusCode >= 500, outcome);
+                Assert.True(archive.StatusCode == HttpStatusCode.NoContent, outcome);
                 if (creationFirst)
-                {
                     Assert.True(creation.IsSuccessStatusCode, outcome);
-                    var refusal = kind switch
-                    {
-                        "payment" => VendorCustomerDeletion.Payments,
-                        // Not among the licenses the delete locked: the operator retries.
-                        "license" => VendorCustomerDeletion.Records,
-                        _ when kind.EndsWith("Approval", StringComparison.Ordinal) => VendorCustomerDeletion.PendingApproval,
-                        _ => null
-                    };
-                    if (refusal is null) Assert.True(deletion.StatusCode == HttpStatusCode.NoContent, outcome);
-                    else await AssertErrorAsync(deletion, HttpStatusCode.Conflict, refusal, ct);
-                }
                 else
-                {
-                    Assert.True(deletion.StatusCode == HttpStatusCode.NoContent, outcome);
-                    // A client error with a code the UI can explain, never a 500.
-                    Assert.True((int)creation.StatusCode is >= 400 and < 500, outcome);
-                }
+                    Assert.True(creation.IsSuccessStatusCode ||
+                        ((int)creation.StatusCode is >= 400 and < 500), outcome);
+                await race.AssertArchiveInterleavingAsync(target, before, kind, creation, outcome);
             }
         }, ct);
     }
@@ -460,7 +436,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             Assert.Equal(installationId, await CountAsync(db => db.Licenses.AsNoTracking()
                 .Where(item => item.Id == target.LicenseId).Select(item => item.InstallationId).SingleAsync(ct)));
 
-        /// <summary>An unfinished customer: it may be deleted until something irreversible is recorded.</summary>
+        /// <summary>An open customer whose records are seeded: archival keeps all of them.</summary>
         public async Task<RaceTarget> SeedDeletableAsync(string kind)
         {
             var number = $"RACE-{++_sequence:D4}";
@@ -519,29 +495,69 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             return target with { SetupId = setup.Id, LicenseVersion = await LicenseVersionAsync(target.LicenseId) };
         }
 
-        public async Task AssertNoOrphanAsync(RaceTarget target, string outcome)
+        /// <summary>Row counts that must never shrink: archival keeps records, creations add one.</summary>
+        public async Task<long[]> DependentCountsAsync(RaceTarget target)
         {
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-            if (await db.Customers.AnyAsync(item => item.Id == target.CustomerId, ct)) return;
             var id = target.CustomerId;
-            int[] left =
+            return
             [
-                await db.Installations.CountAsync(item => item.CustomerId == id, ct),
-                await db.Contracts.CountAsync(item => item.CustomerId == id, ct),
-                await db.Licenses.CountAsync(item => item.CustomerId == id, ct),
-                await db.LicenseSubjects.CountAsync(item => item.CustomerId == id, ct),
-                await db.SalesOrders.CountAsync(item => item.CustomerId == id, ct),
-                await db.CustomerSetups.CountAsync(item => item.CustomerId == id, ct),
-                await db.ProvisioningRequests.CountAsync(item => item.CustomerId == id, ct),
-                await db.OperationalCommands.CountAsync(item => item.CustomerId == id, ct)
+                await db.Installations.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.Contracts.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.Licenses.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.LicenseSubjects.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.SalesOrders.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.CustomerSetups.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.ProvisioningRequests.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.OperationalCommands.LongCountAsync(item => item.CustomerId == id, ct),
+                await db.ApprovalRequests.LongCountAsync(ct),
+                await db.PaymentRecords.LongCountAsync(item => item.Order.CustomerId == id, ct)
             ];
-            Assert.True(left.All(count => count == 0), $"{outcome}: orphan rows [{string.Join(',', left)}].");
-            Guid[] owned = [id, target.InstallationId, target.OtherInstallationId, target.LicenseId, target.OrderId, target.ProvisioningId];
-            Assert.True(!await db.ApprovalRequests.AnyAsync(item => item.Status == "Pending" && owned.Contains(item.ResourceId), ct),
-                $"{outcome}: a pending approval points at a removed record.");
+        }
+
+        /// <summary>
+        /// After either interleaving the customer is archived exactly once and every pre-existing
+        /// record survives; the racing creation either landed (+1 on its table) or was refused (±0).
+        /// </summary>
+        public async Task AssertArchiveInterleavingAsync(
+            RaceTarget target, long[] before, string kind, HttpResponseMessage creation, string outcome)
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            var customer = await db.Customers.AsNoTracking().SingleAsync(item => item.Id == target.CustomerId, ct);
+            Assert.Equal("Archived", customer.Status);
+            Assert.Equal(1, await db.AuditEvents.LongCountAsync(item =>
+                item.ActionCode == "vendor.customer.archived" &&
+                item.SubjectId == target.CustomerId.ToString("D"), ct));
+            Assert.Equal(0, await db.AuditEvents.LongCountAsync(
+                item => item.ActionCode == "vendor.customer.dependent-deleted", ct));
+
+            var after = await DependentCountsAsync(target);
+            var touched = kind switch
+            {
+                "installation" => 0,
+                "contract" => 1,
+                "license" => 2,
+                "licenseSubject" => 3,
+                "salesOrder" => 4,
+                "setup" => 5,
+                "operationalCommand" => 7,
+                "payment" => 9,
+                "provisioningApproval" or "customerStatusApproval" or "installationStatusApproval"
+                    or "licenseApproval" => 8,
+                _ => throw new ArgumentOutOfRangeException(nameof(kind))
+            };
+            for (var index = 0; index < after.Length; index++)
+                Assert.True(after[index] >= before[index],
+                    $"{outcome}: table {index} lost rows ({before[index]} -> {after[index]}).");
+            Assert.Equal(before[touched] + (creation.IsSuccessStatusCode ? 1 : 0), after[touched]);
         }
     }
+
+    private static bool IsCustomerArchive(string text) =>
+        text.Contains("[VendorCustomers]", StringComparison.Ordinal) &&
+        (text.Contains("UPDATE ", StringComparison.Ordinal) || text.Contains("MERGE ", StringComparison.Ordinal));
 
     /// <summary>Holds the first command that matches, just before it is sent, until <see cref="Release"/>.</summary>
     private static bool IsSetupUpdate(string text) =>

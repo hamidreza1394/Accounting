@@ -5840,3 +5840,16 @@ C# build/tests & SQL Server tests are Not Verified locally
 - حذف مشتریِ دارای فرمان عملیاتی اکنون مجوز `vendor.operational-commands.issue` می‌خواهد.
 - نصب سریعِ ادامه‌ای هم نام کاربری غیرلاتین را پیش از ذخیرهٔ آن رد می‌کند.
 - آزمون: CustomerDelete (۲) و Vendor.Web vitest (۷۴۷) پاس.
+
+## 2026-12-26 — بازطراحی D-169: وضعیت تأیید نصب قفل و آرشیو به‌جای حذف (ادامهٔ PR #1053)
+
+- **دامنه:** بازبینی کامل محصولی D-169 در شاخهٔ `arena/f97d82d7-accounting` (ادغام سر PR #1053 با `e78849857`) بر اساس دستورالعمل نهایی تلفیقی: سه حالت متمایز مشتری، گردش‌کار صریح تأیید نصب قفل، و «حذف» به‌مثابهٔ آرشیو.
+- **سه حالت متمایز:** `CustomerCreated` (ثبت‌نام، بدون قفل) → `LockIssued` (صدور قفل ≠ نصب؛ مانع حذف نیست) → `LockInstallationConfirmed` (نصب+فعال‌سازی واقعی نرم‌افزار با مدرک امضاشدهٔ معتبر و تأیید صریح اپراتور مجاز). حالت سوم به‌صورت پایدار روی ردیف مشتری ذخیره می‌شود و تنها همین حالت حذف را مسدود می‌کند.
+- **میدان‌های پایدار:** سه ستون فقط-افزودنی `LockInstallationConfirmedAtUtc/InstallationId/RegistrationId` روی `VendorCustomers` با Migration `20261226080000_VendorLockInstallationConfirmation` (بدون تغییر جدول/رکورد موجود). وضعیت `Archived` روی ستون موجود `Status` — بدون جدول یا Migration تازه برای آرشیو.
+- **عملیات تأیید:** `POST /api/vendor/customers/{id}/confirm-lock-installation` با مجوز `vendor.installations.manage` (بدون maker-checker طبق مستند)، idempotent، فقط با مدرک معتبر (Baseline ثبت‌نام نصب با `Decision=Accepted` و `Status=Current/Superseded` که شمارهٔ مشتری یا کد نصب را نام می‌برد)؛ مدرک نامعتبر/نامطابق → `installation_evidence_missing` و هیچ رکوردی نوشته نمی‌شود.
+- **آرشیو:** همان endpoint حذف (`/delete`) حالا فقط `Status=Archived` می‌گذارد؛ همهٔ رکوردها (لایسنس، پاکت امضاشده، ابطال، provisioning و ack، ثبت‌نام نصب و ledger replay، فرمان‌های عملیاتی، پرداخت، حسابرسی) باقی می‌مانند؛ برگشت‌پذیری از مسیر تغییر وضعیت عمداً باز نشده است. ردیف‌های ابطال/لایسنس/رویدادهای متکی به FK دست‌نخورده می‌مانند.
+- **رقابت:** تأیید و آرشیو هر دو روی قفل ردیف مشتری (`VendorRowLocks.CustomerAsync`) سری می‌شوند و وضعیت را داخل تراکنش دوباره می‌خوانند؛ صدور لایسنس/نصب/provisioning برای مشتری آرشیو‌شده با `customer_archived` رد می‌شود؛ ابطال لایسنس مشتری آرشیو‌شده همچنان کار می‌کند.
+- **امنیت فعال‌سازی نخست:** توکن بوت‌استرپ یک‌بارمصرف (`FirstActivationBootstrapToken`، فایل `activation-bootstrap-token.txt` با ACL محدود) همهٔ فراخوانی‌های ناشناس را فراتر از loopback می‌بندد (شکاف فورواردر same-host)؛ ترتیب گاردها: فعال‌بودن → no-store → محلی‌بودن → توکن → لیمتر (رفع یافتهٔ I)؛ UI ClientApp گیت ورود توکن دارد.
+- **نام کاربری Quick Install:** اعتبارسنجی سرورLatin-only `^[a-zA-Z0-9._@+-]{3,20}$` پیش از هر رکورد؛ مسیر فعال‌سازی مشتری هم از قبل با `Constants.RegularExpression.Username` همین را کنترل می‌کرد.
+- **آزمون‌های واقعی اجراشده محلی:** `Vendor.Web`: typecheck موفق، ۷۵۸/۷۵۸ vitest موفق؛ `ClientApp`: typecheck موفق، ۱۶۷۲/۱۶۷۵ vitest (سه شکست CSV-export از قبل در محلی بود و با stash تایید شد — Blob Node/undici، مرتبط با این کار نیست). تست‌های .NET به‌دلیل نبود SDK محلی اجرا نشدند (فقط CI).
+- **Git:** شاخهٔ `arena/f97d82d7-accounting`؛ پوش CI پس از push.

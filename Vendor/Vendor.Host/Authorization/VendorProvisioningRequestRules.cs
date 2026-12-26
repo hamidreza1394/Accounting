@@ -43,8 +43,11 @@ public static class VendorProvisioningRequestRules
         if (string.IsNullOrWhiteSpace(companyName) || companyName.Length > 200 ||
             companyName.Any(char.IsControl) ||
             string.IsNullOrWhiteSpace(companyType) || !CompanyTypes.Contains(companyType) ||
-            string.IsNullOrWhiteSpace(adminUserName) || adminUserName.Length is < 3 or > 64 ||
-            adminUserName.Any(char.IsControl))
+            // The customer software only signs in Latin user names (Constants.RegularExpression.Username,
+            // mirrored by the quick-install form): reject anything else here, before any record is
+            // created, instead of letting the customer activation fail after the package was signed.
+            adminUserName is null ||
+            !System.Text.RegularExpressions.Regex.IsMatch(adminUserName, "^[a-zA-Z0-9._@+-]{3,20}$"))
             return "invalid_provisioning_configuration";
 
         var adminEmail = request.InitialAdminEmail?.Trim();

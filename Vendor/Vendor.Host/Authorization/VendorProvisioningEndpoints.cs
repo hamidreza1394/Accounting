@@ -196,19 +196,29 @@ public static class VendorProvisioningEndpoints
             if (!customerAccess.Succeeded || !installationAccess.Succeeded)
                 return Results.NotFound();
 
-            if (!VendorProvisioningRequestRules.IsTargetActive(customer.Status, installation.Status))
-                return Results.Conflict(new { error = "provisioning_target_inactive" });
-
             var requestId = request.RequestId.ToString("D");
             var existing = await db.ProvisioningRequests.AsNoTracking()
                 .SingleOrDefaultAsync(item => item.RequestId == requestId, ct);
             if (existing is not null)
             {
+                // The exact same request replays its stored row even when the customer has since been
+                // archived: an outstanding exchange stays reconcilable (D-169 §3.1), and a replayed
+                // answer is the stored metadata, never a new package.
                 return await IsSameRequestAsync(
                     existing, request, customer, installation, licenseResolver, ct)
                     ? Results.Ok(ToResponse(existing))
                     : Results.Conflict(new { error = "provisioning_request_id_conflict" });
             }
+
+            // A new provisioning request for an archived customer is refused outright (D-169 §3.1),
+            // before the generic inactivity refusal, so the operator sees the real reason. The later
+            // signing step re-checks the live customer status inside its own transaction, so a
+            // concurrent archive can never be signed over.
+            if (await VendorLockInstallationConfirmation.ArchivedCustomerRefusalAsync(db, customer.Id, ct)
+                is { } archiveRefusal)
+                return Results.Conflict(new { error = archiveRefusal });
+            if (!VendorProvisioningRequestRules.IsTargetActive(customer.Status, installation.Status))
+                return Results.Conflict(new { error = "provisioning_target_inactive" });
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
 

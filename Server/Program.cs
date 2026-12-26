@@ -1,4 +1,4 @@
-﻿// **************************************************
+// **************************************************
 using Infrastructure.Middlewares;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
@@ -577,6 +577,14 @@ builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
         }
     });
 
+// D-169: one-time local bootstrap credential of the first-activation HTTP surface
+// (Infrastructure.Licensing.FirstActivationBootstrapToken). Registered unconditionally; the token
+// file is only created while the surface is enabled, and every first-activation call fails closed
+// without presenting it — a same-host forwarder cannot read a local file, so the loopback check
+// alone is no longer the only boundary. The local named-pipe broker keeps its own Administrator
+// DACL and does not depend on this token.
+builder.Services.AddSingleton<Infrastructure.Licensing.FirstActivationBootstrapToken>();
+
 // Database topology routing registry (D-115; Issue #728): registered unconditionally with
 // fail-fast configuration validation, but opt-in via DatabaseTopology:Enabled. While disabled
 // the resolver fails closed and the operational DatabaseContext keeps its single connection
@@ -710,6 +718,14 @@ if (!setupRequired && applyMigrationsOnStartup)
     else if (firstActivation.Enabled)
     {
         app.Logger.LogWarning("Licensing:FirstActivation is ENABLED (EnabledUntilUtc={Until}). No reverse proxy, port-forwarder or tunnel may run on this host while it is on; disable it after activation.", firstActivation.EnabledUntilUtc?.ToString("O") ?? "unset");
+        // The one-time bootstrap credential must exist before the first activation call: the
+        // operator on the server console reads its content (never logged) and the activation page
+        // asks for it. A missing file keeps every first-activation call refused (fail-closed).
+        var bootstrapToken = app.Services.GetRequiredService<Infrastructure.Licensing.FirstActivationBootstrapToken>();
+        if (!bootstrapToken.TryEnsure())
+            app.Logger.LogError("The activation bootstrap token file could not be created in {Path}; first activation stays refused until it can be written.", bootstrapToken.FilePath);
+        else
+            app.Logger.LogInformation("Activation bootstrap token file ready at {Path}; its content must be entered on the activation page.", bootstrapToken.FilePath);
     }
 }
 
