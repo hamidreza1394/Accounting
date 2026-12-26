@@ -6,7 +6,7 @@ import type { AccessSnapshot } from '../lib/permissions';
 import { Link, RouteView } from '../lib/router';
 import { resetFormsForTests, useFormGuard } from '../lib/formGuard';
 import { AppShell } from './AppShell';
-import { openSystemMenu } from '../test/sidebar';
+import { openSection, openSystemMenu } from '../test/sidebar';
 import { useState } from 'react';
 
 const session: Session = { username: 'hamid', fullName: 'حمید رضایی', accountKind: 'User', isAdministrator: false };
@@ -82,18 +82,15 @@ describe('AppShell', () => {
     expect(document.querySelector('.faranou-sidebar')).toHaveClass('faranou-sidebar--premium');
     expect(document.querySelector('.faranou-sidebar')).not.toHaveClass('faranou-sidebar--light');
     const sidebar = document.querySelector('.faranou-sidebar');
-    expect(sidebar?.querySelector('nav > p')).toBeTruthy();
+    expect(sidebar?.querySelector('nav .faranou-sidebar-title')).toBeTruthy();
     expect(sidebar?.querySelector('[aria-disabled="true"]')).toBeTruthy();
     expect(sidebar?.querySelector('.faranou-sidebar-footer p')).toBeTruthy();
   });
 
-  it('has no sidebar collapse control and offers logout both in the header and as the last sidebar element', async () => {
+  it('offers logout both in the header and as the last sidebar element', async () => {
     const user = userEvent.setup();
     const onLogout = vi.fn().mockResolvedValue(undefined);
     render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={onLogout}><main>محتوای صفحه</main></AppShell>);
-    expect(screen.queryByText('جمع‌کردن منو')).toBeNull();
-    expect(document.querySelector('.faranou-sidebar-fold')).toBeNull();
-    expect(document.querySelector('.faranou-sidebar--collapsed')).toBeNull();
     const sidebar = document.querySelector('aside.faranou-sidebar') as HTMLElement;
     const sidebarLogout = within(sidebar).getByRole('button', { name: 'خروج از حساب' });
     const focusable = sidebar.querySelectorAll('a, button');
@@ -108,8 +105,9 @@ describe('AppShell', () => {
 
   it('shows the renamed organizational section and no longer the old "ساختار سازمانی و کارکنان" name', async () => {
     shell(installationAdmin, { isAdministrator: true });
-    await openSystemMenu(userEvent.setup());
-    expect(screen.getByRole('button', { name: 'ساختار سازمانی' })).toHaveAttribute('aria-expanded', 'true');
+    const user = userEvent.setup();
+    await openSystemMenu(user);
+    await openSection(user, 'ساختار سازمانی');
     expect(screen.queryByText('ساختار سازمانی و کارکنان')).toBeNull();
     expect(screen.getByRole('link', { name: 'واحدهای سازمانی' })).toHaveAttribute('href', '/app/hr/org/units');
     expect(screen.getByRole('link', { name: 'سمت‌های سازمانی' })).toHaveAttribute('href', '/app/hr/org/positions');
@@ -128,6 +126,7 @@ describe('AppShell', () => {
       expect(screen.queryByRole('link', { name: label })).toBeNull();
       expect(screen.queryByText(label)).toBeNull();
     }
+    await openSection(userEvent.setup(), 'سوابق امنیتی و مدیریتی');
     // The security report and the HR organizational pages are real now (HR entries: HrIntegration.test.tsx); only
     // the security policies remain a placeholder.
     expect(screen.getByRole('link', { name: 'گزارش امنیت و سوابق' })).toHaveAttribute('href', '/app/admin/security/audit');
@@ -142,6 +141,7 @@ describe('AppShell', () => {
     // JSDOM cannot measure visual wrapping, but it can guard the full label and wrapping classes.
     shell(installationAdmin, { isAdministrator: true });
     await openSystemMenu(userEvent.setup());
+    await openSection(userEvent.setup(), 'سوابق امنیتی و مدیریتی');
     const longLabel = screen.getByText('سیاست‌های امنیتی');
     expect(longLabel).toHaveTextContent('سیاست‌های امنیتی');
     expect(longLabel.className).not.toContain('truncate');
@@ -154,6 +154,7 @@ describe('AppShell', () => {
     // now carry the same always-visible text badge as top-level rows, just smaller.
     shell(installationAdmin, { isAdministrator: true });
     await openSystemMenu(userEvent.setup());
+    await openSection(userEvent.setup(), 'سوابق امنیتی و مدیریتی');
     const nestedItem = screen.getByText('سیاست‌های امنیتی').closest('[aria-disabled="true"]') as HTMLElement;
     expect(nestedItem).toBeTruthy();
     expect(nestedItem).toHaveTextContent('به‌زودی');
@@ -282,6 +283,7 @@ describe('AppShell', () => {
     it('shows nothing to an ordinary member, even when the session says isAdministrator', async () => {
       shell(companyAdmin([]), { isAdministrator: true });
     await openSystemMenu(userEvent.setup());
+    await openSection(userEvent.setup(), 'شرکت‌ها و عضویت‌ها');
       for (const label of adminLinks) expect(screen.queryByRole('link', { name: label })).toBeNull();
       // Everything every signed-in user may use stays.
       expect(screen.getByRole('link', { name: 'درخواست‌های عضویت من' })).toBeInTheDocument();
@@ -299,7 +301,9 @@ describe('AppShell', () => {
     it('shows every administration page to an installation administrator', async () => {
       shell(installationAdmin);
     await openSystemMenu(userEvent.setup());
-      for (const label of ['مدیریت کاربران', 'گزارش امنیت و سوابق']) expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'مدیریت کاربران' })).toBeInTheDocument();
+      await openSection(userEvent.setup(), 'سوابق امنیتی و مدیریتی');
+      expect(screen.getByRole('link', { name: 'گزارش امنیت و سوابق' })).toBeInTheDocument();
       for (const label of ['گروه‌های دسترسی', 'کاتالوگ و جزئیات مجوزها']) {
         expect(screen.queryByRole('link', { name: label })).toBeNull();
         expect(screen.queryByText(label)).toBeNull();

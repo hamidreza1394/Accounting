@@ -6,7 +6,7 @@ import { App } from './App';
 import { json, listBody, userDetails, userItem } from './test/adminUsers';
 import { company, contextBody, period, selected, session } from './test/api';
 import { catalogItems, companiesBody, roleItem, systemRole, templates } from './test/roles';
-import { openSystemMenu } from './test/sidebar';
+import { openSection, openSystemMenu } from './test/sidebar';
 
 const p1 = period('p1', 'سال مالی ۱۴۰۵');
 const companyA = company('a', 'شرکت الف', [p1], '10101010101');
@@ -62,6 +62,7 @@ describe('App routing', () => {
     render(<App navigate={vi.fn()} />);
     const nav = await screen.findByRole('navigation', { name: 'منوی اصلی' });
     await openSystemMenu(userEvent.setup(), nav);
+    await openSection(userEvent.setup(), 'شرکت‌ها و عضویت‌ها', nav);
     expect(await within(nav).findByRole('link', { name: 'کاربران شرکت جاری' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'درخواست‌های عضویت' })).toBeInTheDocument();
     expect(within(nav).queryByRole('link', { name: 'مدیریت کاربران' })).toBeNull();
@@ -133,6 +134,7 @@ describe('App routing', () => {
     render(<App navigate={vi.fn()} />);
     await screen.findByRole('heading', { name: dashboardHeading });
     await openSystemMenu(userEvent.setup());
+    await openSection(userEvent.setup(), 'سوابق امنیتی و مدیریتی');
     expect(screen.queryByRole('link', { name: /سیاست‌های امنیتی/ })).toBeNull();
     expect((await screen.findByText('سیاست‌های امنیتی')).closest('[aria-disabled="true"]')).toBeTruthy();
   });
@@ -262,10 +264,12 @@ describe('App routing', () => {
     const nav = screen.getByRole('navigation', { name: 'منوی اصلی' });
     await openSystemMenu(user, nav);
 
+    await openSection(user, 'شرکت‌ها و عضویت‌ها', nav);
     await user.click(await within(nav).findByRole('link', { name: 'درخواست‌های عضویت' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'درخواست‌های عضویت در انتظار تأیید' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/app/admin/membership-requests');
     expect(await screen.findByText('متقاضی نمونه')).toBeInTheDocument();
+    await openSection(user, 'شرکت‌ها و عضویت‌ها', nav);
     expect(within(nav).getByRole('link', { name: 'درخواست‌های عضویت' })).toHaveAttribute('aria-current', 'page');
 
     await user.click(within(nav).getByRole('link', { name: 'درخواست‌های عضویت من' }));
@@ -289,6 +293,7 @@ describe('App routing', () => {
     await screen.findByRole('heading', { name: dashboardHeading });
     const securityNav = screen.getByRole('navigation', { name: 'منوی اصلی' });
     await openSystemMenu(user, securityNav);
+    await openSection(user, 'سوابق امنیتی و مدیریتی', securityNav);
     await user.click(await within(securityNav).findByRole('link', { name: 'گزارش امنیت و سوابق' }));
     // The first load of this lazy page also transforms the calendar library, which is slow under jsdom.
     expect(await screen.findByRole('heading', { level: 1, name: 'گزارش امنیت و سوابق' }, { timeout: 15000 })).toBeInTheDocument();
@@ -322,6 +327,7 @@ describe('App routing', () => {
     await screen.findByRole('heading', { name: dashboardHeading });
     const directoryNav = screen.getByRole('navigation', { name: 'منوی اصلی' });
     await openSystemMenu(user, directoryNav);
+    await openSection(user, 'شرکت‌ها و عضویت‌ها', directoryNav);
     await user.click(await within(directoryNav).findByRole('link', { name: 'کاربران شرکت جاری' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'کاربران شرکت' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/app/company/users');

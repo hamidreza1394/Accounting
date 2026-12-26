@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   ArrowLeftRight,
@@ -36,12 +36,17 @@ import {
   List,
   ListTree,
   Warehouse,
+  ChevronsRight,
+  ChevronsLeft,
+  Search,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
 import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
 import { moduleCodes, noModuleCode, type NavModule } from '@/lib/modules';
 import { useTradeAccess } from '@/features/trade/access/TradeAccess';
 import { NestedNavSections, SubNavIcon } from './NestedNavSections';
+import { NavGlyph, NavGlyphSprite, type NavGlyphName } from './navGlyphs';
+import { useFlyoutPosition } from './useFlyoutPosition';
 
 type Tone =
   | 'sky'
@@ -60,15 +65,20 @@ type Tone =
 type NavLeaf = {
   label: string;
   icon: LucideIcon;
+  /** Coloured menu icon; `icon` stays the fallback for entries without one. */
+  glyph?: NavGlyphName;
   /** Chip colour: only top-level entries and groups carry one; sub-menu leaves are uniform. */
   tone?: Tone;
   to?: string;
   /** Consecutive leaves with the same name form one collapsible section; any of them may carry its icon. */
   section?: string;
   sectionIcon?: LucideIcon;
+  sectionGlyph?: NavGlyphName;
   /** A second fold inside a section; consecutive leaves with the same name share it. */
   subsection?: string;
   subsectionIcon?: LucideIcon;
+  subsectionGlyph?: NavGlyphName;
+  /** Kept for compatibility with menu data authored before the D-173 flyout redesign: every fold opens on demand, so this flag is informational only. */
   sectionFolded?: boolean;
   subsectionFolded?: boolean;
 };
@@ -76,6 +86,7 @@ type NavLeaf = {
 type NavGroup = {
   label: string;
   icon: LucideIcon;
+  glyph?: NavGlyphName;
   tone: Tone;
   children: NavLeaf[];
   /**
@@ -90,11 +101,11 @@ export type NavEntry = { kind: 'item'; leaf: NavLeaf } | { kind: 'group'; group:
 export type NavLeafInfo = NavLeaf;
 export type NavGroupInfo = NavGroup;
 
-const inventoryBase = { section: 'اطلاعات پایه', sectionIcon: Boxes, sectionFolded: true } as const;
-const inventoryLists = { ...inventoryBase, subsection: 'فهرست‌ها', subsectionIcon: List, subsectionFolded: true } as const;
+const inventoryBase = { section: 'اطلاعات پایه', sectionIcon: Boxes, sectionGlyph: 'base', sectionFolded: true } as const;
+const inventoryLists = { ...inventoryBase, subsection: 'فهرست‌ها', subsectionIcon: List, subsectionGlyph: 'lists', subsectionFolded: true } as const;
 
 export const navigation: NavEntry[] = [
-  { kind: 'item', leaf: { label: 'داشبورد', icon: LayoutDashboard, tone: 'sky', to: '/' } },
+  { kind: 'item', leaf: { label: 'داشبورد', icon: LayoutDashboard, tone: 'sky', to: '/', glyph: 'dash' } },
   {
     kind: 'group',
     group: {
@@ -109,13 +120,14 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'انبار و حسابداری انبار',
+      glyph: 'inv',
       module: moduleCodes.inventory,
       icon: Boxes,
       tone: 'violet',
       children: [
-        { label: 'مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers', ...inventoryLists },
+        { label: 'مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers', glyph: 'store', ...inventoryLists },
         { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
-        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', ...inventoryLists },
+        { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', ...inventoryLists },
         { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
         { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
@@ -124,8 +136,8 @@ export const navigation: NavEntry[] = [
         { label: 'کالا', icon: Package, ...inventoryLists },
         { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
         { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
-        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', ...inventoryBase },
-        { label: 'معرفی انبار', icon: Boxes, to: '/inventory/warehouses/new', ...inventoryBase },
+        { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
+        { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
         { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
@@ -134,13 +146,14 @@ export const navigation: NavEntry[] = [
         { label: 'معرفی کالا', icon: Package, ...inventoryBase },
         { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
         { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
-        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', ...inventoryBase },
+        { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', ...inventoryBase },
         { label: 'عملیات انبار', icon: Package },
         { label: 'مدیریت انبار', icon: Package },
         { label: 'انبارگردانی', icon: Package },
         { label: 'حسابداری موجودی کالا', icon: FileBarChart },
         { label: 'گزارش‌ها', icon: FileBarChart },
-        { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings' },
+        { label: 'تنظیمات انبار، کالا و ویژگی', icon: Settings2, to: '/inventory/settings', glyph: 'settings' },
+
       ],
     },
   },
@@ -188,18 +201,19 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'بازرگانی خارجی',
+      glyph: 'ship',
       module: moduleCodes.tradeImport,
       icon: Ship,
       tone: 'cyan',
       // The real leaves are shown only for a user whose Trade capabilities allow it; «واردات و صادرات» stays an honest
       // placeholder (no route yet, D-081: an active item appears only together with its real route).
       children: [
-        { label: 'طرف‌حساب‌ها', icon: Handshake, to: '/trade/parties' },
-        { label: 'کالاها', icon: Package, to: '/trade/products' },
-        { label: 'پرونده‌های واردات', icon: ClipboardList, to: '/trade/import-cases' },
-        { label: 'پیش‌فاکتورها', icon: FileText, to: '/trade/proformas' },
-        { label: 'تنظیمات بازرگانی', icon: Settings2, to: '/trade/settings/profile' },
-        { label: 'واردات و صادرات', icon: Ship },
+        { label: 'طرف‌حساب‌ها', icon: Handshake, to: '/trade/parties', glyph: 'parties' },
+        { label: 'کالاها', icon: Package, to: '/trade/products', glyph: 'pack' },
+        { label: 'پرونده‌های واردات', icon: ClipboardList, to: '/trade/import-cases', glyph: 'cases' },
+        { label: 'پیش‌فاکتورها', icon: FileText, to: '/trade/proformas', glyph: 'proforma' },
+        { label: 'تنظیمات بازرگانی', icon: Settings2, to: '/trade/settings/profile', glyph: 'tset' },
+        { label: 'واردات و صادرات', glyph: 'globe', icon: Ship },
       ],
     },
   },
@@ -219,25 +233,26 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'مدیریت سیستم',
+      glyph: 'admin',
       icon: Settings2,
       tone: 'slate',
       children: [
-        { label: 'مدیریت کاربران', icon: Users, to: '/admin/users' },
-        { label: 'مجوزهای دسترسی', icon: LockKeyhole, to: '/admin/access' },
-        { label: 'واحدهای سازمانی', icon: Building2, to: '/hr/org/units', section: 'ساختار سازمانی', sectionIcon: Network },
-        { label: 'سمت‌های سازمانی', icon: BriefcaseBusiness, to: '/hr/org/positions', section: 'ساختار سازمانی', sectionIcon: Network },
-        { label: 'کاربران شرکت جاری', icon: Users, to: '/company/users', section: 'شرکت‌ها و عضویت‌ها', sectionIcon: UserCheck },
-        { label: 'درخواست‌های عضویت', icon: UserCheck, to: '/admin/membership-requests', section: 'شرکت‌ها و عضویت‌ها', sectionIcon: UserCheck },
-        { label: 'درخواست‌های عضویت من', icon: ClipboardList, to: '/account/membership-requests', section: 'شرکت‌ها و عضویت‌ها', sectionIcon: UserCheck },
-        { label: 'گزارش امنیت و سوابق', icon: Activity, to: '/admin/security/audit', section: 'سوابق امنیتی و مدیریتی', sectionIcon: Activity },
-        { label: 'سیاست‌های امنیتی', icon: Settings2, section: 'سوابق امنیتی و مدیریتی', sectionIcon: Activity },
-        { label: 'فهرست کارکنان', icon: Users, section: 'کارکنان', sectionIcon: Users },
-        { label: 'گروه‌های دسترسی', icon: ShieldCheck, section: 'دسترسی و مجوزها', sectionIcon: KeyRound },
-        { label: 'کاتالوگ و جزئیات مجوزها', icon: KeyRound, section: 'دسترسی و مجوزها', sectionIcon: KeyRound },
+        { label: 'مدیریت کاربران', icon: Users, to: '/admin/users', glyph: 'users' },
+        { label: 'مجوزهای دسترسی', icon: LockKeyhole, to: '/admin/access', glyph: 'key' },
+        { label: 'واحدهای سازمانی', icon: Building2, to: '/hr/org/units', glyph: 'unit', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
+        { label: 'سمت‌های سازمانی', icon: BriefcaseBusiness, to: '/hr/org/positions', glyph: 'pos', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
+        { label: 'کاربران شرکت جاری', icon: Users, to: '/company/users', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
+        { label: 'درخواست‌های عضویت', icon: UserCheck, to: '/admin/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
+        { label: 'درخواست‌های عضویت من', icon: ClipboardList, to: '/account/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
+        { label: 'گزارش امنیت و سوابق', icon: Activity, to: '/admin/security/audit', glyph: 'admin', section: 'سوابق امنیتی و مدیریتی', sectionGlyph: 'admin', sectionIcon: Activity },
+        { label: 'سیاست‌های امنیتی', glyph: 'settings', icon: Settings2, section: 'سوابق امنیتی و مدیریتی', sectionGlyph: 'admin', sectionIcon: Activity },
+        { label: 'فهرست کارکنان', glyph: 'users', icon: Users, section: 'کارکنان', sectionGlyph: 'users', sectionIcon: Users },
+        { label: 'گروه‌های دسترسی', glyph: 'key', icon: ShieldCheck, section: 'دسترسی و مجوزها', sectionGlyph: 'key', sectionIcon: KeyRound },
+        { label: 'کاتالوگ و جزئیات مجوزها', glyph: 'key', icon: KeyRound, section: 'دسترسی و مجوزها', sectionGlyph: 'key', sectionIcon: KeyRound },
       ],
     },
   },
-  { kind: 'item', leaf: { label: 'راهنما و پشتیبانی', icon: Headphones, tone: 'orange' } },
+  { kind: 'item', leaf: { label: 'راهنما و پشتیبانی', glyph: 'help', icon: Headphones, tone: 'orange' } },
 ];
 
 const toneClass: Record<Tone, string> = {
@@ -255,10 +270,10 @@ const toneClass: Record<Tone, string> = {
   green: 'faranou-nav-icon--green',
 };
 
-function NavIcon({ icon: Icon, tone = 'slate' }: { icon: LucideIcon; tone?: Tone }) {
+function NavIcon({ icon: Icon, glyph, tone = 'slate' }: { icon: LucideIcon; glyph?: NavGlyphName | undefined; tone?: Tone | undefined }) {
   return (
     <span className={'faranou-nav-icon ' + toneClass[tone]} aria-hidden="true">
-      <Icon size={16} strokeWidth={2.2} />
+      {glyph ? <NavGlyph name={glyph} size={26} /> : <Icon size={16} strokeWidth={2.2} />}
     </span>
   );
 }
@@ -277,7 +292,7 @@ function DisabledLeaf({ leaf, nested = false }: { leaf: NavLeaf; nested?: boolea
       title={soonTitle}
       className={'faranou-nav-disabled ' + (nested ? 'faranou-nav-leaf faranou-nav-leaf--sub' : 'faranou-nav-row')}
     >
-      {nested ? <SubNavIcon icon={leaf.icon} /> : <NavIcon icon={leaf.icon} {...(leaf.tone ? { tone: leaf.tone } : {})} />}
+      {nested ? <SubNavIcon icon={leaf.icon} glyph={leaf.glyph} /> : <NavIcon icon={leaf.icon} glyph={leaf.glyph} tone={leaf.tone} />}
       <span className="min-w-0 flex-1 whitespace-normal leading-snug">{leaf.label}</span>
       <span className="faranou-nav-soon-badge">به‌زودی</span>
     </div>
@@ -297,17 +312,158 @@ export type AppSidebarProps = {
   entries?: readonly NavEntry[];
 };
 
+const railStorageKey = 'faranou.sidebar.rail';
+
+/** A display preference only (no token, no data). Storage can be unavailable; the menu then starts expanded. */
+function readRail(): boolean {
+  try {
+    return window.localStorage.getItem(railStorageKey) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveRail(rail: boolean) {
+  try {
+    window.localStorage.setItem(railStorageKey, rail ? '1' : '0');
+  } catch {
+    // The preference simply does not survive a reload.
+  }
+}
+
+/** Persian-aware matching: Arabic «ي/ك» typed by some keyboards must find «ی/ک». */
+function normalize(text: string): string {
+  return text.replace(/ي/g, 'ی').replace(/ك/g, 'ک').trim();
+}
+
+function SidebarGroup({
+  id,
+  group,
+  open,
+  rail,
+  containsActive,
+  onToggle,
+  onClose,
+  children,
+}: {
+  id: string;
+  group: NavGroup;
+  open: boolean;
+  rail: boolean;
+  containsActive: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLUListElement>(null);
+  useFlyoutPosition(rail && open, trigger, panel);
+
+  return (
+    <li
+      className={'faranou-nav-group-card' + (open ? ' faranou-nav-group-card--open' : '')}
+      onKeyDown={(event) => {
+        if (!rail || !open || event.key !== 'Escape') return;
+        onClose();
+        trigger.current?.focus();
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className={'faranou-nav-group faranou-nav-row' + (open ? ' faranou-nav-group--open' : '')}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+      >
+        <NavIcon icon={group.icon} glyph={group.glyph} tone={group.tone} />
+        <span className="faranou-nav-label">{group.label}</span>
+        {containsActive && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
+        <ChevronDown size={16} className={'faranou-nav-chevron' + (open ? ' faranou-nav-chevron--open' : '')} aria-hidden="true" />
+      </button>
+      {open ? (
+        <ul ref={panel} id={id} className={'faranou-nav-sub' + (rail ? ' faranou-flyout' : '')}>
+          {rail ? (
+            <li className="faranou-flyout-head" aria-hidden="true">
+              <NavIcon icon={group.icon} glyph={group.glyph} tone={group.tone} />
+              <span>{group.label}</span>
+            </li>
+          ) : null}
+          {children}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
 export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, mobileOpen, onLogout, loggingOut = false, entries = navigation }: AppSidebarProps) {
   const { pathname } = useLocation();
   // Trade hints come from `/trade/capabilities`, not from the shell permission snapshot; fail-closed by default.
   const tradeAccess = useTradeAccess();
 
   // Two independent concepts: the ACTIVE ROUTE (which page is open; drives only the highlight,
-  // `aria-current` and the dot on a folded group) and the EXPANDED GROUPS (which groups the user
-  // opened by an explicit click). Every group starts folded and navigation never opens one.
+  // `aria-current` and the dot on a folded group) and what the user EXPANDED by an explicit click
+  // (`openGroups` inline, `foldPath` the chain of side flyouts). Navigation never opens anything.
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [foldPath, setFoldPath] = useState<string[]>([]);
+  const [rail, setRail] = useState(readRail);
+  const [query, setQuery] = useState('');
+  const asideRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearch = useRef(false);
 
-  const toggleGroup = (label: string) => setOpenGroups((previous) => ({ ...previous, [label]: !previous[label] }));
+  // In the narrow rail a group opens as a flyout too, so only one group can be open and it closes with the folds.
+  const closeFlyouts = useCallback(() => {
+    setFoldPath([]);
+    if (rail) setOpenGroups({});
+  }, [rail]);
+
+  const toggleGroup = (label: string) => {
+    setFoldPath([]);
+    setOpenGroups((previous) => (rail ? { [label]: !previous[label] } : { ...previous, [label]: !previous[label] }));
+  };
+
+  const changeRail = (next: boolean) => {
+    setRail(next);
+    setOpenGroups({});
+    setFoldPath([]);
+    setQuery('');
+    saveRail(next);
+  };
+
+  const navigate = () => {
+    closeFlyouts();
+    setQuery('');
+    onNavigate();
+  };
+
+  useEffect(() => {
+    closeFlyouts();
+  }, [pathname, closeFlyouts]);
+
+  useEffect(() => {
+    const onPointerDown = (event: Event) => {
+      if (!asideRef.current?.contains(event.target as Node)) closeFlyouts();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [closeFlyouts]);
+
+  // Escape pressed outside the menu (focus stayed on the page, e.g. Safari does not focus a clicked button).
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || asideRef.current?.contains(event.target as Node)) return;
+      closeFlyouts();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [closeFlyouts]);
+
+  useEffect(() => {
+    if (rail || !focusSearch.current) return;
+    focusSearch.current = false;
+    searchRef.current?.focus();
+  }, [rail]);
 
   const companyCodes = access.status === 'ready' ? access.companyCodes : [];
   const visibleLeaves = (leaves: readonly NavLeaf[]) =>
@@ -362,97 +518,176 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
       }
     });
 
+  const visibleGroupLeaves = (group: NavGroup): NavLeaf[] | null => {
+    if (group.module !== undefined && (group.module === noModuleCode || !isModuleEnabled(access, group.module))) return null;
+    const leaves = visibleLeaves(group.children);
+    // A group title appears only with at least one real (routed) leaf that survived the module/permission filter;
+    // placeholder-only groups (no `to`) and groups whose real leaves are all filtered out are removed entirely.
+    return leaves.some((leaf) => leaf.to !== undefined) ? leaves : null;
+  };
+
+  const needle = normalize(query);
+  const results = needle
+    ? entries
+        .flatMap((entry) => (entry.kind === 'item' ? [entry.leaf] : (visibleGroupLeaves(entry.group) ?? [])))
+        .filter((leaf): leaf is NavLeaf & { to: string } => leaf.to !== undefined && normalize(leaf.label).includes(needle))
+    : [];
+
+  // The same most-specific route-prefix match as the normal menu: a detail route (/admin/users/123)
+  // keeps its parent entry highlighted in the results, and «…/new» never also lights up the list it lives under.
+  const activeResultTo = entries
+    .flatMap((entry) => (entry.kind === 'item' ? [entry.leaf] : (visibleGroupLeaves(entry.group) ?? [])))
+    .flatMap((leaf) => (leaf.to !== undefined && isActivePath(pathname, leaf.to) ? [leaf.to] : []))
+    .sort((a, b) => b.length - a.length)[0];
+
   return (
     <aside
+      ref={asideRef}
+      // Tabbing out of the menu must not leave a flyout covering the content that now has the focus.
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeFlyouts();
+      }}
+      onKeyDown={(event) => {
+        // An Escape that a nested flyout did not consume (search box, group rows, plain links) still
+        // dismisses the open card; NavFold's stopPropagation keeps the deepest-flyout-first rule.
+        if (event.key === 'Escape') closeFlyouts();
+      }}
       id="main-navigation"
-      className={'faranou-sidebar faranou-sidebar--premium ' + (mobileOpen ? 'is-open' : '')}
+      className={'faranou-sidebar faranou-sidebar--premium ' + (rail ? 'faranou-sidebar--rail ' : '') + (mobileOpen ? 'is-open' : '')}
       aria-label="ناوبری فرانو"
     >
       <nav className="faranou-sidebar-nav" aria-label="منوی اصلی">
-        <p className="faranou-sidebar-title">منوی اصلی</p>
-        <ul className="faranou-nav-list">
-          {entries.map((entry, index) => {
-            if (entry.kind === 'item') {
-              const { leaf } = entry;
-              if (!leaf.to) {
+        <NavGlyphSprite />
+        <div className="faranou-sidebar-head">
+          <p className="faranou-sidebar-title">منوی اصلی</p>
+          <button
+            type="button"
+            className="faranou-sidebar-toggle"
+            onClick={() => changeRail(!rail)}
+            aria-label={rail ? 'باز کردن کامل منو' : 'جمع‌کردن منو'}
+            title={rail ? 'باز کردن کامل منو' : 'جمع‌کردن منو'}
+          >
+            {rail ? <ChevronsLeft size={19} aria-hidden="true" /> : <ChevronsRight size={19} aria-hidden="true" />}
+          </button>
+        </div>
+        <div className="faranou-sidebar-search">
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setQuery('');
+            }}
+            aria-label="جستجو در منو"
+            placeholder="جستجو در منو…"
+          />
+          {rail ? (
+            <button
+              type="button"
+              className="faranou-sidebar-search-button"
+              aria-label="باز کردن جستجوی منو"
+              title="جستجو در منو"
+              onClick={() => {
+                focusSearch.current = true;
+                changeRail(false);
+              }}
+            >
+              <Search size={18} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+        {needle ? (
+          <ul className="faranou-nav-list" aria-label="نتیجهٔ جستجو">
+            {results.length === 0 ? <li role="status">موردی پیدا نشد.</li> : null}
+            {results.map((leaf) => (
+              <li key={leaf.to}>
+                <Link
+                  to={leaf.to}
+                  onClick={navigate}
+                  aria-current={leaf.to === activeResultTo ? 'page' : undefined}
+                  className={'faranou-nav-row ' + (leaf.to === activeResultTo ? 'faranou-nav-active' : 'faranou-nav-link')}
+                >
+                  <NavIcon icon={leaf.icon} glyph={leaf.glyph} tone={leaf.tone} />
+                  <span className="faranou-nav-label">{leaf.label}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="faranou-nav-list">
+            {entries.map((entry, index) => {
+              if (entry.kind === 'item') {
+                const { leaf } = entry;
+                if (!leaf.to) {
+                  return (
+                    <li key={`leaf-${index}`}>
+                      <DisabledLeaf leaf={leaf} />
+                    </li>
+                  );
+                }
+                const active = isActivePath(pathname, leaf.to);
                 return (
                   <li key={`leaf-${index}`}>
-                    <DisabledLeaf leaf={leaf} />
+                    <Link
+                      to={leaf.to}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={navigate}
+                      className={'faranou-nav-row ' + (active ? 'faranou-nav-active' : 'faranou-nav-link')}
+                    >
+                      <NavIcon icon={leaf.icon} glyph={leaf.glyph} tone={leaf.tone} />
+                      <span className="faranou-nav-label">{leaf.label}</span>
+                    </Link>
                   </li>
                 );
               }
-              const active = isActivePath(pathname, leaf.to);
-              return (
-                <li key={`leaf-${index}`}>
-                  <Link
-                    to={leaf.to}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={onNavigate}
-                    className={'faranou-nav-row ' + (active ? 'faranou-nav-active' : 'faranou-nav-link')}
-                  >
-                    <NavIcon icon={leaf.icon} {...(leaf.tone ? { tone: leaf.tone } : {})} />
-                    <span className="min-w-0 flex-1 whitespace-normal leading-snug">{leaf.label}</span>
-                  </Link>
-                </li>
-              );
-            }
 
-            const { group } = entry;
-            if (group.module !== undefined && (group.module === noModuleCode || !isModuleEnabled(access, group.module))) return null;
-            const leaves = visibleLeaves(group.children);
-            // A group title appears only with at least one real (routed) leaf that survived the module/permission filter;
-            // placeholder-only groups (no `to`) and groups whose real leaves are all filtered out are removed entirely.
-            if (!leaves.some((leaf) => leaf.to !== undefined)) return null;
-            const open = openGroups[group.label] === true;
-            const groupId = `nav-group-${index}`;
-            const groupActive = group.children.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to));
-            return (
-              <li key={group.label} className={'faranou-nav-group-card' + (open ? ' faranou-nav-group-card--open' : '')}>
-                <button
-                  type="button"
-                  className={'faranou-nav-group faranou-nav-row' + (open ? ' faranou-nav-group--open' : '')}
-                  aria-expanded={open}
-                  aria-controls={groupId}
-                  onClick={() => toggleGroup(group.label)}
+              const { group } = entry;
+              const leaves = visibleGroupLeaves(group);
+              if (!leaves) return null;
+              return (
+                <SidebarGroup
+                  key={group.label}
+                  id={`nav-group-${index}`}
+                  group={group}
+                  open={openGroups[group.label] === true}
+                  rail={rail}
+                  containsActive={group.children.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to))}
+                  onToggle={() => toggleGroup(group.label)}
+                  onClose={closeFlyouts}
                 >
-                  <NavIcon icon={group.icon} tone={group.tone} />
-                  <span className="min-w-0 flex-1 whitespace-normal text-start leading-snug">{group.label}</span>
-                  {groupActive && !open ? <span className="faranou-nav-group-dot" aria-hidden="true" /> : null}
-                  <ChevronDown size={16} className={'faranou-nav-chevron' + (open ? ' faranou-nav-chevron--open' : '')} aria-hidden="true" />
-                </button>
-                {open ? (
-                  <ul id={groupId} className="faranou-nav-sub">
-                    {group.label === 'مدیریت سیستم' && access.status === 'loading' ? (
-                      <li><span role="status">در حال دریافت مجوزهای شرکت…</span></li>
-                    ) : null}
-                    {group.label === 'مدیریت سیستم' && access.status === 'error' ? (
-                      <li>
-                        <span role="alert">دریافت مجوزهای شرکت انجام نشد.</span>{' '}
-                        <button type="button" onClick={onRetryPermissions}>تلاش دوباره</button>
-                      </li>
-                    ) : null}
-                    <NestedNavSections
-                      groupLabel={group.label}
-                      leaves={leaves}
-                      pathname={pathname}
-                      onNavigate={onNavigate}
-                      DisabledLeaf={({ leaf, nested }) => <DisabledLeaf leaf={leaf as NavLeaf} nested={nested === true} />}
-                    />
-                  </ul>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+                  {group.label === 'مدیریت سیستم' && access.status === 'loading' ? (
+                    <li><span role="status">در حال دریافت مجوزهای شرکت…</span></li>
+                  ) : null}
+                  {group.label === 'مدیریت سیستم' && access.status === 'error' ? (
+                    <li>
+                      <span role="alert">دریافت مجوزهای شرکت انجام نشد.</span>{' '}
+                      <button type="button" onClick={onRetryPermissions}>تلاش دوباره</button>
+                    </li>
+                  ) : null}
+                  <NestedNavSections
+                    groupLabel={group.label}
+                    leaves={leaves}
+                    pathname={pathname}
+                    path={foldPath}
+                    onPathChange={setFoldPath}
+                    onNavigate={navigate}
+                    DisabledLeaf={({ leaf, nested }) => <DisabledLeaf leaf={leaf as NavLeaf} nested={nested === true} />}
+                  />
+                </SidebarGroup>
+              );
+            })}
+          </ul>
+        )}
       </nav>
       <div className="faranou-sidebar-footer">
         <div className="faranou-sidebar-secure">
           <ShieldCheck size={17} aria-hidden="true" />
-          محیط کاری امن
+          <span>محیط کاری امن</span>
         </div>
         <p>اطلاعات این محیط بر اساس دسترسی معتبر شما نمایش داده می‌شود.</p>
         {onLogout ? (
-          <button type="button" className="faranou-sidebar-logout" onClick={onLogout} disabled={loggingOut}>
+          <button type="button" className="faranou-sidebar-logout" onClick={onLogout} disabled={loggingOut} title="خروج از حساب">
             <LogOut size={16} aria-hidden="true" />
             <span>{loggingOut ? 'در حال خروج…' : 'خروج از حساب'}</span>
           </button>

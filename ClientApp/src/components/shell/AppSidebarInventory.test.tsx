@@ -15,6 +15,7 @@ const installationAdmin: AccessSnapshot = {
   enabledModules: allModules,
 };
 
+/** Only opens the group; every fold below it starts closed until the test clicks it. */
 async function openInventory(canAccess: (permission: Permission) => boolean, path = '/') {
   window.history.pushState({}, '', `/app${path}`);
   const user = userEvent.setup();
@@ -27,6 +28,7 @@ async function openInventory(canAccess: (permission: Permission) => boolean, pat
   return user;
 }
 
+/** Opens the base-information section flyout, then the lists flyout inside it. */
 async function openBaseLists(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'اطلاعات پایه' }));
   await user.click(screen.getByRole('button', { name: 'فهرست‌ها' }));
@@ -35,6 +37,7 @@ async function openBaseLists(user: ReturnType<typeof userEvent.setup>) {
 describe('AppSidebar inventory menu', () => {
   it('opens the base information, then the lists, only when each is selected', async () => {
     const user = await openInventory(() => true);
+    // Every fold starts closed; only an explicit click opens it (flyout design D-173).
     const base = screen.getByRole('button', { name: 'اطلاعات پایه' });
     expect(base).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: 'فهرست‌ها' })).not.toBeInTheDocument();
@@ -42,6 +45,7 @@ describe('AppSidebar inventory menu', () => {
     await user.click(base);
     const lists = screen.getByRole('button', { name: 'فهرست‌ها' });
     expect(lists).toHaveAttribute('aria-expanded', 'false');
+    // The definition forms sit beside the folded lists inside the section flyout.
     expect(screen.getByRole('link', { name: 'معرفی مرکز نگهداری کالا' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'مرکز نگهداری کالا' })).not.toBeInTheDocument();
 

@@ -43,8 +43,15 @@ function setup(access: AccessSnapshot = installationAdmin, extra: { onLogout?: (
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   window.history.pushState(null, '', '/app/');
 });
+
+async function openSection(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const section = screen.getByRole('button', { name });
+  await user.click(section);
+  return section;
+}
 
 /** Every group starts folded; opening one is always an explicit click. */
 async function openSystem() {
@@ -94,8 +101,8 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
         />
       </RouterProvider>,
     );
-    await openSystem();
-    const toggle = screen.getByRole('button', { name: 'ساختار سازمانی' });
+    const { user } = await openSystem();
+    const toggle = await openSection(user, 'ساختار سازمانی');
     expect(screen.getByRole('link', { name: 'واحدهای سازمانی' })).toBeInTheDocument();
     expect(screen.getByText('کارکنان').closest('[aria-disabled="true"]')).toBeTruthy();
     expect(toggle.querySelector('svg')).not.toBeNull();
@@ -104,7 +111,7 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
 
   it('moves access permissions directly below user management and defers the access section', async () => {
     setup();
-    await openSystem();
+    const { user } = await openSystem();
     expect(screen.queryByText('منابع انسانی')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ساختار سازمانی' })).toBeInTheDocument();
     expect(screen.queryByText('ساختار سازمانی و کارکنان')).not.toBeInTheDocument();
@@ -113,6 +120,11 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     for (const [name, href] of [
       ['مدیریت کاربران', '/app/admin/users'],
       ['مجوزهای دسترسی', '/app/admin/access'],
+    ] as const) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    }
+    await openSection(user, 'ساختار سازمانی');
+    for (const [name, href] of [
       ['واحدهای سازمانی', '/app/hr/org/units'],
       ['سمت‌های سازمانی', '/app/hr/org/positions'],
     ] as const) {
@@ -160,35 +172,148 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
 
   it('never creates a link for a page that has no route (placeholders stay disabled)', async () => {
     setup();
-    await openSystem();
+    const { user } = await openSystem();
+    await openSection(user, 'سوابق امنیتی و مدیریتی');
     expect(screen.getByText('سیاست‌های امنیتی').closest('[aria-disabled="true"]')).toBeTruthy();
   });
 
-  it('lets the user fold and expand the organizational section without affecting sibling groups', async () => {
+  it('opens one section flyout at a time and keeps the sibling placeholders in place', async () => {
     setup();
     const { user } = await openSystem();
     const section = screen.getByRole('button', { name: 'ساختار سازمانی' });
-    expect(section).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('کارکنان').closest('[aria-disabled="true"]')).toBeTruthy();
-    await user.click(section);
     expect(section).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByText('کارکنان').closest('[aria-disabled="true"]')).toBeTruthy();
-    expect(screen.getByText('دسترسی و مجوزها').closest('[aria-disabled="true"]')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toHaveAttribute('aria-expanded', 'true');
     await user.click(section);
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    const security = await openSection(user, 'سوابق امنیتی و مدیریتی');
+    expect(security).toHaveAttribute('aria-expanded', 'true');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'واحدهای سازمانی' })).not.toBeInTheDocument();
     expect(screen.getByText('کارکنان').closest('[aria-disabled="true"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('has no collapse control or icon-rail state any more', () => {
-    const { container } = setup();
-    expect(screen.queryByRole('button', { name: /جمع‌کردن منو|باز کردن کامل منو/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('جمع‌کردن منو')).not.toBeInTheDocument();
-    expect(container.querySelector('.faranou-sidebar-fold')).toBeNull();
-    expect(container.querySelector('.faranou-sidebar--collapsed')).toBeNull();
-    expect(container.querySelector('[aria-pressed]')).toBeNull();
-    // Group labels are always visible text (no icon-only rail, hence no tooltip wrappers).
-    expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toHaveTextContent('مدیریت سیستم');
-    expect(screen.getByRole('link', { name: 'داشبورد' })).toHaveTextContent('داشبورد');
+  it('closes the open flyout on an outside click and after choosing a page', async () => {
+    setup();
+    const { user, system } = await openSystem();
+    const section = await openSection(user, 'ساختار سازمانی');
+    await user.click(document.body);
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(system).toHaveAttribute('aria-expanded', 'true');
+    await user.click(section);
+    await user.click(screen.getByRole('link', { name: 'واحدهای سازمانی' }));
+    expect(window.location.pathname).toBe('/app/hr/org/units');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('closes the flyout when the keyboard focus leaves the menu, and on Escape from outside it', async () => {
+    const outside = document.body.appendChild(document.createElement('button'));
+    setup();
+    const { user } = await openSystem();
+    const section = await openSection(user, 'ساختار سازمانی');
+    outside.focus();
+    await vi.waitFor(() => expect(section).toHaveAttribute('aria-expanded', 'false'));
+    await user.click(section);
+    section.blur();
+    await user.keyboard('{Escape}');
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    outside.remove();
+  });
+
+  it('dismisses the open flyout on an unconsumed Escape from the search box and from plain rows', async () => {
+    // CodeRabbit regression: the document-level handler skips every inside-sidebar target, so an
+    // Escape from the search box (or a sibling link) left the card open. Escape inside a nested
+    // flyout is still consumed there first (deepest flyout only).
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: 'انبار و حسابداری انبار' }));
+    const base = await openSection(user, 'اطلاعات پایه');
+    expect(base).toHaveAttribute('aria-expanded', 'true');
+
+    const searchBox = screen.getByRole('searchbox', { name: 'جستجو در منو' });
+    searchBox.focus();
+    await user.keyboard('{Escape}');
+    expect(base).toHaveAttribute('aria-expanded', 'false');
+    // The search box keeps its own Escape behavior (clears the query) while the card closes too.
+    expect(screen.queryByRole('button', { name: 'فهرست‌ها' })).not.toBeInTheDocument();
+
+    await user.click(base);
+    const dashboard = screen.getByRole('link', { name: 'داشبورد' });
+    dashboard.focus();
+    await user.keyboard('{Escape}');
+    expect(base).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('collapses to the icon rail, opens a group beside it and remembers the choice', async () => {
+    const user = userEvent.setup();
+    const { container, unmount } = setup();
+    await user.click(screen.getByRole('button', { name: 'جمع‌کردن منو' }));
+    expect(container.querySelector('aside')).toHaveClass('faranou-sidebar--rail');
+    const system = screen.getByRole('button', { name: 'مدیریت سیستم' });
+    await user.click(system);
+    expect(document.getElementById(system.getAttribute('aria-controls')!)).toHaveClass('faranou-flyout');
+    screen.getByRole('link', { name: 'مدیریت کاربران' }).focus();
+    await user.keyboard('{Escape}');
+    expect(system).toHaveAttribute('aria-expanded', 'false');
+    expect(system).toHaveFocus();
+    unmount();
+
+    const again = setup();
+    expect(again.container.querySelector('aside')).toHaveClass('faranou-sidebar--rail');
+    await user.click(screen.getByRole('button', { name: 'باز کردن جستجوی منو' }));
+    expect(again.container.querySelector('aside')).not.toHaveClass('faranou-sidebar--rail');
+    expect(screen.getByRole('searchbox', { name: 'جستجو در منو' })).toHaveFocus();
+  });
+
+  it('searches only the permitted pages, matching Arabic ي/ك as Persian', async () => {
+    const user = userEvent.setup();
+    setup();
+    const box = screen.getByRole('searchbox', { name: 'جستجو در منو' });
+    await user.type(box, 'مديريت كاربران');
+    expect(screen.getByRole('link', { name: 'مدیریت کاربران' })).toHaveAttribute('href', '/app/admin/users');
+    await user.clear(box);
+    await user.type(box, 'سیاست');
+    expect(screen.getByRole('status')).toHaveTextContent('موردی پیدا نشد.');
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toBeInTheDocument();
+  });
+
+  it('never offers a page in search that the menu would hide', async () => {
+    const user = userEvent.setup();
+    setup(companyMember([]));
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'مدیریت کاربران');
+    expect(screen.queryByRole('link', { name: 'مدیریت کاربران' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the active highlight and aria-current in search results on a detail route', async () => {
+    // CodeRabbit regression: on /admin/users/123 the exact-equality check removed the highlight
+    // from «مدیریت کاربران» as soon as the search results replaced the menu.
+    window.history.pushState(null, '', '/app/admin/users/123');
+    const user = userEvent.setup();
+    setup();
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'مدیریت کاربران');
+    const active = screen.getByRole('link', { name: 'مدیریت کاربران' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(active).toHaveClass('faranou-nav-active');
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    // Clearing the search restores the folded menu; the highlight comes back with the group open.
+    await user.clear(screen.getByRole('searchbox', { name: 'جستجو در منو' }));
+    await user.click(screen.getByRole('button', { name: 'مدیریت سیستم' }));
+    expect(screen.getByRole('link', { name: 'مدیریت کاربران' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marks only the most specific search result active: the list never lights up for its create form', async () => {
+    // CodeRabbit regression: with the menu open on /inventory/warehouses/new, searching «انبار»
+    // must highlight «معرفی انبار» and must NOT also mark the «انبار» list active.
+    window.history.pushState(null, '', '/app/inventory/warehouses/new');
+    const user = userEvent.setup();
+    setup();
+    await user.type(screen.getByRole('searchbox', { name: 'جستجو در منو' }), 'انبار');
+    const active = screen.getByRole('link', { name: 'معرفی انبار' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(active).toHaveClass('faranou-nav-active');
+    expect(screen.getByRole('link', { name: 'انبار' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'انبار' })).toHaveClass('faranou-nav-link');
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
   });
 
   it('renders the menu as one landmark inside a single frame with the footer after it', () => {
@@ -311,6 +436,10 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     const user = userEvent.setup();
     await user.click(system);
     expect(system).toHaveAttribute('aria-expanded', 'true');
+    // The owning section is marked too, and stays closed until it is clicked.
+    const section = screen.getByRole('button', { name: 'ساختار سازمانی' });
+    expect(section.querySelector('.faranou-nav-group-dot')).not.toBeNull();
+    await user.click(section);
     expect(screen.getByRole('link', { name: 'واحدهای سازمانی' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -368,6 +497,8 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     const section = screen.getByRole('button', { name: 'ساختار سازمانی' });
     section.focus();
     await user.keyboard('{Enter}');
+    expect(section).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard(' ');
     expect(section).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -393,11 +524,11 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.queryByRole('button', { name: 'خروج از حساب' })).not.toBeInTheDocument();
   });
 
-  it('keeps icon sizes fixed: groups 16px, sub-menu items 15px', async () => {
+  it('keeps icon sizes fixed: group glyphs 26px, sub-menu glyphs 22px', async () => {
     const { container } = setup();
     await openSystem();
-    expect(container.querySelector('.faranou-nav-group .faranou-nav-icon svg')).toHaveAttribute('width', '16');
-    expect(container.querySelector('.faranou-nav-sub .faranou-nav-icon svg')).toHaveAttribute('width', '15');
+    expect(container.querySelector('.faranou-nav-group .faranou-nav-icon svg')).toHaveAttribute('width', '26');
+    expect(container.querySelector('.faranou-nav-sub .faranou-nav-icon svg')).toHaveAttribute('width', '22');
   });
 
   it('is rendered in an RTL page without physical-direction attributes on the frame', () => {
