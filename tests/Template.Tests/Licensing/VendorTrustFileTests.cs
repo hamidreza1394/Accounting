@@ -38,6 +38,29 @@ public sealed class VendorTrustFileTests
         Assert.NotNull(configuration["Licensing:OfflineRevocation:TrustedKeys:revocation-1"]);
     }
 
+    [Fact]
+    public void TheSharedDevelopmentFile_IsReadOnlyWhenItIsOfferedAndNothingElseProvidesOne()
+    {
+        var application = Directory.CreateTempSubdirectory("faranou-trust-").FullName;
+        var shared = Path.Combine(Directory.CreateTempSubdirectory("faranou-shared-").FullName, VendorTrustFile.FileName);
+        File.WriteAllText(shared, JsonSerializer.Serialize(Valid()));
+
+        var notOffered = new ConfigurationManager();
+        Assert.Empty(VendorTrustFile.Add(notOffered, notOffered, application));
+
+        var offered = new ConfigurationManager();
+        VendorTrustFile.Add(offered, offered, application, shared);
+        Assert.NotNull(offered["Provisioning:TrustedVendorKeys:vendor-1"]);
+
+        var packaged = Valid();
+        packaged["provisioningKeys"] = new Dictionary<string, string> { ["packaged-1"] = NewPublicKey() };
+        File.WriteAllText(Path.Combine(application, VendorTrustFile.FileName), JsonSerializer.Serialize(packaged));
+        var both = new ConfigurationManager();
+        VendorTrustFile.Add(both, both, application, shared);
+        Assert.NotNull(both["Provisioning:TrustedVendorKeys:packaged-1"]);
+        Assert.Null(both["Provisioning:TrustedVendorKeys:vendor-1"]);
+    }
+
     [Theory]
     [InlineData("missing-purpose")]
     [InlineData("empty-purpose")]

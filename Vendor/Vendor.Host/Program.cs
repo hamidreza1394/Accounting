@@ -957,6 +957,13 @@ builder.Services.AddSingleton<IDatabaseRecoveryDiagnoser>(serviceProvider =>
 
 var app = builder.Build();
 
+// The customer software needs these public keys to accept what this panel signs. Only a real signing provider
+// exports, so hosts with substituted providers (tests) never replace the file.
+if (pkcs11SigningEnabled || cngSigningEnabled)
+{
+    Faranou.Vendor.Host.Signing.VendorTrustFileExport.Export(app.Configuration, app.Logger);
+}
+
 if (automaticSigningError is not null)
     app.Logger.LogError("automatic_signing_unavailable: {Reason}", automaticSigningError);
 
