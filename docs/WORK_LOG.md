@@ -5828,3 +5828,9 @@ C# build/tests & SQL Server tests are Not Verified locally
 ### تکمیل بازبینی PR #1052 (۲۰۲۶-۱۲-۲۵)
 - رفع تعارض با `main`، آمادگی fail-closed با امضای آزمایشی، کامل‌بودن فایل راه‌اندازی برای همهٔ شرکت‌ها، رفع نگه‌داشتن دادهٔ فرم قبلی و دسترس‌پذیری دکمهٔ امکانات.
 - جزئیات و محدودیت‌ها در `docs/handoffs/ISSUE-UNNUMBERED-vendor-forms-redesign.md`.
+
+## 2026-12-26 — تولید خودکار vendor-trust.json (D-170)
+
+- علت: کلید عمومی فروشنده باید دستی تهیه می‌شد؛ بدون آن برنامهٔ مشتری امضای فایل فعال‌سازی را نمی‌پذیرد.
+- تغییر: `VendorTrustFileExport` در Vendor، `VendorTrustLocation` در قراردادها، fallback مخصوص Development در `VendorTrustFile.Add`، برداشت خودکار در اسکریپت‌های publish.
+- آزمون: نتایج در PR و handoff.
