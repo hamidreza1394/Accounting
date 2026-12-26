@@ -60,15 +60,22 @@ public sealed class VendorEntitlementEnforcementGuardTests
     }
 
     /// <summary>
-    /// Schema v5 issuance stays opt-in: the Customer applies v5 (#392), but no deployment gets it without the flag.
+    /// Owner decision D-169: schema v5 issuance needs no manual switch, so an absent setting means on.
+    /// The switch still closes it: any configured value other than true is off.
     /// </summary>
     [Fact]
-    public void CompanyScopedV5IssuanceStaysOffByDefault()
+    public void CompanyScopedV5IssuanceIsOnUnlessConfiguredOtherwise()
     {
-        Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate.Disabled.IsEnabled);
+        static bool Enabled(string? value) => Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate
+            .FromConfiguration(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Provisioning:CompanyReferenceIssuance:Enabled"] = value }).Build())
+            .IsEnabled;
 
-        Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate
-            .FromConfiguration(new ConfigurationBuilder().Build()).IsEnabled);
+        Assert.False(Faranou.Vendor.Host.Authorization.VendorProvisioningCompanyReferenceGate.Disabled.IsEnabled);
+        Assert.True(Enabled(null));
+        Assert.False(Enabled("false"));
+        Assert.False(Enabled(""));
+        Assert.False(Enabled("yes"));
     }
 
     private static bool IsSourceFile(string path) =>

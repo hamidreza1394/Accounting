@@ -7,13 +7,13 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// A customer whose setup was never finished is removed together with its unfinished records. It is kept
-/// as soon as anything signed for it exists, anything arrived from its software, or a payment was recorded.
+/// A customer is removed together with its records, including an issued lock (D-169). It is kept when a
+/// payment, a signed contract, a pending approval or an immutable revocation snapshot exists.
 /// The caller owns the transaction; every refusal leaves it uncommitted.
 /// </summary>
 public static class VendorCustomerDeletion
 {
-    public const string IssuedLock = "customer_has_issued_lock";
+    public const string RevocationRecord = "customer_has_revocation_record";
     public const string Payments = "customer_has_payments";
     public const string PendingApproval = "customer_has_pending_approval";
     public const string Records = "customer_has_records";
@@ -53,19 +53,9 @@ public static class VendorCustomerDeletion
             .Where(value => value.CustomerId == id || installationIds.Contains(value.InstallationId))
             .ToListAsync(ct);
 
-        // Fail closed: only an untouched draft counts as "never issued"; any other or unknown state keeps the customer.
-        if (licenses.Any(value => value.Status != "Draft" || value.LastIssuedSequence != 0) ||
-            provisioning.Any(value => !IsUnsignedDraft(value)) ||
-            installations.Any(value => value.LastSeenAtUtc is not null) ||
-            await db.SignedLicenseEnvelopes.AnyAsync(value => licenseIds.Contains(value.LicenseId), ct) ||
-            await db.SignedRevocationSnapshots.AnyAsync(value => licenseIds.Contains(value.TriggeringLicenseId), ct) ||
-            await db.LicenseAmendmentRequests.AnyAsync(
-                value => value.CustomerId == id || licenseIds.Contains(value.LicenseId), ct) ||
-            await db.OperationalCommands.AnyAsync(
-                value => value.CustomerId == id || installationIds.Contains(value.InstallationId), ct) ||
-            await HasRegistrationAsync(db, customer.CustomerNumber,
-                installations.Select(value => value.InstallationCode).ToList(), ct))
-            return Refuse(IssuedLock);
+        // Signed revocation snapshots are immutable in the database and belong to a global sequence.
+        if (await db.SignedRevocationSnapshots.AnyAsync(value => licenseIds.Contains(value.TriggeringLicenseId), ct))
+            return Refuse(RevocationRecord);
 
         if (await db.PaymentRecords.AnyAsync(value => value.Order.CustomerId == id, ct))
             return Refuse(Payments);
@@ -74,12 +64,30 @@ public static class VendorCustomerDeletion
         if (contracts.Any(value => value.SignedAtUtc is not null))
             return Refuse(SignedContract);
 
+        var envelopes = await db.SignedLicenseEnvelopes
+            .Where(value => licenseIds.Contains(value.LicenseId)).ToListAsync(ct);
+        var amendments = await db.LicenseAmendmentRequests
+            .Where(value => value.CustomerId == id || licenseIds.Contains(value.LicenseId)).ToListAsync(ct);
+        var commands = await db.OperationalCommands
+            .Where(value => value.CustomerId == id || installationIds.Contains(value.InstallationId)).ToListAsync(ct);
+        var commandIds = commands.Select(value => value.Id).ToList();
+        var histories = await db.OperationalCommandHistories
+            .Where(value => commandIds.Contains(value.OperationalCommandId)).ToListAsync(ct);
+        var installationCodes = installations.Select(value => value.InstallationCode).ToList();
+        // The consumed-request ledger is kept: it is what stops an old registration file from being replayed.
+        var registrations = await db.InstallationRegistrations
+            .Where(value => value.CustomerReference == customer.CustomerNumber ||
+                            installationCodes.Contains(value.InstallationId))
+            .ToListAsync(ct);
+
         // Approvals have no foreign key: a pending one for any owned record could never be decided afterwards.
         var owned = licenseIds.Concat(installationIds)
             .Concat(contracts.Select(value => value.Id))
             .Concat(subjects.Select(value => value.Id))
             .Concat(orders.Select(value => value.Id))
             .Concat(provisioning.Select(value => value.Id))
+            .Concat(amendments.Select(value => value.Id))
+            .Concat(commands.Select(value => value.Id))
             .Append(id).ToList();
         if (await db.ApprovalRequests.AnyAsync(
                 value => value.Status == "Pending" && owned.Contains(value.ResourceId), ct))
@@ -89,9 +97,11 @@ public static class VendorCustomerDeletion
         var required = new (bool Present, string Permission)[]
         {
             (licenses.Count > 0 || subjects.Count > 0, VendorPermissionCatalog.LicensesManage),
-            (installations.Count > 0 || provisioning.Count > 0, VendorPermissionCatalog.InstallationsManage),
+            (installations.Count > 0 || provisioning.Count > 0 || commands.Count > 0 || registrations.Count > 0,
+                VendorPermissionCatalog.InstallationsManage),
+            (commands.Count > 0, VendorPermissionCatalog.OperationalCommandsIssue),
             (contracts.Count > 0, VendorPermissionCatalog.ContractsManage),
-            (orders.Count > 0, VendorPermissionCatalog.PaymentsManage)
+            (orders.Count > 0 || amendments.Count > 0, VendorPermissionCatalog.PaymentsManage)
         };
         foreach (var (present, permission) in required)
         {
@@ -107,9 +117,18 @@ public static class VendorCustomerDeletion
             .Concat(orders.Select(value => (nameof(VendorSalesOrder), value.Id)))
             .Concat(provisioning.Select(value => (nameof(VendorProvisioningRequest), value.Id)))
             .Concat(setups.Select(value => (nameof(VendorCustomerSetup), value.Id)))
+            .Concat(envelopes.Select(value => (nameof(VendorSignedLicenseEnvelope), value.Id)))
+            .Concat(amendments.Select(value => (nameof(VendorLicenseAmendmentRequest), value.Id)))
+            .Concat(commands.Select(value => (nameof(VendorOperationalCommand), value.Id)))
+            .Concat(registrations.Select(value => (nameof(VendorInstallationRegistration), value.Id)))
             .ToList();
 
         db.CustomerSetups.RemoveRange(setups);
+        db.OperationalCommandHistories.RemoveRange(histories);
+        db.OperationalCommands.RemoveRange(commands);
+        db.LicenseAmendmentRequests.RemoveRange(amendments);
+        db.SignedLicenseEnvelopes.RemoveRange(envelopes);
+        db.InstallationRegistrations.RemoveRange(registrations);
         db.ProvisioningRequests.RemoveRange(provisioning);
         db.SalesOrders.RemoveRange(orders);
         db.Licenses.RemoveRange(licenses);
@@ -127,15 +146,7 @@ public static class VendorCustomerDeletion
     public static async Task<bool> HasRegistrationAsync(
         VendorDbContext db, string customerNumber, IReadOnlyList<string> installationCodes, CancellationToken ct) =>
         await db.InstallationRegistrations.AnyAsync(value =>
-            value.CustomerReference == customerNumber || installationCodes.Contains(value.InstallationId), ct) ||
-        await db.InstallationRegistrationConsumedRequests.AnyAsync(value =>
             value.CustomerReference == customerNumber || installationCodes.Contains(value.InstallationId), ct);
-
-    private static bool IsUnsignedDraft(VendorProvisioningRequest value) =>
-        value.Status is "AwaitingSigner" or "Failed" &&
-        value.SignedAtUtc is null && value.KeyId is null && value.SignatureBase64 is null &&
-        value.DeliveredAtUtc is null && value.ConfirmedAtUtc is null &&
-        value.AcknowledgedAtUtc is null && value.AcknowledgementSha256 is null;
 
     private static (IResult?, IReadOnlyList<(string, Guid)>) Refuse(string error) =>
         (Results.Conflict(new { error }), []);

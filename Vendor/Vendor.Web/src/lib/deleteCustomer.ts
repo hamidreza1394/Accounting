@@ -1,5 +1,5 @@
 const messages: Record<string, string> = {
-  customer_has_issued_lock: 'این مشتری حذف نشد چون برای او قفل صادر شده یا سابقهٔ تبادل فایل با برنامهٔ او وجود دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
+  customer_has_revocation_record: 'این مشتری حذف نشد چون برای قفل او ابطال امضاشده ثبت شده است. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
   customer_has_payments: 'این مشتری حذف نشد چون پرداخت ثبت‌شده دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
   customer_has_records: 'این مشتری حذف نشد چون رکوردهای او هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید و دوباره تلاش کنید.',
   customer_has_signed_contract: 'این مشتری حذف نشد چون قرارداد امضاشده دارد. برای توقف کار با او «غیرفعال‌کردن مشتری» را بزنید.',
@@ -12,7 +12,7 @@ const messages: Record<string, string> = {
 export async function confirmAndDeleteCustomer(
   id: string, name: string, rowVersion: string,
 ): Promise<{ deleted: boolean; unknown?: boolean; message: string } | null> {
-  if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟\nنصب ناتمام، لایسنس پیش‌نویس، قراردادها و سفارش‌های بدون پرداخت او هم پاک می‌شوند. این کار برگشت ندارد.`)) return null;
+  if (!window.confirm(`مشتری «${name}» برای همیشه حذف شود؟\nنصب‌ها، لایسنس‌ها و قفل‌های صادرشده، قراردادهای امضانشده و سفارش‌های بدون پرداخت او هم پاک می‌شوند. فایل قفلی که قبلاً به مشتری تحویل شده با این حذف از کار نمی‌افتد. این کار برگشت ندارد.`)) return null;
   const failed = (message: string) => ({ deleted: false, message });
   const unknown = { deleted: false, unknown: true, message: 'نتیجهٔ حذف معلوم نیست؛ ممکن است مشتری حذف شده باشد. اطلاعات تازه‌سازی شد؛ وضعیت را بررسی کنید.' };
   let sent = false;

@@ -17,11 +17,11 @@ describe('confirmAndDeleteCustomer', () => {
   it('says that unfinished records go too and that it cannot be undone', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await confirmAndDeleteCustomer('c1', 'آزمون', 'v');
-    expect(confirm.mock.calls[0]![0]).toMatch(/نصب ناتمام، لایسنس پیش‌نویس، قراردادها/);
+    expect(confirm.mock.calls[0]![0]).toMatch(/قفل‌های صادرشده، قراردادهای امضانشده/);
     expect(confirm.mock.calls[0]![0]).toContain('برگشت ندارد');
   });
 
-  it.each(['customer_has_issued_lock', 'customer_has_payments'])('points to deactivation for %s', async error => {
+  it.each(['customer_has_revocation_record', 'customer_has_payments'])('points to deactivation for %s', async error => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.stubGlobal('fetch', vi.fn(async (url: string) =>
       url === '/api/auth/antiforgery' ? json({ requestToken: 't' }) : json({ error }, 409)));
