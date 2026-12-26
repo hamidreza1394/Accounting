@@ -23,7 +23,7 @@ export type NestedNavLeaf = {
   subsection?: string;
   subsectionIcon?: LucideIcon;
   subsectionGlyph?: NavGlyphName;
-  /** Kept for compatibility with menu data authored before the D-173 flyout redesign: every fold opens on demand, so this flag is informational only. */
+  /** Kept for compatibility with menu data authored before the D-174 flyout redesign: every fold opens on demand, so this flag is informational only. */
   sectionFolded?: boolean;
   subsectionFolded?: boolean;
 };
