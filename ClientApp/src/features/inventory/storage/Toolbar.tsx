@@ -139,7 +139,12 @@ export function Toolbar({
   useEffect(() => {
     if (!statusOpen) return undefined;
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !statusMenu.current?.contains(event.target as Node)) setStatusOpen(false);
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        // Focus must not stay on a button of the menu that has just been hidden.
+        if (statusMenu.current?.contains(document.activeElement)) statusMenu.current.querySelector<HTMLButtonElement>('.sbtn')?.focus();
+        setStatusOpen(false);
+      } else if (!statusMenu.current?.contains(event.target as Node)) setStatusOpen(false);
     };
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', close);
@@ -177,7 +182,12 @@ export function Toolbar({
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
-        {inMenu ? <span aria-hidden="true">{name}</span> : <Tip text={why ? `${name}: ${why}` : name} {...(keys ? { keys } : {})} {...(why ? { id: `${tipId}-${id}` } : {})} />}
+        {inMenu ? (
+          <>
+            <span aria-hidden="true">{name}</span>
+            {why ? <small id={`${tipId}-${id}`} className="why">{why}</small> : null}
+          </>
+        ) : <Tip text={why ? `${name}: ${why}` : name} {...(keys ? { keys } : {})} {...(why ? { id: `${tipId}-${id}` } : {})} />}
       </button>
     );
   };

@@ -155,15 +155,13 @@ describe('WarehouseForm', () => {
 });
 
 describe('a tab asked for from the list', () => {
-  it('reaches the open form of that warehouse only, and a form opened afterwards', () => {
+  it('reaches the form opened next, and leaves a form already open where it is', () => {
     const open = renderHook(() => useFormTab('w1'));
 
-    act(() => requestFormTab('w2', 'audit'));
-    expect(open.result.current[0]).toBe('main');
-    expect(renderHook(() => useFormTab('w2')).result.current[0]).toBe('audit');
-
     act(() => requestFormTab('w1', 'items'));
-    expect(open.result.current[0]).toBe('items');
+    expect(open.result.current[0]).toBe('main');
+    expect(renderHook(() => useFormTab('w1')).result.current[0]).toBe('items');
+    expect(renderHook(() => useFormTab('w1')).result.current[0]).toBe('main');
   });
 });
 

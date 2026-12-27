@@ -167,6 +167,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const deleteAsked = new URLSearchParams(location.search).has('delete');
   /** The record a new form was asked to copy. */
   const copyFrom = new URLSearchParams(location.search).get('from');
+  // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
+  const [copying, setCopying] = useState(copyFrom !== null);
   const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
@@ -272,6 +274,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           const name = `${source.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
           // Notes and messages belong to the original.
           setDraft({ ...source, name, status: 'active', statusReason: '', notes: [], messages: [] });
+          setCopying(false);
           return;
         }
         if (record.periodId !== openedPeriod.current) {
@@ -336,7 +339,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
   // A failed reload keeps the form, and with it the text not yet sent.
   if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
-  if (!options || (unitId && !detail)) return <LoadingState label={unitText.loading} />;
+  if (!options || (unitId ? !detail : copying)) return <LoadingState label={unitText.loading} />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;

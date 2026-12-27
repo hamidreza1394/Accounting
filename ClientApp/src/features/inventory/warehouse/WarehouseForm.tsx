@@ -109,6 +109,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const deleteAsked = new URLSearchParams(location.search).has('delete');
   /** The record a new form was asked to copy. */
   const copyFrom = new URLSearchParams(location.search).get('from');
+  // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
+  const [copying, setCopying] = useState(copyFrom !== null);
   const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
@@ -127,6 +129,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const [attempt, setAttempt] = useState(0);
   /** Changes when «ذخیره و جدید» starts another record in place, so typed chat and note text is dropped. */
   const [generation, setGeneration] = useState(0);
+  /** The code is the suggested one, not one the user asked for. */
+  const autoCode = useRef(true);
   const { locked, toggle: toggleLock } = useSectionLock(generation);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [confirming, setConfirming] = useState(false);
@@ -224,13 +228,16 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             if (!sameContext(nextDetail.periodId)) return refuse();
             reload(nextDetail);
           } else {
+            autoCode.current = true;
             const value = blankWarehouse(nextOptions.nextCode ?? '');
             setDraft(value);
             setBaseline(value);
             ready.current = true;
             if (!copyFrom) return undefined;
             return loadWarehouse(copyFrom, controller.signal).then((source) => {
-              if (!controller.signal.aborted) setDraft(copyOfWarehouse(draftOf(source), value.code));
+              if (controller.signal.aborted) return;
+              setDraft(copyOfWarehouse(draftOf(source), value.code));
+              setCopying(false);
             });
           }
           ready.current = true;
@@ -292,13 +299,14 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   // A failed reload keeps the form, and with it the text not yet sent.
   if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
-  if (!options || (warehouseId && !detail)) return <LoadingState label="در حال دریافت انبار…" />;
+  if (!options || (warehouseId ? !detail : copying)) return <LoadingState label="در حال دریافت انبار…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
   const readOnly = !allowsWrites || !(warehouseId ? canEdit : canCreate) || stale !== null;
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
   const change = (patch: Partial<WarehouseDraft>) => {
+    if (patch.code !== undefined) autoCode.current = patch.code === options.nextCode;
     setSaved(false);
     setMessage('');
     setDraft((current) => ({ ...current, ...patch }));
@@ -376,7 +384,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
       const id = warehouseId ?? detail?.id ?? null;
       // An untouched suggested code is left to the server, so two people who saw the same one both get saved.
-      const auto = !id && draft.code === options?.nextCode;
+      const auto = !id && autoCode.current;
       const result = await saveWarehouse(id, periodId, detail?.rowVersion ?? null, auto ? { ...draft, code: '' } : draft);
       const reassigned = auto && result.code !== draft.code ? reassignedCode(draft.code, result.code) : '';
       storageChanged();
@@ -420,6 +428,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       }
       if (after === 'new') {
         const next = await loadWarehouseOptions();
+        autoCode.current = true;
         const value = blankWarehouse(adopt(next) ? (next.nextCode ?? '') : '');
         setDetail(null);
         setGeneration((current) => current + 1);

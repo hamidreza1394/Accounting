@@ -163,7 +163,7 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
       openNewTab: (pathname: string) => navigate(copyPath(stateRef.current.tabs, pathname)),
       closeMany: (targets: readonly WorkspaceTab[]) => {
         // A saving or failed form stays open (D-076); only resolved tabs may go.
-        const closable = targets.filter((tab) => ['clean', 'dirty'].includes(tabStatus(tab.key)));
+        const closable = targets.filter((tab) => ['clean', 'dirty'].includes(tabStatus(tab.key)) && !tabBlockedMessage(tab.key));
         if (closable.some((tab) => tabStatus(tab.key) === 'dirty')) setPendingMany(closable);
         else if (closable.length > 0) closeManyNow(closable);
       },
@@ -211,7 +211,8 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
         cancelLabel="انصراف"
         tone="danger"
         onConfirm={() => {
-          if (pendingMany) closeManyNow(pendingMany);
+          // A row left unfinished while the dialog was open still keeps its tab.
+          if (pendingMany) closeManyNow(pendingMany.filter((tab) => !tabBlockedMessage(tab.key)));
           setPendingMany(null);
         }}
         onCancel={() => setPendingMany(null)}

@@ -72,6 +72,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const deleteAsked = new URLSearchParams(location.search).has('delete');
   /** The record a new form was asked to copy. */
   const copyFrom = new URLSearchParams(location.search).get('from');
+  // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
+  const [copying, setCopying] = useState(copyFrom !== null);
   const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
@@ -97,6 +99,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const [removed, setRemoved] = useState<string[]>([]);
   /** Counts «ذخیره و جدید», so the editors kept mounted start empty for the next center. */
   const [generation, setGeneration] = useState(0);
+  /** The code is the suggested one, not one the user asked for. */
+  const autoCode = useRef(true);
   const { locked, toggle: toggleLock } = useSectionLock(generation);
   const tabsId = useId();
   /** `now`: close this tab; `whenHidden`: close it once the record's own tab is active. */
@@ -196,6 +200,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           if (controller.signal.aborted) return;
           if (nextDetail) reload(nextDetail);
           else {
+            autoCode.current = true;
             const value = blankDraft(nextOptions.nextCode ?? '');
             setDraft(value);
             setBaseline(value);
@@ -222,6 +227,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                 notes: [],
                 messages: [],
               });
+              setCopying(false);
             });
           }
           return undefined;
@@ -283,7 +289,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   // A failed reload keeps the form, and with it the text not yet sent.
   if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
-  if (!options || (centerId && !detail)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;
+  if (!options || (centerId ? !detail : copying)) return <LoadingState label="در حال دریافت مرکز نگهداری…" />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
@@ -292,6 +298,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const usedWarehouseIds = detail?.usedWarehouseIds ?? [];
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
   const change = (patch: Partial<CenterDraft>) => {
+    if (patch.code !== undefined) autoCode.current = patch.code === options.nextCode;
     setSaved(false);
     setMessage('');
     setDraft((current) => ({ ...current, ...patch }));
@@ -368,7 +375,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
       const id = centerId ?? detail?.id ?? null;
       // An untouched suggested code is left to the server, so two people who saw the same one both get saved.
-      const auto = !id && draft.code === options?.nextCode;
+      const auto = !id && autoCode.current;
       const result = await saveCenter(id, periodId, detail?.rowVersion ?? null, auto ? { ...draft, code: '' } : draft);
       const reassigned = auto && result.code !== draft.code ? reassignedCode(draft.code, result.code) : '';
       storageChanged();
@@ -410,6 +417,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       }
       if (after === 'new') {
         const next = await loadOptions();
+        autoCode.current = true;
         const value = blankDraft(adopt(next) ? next.nextCode ?? '' : '');
         setDetail(null);
         setDraft(value);

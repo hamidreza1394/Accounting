@@ -44,6 +44,12 @@ export function RegionCombo(props: {
     return () => window.removeEventListener('pointerdown', outside);
   }, [open]);
 
+  const current = hits[active]?.id;
+  useEffect(() => {
+    // jsdom has no layout, so the method may be missing there.
+    if (open && current) document.getElementById(`${listId}-${current}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, current, listId]);
+
   const show = () => {
     setQuery('');
     setActive(Math.max(0, nodes.findIndex((node) => node.id === value)));

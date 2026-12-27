@@ -174,9 +174,9 @@ export function MainTab(props: MainTabProps) {
               title={sub === 'docks' ? 'جایگاه ارسال و دریافت' : sub === 'stores' ? 'انبار' : 'جایگاه–انبار'}
               count={sub === 'docks' ? draft.docks.length : sub === 'stores' ? draft.warehouseIds.length : draft.dockPairs.length}
               locked={locked} disabled={false} onToggle={toggleLock} />
-            <fieldset disabled={locked}>
             {sub === 'docks' ? (
               <EditGrid
+                readOnly={locked}
                 label="جایگاه‌ها"
                 noun="جایگاه"
                 empty="جایگاهی ثبت نشده است."
@@ -235,6 +235,7 @@ export function MainTab(props: MainTabProps) {
               <>
                 <span className="text-[11px] text-[#8595a5]">هر انبار فقط به یک مرکز وصل می‌شود. انبارِ دارای موجودی یا سند از مرکز جدا نمی‌شود.</span>
                 <EditGrid
+                  readOnly={locked}
                   label="انبارهای متصل"
                   noun="انبار"
                   empty="انباری ثبت نشده است."
@@ -283,11 +284,11 @@ export function MainTab(props: MainTabProps) {
                 />
                 {canCreate ? (
                   <div className="flex flex-wrap gap-2">
-                    <input className="in w-72" aria-label="عنوان انبار جدید" placeholder="انبار در فهرست نیست؟ عنوان انبار جدید" maxLength={200} value={newStore} onChange={(event) => setNewStore(event.target.value)} />
+                    <input className="in w-72" aria-label="عنوان انبار جدید" disabled={locked} placeholder="انبار در فهرست نیست؟ عنوان انبار جدید" maxLength={200} value={newStore} onChange={(event) => setNewStore(event.target.value)} />
                     <button
                       type="button"
                       className="btn"
-                      disabled={!newStore.trim()}
+                      disabled={locked || !newStore.trim()}
                       onClick={() => void createWarehouse(newStore).then((created) => (created ? setNewStore('') : undefined))}
                     >
                       تعریف انبار
@@ -298,6 +299,7 @@ export function MainTab(props: MainTabProps) {
             ) : null}
             {sub === 'pairs' ? (
               <EditGrid
+                readOnly={locked}
                 label="اتصال جایگاه و انبار"
                 noun="اتصال"
                 empty="برای اتصال، اول انبار و جایگاه ثبت کنید."
@@ -344,7 +346,6 @@ export function MainTab(props: MainTabProps) {
                 ]}
               />
             ) : null}
-            </fieldset>
           </div>
       </section>
     </div>
