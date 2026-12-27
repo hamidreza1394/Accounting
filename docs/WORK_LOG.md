@@ -5999,3 +5999,23 @@ origin/main
 - CodeRabbit (دور دوم روی commit اصلاحات): (۱) Escape مصرف‌نشدهٔ درون منو (جست‌وجو/لینک هم‌سطح) در مرز `<aside>` کارت باز را می‌بندد و `NavFold` با `stopPropagation` همچنان فقط عمیق‌ترین کارت را می‌بندد؛ (۲) کارت فرزند ستون والد (`closest('.faranou-flyout')` یا شل) را هم observe می‌کند تا با کلمپ/جابه‌جایی والد از تریگرش جدا نشود؛ دو تست بازگشتی افزوده شد.
 - CodeRabbit (سومین دور روی commitهای بعدی): نرمال‌سازی جست‌وجو نیم‌فاصله (U+200C) را از پرس‌وجو و برچسب حذف می‌کند تا «درخواستهای» (بدون نیم‌فاصله) «درخواست‌های عضویت» را بیابد؛ یک تست بازگشتی.
 - آزمون نهایی: `npx vitest run` ۱۷۲۹ موفق و ۰ ناموفق از ۱۷۲۹ (۱۴۲ فایل)؛ سپس پس از دور دوم: **۱۷۳۱** و پس از دور سوم: **۱۷۳۲ موفق و ۰ ناموفق از ۱۷۳۲**؛ `typecheck`، `build`، `check:offline` و `check_static_assets.py` موفق؛ نمایش در Chromium واقعی با CSS/DOM واقعی در ۳۶۰/۷۶۸/۱۰۲۴/۱۴۴۰ بدون سرریز افقی.
+
+## 2026-12-27 — Issue #1057: انتقال timeout لغوپذیر به Vendor signing readiness probe
+
+- مبنا: main@472c2daabdcaea35791050b48d5d60c23dc6039a.
+- یافته: VendorSigningReadinessProbe.ProbeAsync با WaitAsync(timeout, callerToken) فقط انتظار را timeout می‌کرد؛ token خود signer فقط token فراخواننده بود، پس timeout داخلی عملیات queued provider را لغو نمی‌کرد.
+- TDD: تست TimeoutCancelsTheQueuedSigningOperation اضافه شد؛ signer تستی token را مشاهده می‌کند و در صورت لغو، سیگنال می‌دهد. تست در PR #1064 ثبت شده است؛ اجرای RED محلی/CI هنوز شاهد ندارد و نباید ادعا شود.
+- اصلاح: CancellationTokenSource.CreateLinkedTokenSource با CancelAfter(timeout) ساخته و token آن به هر دو مسیر signer منتقل شد؛ لغو بیرونی همچنان propagate می‌شود و timeout داخلی به TemporaryFailure می‌رسد.
+- تغییرات Vendor-only؛ بدون Server/**، Customer consumer، Customer schema/migration یا secret. قرارداد signer fail-closed و provider selection تغییر نکرد.
+- Branch: fix/vendor-signing-probe-timeout-cancellation; PR: #1064; implementation commit: bf58da237f194010439eabaf77030ddd387a3553.
+- تست محلی اجرا نشده؛ CI روی PR باید تأیید شود. دو یافتهٔ دیگر #1057 (QuickInstall و BusinessLists) هنوز بررسی‌نشده‌اند.
+
+## 2026-12-27 — PR #1064: ریشه‌یابی شکست `.NET CI` و اصلاح نوسان تست زیرساخت مالکیت دیتابیس
+
+- مشاهده: job `build-and-test-core` (run 52073733030) یک تست ناموفق از ۱۷۹۶ داشت: `Template.Tests.Integration.IsolatedDatabaseOwnershipTests.Sweep_NeverDropsLiveOwnerOrSessionedOrForeignDatabases_AndDropsOnlyOnceOwnerIsGone` در خط ۵۷ («after the owner's session ended its database must be swept»). job تجمیعی `build-and-test` فقط به‌خاطر قرمز بودن همین نیمه شکست خورد، نه به‌دلیل نقص مستقل.
+- نامرتبط‌بودن با این PR (اثبات): diff شاخه هیچ فایلی زیر `tests/Template.Tests/**` را تغییر نمی‌دهد و آخرین اجرای `main@472c2da` (run 52051523420) با همین کد تست سبز بود؛ پس این یک نوسان در زیرساخت تست است، نه تغییر رفتار این PR.
+- خطای 4060 علت نبود (رد فرضیهٔ «دسترس‌نبودن دیتابیس»): پیام `Cannot open database "FaranouTests"` از `PendingDatabaseMigrationCheckService` می‌آید که در نخستین راه‌اندازی میزبان در هر پردازش، پیش از ساخت دیتابیس توسط `EnsureSchemaAsync`، به‌صورت `LogWarning` ثبت می‌شود؛ دیتابیسی که هنوز وجود ندارد دقیقاً همین 4060 را برمی‌گرداند. یک هشدار مورد انتظار است، نه خطای ورود کاربر `sa`.
+- ریشهٔ واقعی (رد فرضیهٔ نقص در پاک‌سازی): مالکیت با `sp_getapplock` و `LockOwner='Session'` است و SQL Server قفل را هنگام نابودی session آزاد می‌کند، نه هنگام `SqlConnection.Dispose()` در سمت کلاینت. تست بلافاصله پس از `Dispose()` یک Sweep تک‌شات اجرا می‌کرد و حذف را انتظار داشت؛ sweeper اگر قفل هنوز گرفته‌نشده باشد «مالک زنده» فرض می‌کند و دیتابیس را (درست و fail-closed) نگه می‌دارد. در بار CI (کلاس‌های موازی زیاد و DDL سنگین روی همان SQL Server) این فاصله از چند میلی‌ثانیه بیشتر می‌شود. همان الگوی درست در تست همسایهٔ «پردازهٔ کشته‌شده» با `WaitUntil` پیاده شده بود؛ تست تازه فاقد آن بود.
+- اصلاح (فقط زیرساخت تست، بدون تغییر کد پاک‌سازی): `SweepUntilGone` با انتظار کران‌دار ۳۰ ثانیه تا قابل‌مشاهده‌شدن انتشار قفل/session، سپس همان `Assert.False` با همان پیام و همان قدرت. هیچ retry یا تأخیر خودسرانه‌ای به `TrySweepOrphans` اضافه نشد، هیچ بررسی مالکیتی تضعیف و هیچ تستی Skip/حذف نشد.
+- آزمون Vendor: `CallerCancellationIsPropagatedInsteadOfATemporaryFailure` افزوده شد تا تفکیک «لغو فراخواننده» از «timeout داخلی» قفل شود.
+- اجرا: در این محیط SDK دات‌نت و SQL Server موجود نیست؛ تأیید از طریق GitHub Actions همین commit.

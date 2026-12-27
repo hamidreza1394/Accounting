@@ -57,10 +57,14 @@ public static class VendorSigningReadinessProbe
         var payload = Encoding.UTF8.GetBytes($"faranou-readiness-probe:{purpose}:{Guid.NewGuid():N}");
         try
         {
+            var timeout = limit ?? Limit;
+            using var probeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            probeCancellation.CancelAfter(timeout);
+
             var signing = signingProvider is ISigningReadinessProbe probe
-                ? probe.ProbeSignAsync(payload, cancellationToken)
-                : sign(payload, cancellationToken);
-            var result = await signing.AsTask().WaitAsync(limit ?? Limit, cancellationToken);
+                ? probe.ProbeSignAsync(payload, probeCancellation.Token)
+                : sign(payload, probeCancellation.Token);
+            var result = await signing.AsTask().WaitAsync(probeCancellation.Token);
             if (!result.Succeeded) return VendorSigningProbeOutcome.KeyUnavailable;
             if (!trust(result.KeyId, out var publicKey)) return VendorSigningProbeOutcome.SignatureRejected;
 
