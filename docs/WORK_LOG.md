@@ -5999,3 +5999,13 @@ origin/main
 - CodeRabbit (دور دوم روی commit اصلاحات): (۱) Escape مصرف‌نشدهٔ درون منو (جست‌وجو/لینک هم‌سطح) در مرز `<aside>` کارت باز را می‌بندد و `NavFold` با `stopPropagation` همچنان فقط عمیق‌ترین کارت را می‌بندد؛ (۲) کارت فرزند ستون والد (`closest('.faranou-flyout')` یا شل) را هم observe می‌کند تا با کلمپ/جابه‌جایی والد از تریگرش جدا نشود؛ دو تست بازگشتی افزوده شد.
 - CodeRabbit (سومین دور روی commitهای بعدی): نرمال‌سازی جست‌وجو نیم‌فاصله (U+200C) را از پرس‌وجو و برچسب حذف می‌کند تا «درخواستهای» (بدون نیم‌فاصله) «درخواست‌های عضویت» را بیابد؛ یک تست بازگشتی.
 - آزمون نهایی: `npx vitest run` ۱۷۲۹ موفق و ۰ ناموفق از ۱۷۲۹ (۱۴۲ فایل)؛ سپس پس از دور دوم: **۱۷۳۱** و پس از دور سوم: **۱۷۳۲ موفق و ۰ ناموفق از ۱۷۳۲**؛ `typecheck`، `build`، `check:offline` و `check_static_assets.py` موفق؛ نمایش در Chromium واقعی با CSS/DOM واقعی در ۳۶۰/۷۶۸/۱۰۲۴/۱۴۴۰ بدون سرریز افقی.
+
+## 2026-12-27 — Issue #1057: انتقال timeout لغوپذیر به Vendor signing readiness probe
+
+- مبنا: main@472c2daabdcaea35791050b48d5d60c23dc6039a.
+- یافته: VendorSigningReadinessProbe.ProbeAsync با WaitAsync(timeout, callerToken) فقط انتظار را timeout می‌کرد؛ token خود signer فقط token فراخواننده بود، پس timeout داخلی عملیات queued provider را لغو نمی‌کرد.
+- TDD: تست TimeoutCancelsTheQueuedSigningOperation اضافه شد؛ signer تستی token را مشاهده می‌کند و در صورت لغو، سیگنال می‌دهد. تست در PR #1064 ثبت شده است؛ اجرای RED محلی/CI هنوز شاهد ندارد و نباید ادعا شود.
+- اصلاح: CancellationTokenSource.CreateLinkedTokenSource با CancelAfter(timeout) ساخته و token آن به هر دو مسیر signer منتقل شد؛ لغو بیرونی همچنان propagate می‌شود و timeout داخلی به TemporaryFailure می‌رسد.
+- تغییرات Vendor-only؛ بدون Server/**، Customer consumer، Customer schema/migration یا secret. قرارداد signer fail-closed و provider selection تغییر نکرد.
+- Branch: fix/vendor-signing-probe-timeout-cancellation; PR: #1064; implementation commit: bf58da237f194010439eabaf77030ddd387a3553.
+- تست محلی اجرا نشده؛ CI روی PR باید تأیید شود. دو یافتهٔ دیگر #1057 (QuickInstall و BusinessLists) هنوز بررسی‌نشده‌اند.
