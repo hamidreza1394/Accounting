@@ -4,6 +4,7 @@ import { Root } from './Root';
 import './styles/index.css';
 import './styles/premium-dashboard.css';
 import './styles/dashboard-reference.css';
+import './styles/sidebar.css';
 
 const container = document.getElementById('root');
 

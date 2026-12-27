@@ -1,0 +1,323 @@
+/* منوی کناری — طرح «الف» (سرمه‌ای شیشه‌ای). ظاهر منو در این فایل است؛ موقعیت کشوی موبایل و
+   چسبیدن زیر هدر در index.css می‌ماند. زرد طلایی فقط برای ردیف زیر موس / فوکوس صفحه‌کلید است؛
+   صفحهٔ فعلی و زیرمنوی باز با آبی مشخص می‌شوند. */
+
+.faranou-sidebar.faranou-sidebar--premium {
+  --fs-text: #ffffff;
+  --fs-muted: #c3d5ea;
+  --fs-line: rgb(255 255 255 / .14);
+  --fs-ice: #7fe3ff;
+  --fs-hover: linear-gradient(180deg, #ffeaaa 0%, #ffd062 48%, #f0ad2c 100%);
+  --fs-hover-text: #10294a;
+  --fs-current: linear-gradient(100deg, rgb(24 98 202 / .88), rgb(24 74 158 / .88));
+  width: 252px;
+  flex: 0 0 252px;
+  isolation: isolate;
+  /* Above the sticky tab bar (30), so the phone drawer and the side flyouts are never drawn under it. */
+  z-index: 31;
+  overflow: hidden;
+  border: 0;
+  color: var(--fs-text);
+  background:
+    radial-gradient(130% 45% at 100% 0%, rgb(64 150 235 / .38), transparent 70%),
+    linear-gradient(180deg, #12477f 0%, #0d3563 55%, #082341 100%);
+}
+
+/* Fine hexagon-like dot weave and soft light, drawn in CSS only (no image assets). */
+.faranou-sidebar.faranou-sidebar--premium::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, rgb(159 210 255 / .13) 1px, transparent 1.6px) 0 0 / 16px 28px,
+    radial-gradient(circle, rgb(159 210 255 / .13) 1px, transparent 1.6px) 8px 14px / 16px 28px,
+    radial-gradient(60% 30% at 0% 58%, rgb(111 125 255 / .26), transparent 70%),
+    radial-gradient(70% 28% at 90% 100%, rgb(53 182 255 / .28), transparent 70%);
+  content: "";
+}
+
+/* Light line on the inner edge. */
+.faranou-sidebar.faranou-sidebar--premium::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 2px;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--fs-ice) 24%, #3f93e6 62%, transparent);
+  box-shadow: 0 0 12px rgb(127 227 255 / .6);
+  content: "";
+}
+
+.faranou-sidebar-nav {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: .75rem .65rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / .25) transparent;
+}
+
+.faranou-glyph-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+.faranou-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .6rem; }
+.faranou-sidebar-title { margin: 0; padding-inline-start: .35rem; font-size: 1.05rem; font-weight: 800; }
+.faranou-sidebar-toggle,
+.faranou-sidebar-search-button {
+  display: inline-flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dbe7f7;
+  border-radius: .75rem;
+  background: #ffffff;
+  color: #1d5fc4;
+  cursor: pointer;
+}
+
+.faranou-sidebar-search { display: flex; flex: 0 0 auto; justify-content: center; margin-bottom: .65rem; }
+.faranou-sidebar-search input {
+  width: 100%;
+  height: 2.65rem;
+  padding: 0 .85rem;
+  border: 1px solid #dbe7f7;
+  border-radius: .75rem;
+  background: #f3f8ff;
+  color: #16324f;
+  font-size: .8rem;
+}
+.faranou-sidebar-search-button { display: none; }
+
+.faranou-nav-list,
+.faranou-nav-sub,
+.faranou-nav-leaf-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.faranou-nav-list { gap: .25rem; }
+.faranou-nav-list [role="status"],
+.faranou-nav-list [role="alert"] { font-size: .75rem; color: var(--fs-muted); }
+.faranou-nav-sub { gap: .15rem; margin-block: .2rem .25rem; padding-inline-start: 1rem; }
+.faranou-nav-section-item { display: flex; flex-direction: column; }
+
+.faranou-nav-row,
+.faranou-nav-leaf,
+.faranou-nav-section-toggle {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: .6rem;
+  padding: .25rem .5rem;
+  border: 0;
+  border-radius: .75rem;
+  color: var(--fs-text);
+  background: transparent;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.faranou-nav-row {
+  min-height: 2.75rem;
+  font-size: .82rem;
+  font-weight: 700;
+  background: linear-gradient(180deg, rgb(255 255 255 / .085), rgb(255 255 255 / .03));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09);
+}
+.faranou-nav-leaf,
+.faranou-nav-section-toggle { min-height: 2.75rem; font-size: .76rem; font-weight: 500; }
+.faranou-nav-label { min-width: 0; flex: 1; line-height: 1.5; }
+.faranou-nav-group--open { background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .07)); }
+.faranou-nav-section-toggle.is-open { font-weight: 700; background: var(--fs-current); box-shadow: inset 0 0 0 1px rgb(150 214 255 / .7); }
+
+.faranou-nav-icon {
+  display: inline-flex;
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: .65rem;
+  background: linear-gradient(160deg, #ffffff 30%, #d9e8fb 100%);
+  color: #1d5fc4;
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -2px 0 rgb(40 90 150 / .18), 0 4px 10px rgb(0 12 32 / .34);
+}
+.faranou-nav-icon--sub { width: 1.85rem; height: 1.85rem; }
+
+.faranou-nav-chevron { flex: 0 0 auto; }
+.faranou-nav-chevron--open { transform: rotate(180deg); }
+
+.faranou-nav-active {
+  font-weight: 700;
+  background: var(--fs-current);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), inset 0 0 0 1px rgb(150 214 255 / .7), 0 8px 22px rgb(30 140 255 / .32);
+}
+.faranou-nav-active::before {
+  position: absolute;
+  inset-block: .45rem;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--fs-ice);
+  content: "";
+}
+
+/* Gold only under the mouse or the keyboard focus. */
+.faranou-sidebar-nav :is(a, button):is(.faranou-nav-row, .faranou-nav-leaf, .faranou-nav-section-toggle):is(:hover, :focus-visible) {
+  color: var(--fs-hover-text);
+  background: var(--fs-hover);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .85), 0 0 0 1px rgb(255 214 120 / .75), 0 9px 22px rgb(240 173 44 / .42);
+}
+.faranou-sidebar-nav :is(a, button):focus-visible,
+.faranou-sidebar-nav input:focus-visible,
+.faranou-sidebar-footer button:focus-visible { outline: 3px solid #2f7bd0; outline-offset: 1px; }
+
+.faranou-nav-disabled { cursor: not-allowed; color: var(--fs-muted); font-weight: 500; }
+.faranou-nav-soon-badge {
+  flex: 0 0 auto;
+  padding: .05rem .45rem;
+  border-radius: 99px;
+  background: rgb(255 255 255 / .14);
+  color: #e3eefb;
+  font-size: .62rem;
+  font-weight: 500;
+}
+
+/* Marks the folded group or section that holds the current page. */
+.faranou-nav-group-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--fs-ice);
+  box-shadow: 0 0 6px var(--fs-ice);
+}
+
+/* A side flyout: white card beside the menu. On the phone drawer (below) the same list stays inline. */
+.faranou-flyout-head { display: none; }
+
+.faranou-sidebar--premium .faranou-sidebar-footer {
+  flex: 0 0 auto;
+  margin: 0 .6rem .6rem;
+  padding: .55rem .65rem;
+  border-radius: 1rem;
+  background: linear-gradient(180deg, rgb(255 255 255 / .12), rgb(255 255 255 / .04));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), 0 10px 24px rgb(0 8 24 / .3);
+}
+.faranou-sidebar-secure { display: flex; align-items: center; gap: .45rem; font-size: .75rem; font-weight: 700; }
+.faranou-sidebar-footer p { margin: .25rem 0 0; color: var(--fs-muted); font-size: .65rem; line-height: 1.7; }
+.faranou-sidebar-logout {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  margin-top: .45rem;
+  border: 1px solid #f6c9c9;
+  border-radius: .75rem;
+  background: #fff0f0;
+  color: #a82f31;
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.faranou-sidebar-logout:hover:not(:disabled) { background: #ffdede; }
+.faranou-sidebar-logout:disabled { opacity: .65; cursor: progress; }
+
+@media (min-width: 768px) {
+  .faranou-nav-chevron--side { transition: none; }
+
+  .faranou-flyout.faranou-flyout {
+    position: fixed;
+    top: var(--flyout-top, 8px);
+    right: var(--flyout-right, 260px); /* physical on purpose: measured from the real column edge */
+    z-index: 30;
+    display: flex;
+    width: 15rem;
+    max-height: var(--flyout-max, calc(100dvh - 16px));
+    flex-direction: column;
+    gap: .15rem;
+    overflow-y: auto;
+    margin: 0;
+    padding: .5rem;
+    border-radius: 1.1rem;
+    background: #ffffff;
+    box-shadow: 0 24px 56px rgb(31 76 140 / .24), 0 0 0 1px #e1ebf9;
+    color: #16324f;
+  }
+  .faranou-flyout > .faranou-flyout-head {
+    display: flex;
+    min-height: 2.6rem;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .35rem;
+    padding: .2rem .5rem;
+    border-radius: .65rem;
+    background: radial-gradient(60% 140% at 0% 0%, rgb(120 190 255 / .45), transparent 70%), linear-gradient(110deg, #12477f, #0a2a50);
+    box-shadow: inset 0 -3px 0 #46c2ff;
+    color: #ffffff;
+    font-size: .76rem;
+    font-weight: 800;
+  }
+  .faranou-sidebar-nav .faranou-flyout :is(.faranou-nav-row, .faranou-nav-leaf, .faranou-nav-section-toggle) { color: #16324f; }
+  .faranou-sidebar-nav .faranou-flyout .faranou-nav-disabled { color: #5f7292; }
+  .faranou-sidebar-nav .faranou-flyout :is([role="status"], [role="alert"]) { color: #526687; }
+  .faranou-flyout .faranou-nav-group-dot { background: #1d5fc4; box-shadow: none; }
+  .faranou-flyout .faranou-nav-soon-badge { background: #eef2f8; color: #526687; }
+  .faranou-sidebar-nav .faranou-flyout :is(.faranou-nav-active, .faranou-nav-section-toggle.is-open) {
+    color: #0b3f7d;
+    background: linear-gradient(100deg, #d6ecff, #e9f4ff);
+    box-shadow: inset 0 0 0 1px #8cc4f5;
+  }
+  .faranou-sidebar-nav .faranou-flyout :is(a, button):is(:hover, :focus-visible) {
+    color: var(--fs-hover-text);
+    background: var(--fs-hover);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .85), 0 0 0 1px rgb(255 214 120 / .75);
+  }
+
+  /* Narrow rail: icons with a short caption; groups open beside it. */
+  .faranou-sidebar.faranou-sidebar--premium.faranou-sidebar--rail { width: 92px; flex-basis: 92px; }
+  .faranou-sidebar--rail .faranou-sidebar-head { justify-content: center; }
+  .faranou-sidebar--rail .faranou-sidebar-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .faranou-sidebar--rail .faranou-sidebar-search input { display: none; }
+  .faranou-sidebar--rail .faranou-sidebar-search-button { display: inline-flex; }
+  .faranou-sidebar--rail .faranou-nav-list > li > .faranou-nav-row {
+    min-height: 4.4rem;
+    flex-direction: column;
+    justify-content: center;
+    gap: .2rem;
+    padding: .35rem .2rem;
+    font-size: .64rem;
+    text-align: center;
+  }
+  .faranou-sidebar--rail .faranou-nav-list > li > .faranou-nav-row > .faranou-nav-label { flex: 0 0 auto; }
+  .faranou-sidebar--rail .faranou-nav-list > li > .faranou-nav-row > :is(.faranou-nav-chevron, .faranou-nav-soon-badge) { display: none; }
+  .faranou-sidebar--rail .faranou-nav-list > li > .faranou-nav-row > .faranou-nav-group-dot { position: absolute; inset-block-start: .35rem; inset-inline-start: .35rem; }
+  .faranou-sidebar--rail .faranou-sidebar-footer { padding: .35rem; }
+  .faranou-sidebar--rail .faranou-sidebar-secure,
+  .faranou-sidebar--rail .faranou-sidebar-footer p { display: none; }
+  .faranou-sidebar--rail .faranou-sidebar-logout { margin-top: 0; }
+  .faranou-sidebar--rail .faranou-sidebar-logout span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+@media (max-width: 767px) {
+  .faranou-sidebar.faranou-sidebar--premium { width: min(280px, 86vw); flex-basis: min(280px, 86vw); }
+  .faranou-sidebar-toggle { display: none; }
+  .faranou-nav-chevron--side { transform: rotate(-90deg); }
+  .faranou-nav-section-toggle[aria-expanded="true"] .faranou-nav-chevron--side { transform: rotate(90deg); }
+  .faranou-flyout { padding-inline-start: 1rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-sidebar.faranou-sidebar--premium { transition: width 180ms ease, flex-basis 180ms ease, transform 180ms ease, visibility 0s linear 180ms; }
+  .faranou-sidebar.faranou-sidebar--premium.is-open { transition-delay: 0s; }
+  .faranou-nav-row,
+  .faranou-nav-leaf,
+  .faranou-nav-section-toggle { transition: background-color 150ms ease, box-shadow 150ms ease, color 150ms ease, transform 150ms ease; }
+  .faranou-nav-chevron { transition: transform 140ms ease; }
+  .faranou-sidebar-nav :is(a, button):is(.faranou-nav-row, .faranou-nav-leaf, .faranou-nav-section-toggle):is(:hover, :focus-visible) { transform: translateX(-3px); }
+}

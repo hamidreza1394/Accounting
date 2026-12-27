@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { openSystemMenu } from './test/sidebar';
+import { openSection, openSystemMenu } from './test/sidebar';
 // Preload the lazy create-form chunk (the same pattern the page-level test files use):
 // the first dynamic import in vitest compiles the whole module graph on the fly inside the
 // assertion window, which is host-speed dependent (the Linux e2e job and the Windows publish
@@ -75,6 +75,7 @@ describe('HR sidebar entries (company-scoped permissions)', () => {
   ] as const)('with only %s shows only its own entry', async (code, shown, hidden) => {
     stubAll({ codes: [code] });
     const nav = await openShell();
+    await openSection(userEvent.setup(), 'ساختار سازمانی', nav);
     expect(await within(nav).findByRole('link', shown)).toBeInTheDocument();
     for (const link of hidden) expect(within(nav).queryByRole('link', link)).toBeNull();
   });
@@ -89,6 +90,7 @@ describe('HR sidebar entries (company-scoped permissions)', () => {
   it('shows no HR entry to a member without HR permissions, but keeps the existing entries', async () => {
     stubAll({ codes: ['users.list'] });
     const nav = await openShell();
+    await openSection(userEvent.setup(), 'شرکت‌ها و عضویت‌ها', nav);
     expect(await within(nav).findByRole('link', { name: 'کاربران شرکت جاری' })).toBeInTheDocument();
     for (const label of hrLabels) expect(within(nav).queryByRole('link', { name: label })).toBeNull();
   });
@@ -96,6 +98,7 @@ describe('HR sidebar entries (company-scoped permissions)', () => {
   it('shows all three entries, with the right targets, to an installation administrator', async () => {
     stubAll({ installationAdmin: true });
     const nav = await openShell();
+    await openSection(userEvent.setup(), 'ساختار سازمانی', nav);
     expect(await within(nav).findByRole('link', unitsLink)).toHaveAttribute('href', '/app/hr/org/units');
     expect(within(nav).getByRole('link', positionsLink)).toHaveAttribute('href', '/app/hr/org/positions');
     expect(within(nav).queryByRole('link', employeesLink)).toBeNull();
@@ -144,11 +147,15 @@ describe('HR sidebar entries (company-scoped permissions)', () => {
     const user = userEvent.setup();
     stubAll({ codes: ['hr.organizational-units.list', 'hr.positions.list', 'hr.employees.list'] });
     const nav = await openShell();
+    await openSection(user, 'ساختار سازمانی', nav);
     await user.click(await within(nav).findByRole('link', unitsLink));
     expect(await screen.findByRole('heading', { level: 1, name: 'واحدهای سازمانی' })).toBeInTheDocument();
+    // Choosing a page closes the flyout; it is reopened to see the highlight and pick the next one.
+    await openSection(user, 'ساختار سازمانی', nav);
     expect(within(nav).getByRole('link', unitsLink)).toHaveAttribute('aria-current', 'page');
     await user.click(within(nav).getByRole('link', positionsLink));
     expect(await screen.findByRole('heading', { level: 1, name: 'سمت‌های سازمانی' })).toBeInTheDocument();
+    await openSection(user, 'ساختار سازمانی', nav);
     expect(within(nav).getByRole('link', positionsLink)).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', unitsLink)).not.toHaveAttribute('aria-current');
     // The employees list is deferred in the menu; its route is covered by 'HR routes' (deep link).
@@ -161,6 +168,7 @@ describe('HR sidebar entries (company-scoped permissions)', () => {
   ] as const)('keeps the entry active on the nested route %s', async (path, link) => {
     stubAll({ codes: ['hr.organizational-units.list', 'hr.positions.list', 'hr.employees.list'] });
     const nav = await openShell(path);
+    await openSection(userEvent.setup(), 'ساختار سازمانی', nav);
     expect(await within(nav).findByRole('link', link)).toHaveAttribute('aria-current', 'page');
   });
 });

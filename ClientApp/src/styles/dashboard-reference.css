@@ -385,25 +385,6 @@
 }
 .faranou-logout-button:hover { background: linear-gradient(145deg, #2a76ee, #0e4fbf); }
 
-.faranou-sidebar.faranou-sidebar--premium {
-  width: 280px;
-  flex-basis: 280px;
-  border-color: rgb(40 100 190 / .55);
-  background:
-    radial-gradient(ellipse at 100% 0%, rgb(40 120 230 / .3), transparent 45%),
-    linear-gradient(180deg, #0a2a5e 0%, #082350 55%, #071d44 100%);
-}
-.faranou-sidebar--premium .faranou-nav-list > li {
-  border-color: rgb(80 150 235 / .3);
-  background: linear-gradient(110deg, rgb(26 90 180 / .38), rgb(14 60 130 / .3));
-}
-.faranou-sidebar--premium .faranou-nav-row { min-height: 2.55rem; }
-.faranou-sidebar--premium .faranou-nav-active {
-  border-color: rgb(150 210 255 / .85);
-  background: linear-gradient(105deg, #1559c4 0%, #1b6fe0 55%, #1354b8 100%);
-  box-shadow: 0 0 14px rgb(70 160 255 / .55), inset 0 1px 0 rgb(255 255 255 / .35);
-}
-
 .faranou-tabbar {
   padding-block: .3rem .15rem;
   border-bottom: 0;
@@ -412,21 +393,6 @@
 }
 .faranou-tab-button { min-height: 2.1rem; }
 .faranou-tabbar-new { width: 2.1rem; }
-@media (max-width: 1023px) {
-  .faranou-sidebar.faranou-sidebar--premium { width: min(300px, 86vw); flex-basis: min(300px, 86vw); }
-}
-
-.faranou-sidebar--premium nav > p {
-  margin: 0 0 .5rem;
-  padding: .45rem .9rem;
-  border: 1px solid rgb(80 150 235 / .3);
-  border-radius: .85rem;
-  background: linear-gradient(110deg, rgb(26 90 180 / .3), rgb(14 60 130 / .25));
-  color: #fff;
-  font-size: .95rem;
-  font-weight: 800;
-  letter-spacing: 0;
-}
 
 @media (min-width: 1101px) {
   .faranou-context-choice { width: min(17.5rem, 32%); }
