@@ -2,7 +2,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutE
 import { Plus, X } from 'lucide-react';
 import { ParamsScope, TabLocationScope, matchPath, setTabTitleSink, titleSuffix, useRouterContext, type Route } from '@/lib/router';
 import type { AccessStatus, Permission } from '@/lib/permissions';
-import { formStatusLabel, problemSummary, tabBlockedMessage, tabStatus } from '@/lib/formGuard';
+import { formStatusLabel, problemSummary, tabBlockedMessage, tabSaveAndClose, tabStatus } from '@/lib/formGuard';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { copyPath, initialTabsState, tabLabel, tabsReducer, type TabsState, type WorkspaceTab } from '@/lib/workspaceTabs';
@@ -195,7 +195,14 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
     <WorkspaceTabsContext.Provider value={store}>
       {children}
       <TabContextJanitor contextKey={workspaceTabs ? contextKey : null} />
-      <TabCloseDialog tab={pendingClose} onDismiss={() => setPendingClose(null)} onConfirmClose={confirmPendingClose} />
+      <TabCloseDialog tab={pendingClose} onDismiss={() => setPendingClose(null)} onConfirmClose={confirmPendingClose}
+        onSaveAndClose={(tab, save) => {
+          setPendingClose(null);
+          // In front, so that what stops the save is seen.
+          store.activate(tab);
+          save();
+        }}
+      />
       <ConfirmDialog
         open={pendingMany !== null}
         title="بستن تب‌ها با تغییرات ذخیره‌نشده"
@@ -245,7 +252,7 @@ function TabContextJanitor({ contextKey }: { contextKey: string | null }) {
  * confirmed the loss), while `Saving` and `Error` are refused outright — only a resolved tab
  * may close (D-076).
  */
-function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab | null; onDismiss: () => void; onConfirmClose: () => void }) {
+function TabCloseDialog({ tab, onDismiss, onConfirmClose, onSaveAndClose }: { tab: WorkspaceTab | null; onDismiss: () => void; onConfirmClose: () => void; onSaveAndClose: (tab: WorkspaceTab, save: () => void) => void }) {
   const status = tab ? tabStatus(tab.key) : 'clean';
   const label = tab ? tabLabel(tab) : '';
   if (!tab || status === 'clean') {
@@ -256,9 +263,11 @@ function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab 
     return <ConfirmDialog open title="خطا" description={blocked} confirmVisible={false} cancelLabel="قبول" onConfirm={onDismiss} onCancel={onDismiss} />;
   }
   if (status === 'dirty') {
+    const save = tabSaveAndClose(tab.key);
     return (
       <ConfirmDialog
         open
+        extraAction={save ? { label: 'ذخیره و بستن', onClick: () => onSaveAndClose(tab, save) } : null}
         title="بستن تب با تغییرات ذخیره‌نشده"
         description={`${problemSummary() || 'این صفحه تغییرات ذخیره‌نشده دارد.'} با بستن «${label}» از دست می‌روند.`}
         confirmLabel="بستن تب و از دست دادن تغییرات"

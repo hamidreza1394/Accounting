@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { UnauthenticatedError } from '@/api/client';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
@@ -13,12 +13,12 @@ import {
   elementTypes,
   fieldKinds,
   inks,
-  loadPrintStore,
+  loadSharedPrintStore,
   pageSize,
   printLines,
   printPages,
   printScope,
-  savePrintStore,
+  saveSharedPrintStore,
   standardDoc,
   subscribePrint,
   type ElementType,
@@ -29,6 +29,7 @@ import {
   type PrintProfile,
   type PrintLayout,
   type PrintStore,
+  type SharedPrintStore,
 } from './printModel';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import './storage.css';
@@ -55,9 +56,36 @@ const tabs = [
 type Tab = (typeof tabs)[number][0];
 const maxPicture = 300 * 1024;
 
-export function PrintDesigner({ profile = centersPrint, companyName, periodTitle, userName, storageKey, onUnauthenticated }: PrintDesignerProps) {
+/** Loads the company's shared layouts before the designer starts, so that nothing is edited over an unread set. */
+export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesignerProps) {
+  const [shared, setShared] = useState<SharedPrintStore | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const { storageKey, onUnauthenticated } = props;
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    loadSharedPrintStore(storageKey, profile, controller.signal).then(
+      (next) => !controller.signal.aborted && setShared(next),
+      (reason: unknown) => {
+        if (controller.signal.aborted || (reason instanceof UnauthenticatedError && onUnauthenticated(reason))) return;
+        setError(profile.errors(reason, false)[0] ?? null);
+      },
+    );
+    return () => controller.abort();
+    // The session callback is a new function on each render of the route and must not reload the layouts.
+  }, [attempt, storageKey, profile]);
+
+  if (error) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  if (!shared) return <LoadingState label="در حال آماده‌سازی چاپ…" />;
+  return <Designer {...props} profile={profile} shared={shared} />;
+}
+
+function Designer({ profile, shared, companyName, periodTitle, userName, onUnauthenticated }: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore }) {
   const navigate = useNavigate();
-  const [store, setStore] = useState<PrintStore>(() => loadPrintStore(storageKey, profile));
+  const [store, setStore] = useState<PrintStore>(shared.store);
+  const version = useRef(shared.rowVersion);
+  const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
   const [past, setPast] = useState<PrintDoc[]>([]);
   const [future, setFuture] = useState<PrintDoc[]>([]);
@@ -65,7 +93,7 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(shared.unshared ? 'قالب‌های این مرورگر هنوز برای شرکت ذخیره نشده‌اند؛ «ذخیرهٔ قالب» را بزنید.' : '');
   const [data, setData] = useState<PrintCells[] | null>(null);
   const [recordId, setRecordId] = useState<string | null>(printScope(profile.kind).recordId);
   const [card, setCard] = useState<CardData | null>(null);
@@ -75,9 +103,9 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [copies, setCopies] = useState(1);
   const [job, setJob] = useState<{ layouts: PrintLayout[]; copies: number } | null>(null);
-  // Layouts live only in this browser after «ذخیرهٔ قالب», so unsaved work is guarded like any form.
+  // Layouts reach the company only through «ذخیرهٔ قالب», so unsaved work is guarded like any form.
   const [kept, setKept] = useState(() => JSON.stringify(store));
-  useFormGuard({ dirty: JSON.stringify(store) !== kept, saving: false, title: 'طراحی چاپ' });
+  useFormGuard({ dirty: JSON.stringify(store) !== kept, saving, title: 'طراحی چاپ' });
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
   useEffect(() => {
@@ -194,6 +222,28 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
     }
     setStore((s) => ({ ...s, layouts: rest, defaultId: s.defaultId === id ? rest[0]!.id : s.defaultId }));
     if (id === current) open(rest[0]!.id);
+  };
+
+  const saveLayouts = () => {
+    const sent = store;
+    setSaving(true);
+    saveSharedPrintStore(profile, sent, version.current).then(
+      (next) => {
+        version.current = next;
+        setKept(JSON.stringify(sent));
+        setSaving(false);
+        setMessage('قالب‌ها برای همهٔ کاربران شرکت ذخیره شد.');
+      },
+      (reason: unknown) => {
+        setSaving(false);
+        if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
+        setMessage(
+          reason instanceof ApiError && reason.problemCode === 'inventory_print_template_changed'
+            ? 'کاربر دیگری قالب‌های چاپ را تغییر داده است؛ برای دیدن آن، صفحه را تازه کنید.'
+            : (profile.errors(reason, true)[0] ?? 'ذخیره نشد.'),
+        );
+      },
+    );
   };
 
   const { width, height } = pageSize(doc);
@@ -370,15 +420,7 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
           ＋
         </button>
         <span className="sep" />
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => {
-            const written = savePrintStore(storageKey, store);
-            if (written) setKept(JSON.stringify(store));
-            setMessage(written ? 'قالب‌ها در همین مرورگر ذخیره شد.' : 'ذخیره نشد؛ حافظهٔ مرورگر پر یا بسته است.');
-          }}
-        >
+        <button type="button" className="btn ghost" disabled={saving} onClick={saveLayouts}>
           ذخیرهٔ قالب
         </button>
         <button type="button" className="btn gold" onClick={startPrint}>

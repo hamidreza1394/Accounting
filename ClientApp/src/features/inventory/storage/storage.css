@@ -359,3 +359,10 @@
 }
 @media (max-width: 700px) { .sc .hd .quick { width: 100%; } .sc .hd .quick .in { width: 100%; } }
 }
+
+@layer components {
+  .sc .stale table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+  .sc .stale th,
+  .sc .stale td { border: 1px solid var(--color-line); padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
+  .sc .stale thead th { background: var(--sc-soft); }
+}

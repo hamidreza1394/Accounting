@@ -221,8 +221,14 @@ describe('StorageCentersPage', () => {
 });
 
 describe('PrintDesigner', () => {
+  let api: ReturnType<typeof stubApi>;
   const designer = async () => {
-    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: list } });
+    api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: null } },
+      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: 'AAAAAAAAB9E=' } },
+    });
     inRouter(<PrintDesigner companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />);
     await screen.findByRole('heading', { name: 'طراحی چاپ' });
   };
@@ -240,7 +246,9 @@ describe('PrintDesigner', () => {
     await userEvent.keyboard('{ArrowLeft}');
     expect(screen.getByRole('button', { name: /متن دلخواه؛/ }).style.left).not.toBe(left);
     await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
-    expect(window.localStorage.getItem('test:list:print')).toContain('متن دلخواه');
+    await screen.findByText('قالب‌ها برای همهٔ کاربران شرکت ذخیره شد.');
+    const put = api.mock.calls.find(([, init]) => init?.method === 'PUT')!;
+    expect(String(put[1]!.body)).toContain('متن دلخواه');
   });
 
   it('manages several layouts and prints the chosen ones', async () => {

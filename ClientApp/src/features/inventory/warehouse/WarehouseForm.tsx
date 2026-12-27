@@ -6,6 +6,8 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { StaleChanges } from '../storage/StaleChanges';
+import type { CenterStatus } from '../storage/api';
 import { DiscardDialog } from '../storage/DiscardDialog';
 import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
@@ -147,7 +149,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const [unsentChat, setUnsentChat] = useState(false);
   const [unsentNote, setUnsentNote] = useState(false);
   const [discardFor, setDiscardFor] = useState<After | null>(null);
-  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
+  // The save lives below the loading states, which hooks must not follow.
+  const saveAndClose = useRef<() => void>(() => {});
+  const onSaveAndClose = useCallback(() => saveAndClose.current(), []);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage, onSaveAndClose });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -436,6 +441,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       if (after === 'stay' && !tabs) return;
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
+  saveAndClose.current = () => void save('close');
 
   const confirmDelete = () =>
     run(async () => {
@@ -567,7 +573,28 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       ) : null}
       {stale === 'changed' ? (
         <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>بارگذاری نسخهٔ تازه</Button>}>
-          این انبار بعد از باز شدن این تب، در جای دیگری تغییر کرده است.
+          این انبار بعد از باز شدن این تب، در جای دیگری تغییر کرده است و تغییر شما ذخیره نشد.
+          <StaleChanges
+            mine={draft}
+            load={async () => draftOf(await loadWarehouse(warehouseId ?? detail?.id ?? ''))}
+            fields={[
+              ['code', 'کد'],
+              ['name', 'نام'],
+              ['status', 'وضعیت', (value) => statusLabel[value as CenterStatus]],
+              ['statusReason', 'دلیل وضعیت'],
+              ['type', 'نوع انبار', (value) => options.types.find((item) => item.key === value)?.title ?? '—'],
+              ['storageCenterId', 'مرکز نگهداری', (value) => options.centers.find((item) => item.id === value)?.name ?? '—'],
+              ['gln', 'GLN'],
+              ['externalCode', 'کد خارجی'],
+              ['startDate', 'تاریخ شروع'],
+              ['sellable', 'قابل فروش'],
+              ['tafsiliCode', 'کد تفصیلی'],
+              ['tafsiliTitle', 'عنوان تفصیلی'],
+              ['items', 'کالاها'],
+              ['notes', 'یادداشت‌ها'],
+              ['messages', 'پیام‌ها'],
+            ]}
+          />
         </Alert>
       ) : null}
       {stale === 'gone' ? (

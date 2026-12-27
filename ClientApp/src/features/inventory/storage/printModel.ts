@@ -1,3 +1,4 @@
+import { getJson, sendJson } from '@/api/client';
 import type { CenterStatus } from './api';
 import { fa, latinDigits } from './formModel';
 
@@ -161,32 +162,53 @@ function readDoc(value: unknown, profile: PrintProfile): PrintDoc {
   return result;
 }
 
-/** Print layouts live in this browser; they hold presentation settings and chosen pictures, no records. */
-export function loadPrintStore(key: string, profile: PrintProfile): PrintStore {
+/** A stored set of layouts, checked field by field; `null` when it holds none that can be used. */
+function readStore(value: unknown, profile: PrintProfile): PrintStore | null {
+  const stored = value as Partial<PrintStore> | null;
+  if (!stored || !Array.isArray(stored.layouts)) return null;
+  const layouts = stored.layouts
+    .filter((l) => typeof l?.id === 'string' && typeof l.name === 'string')
+    .map((l) => ({ id: l.id, name: l.name, doc: readDoc(l.doc, profile) }));
+  if (layouts.length === 0) return null;
+  return {
+    layouts,
+    defaultId: layouts.some((l) => l.id === stored.defaultId) ? String(stored.defaultId) : layouts[0]!.id,
+    logo: typeof stored.logo === 'string' && stored.logo.startsWith('data:image/') ? stored.logo : '',
+  };
+}
+
+/** Layouts that an earlier version kept in this browser only. */
+function browserStore(key: string, profile: PrintProfile): PrintStore | null {
   try {
-    const stored = JSON.parse(window.localStorage.getItem(`${key}:print`) ?? 'null') as Partial<PrintStore> | null;
-    if (!stored || !Array.isArray(stored.layouts) || stored.layouts.length === 0) return profile.standardStore();
-    const layouts = stored.layouts
-      .filter((l) => typeof l?.id === 'string' && typeof l.name === 'string')
-      .map((l) => ({ id: l.id, name: l.name, doc: readDoc(l.doc, profile) }));
-    if (layouts.length === 0) return profile.standardStore();
-    return {
-      layouts,
-      defaultId: layouts.some((l) => l.id === stored.defaultId) ? String(stored.defaultId) : layouts[0]!.id,
-      logo: typeof stored.logo === 'string' && stored.logo.startsWith('data:image/') ? stored.logo : '',
-    };
+    return readStore(JSON.parse(window.localStorage.getItem(`${key}:print`) ?? 'null'), profile);
   } catch {
-    return profile.standardStore();
+    return null;
   }
 }
 
-export function savePrintStore(key: string, store: PrintStore): boolean {
-  try {
-    window.localStorage.setItem(`${key}:print`, JSON.stringify(store));
-    return true;
-  } catch {
-    return false;
-  }
+const templatePaths: Record<PrintKindId, string> = {
+  centers: '/inventory/storage-centers/print-templates',
+  warehouses: '/inventory/warehouses/print-templates',
+  units: '/inventory/units/print-templates',
+};
+
+/** The company's layouts and the version to save over; `unshared` marks layouts found only in this browser. */
+export type SharedPrintStore = { store: PrintStore; rowVersion: string | null; unshared: boolean };
+
+const readVersion = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+export async function loadSharedPrintStore(key: string, profile: PrintProfile, signal?: AbortSignal): Promise<SharedPrintStore> {
+  const body = (await getJson(templatePaths[profile.kind], signal)) as { content?: unknown; rowVersion?: unknown } | null;
+  const saved = readStore(body?.content, profile);
+  const local = saved ? null : browserStore(key, profile);
+  return { store: saved ?? local ?? profile.standardStore(), rowVersion: readVersion(body?.rowVersion), unshared: local !== null };
+}
+
+/** Saves the layouts for the whole company; returns the new version. */
+export async function saveSharedPrintStore(profile: PrintProfile, store: PrintStore, rowVersion: string | null): Promise<string | null> {
+  const response = await sendJson('PUT', templatePaths[profile.kind], { content: store, rowVersion });
+  const body = (await response.json()) as { rowVersion?: unknown };
+  return readVersion(body.rowVersion);
 }
 
 /** What a list asked to print: its filtered rows, a layout and a picked record. In memory only. */

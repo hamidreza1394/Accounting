@@ -6,6 +6,8 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { StaleChanges } from '../storage/StaleChanges';
+import type { CenterStatus } from '../storage/api';
 import { DiscardDialog } from '../storage/DiscardDialog';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel } from '../storage/api';
@@ -211,7 +213,10 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [unsentChat, setUnsentChat] = useState(false);
   const [unsentNote, setUnsentNote] = useState(false);
   const [discardFor, setDiscardFor] = useState<After | null>(null);
-  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title });
+  // The save lives below the loading states, which hooks must not follow.
+  const saveAndClose = useRef<() => void>(() => {});
+  const onSaveAndClose = useCallback(() => saveAndClose.current(), []);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, onSaveAndClose });
 
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
@@ -570,6 +575,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       if (after === 'stay' && !tabs) return;
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
+  saveAndClose.current = () => void save('close');
 
   const confirmDelete = () =>
     run(async () => {
@@ -671,6 +677,19 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       {stale === 'changed' ? (
         <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>{unitText.loadFresh}</Button>}>
           {unitText.changedElsewhere}
+          <StaleChanges
+            mine={draft}
+            load={async () => draftOf(await loadUnit(unitId ?? detail?.id ?? ''))}
+            fields={[
+              ['name', unitText.name],
+              ['shortName', 'نام کوتاه'],
+              ['dimension', unitText.dimension, (value) => options.dimensions.find((item) => item.key === value)?.title ?? '—'],
+              ['status', 'وضعیت', (value) => statusLabel[value as CenterStatus]],
+              ['statusReason', 'دلیل وضعیت'],
+              ['notes', 'یادداشت‌ها'],
+              ['messages', 'پیام‌ها'],
+            ]}
+          />
         </Alert>
       ) : null}
       {stale === 'gone' ? (

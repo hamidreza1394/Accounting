@@ -70,6 +70,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyOrganizationalUnit> CompanyOrganizationalUnits { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyPosition> CompanyPositions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryCodingSettings> InventoryCodingSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryPrintTemplate> InventoryPrintTemplates { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryRegion> InventoryRegions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenter> StorageCenters { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDock> StorageCenterDocks { get; set; }

@@ -6,6 +6,8 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { StaleChanges } from './StaleChanges';
+import type { CenterStatus } from './api';
 import { DiscardDialog } from './DiscardDialog';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import {
@@ -109,7 +111,10 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const [unsentChat, setUnsentChat] = useState(false);
   const [unsentNote, setUnsentNote] = useState(false);
   const [discardFor, setDiscardFor] = useState<After | null>(null);
-  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage });
+  // The save lives below the loading states, which hooks must not follow.
+  const saveAndClose = useRef<() => void>(() => {});
+  const onSaveAndClose = useCallback(() => saveAndClose.current(), []);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, blockedMessage: incompleteMessage, onSaveAndClose });
 
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
@@ -427,6 +432,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       if (after === 'stay' && !tabs) return;
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
+  saveAndClose.current = () => void save('close');
 
   const confirmDelete = () =>
     run(async () => {
@@ -564,6 +570,27 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       {stale === 'changed' ? (
         <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>بارگذاری نسخهٔ تازه</Button>}>
           این مرکز بعد از باز شدن این تب، در جای دیگری تغییر کرده است و تغییر شما ذخیره نشد.
+          <StaleChanges
+            mine={draft}
+            load={async () => draftOf(await loadCenter(centerId ?? detail?.id ?? ''))}
+            fields={[
+              ['code', 'کد'],
+              ['name', 'نام'],
+              ['status', 'وضعیت', (value) => statusLabel[value as CenterStatus]],
+              ['statusReason', 'دلیل وضعیت'],
+              ['regionId', 'بخش', (value) => regionTree(options.regions).find((item) => item.id === value)?.name ?? '—'],
+              ['keeperName', 'انباردار'],
+              ['phone', 'تلفن'],
+              ['postalCode', 'کد پستی'],
+              ['address', 'نشانی'],
+              ['tafsiliCode', 'کد تفصیلی'],
+              ['tafsiliTitle', 'عنوان تفصیلی'],
+              ['warehouseIds', 'انبارهای مرکز'],
+              ['docks', 'بارانداز‌ها'],
+              ['notes', 'یادداشت‌ها'],
+              ['messages', 'پیام‌ها'],
+            ]}
+          />
         </Alert>
       ) : null}
       {stale === 'gone' ? (
