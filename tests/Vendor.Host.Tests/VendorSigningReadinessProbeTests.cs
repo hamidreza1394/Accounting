@@ -11,13 +11,13 @@ public sealed class VendorSigningReadinessProbeTests
 {
     private const string KeyId = "probe-key-v1";
 
-    private sealed class Signer(Func<byte[], Task<LicenseSigningResult>> sign)
+    private sealed class Signer(Func<byte[], CancellationToken, Task<LicenseSigningResult>> sign)
     {
-        public ValueTask<LicenseSigningResult> Sign(ReadOnlyMemory<byte> payload, CancellationToken _) =>
-            new(sign(payload.ToArray()));
+        public ValueTask<LicenseSigningResult> Sign(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken) =>
+            new(sign(payload.ToArray(), cancellationToken));
     }
 
-    private static Signer Software(ECDsa key) => new(payload => Task.FromResult(LicenseSigningResult.Success(
+    private static Signer Software(ECDsa key) => new((payload, _) => Task.FromResult(LicenseSigningResult.Success(
         KeyId, LicenseAlgorithms.EcdsaP256Sha256,
         key.SignData(payload, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))));
 
@@ -46,7 +46,7 @@ public sealed class VendorSigningReadinessProbeTests
     public async Task MissingOrInaccessibleKeyIsNotReady(bool missing)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var signer = new Signer(_ => Task.FromResult(missing ? LicenseSigningResult.Unavailable() : LicenseSigningResult.Failed()));
+        var signer = new Signer((_, _) => Task.FromResult(missing ? LicenseSigningResult.Unavailable() : LicenseSigningResult.Failed()));
         Assert.Equal(VendorSigningProbeOutcome.KeyUnavailable, await ProbeAsync(signer, Trust(key)));
     }
 
@@ -64,11 +64,26 @@ public sealed class VendorSigningReadinessProbeTests
     [Fact]
     public async Task ThrowingAndStalledSignersAreTemporaryFailures()
     {
-        var throwing = new Signer(_ => throw new CryptographicException("provider gone"));
+        var throwing = new Signer((_, _) => throw new CryptographicException("provider gone"));
         Assert.Equal(VendorSigningProbeOutcome.TemporaryFailure, await ProbeAsync(throwing, Trust(null)));
-        var stalled = new Signer(_ => new TaskCompletionSource<LicenseSigningResult>().Task);
+        var stalled = new Signer((_, _) => new TaskCompletionSource<LicenseSigningResult>().Task);
         Assert.Equal(VendorSigningProbeOutcome.TemporaryFailure,
             await ProbeAsync(stalled, Trust(null), TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Fact]
+    public async Task TimeoutCancelsTheQueuedSigningOperation()
+    {
+        var cancellationObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signer = new Signer((_, cancellationToken) =>
+        {
+            cancellationToken.Register(() => cancellationObserved.TrySetResult());
+            return new TaskCompletionSource<LicenseSigningResult>().Task;
+        });
+
+        Assert.Equal(VendorSigningProbeOutcome.TemporaryFailure,
+            await ProbeAsync(signer, Trust(null), TimeSpan.FromMilliseconds(50)));
+        await cancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
     }
 
     [Fact]
