@@ -7,13 +7,13 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
 import { DiscardDialog } from './DiscardDialog';
-import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import {
   addWarehouse,
   contextChangedMessage,
   deleteCenter,
   loadCenter,
+  loadCenters,
   loadHistory,
   loadOptions,
   newUploadId,
@@ -27,12 +27,12 @@ import {
   type CenterOptions,
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
-import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode, requiredTotal, statusChoices } from './formModel';
+import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode, statusChoices } from './formModel';
 import { TabList } from './formParts';
 import { statusActions, Toolbar } from './Toolbar';
 import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
-import { Icon } from './icons';
 import { MainTab } from './MainTab';
+import { OpenPicker } from './OpenPicker';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
 import { requestPrint } from './printModel';
@@ -121,6 +121,17 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     setOptions(next);
     return true;
   }, []);
+
+  const [picking, setPicking] = useState(false);
+  const closePicker = useCallback(() => setPicking(false), []);
+  /** Reads the lists again without touching what is typed in the form. */
+  const reloadOptions = () => {
+    void loadOptions()
+      .then(adopt)
+      .catch((error: unknown) => {
+        if (!(error instanceof UnauthenticatedError && onUnauthenticated(error))) setMessage('بارگذاری مجدد انجام نشد.');
+      });
+  };
 
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
@@ -447,7 +458,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
   const region = regionTree(options.regions).find((item) => item.id === draft.regionId);
   const historyCount = history.entries?.reduce((sum, entry) => sum + entry.changes.length, 0) ?? 0;
-  const last = history.entries?.[0];
   const hasDependents =
     detail !== null &&
     (detail.warehouseIds.length > 0 || detail.docks.length > 0 || detail.tafsiliCode !== '' || detail.tafsiliTitle !== '' ||
@@ -527,11 +537,24 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           <div className="flex-1" />
           {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
         </div>
-        <div className="bar">
+        <div className="bar anchor">
+          {picking ? (
+            <OpenPicker
+              label="مراکز نگهداری"
+              load={async (signal) => (await loadCenters(signal)).items}
+              onOpen={(id) => {
+                setPicking(false);
+                navigate(`${centersRoute}/${id}`);
+              }}
+              onNew={canCreate && allowsWrites ? () => navigate(`${centersRoute}/new`) : undefined}
+              onClose={closePicker}
+            />
+          ) : null}
           <Toolbar
             kind="form"
             label="عملیات فرم"
             actions={{
+              open: { run: () => setPicking(true) },
               new: { run: () => navigate(`${centersRoute}/new`), disabled: centerId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: askDelete, disabled: !centerId || !canDelete || !allowsWrites || busy || stale !== null },
@@ -558,8 +581,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         </div>
       </div>
 
-      <div className="layout">
-        <section className="panel min-h-[640px] min-w-0 flex-1">
+      <div className="flex flex-col">
+        <section className="panel min-h-[640px] min-w-0">
           <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
           <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
             <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
@@ -575,6 +598,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                   change={change}
                   notify={setMessage}
                   createWarehouse={createWarehouse}
+                  openRegions={() => navigate('/inventory/regions')}
+                  reloadOptions={reloadOptions}
                 />
               ) : null}
               {tab === 'log' ? <StatusLogTab history={newRecordHistory} /> : null}
@@ -602,57 +627,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           </div>
         </section>
 
-        <aside className="panel rail" aria-label="خلاصهٔ مرکز">
-          <div>
-            {missing.length === 0 ? (
-              <span className="flex items-center gap-2 font-bold text-[var(--sc-ok)]">
-                <Icon name="tick" stroke={2} />
-                اطلاعات ضروری کامل است
-              </span>
-            ) : (
-              <>
-                <b>
-                  {fa(requiredTotal - missing.length)} از {fa(requiredTotal)} مورد از موارد ضروری
-                </b>
-                <progress className="progress" max={requiredTotal} value={requiredTotal - missing.length} aria-label="تکمیل موارد ضروری" />
-                {missing.map((label) => (
-                  <span key={label} className="text-xs text-[var(--sc-warn)]">
-                    {label} وارد نشده
-                  </span>
-                ))}
-              </>
-            )}
-          </div>
-          <div>
-            <small>موجودی کالا</small>
-            <b>{usedWarehouseIds.length > 0 ? 'دارای موجودی یا سند' : 'بدون موجودی'}</b>
-          </div>
-          <div>
-            <small>آخرین تغییر</small>
-            <span className="text-xs">{last ? `تغییر ${last.changes[0]?.field ?? ''}` : centerId ? 'تغییری ثبت نشده' : 'هنوز ذخیره نشده'}</span>
-            {last ? (
-              <small>
-                {last.userName}، {formatDateTime(last.occurredAtUtc)}
-              </small>
-            ) : null}
-          </div>
-          <div>
-            <b className="text-xs">طول کد مرکز نگهداری</b>
-            <div className="rounded-lg bg-[var(--sc-soft)] px-2.5 py-1.5">
-              {options.codeLengthLocked ? '🔒 ' : ''}
-              {fa(options.codeLength)} رقم
-              <div className="text-[11px] text-[var(--sc-muted)]">
-                {options.codeLengthLocked ? 'قفل است، چون مرکز نگهداری تعریف شده.' : 'بعد از ذخیرهٔ اولین مرکز دیگر تغییر نمی‌کند.'}{' '}
-                {fa(options.centers.length)} از {fa(10 ** options.codeLength - 1)} کد استفاده شده.
-              </div>
-              {options.codeLengthLocked ? null : (
-                <button type="button" className="tb text-[var(--sc-teal)]" onClick={() => navigate('/inventory/settings')}>
-                  تغییر در تنظیمات انبار
-                </button>
-              )}
-            </div>
-          </div>
-        </aside>
       </div>
 
       <p role="status" className={message ? 'text-[var(--sc-danger)]' : saved ? 'font-semibold text-[var(--sc-ok)]' : 'sr-only'}>

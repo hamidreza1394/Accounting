@@ -56,10 +56,11 @@ async function fillAndPress(button: string) {
     </AppShell>,
   );
   const user = userEvent.setup();
-  await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r1');
-  await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-  await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'نشانی');
+  await user.type(await screen.findByRole('textbox', { name: 'نام' }), 'مرکز تهران');
+  await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+    await user.click(screen.getByRole('option', { name: 'تهران' }));
+  await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+  await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'نشانی');
   await user.click(screen.getByRole('button', { name: button }));
 }
 
@@ -93,7 +94,7 @@ describe('storage center tabs', () => {
     await fillAndPress('ذخیره و جدید');
 
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
-    expect((screen.getByRole('textbox', { name: 'نام *' }) as HTMLInputElement).value).toBe('');
+    expect((screen.getByRole('textbox', { name: 'نام' }) as HTMLInputElement).value).toBe('');
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
   });
 

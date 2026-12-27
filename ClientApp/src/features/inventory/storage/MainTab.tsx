@@ -2,9 +2,9 @@ import { useId, useState } from 'react';
 import type { CenterDraft, CenterOptions, Dock, DockPair } from './api';
 import { dockProblem, fa, latinDigits, nextCode, pairProblem, phoneMessage, postalMessage } from './formModel';
 import { EditGrid } from './EditGrid';
-import { Section, TabList } from './formParts';
+import { TabList } from './formParts';
 import { Icon } from './icons';
-import { regionTree } from './regionTree';
+import { RegionCombo, SpriteIcon } from './RegionCombo';
 
 export type MainTabProps = {
   draft: CenterDraft;
@@ -17,13 +17,15 @@ export type MainTabProps = {
   change: (patch: Partial<CenterDraft>) => void;
   notify: (message: string) => void;
   createWarehouse: (name: string) => Promise<boolean>;
+  openRegions: () => void;
+  reloadOptions: () => void;
 };
 
 type Sub = 'docks' | 'stores' | 'pairs';
 let dockSequence = 0;
 
 export function MainTab(props: MainTabProps) {
-  const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canCreate, change, createWarehouse } = props;
+  const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canCreate, change, createWarehouse, openRegions, reloadOptions } = props;
   const [sub, setSub] = useState<Sub>('docks');
   const tabsId = useId();
   const [newStore, setNewStore] = useState('');
@@ -60,112 +62,95 @@ export function MainTab(props: MainTabProps) {
 
   return (
     <div>
-      <Section
-        title="مشخصات مرکز"
-        note={codeLocked ? 'کدِ مرکزی که به انبار وصل است تغییر نمی‌کند.' : 'کد را سیستم پیشنهاد می‌دهد و می‌توانید تغییرش دهید.'}
-      >
-        <div className="g12">
-          <div className="col-span-3 flex flex-col gap-[3px]">
-            <label className="l" htmlFor={codeId}>
-              کد *
-            </label>
-            <div className="flex gap-1.5">
-              <input
-                id={codeId}
-                className="in flex-1"
-                dir="ltr"
-                inputMode="numeric"
-                maxLength={options.codeLength}
-                aria-invalid={!codeLocked && codeMessage !== ''}
-                readOnly={codeLocked}
-                value={draft.code}
-                onChange={(event) => change({ code: latinDigits(event.target.value).replace(/\D/g, '').slice(0, options.codeLength) })}
-                onBlur={() => {
-                  if (!codeLocked && draft.code && draft.code.length < options.codeLength)
-                    change({ code: draft.code.padStart(options.codeLength, '0') });
-                }}
-              />
-              <button
-                type="button"
-                className="btn"
-                title="کد خودکار"
-                aria-label="کد خودکار"
-                disabled={codeLocked}
-                onClick={() => change({ code: nextCode(others.map((center) => center.code), options.codeLength) ?? '' })}
-              >
-                <Icon name="reload" size={16} />
+      <div className="fgrid">
+        <div className="fl">
+          <label className="req" htmlFor={codeId}>
+            کد
+          </label>
+          <div className="flex min-w-0 gap-1.5">
+            <input
+              id={codeId}
+              className="in flex-1"
+              dir="ltr"
+              inputMode="numeric"
+              maxLength={options.codeLength}
+              aria-invalid={!codeLocked && codeMessage !== ''}
+              aria-required
+              readOnly={codeLocked}
+              title={codeLocked ? 'کدِ مرکزی که به انبار وصل است تغییر نمی‌کند.' : undefined}
+              value={draft.code}
+              onChange={(event) => change({ code: latinDigits(event.target.value).replace(/\D/g, '').slice(0, options.codeLength) })}
+              onBlur={() => {
+                if (!codeLocked && draft.code && draft.code.length < options.codeLength) change({ code: draft.code.padStart(options.codeLength, '0') });
+              }}
+            />
+            {codeLocked ? (
+              <span className="btn" role="img" aria-label="قفل: متصل به انبار" title="قفل: متصل به انبار">
+                <Icon name="lock" size={16} />
+              </span>
+            ) : (
+              <button type="button" className="btn" title="کد پیشنهادی" aria-label="کد پیشنهادی" onClick={() => change({ code: nextCode(others.map((center) => center.code), options.codeLength) ?? '' })}>
+                <SpriteIcon id="reload" />
               </button>
-            </div>
-            <span role="status" className={!codeLocked && codeMessage ? 'text-[11px] text-[var(--sc-danger)]' : 'text-[11px] text-[var(--sc-muted)]'}>
-              {codeLocked ? 'قفل: متصل به انبار' : codeMessage || `${fa(options.codeLength)} رقمی، طبق تنظیمات انبار`}
-            </span>
+            )}
           </div>
-          <div className="col-span-5 flex flex-col gap-[3px]">
-            <label className="l">
-              نام *
-              <input className="in" maxLength={200} aria-invalid={nameMessage !== ''} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
-            </label>
-            <span role="status" className="text-[11px] text-[var(--sc-danger)]">
-              {nameMessage}
-            </span>
-          </div>
-          <label className="l col-span-4">
-            مسئول مرکز (پیشنهادی)
-            <input className="in" maxLength={200} value={draft.keeperName} onChange={(event) => change({ keeperName: event.target.value })} />
-          </label>
-          <div className="col-span-12 flex flex-col gap-[5px] empty:hidden">
-            {draft.status === 'suspended' ? <span className="text-[11px] text-[var(--sc-warn)]">مرکز معلق در سند جدید انتخاب نمی‌شود.</span> : null}
-            {hasStock ? <span className="text-[11px] text-[var(--sc-warn)]">تا وقتی موجودی صفر نشده، غیرفعال کردن ممکن نیست.</span> : null}
-            {draft.status !== savedStatus && draft.status !== 'active' ? (
-              <label className="l">
-                دلیل تغییر وضعیت *
-                <input className="in" maxLength={500} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
-              </label>
-            ) : null}
-          </div>
+          <span role="status">{codeLocked ? '' : codeMessage}</span>
         </div>
-      </Section>
-
-      <Section title="موقعیت و تماس" note="این اطلاعات در چاپ شناسنامه و حواله‌ها می‌آید.">
-        <div className="g12">
-          <label className="l col-span-12">
-            بخش *
-            <select className="in" value={draft.regionId ?? ''} onChange={(event) => change({ regionId: event.target.value || null })}>
-              <option value="">انتخاب بخش</option>
-              {regionTree(options.regions).map((region) => (
-                <option key={region.id} value={region.id}>
-                  {region.path.replaceAll(' / ', ' ‹ ')}
-                </option>
-              ))}
-            </select>
+        <div className="fl">
+          <label className="req" htmlFor={`${codeId}-name`}>
+            نام
           </label>
-          <div className="col-span-7 flex flex-col gap-[3px]">
-            <label className="l">
-              تلفن *
-              <input className="in" dir="ltr" inputMode="tel" value={draft.phone} onChange={(event) => change({ phone: event.target.value })} />
-            </label>
-            <span role="status" className="text-[11px] text-[var(--sc-danger)]">
-              {phoneMessage(draft.phone)}
-            </span>
-          </div>
-          <div className="col-span-5 flex flex-col gap-[3px]">
-            <label className="l">
-              کد پستی
-              <input className="in" dir="ltr" inputMode="numeric" value={draft.postalCode} onChange={(event) => change({ postalCode: event.target.value })} />
-            </label>
-            <span role="status" className="text-[11px] text-[var(--sc-danger)]">
-              {postalMessage(draft.postalCode)}
-            </span>
-          </div>
-          <label className="l col-span-12">
-            آدرس *
-            <textarea className="in h-16 py-2" maxLength={1000} value={draft.address} onChange={(event) => change({ address: event.target.value })} />
-          </label>
+          <input id={`${codeId}-name`} className="in" maxLength={200} aria-required aria-invalid={nameMessage !== ''} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+          <span role="status">{nameMessage}</span>
         </div>
-      </Section>
+        <div className="fl">
+          <span className="req text-[12.5px] font-semibold" id={`${codeId}-region`}>
+            بخش
+          </span>
+          <RegionCombo
+            labelId={`${codeId}-region`}
+            regions={options.regions}
+            value={draft.regionId}
+            onChange={(regionId) => change({ regionId })}
+            onOpenRegions={openRegions}
+            onReload={reloadOptions}
+          />
+        </div>
+        <div className="fl">
+          <label className="req" htmlFor={`${codeId}-phone`}>
+            تلفن
+          </label>
+          <input id={`${codeId}-phone`} className="in" dir="ltr" inputMode="tel" aria-required value={draft.phone} onChange={(event) => change({ phone: event.target.value })} />
+          <span role="status">{phoneMessage(draft.phone)}</span>
+        </div>
+        <div className="fl">
+          <label htmlFor={`${codeId}-keeper`}>مسئول مرکز</label>
+          <input id={`${codeId}-keeper`} className="in" maxLength={200} value={draft.keeperName} onChange={(event) => change({ keeperName: event.target.value })} />
+        </div>
+        <div className="fl">
+          <label htmlFor={`${codeId}-postal`}>کد پستی</label>
+          <input id={`${codeId}-postal`} className="in" dir="ltr" inputMode="numeric" value={draft.postalCode} onChange={(event) => change({ postalCode: event.target.value })} />
+          <span role="status">{postalMessage(draft.postalCode)}</span>
+        </div>
+        <div className="fl full">
+          <label className="req" htmlFor={`${codeId}-address`}>
+            آدرس
+          </label>
+          <textarea id={`${codeId}-address`} className="in h-20 py-2" maxLength={1000} aria-required value={draft.address} onChange={(event) => change({ address: event.target.value })} />
+        </div>
+        {draft.status !== savedStatus && draft.status !== 'active' ? (
+          <div className="fl full">
+            <label className="req" htmlFor={`${codeId}-reason`}>
+              دلیل تغییر وضعیت
+            </label>
+            <input id={`${codeId}-reason`} className="in" maxLength={500} aria-required value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
+            {draft.status === 'suspended' ? <span className="note-line">مرکز معلق در سند جدید انتخاب نمی‌شود.</span> : null}
+          </div>
+        ) : null}
+        {hasStock ? <p className="note-line full">تا وقتی موجودی صفر نشده، غیرفعال کردن ممکن نیست.</p> : null}
+      </div>
 
-      <Section title="انبار و جایگاه" note="اختیاری است و بعداً هم می‌شود تکمیلش کرد.">
-        <div className="flex min-w-0 flex-col gap-2.5">
+      <section aria-label="انبار و جایگاه" className="mt-4 flex min-w-0 flex-col gap-2.5">
           <TabList<Sub>
             idBase={tabsId}
             label="انبار و جایگاه"
@@ -349,8 +334,7 @@ export function MainTab(props: MainTabProps) {
               />
             ) : null}
           </div>
-        </div>
-      </Section>
+      </section>
     </div>
   );
 }

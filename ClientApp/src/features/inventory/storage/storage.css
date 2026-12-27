@@ -253,4 +253,29 @@
   .sc .drawer { width: 100%; }
   .sc .bar { padding-inline: 6px; }
 }
+.sc .note-line { grid-column: 2; margin: 0; font-size: 11.5px; color: var(--sc-warn); }
+.sc .fgrid > .note-line.full { grid-column: 1 / -1; }
+/* بخش */
+.sc .rc { position: relative; min-width: 0; }
+.sc .rc > .in { padding-inline-end: 96px; text-overflow: ellipsis; }
+.sc .rc-tools { position: absolute; inset-inline-end: 4px; top: 3px; display: flex; gap: 2px; }
+.sc .rc-btn { width: 30px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: none; padding: 0; }
+.sc .rc-btn:hover { background: #eef4f6; }
+.sc .rc-btn.hov { opacity: 0; }
+.sc .rc:hover .rc-btn.hov, .sc .rc:focus-within .rc-btn.hov { opacity: 1; }
+@media (hover: none) { .sc .rc-btn.hov { opacity: 1; } }
+.sc .rc-pop { top: calc(100% + 4px); inset-inline: 0; }
+.sc .rc-list { max-height: 260px; overflow: auto; }
+.sc .rc-list .mi[data-active] { background: #e8f4f5; }
+.sc .rc-foot { display: flex; gap: 6px; border-top: 1px solid var(--sc-line); margin-top: 5px; padding-top: 6px; }
+.sc .open-pop { top: calc(100% - 4px); inset-inline-start: 12px; width: min(500px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.sc .open-list { max-height: 320px; overflow: auto; }
+.sc .mi.open-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 80px; border-radius: 0; border-bottom: 1px solid var(--sc-soft); }
+.sc .mi.open-row.off { color: #8693a0; }
+/* Sub tabs of the form as pills. */
+.sc [role="tablist"]:has(> .tab.small) { display: inline-flex; align-self: flex-start; gap: 4px; padding: 4px; border: 0; border-radius: 12px; background: #e9f2f4; max-width: 100%; }
+.sc .tab.small { border: 0; border-radius: 9px; padding: 0 16px; font-weight: 600; }
+.sc .tab.small[aria-selected="true"] { background: linear-gradient(90deg, #1d6a70, #1c4f6e); color: #fff; }
+.sc .tab.small[aria-selected="true"] .n { color: var(--sc-ink); }
+.sc .eg .th { background: #e6f4f4; color: var(--sc-teal); border-bottom: 2px solid #b6dcdc; }
 }

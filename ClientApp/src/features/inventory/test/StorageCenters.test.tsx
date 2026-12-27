@@ -261,16 +261,17 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form(null);
 
-    const code = (await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement;
+    const code = (await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement;
     expect(code.value).toBe('01');
-    await user.type(screen.getByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.type(screen.getByRole('textbox', { name: 'نام' }), 'مرکز تهران');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/برای ذخیره این موارد را پر کنید/)).toBeTruthy();
     expect(sent(api, 'POST')).toHaveLength(0);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
-    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+  await user.click(screen.getByRole('option', { name: 'تهران' }));
+    await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
@@ -342,7 +343,7 @@ describe('StorageCenterForm', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ codeLocked: true }) } });
     form('c1');
 
-    expect(((await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement).readOnly).toBe(true);
+    expect(((await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement).readOnly).toBe(true);
   });
 
   it('warns about a concurrent edit instead of overwriting it', async () => {
@@ -354,7 +355,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), ' نو');
+    await user.type(await screen.findByRole('textbox', { name: 'نام' }), ' نو');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
@@ -370,7 +371,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'تلفن *' }), '12');
+    await user.type(await screen.findByRole('textbox', { name: 'تلفن' }), '12');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByText('شمارهٔ تلفن معتبر نیست.')).toBeTruthy();
@@ -383,7 +384,7 @@ describe('StorageCenterForm', () => {
     });
     form('c1');
 
-    const name = await screen.findByRole('textbox', { name: 'نام *' });
+    const name = await screen.findByRole('textbox', { name: 'نام' });
     expect(name.closest('fieldset')?.disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'حذف' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
@@ -403,7 +404,7 @@ describe('StorageCenterForm', () => {
     form('c1');
 
     await user.click(await screen.findByRole('button', { name: 'معلق' }));
-    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت *' }), 'انبارگردانی');
+    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت' }), 'انبارگردانی');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
@@ -583,10 +584,11 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     const user = userEvent.setup();
     form(null);
 
-    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
-    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await user.type(await screen.findByRole('textbox', { name: 'نام' }), 'مرکز تهران');
+    await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+  await user.click(screen.getByRole('option', { name: 'تهران' }));
+    await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
     await attach(user);
     await user.click(save());
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
