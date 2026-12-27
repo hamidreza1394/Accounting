@@ -13,7 +13,7 @@ import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } fr
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, reassignedCode, statusChoices } from '../storage/formModel';
 import { GridTable, TabList } from '../storage/formParts';
-import { Toolbar } from '../storage/Toolbar';
+import { statusActions, Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { Icon, type IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
@@ -562,20 +562,15 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         </Alert>
       ) : null}
 
-      <div className="panel border-t-[3px]! border-t-[var(--sc-teal)]!">
+      <div className="panel">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e3f0f1] text-[var(--sc-teal)]">
-            <Icon name="warehouse" size={26} />
-          </span>
+          <span className="hd-badge" aria-hidden="true">{draft.code ? fa(draft.code) : '—'}</span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || 'انبار جدید'}</h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="tag">{draft.code ? fa(draft.code) : '—'}</span>
-              <span className="tag">{typeTitle}</span>
-              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
-                <Icon name={status.icon} size={14} stroke={2} />
-                {statusLabel[status.value]}
-              </span>
+            <div className="hd-meta">
+              <span>انبار ‹ اطلاعات پایه</span>
+              <span>{typeTitle}</span>
+              <span>{statusLabel[status.value]}</span>
             </div>
           </div>
           <div className="flex-1" />
@@ -586,8 +581,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             ['محل‌ها', fa(places)],
             ['سرپرست', '—'],
           ].map(([label, value]) => (
-            <div key={label} className="border-s border-[var(--sc-line)] px-4">
-              <div className="text-[11px] text-[var(--sc-muted)]">{label}</div>
+            <div key={label} className="border-s border-white/20 px-4">
+              <div className="text-[11px] text-[#c9dcee]">{label}</div>
               <b>{value}</b>
             </div>
           ))}
@@ -608,6 +603,16 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
               back: { run: () => navigate(warehousesRoute) },
+              ...statusActions({
+                stored: warehouseId !== null,
+                current: draft.status,
+                locked: readOnly || busy,
+                allowed: (value) => canDeactivate || value === (detail?.status ?? 'active'),
+                choose: (value) => {
+                  setTab('main');
+                  change({ status: value, ...(value === 'active' ? { statusReason: '' } : {}) });
+                },
+              }),
               help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
             }}
           />
@@ -636,7 +641,6 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
                 options={options}
                 change={change}
                 isNew={!warehouseId && !detail}
-                savedStatus={detail?.status ?? 'active'}
                 canDeactivate={canDeactivate}
                 canAddType={canCreate && !readOnly}
                 addType={addType}

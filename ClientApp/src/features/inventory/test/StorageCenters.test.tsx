@@ -176,7 +176,8 @@ describe('StorageCentersPage', () => {
     const toolbar = screen.getByRole('toolbar', { name: 'ابزار فهرست' });
     const names = () => within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     const before = names();
-    expect(before.slice(0, 7)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'چاپ', 'بارگذاری مجدد', 'اعلان تغییرات']);
+    // The groups of the approved design: record commands, then selection, then the state menu.
+    expect(before.slice(0, 5)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'انتخاب همه']);
     expect(within(toolbar).getByRole('button', { name: 'ویرایش' })).toHaveAttribute('aria-disabled', 'true');
 
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
@@ -415,8 +416,8 @@ describe('StorageCenterForm', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
     form('c1', { canDeactivate: false });
 
-    expect((await screen.findByRole('button', { name: 'معلق' }))).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'غیرفعال' })).toBeDisabled();
+    expect((await screen.findByRole('button', { name: 'معلق' }))).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'غیرفعال' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('sends a new note and message and uploads a chosen file after saving', async () => {

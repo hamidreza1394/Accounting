@@ -1,7 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
-import { statusLabel } from '../storage/api';
-import { latinDigits, fa, statusChoices } from '../storage/formModel';
+import { latinDigits, fa } from '../storage/formModel';
 import { Icon, type IconName } from '../storage/icons';
 import type { NegativeStock, StockControl, WarehouseDraft, WarehouseOptions } from './api';
 import { negativeStockLabel } from './print';
@@ -11,7 +10,6 @@ export type MainTabProps = {
   options: WarehouseOptions;
   change: (patch: Partial<WarehouseDraft>) => void;
   isNew: boolean;
-  savedStatus: WarehouseDraft['status'];
   canDeactivate: boolean;
   canAddType: boolean;
   addType: (name: string) => Promise<boolean>;
@@ -39,7 +37,7 @@ function Card({ title, icon, wide, children }: { title: string; icon: IconName; 
   );
 }
 
-export function MainTab({ draft, options, change, isNew, savedStatus, canDeactivate, canAddType, addType }: MainTabProps) {
+export function MainTab({ draft, options, change, isNew, canDeactivate, canAddType, addType }: MainTabProps) {
   // Workspace tabs keep every open form mounted, so the ids belong to this one.
   const id = useId();
   const [typeOpen, setTypeOpen] = useState(false);
@@ -125,23 +123,6 @@ export function MainTab({ draft, options, change, isNew, savedStatus, canDeactiv
                 </button>
               </div>
             ) : null}
-          </div>
-          <div className="l md:col-span-6">
-            وضعیت
-            <div className="seg" role="group" aria-label="وضعیت">
-              {statusChoices.map((choice) => (
-                <button
-                  key={choice.value}
-                  type="button"
-                  aria-pressed={draft.status === choice.value}
-                  disabled={!canDeactivate && choice.value !== savedStatus}
-                  onClick={() => change({ status: choice.value, ...(choice.value === 'active' ? { statusReason: '' } : {}) })}
-                >
-                  <Icon name={choice.icon} size={14} />
-                  {statusLabel[choice.value]}
-                </button>
-              ))}
-            </div>
           </div>
           {draft.status !== 'active' ? (
             <label className="l md:col-span-12">

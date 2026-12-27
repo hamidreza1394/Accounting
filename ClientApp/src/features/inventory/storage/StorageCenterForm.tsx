@@ -29,7 +29,7 @@ import {
 import { storageChanged, useStorageChanges } from './changes';
 import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode, requiredTotal, statusChoices } from './formModel';
 import { TabList } from './formParts';
-import { Toolbar } from './Toolbar';
+import { statusActions, Toolbar } from './Toolbar';
 import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
 import { Icon } from './icons';
 import { MainTab } from './MainTab';
@@ -514,18 +514,14 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
       <div className="panel">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[#e8f3f4] text-[var(--sc-teal)]">
-            <Icon name="warehouse" size={22} />
-          </span>
+          <span className="hd-badge" aria-hidden="true">{draft.code ? fa(draft.code) : '—'}</span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || 'مرکز نگهداری جدید'}</h1>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#6b7c8d]">
+            <div className="hd-meta">
+              <span>انبار ‹ اطلاعات پایه</span>
               <span>کد {draft.code ? fa(draft.code) : '—'}</span>
               <span>{region ? region.path.replaceAll(' / ', ' ‹ ') : 'بدون بخش'}</span>
-              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
-                <Icon name={status.icon} size={14} stroke={2} />
-                {statusLabel[status.value]}
-              </span>
+              <span>{statusLabel[status.value]}</span>
             </div>
           </div>
           <div className="flex-1" />
@@ -546,6 +542,16 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
               back: { run: () => navigate(centersRoute) },
+              ...statusActions({
+                stored: centerId !== null,
+                current: draft.status,
+                locked: readOnly || busy,
+                allowed: (value) => (canDeactivate || value === savedStatus) && !(value === 'inactive' && usedWarehouseIds.length > 0),
+                choose: (value) => {
+                  setTab('main');
+                  change({ status: value });
+                },
+              }),
               help: { run: () => setMessage('فیلدهای ستاره‌دار الزامی‌اند. Ctrl+S ذخیره، Alt+Shift+N ذخیره و جدید، Alt+C ذخیره و بستن، Alt+N جدید، Alt+1 تا Alt+9 تب‌ها.') },
             }}
           />
@@ -565,7 +571,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                   savedStatus={savedStatus}
                   codeLocked={codeLocked}
                   usedWarehouseIds={usedWarehouseIds}
-                  canDeactivate={canDeactivate}
                   canCreate={(canAddWarehouse ?? canCreate) && !readOnly}
                   change={change}
                   notify={setMessage}

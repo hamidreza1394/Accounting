@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import type { CenterDraft, CenterOptions, Dock, DockPair } from './api';
-import { dockProblem, fa, latinDigits, nextCode, pairProblem, phoneMessage, postalMessage, statusChoices } from './formModel';
+import { dockProblem, fa, latinDigits, nextCode, pairProblem, phoneMessage, postalMessage } from './formModel';
 import { EditGrid } from './EditGrid';
 import { Section, TabList } from './formParts';
 import { Icon } from './icons';
@@ -13,7 +13,6 @@ export type MainTabProps = {
   savedStatus: CenterDraft['status'];
   codeLocked: boolean;
   usedWarehouseIds: string[];
-  canDeactivate: boolean;
   canCreate: boolean;
   change: (patch: Partial<CenterDraft>) => void;
   notify: (message: string) => void;
@@ -24,7 +23,7 @@ type Sub = 'docks' | 'stores' | 'pairs';
 let dockSequence = 0;
 
 export function MainTab(props: MainTabProps) {
-  const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canDeactivate, canCreate, change, createWarehouse } = props;
+  const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canCreate, change, createWarehouse } = props;
   const [sub, setSub] = useState<Sub>('docks');
   const tabsId = useId();
   const [newStore, setNewStore] = useState('');
@@ -114,22 +113,7 @@ export function MainTab(props: MainTabProps) {
             مسئول مرکز (پیشنهادی)
             <input className="in" maxLength={200} value={draft.keeperName} onChange={(event) => change({ keeperName: event.target.value })} />
           </label>
-          <div className="col-span-12 flex flex-col gap-[5px]">
-            <span className="l">وضعیت</span>
-            <div className="seg" role="group" aria-label="وضعیت">
-              {statusChoices.map((choice) => (
-                <button
-                  key={choice.value}
-                  type="button"
-                  aria-pressed={draft.status === choice.value}
-                  disabled={(choice.value === 'inactive' && hasStock) || (!canDeactivate && choice.value !== savedStatus)}
-                  onClick={() => change({ status: choice.value })}
-                >
-                  <Icon name={choice.icon} size={16} stroke={2} className={`sc-status-${choice.value}`} />
-                  {choice.label}
-                </button>
-              ))}
-            </div>
+          <div className="col-span-12 flex flex-col gap-[5px] empty:hidden">
             {draft.status === 'suspended' ? <span className="text-[11px] text-[var(--sc-warn)]">مرکز معلق در سند جدید انتخاب نمی‌شود.</span> : null}
             {hasStock ? <span className="text-[11px] text-[var(--sc-warn)]">تا وقتی موجودی صفر نشده، غیرفعال کردن ممکن نیست.</span> : null}
             {draft.status !== savedStatus && draft.status !== 'active' ? (

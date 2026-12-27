@@ -13,10 +13,9 @@ import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { Icon } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
 import { useShortcuts } from '../storage/shortcuts';
-import { Toolbar } from '../storage/Toolbar';
+import { statusActions, Toolbar } from '../storage/Toolbar';
 import {
   deleteUnit,
   loadUnit,
@@ -642,19 +641,14 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
       <div className="panel">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[var(--sc-tint)] text-[var(--sc-teal)]">
-            <Icon name="boxes" size={22} />
-          </span>
+          <span className="hd-badge" aria-hidden="true">{fa(code)}</span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || unitText.newTitle}</h1>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--sc-muted)]">
+            <div className="hd-meta">
               <span>
                 {unitText.code} {fa(code)}
               </span>
-              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
-                <Icon name={status.icon} size={14} stroke={2} />
-                {statusLabel[status.value]}
-              </span>
+              <span>{statusLabel[status.value]}</span>
             </div>
           </div>
           <div className="flex-1" />
@@ -675,6 +669,16 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
               back: { run: () => navigate(unitsRoute) },
+              ...statusActions({
+                stored: unitId !== null,
+                current: draft.status,
+                locked: readOnly || busy,
+                allowed: (value) => canDeactivate || value === savedStatus,
+                choose: (value) => {
+                  setTab('main');
+                  change({ status: value });
+                },
+              }),
               help: { run: () => setMessage(unitText.help) },
             }}
           />
@@ -706,23 +710,6 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
                     ))}
                   </select>
                 </label>
-                <div className="flex flex-col gap-[5px]">
-                  <span className="l">{unitText.status}</span>
-                  <div className="seg" role="group" aria-label={unitText.status}>
-                    {statusChoices.map((choice) => (
-                      <button
-                        key={choice.value}
-                        type="button"
-                        aria-pressed={draft.status === choice.value}
-                        disabled={!canDeactivate && choice.value !== savedStatus}
-                        onClick={() => change({ status: choice.value })}
-                      >
-                        <Icon name={choice.icon} size={16} stroke={2} className={`sc-status-${choice.value}`} />
-                        {choice.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 {draft.status !== 'active' ? (
                   <label className="l md:col-span-2">
                     {unitText.statusReasonRequired}

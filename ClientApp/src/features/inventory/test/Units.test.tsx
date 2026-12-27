@@ -69,11 +69,16 @@ describe('UnitForm', () => {
   });
 
   it('names the missing reason of a unit that is not active before sending it', async () => {
-    stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
-    inRouter(<UnitForm unitId={null} {...rights} />);
+    stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/units/options': { status: 200, body: options },
+      'GET /api/v1/inventory/units/u1': { status: 200, body: detail },
+      'GET /api/v1/inventory/units/u1/history': { status: 200, body: [] },
+    });
+    inRouter(<UnitForm unitId="u1" {...rights} />);
     await screen.findByLabelText(/^عنوان \*/);
 
-    await userEvent.click(screen.getByRole('button', { name: /غیرفعال/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'غیرفعال' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('دلیل تغییر وضعیت');
