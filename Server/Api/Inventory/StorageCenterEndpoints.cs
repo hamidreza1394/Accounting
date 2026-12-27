@@ -370,7 +370,7 @@ public static partial class StorageCenterEndpoints
 		await using var transaction = create ? await SerializableAsync(database, cancellationToken) : null;
 		if (create)
 		{
-			await LockNewCodeAsync(database, scope.CompanyId, warehouse: false, cancellationToken);
+			await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
 		}
 
 		var (codeLength, _) = await CodeLengthAsync(database, scope, warehouse: false, cancellationToken);
@@ -1475,14 +1475,14 @@ public static partial class StorageCenterEndpoints
 	/// suggested the same code then get two codes, instead of one of them losing a deadlock or a unique index.
 	/// </summary>
 	internal static async Task LockNewCodeAsync(
-		Data.DatabaseContext database, Guid companyId, bool warehouse, CancellationToken cancellationToken)
+		Data.DatabaseContext database, Guid companyId, string kind, CancellationToken cancellationToken)
 	{
 		if (!database.Database.IsSqlServer())
 		{
 			return;
 		}
 
-		var resource = $"inventory-new-code:{(warehouse ? "warehouse" : "center")}:{companyId:N}";
+		var resource = $"inventory-new-code:{kind}:{companyId:N}";
 		await database.Database.ExecuteSqlAsync(
 			$"DECLARE @r int; EXEC @r = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; IF @r = -1 THROW 51401, 'New inventory codes are busy.', 1; IF @r < -1 THROW 51402, 'The new-code lock was lost to a deadlock.', 1;",
 			cancellationToken);
