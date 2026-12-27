@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type WarehouseTabId = 'main' | 'items' | 'log' | 'audit' | 'chat' | 'notes' | 'links' | 'proc';
+export type WarehouseTabId = 'main' | 'items' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'links' | 'proc';
 
 let wanted: { warehouseId: string; tab: WarehouseTabId } | null = null;
 const listeners = new Set<() => void>();

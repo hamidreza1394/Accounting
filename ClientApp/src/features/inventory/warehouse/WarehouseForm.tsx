@@ -13,9 +13,9 @@ import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } fr
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, normalizedName, reassignedCode, statusChoices } from '../storage/formModel';
 import { GridTable, TabList } from '../storage/formParts';
+import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import type { IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
 import {
   addWarehouseType,
@@ -122,6 +122,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const [generation, setGeneration] = useState(0);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [confirming, setConfirming] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const closePicker = useCallback(() => setPicking(false), []);
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState<PendingFile[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -509,23 +511,24 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const canSave = !readOnly && !busy && (warehouseId === null || dirty);
   askDeleteRef.current = canDelete && allowsWrites ? () => { setErrors([]); setConfirming(true); } : null;
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
-  const center = options.centers.find((item) => item.id === draft.storageCenterId);
   const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
-  const places = new Set(draft.items.map((item) => item.location).filter(Boolean)).size;
   const entries = warehouseId ? history.entries : [];
   // Outside the multi-tab shell there is no pane key and the page is never hidden.
   const hidden = tabs !== null && tabKey !== null && tabs.state.activeKey !== tabKey;
 
-  const tabItems: { id: WarehouseTabId; label: string; count?: number; icon: IconName }[] = [
-    { id: 'main', icon: 'info', label: 'اطلاعات اصلی' },
-    { id: 'items', icon: 'boxes', label: 'کالاها و جانمایی', count: draft.items.length },
-    { id: 'log', icon: 'clock', label: 'تاریخچهٔ وضعیت' },
-    { id: 'audit', icon: 'reload', label: 'سوابق تغییرات' },
-    { id: 'chat', icon: 'chat', label: 'گفتگو', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
-    { id: 'notes', icon: 'note', label: 'یادداشت و پیوست', ...(draft.notes.length + savedAttachments.length + pending.length ? { count: draft.notes.length + savedAttachments.length + pending.length } : {}) },
-    { id: 'links', icon: 'ledger', label: 'تفصیلی‌های مرتبط' },
-    { id: 'proc', icon: 'flow', label: 'فرآیندها' },
+  const tabItems: { id: WarehouseTabId; label: string; count?: number }[] = [
+    { id: 'main', label: 'اطلاعات اصلی' },
+    { id: 'items', label: 'کالاها و جانمایی', count: draft.items.length },
+    { id: 'log', label: 'تاریخچهٔ وضعیت' },
+    { id: 'audit', label: 'سوابق تغییرات' },
+    { id: 'chat', label: 'مکالمات', ...(draft.messages.length ? { count: draft.messages.length } : {}) },
+    { id: 'notes', label: 'یادداشت‌ها', ...(draft.notes.length ? { count: draft.notes.length } : {}) },
+    { id: 'files', label: 'پیوست‌ها', ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
+    { id: 'proc', label: 'فرآیندهای مرتبط' },
+    { id: 'links', label: 'تفصیلی‌های مرتبط' },
   ];
+  // A record that is not stored yet shows only what can be filled in for it (and its goods).
+  const shownTabs = warehouseId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'items' || item.id === 'notes' || item.id === 'links');
 
   const historyState = history.error ? (
     <Alert tone="error">{history.error}</Alert>
@@ -575,23 +578,25 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           </div>
           <div className="flex-1" />
           {dirty ? <span className="rounded-lg bg-[#fff6df] px-2.5 py-1 text-xs text-[var(--sc-warn)]">تغییرات ذخیره نشده</span> : null}
-          {[
-            ['مرکز نگهداری', center?.name ?? '—'],
-            ['کالاها', fa(draft.items.length)],
-            ['محل‌ها', fa(places)],
-            ['سرپرست', '—'],
-          ].map(([label, value]) => (
-            <div key={label} className="border-s border-white/20 px-4">
-              <div className="text-[11px] text-[#c9dcee]">{label}</div>
-              <b>{value}</b>
-            </div>
-          ))}
         </div>
-        <div className="bar">
+        <div className="bar anchor">
+          {picking ? (
+            <OpenPicker
+              label="انبارها"
+              load={async (signal) => (await loadWarehouses(signal)).items}
+              onOpen={(next) => {
+                setPicking(false);
+                navigate(`${warehousesRoute}/${next}`);
+              }}
+              onNew={canCreate && allowsWrites ? () => navigate(`${warehousesRoute}/new`) : undefined}
+              onClose={closePicker}
+            />
+          ) : null}
           <Toolbar
             kind="form"
             label="عملیات فرم"
             actions={{
+              open: { run: () => setPicking(true) },
               new: { run: () => navigate(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null },
@@ -622,14 +627,12 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         </div>
       </div>
 
-      <div className="panel">
-        <TabList<WarehouseTabId> label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
-      </div>
-      {/* As in the design, the first two tabs are made of their own cards; the others sit on one panel. */}
+      <section className="panel min-h-[520px] min-w-0">
+      <TabList<WarehouseTabId> label="بخش‌های فرم" items={shownTabs} value={tab} onSelect={setTab} />
       <div
         role="tabpanel"
         aria-label={tabItems.find((item) => item.id === tab)?.label}
-        className={tab === 'main' || tab === 'items' ? 'min-h-[520px] min-w-0' : 'panel min-h-[520px] min-w-0 px-[22px] py-[18px]'}
+        className="min-w-0 px-[22px] py-[18px]"
       >
           {tab === 'items' ? (
             <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
@@ -652,8 +655,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             </div>
             <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
               <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
-              <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
+            {tab === 'files' ? <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
           </fieldset>
 
           {tab === 'log'
@@ -715,6 +718,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           ) : null}
           {tab === 'proc' ? <div className="rounded-lg bg-[#fff6df] px-3 py-1.5 text-xs text-[var(--sc-warn)]">فرآیندها هنوز در فرانو وجود ندارند.</div> : null}
         </div>
+      </section>
 
       {bulk && detail && !hidden ? (
         <BulkAddDialog

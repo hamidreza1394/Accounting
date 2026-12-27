@@ -519,15 +519,12 @@ describe('StorageCenterForm attachments and new records', () => {
     expect(posts[2]).toMatchObject({ uploadId: posts[1]!.uploadId, content: 'eHl6' });
   });
 
-  it('takes no files from a user who may create but not edit', async () => {
+  it('shows only the tabs a record that is not stored yet can fill in', async () => {
     stubApi(routes);
-    const user = userEvent.setup();
-    form(null, { canEdit: false });
+    form(null);
 
-    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
-    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
-
-    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+    await screen.findByRole('textbox', { name: 'نام' });
+    expect(within(screen.getByRole('tablist', { name: 'بخش‌های فرم' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['اطلاعات اصلی', 'یادداشت‌ها', 'تفصیلی‌های مرتبط']);
   });
 });
 
@@ -589,9 +586,13 @@ describe('StorageCenterForm resumed after a version conflict or a context change
   await user.click(screen.getByRole('option', { name: 'تهران' }));
     await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
     await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
-    await attach(user);
+    // A half-typed note keeps the new form on screen after the save.
+    await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await user.type(Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input')).find((input) => !input.closest('[hidden]'))!, 'نیمه‌کاره');
     await user.click(save());
-    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    expect(await screen.findByText(/^ذخیره شد/)).toBeTruthy();
+    // Files can be attached once the record exists.
+    await attach(user);
     await user.click(save());
     await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
 
@@ -646,10 +647,10 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     expect(sent(api, 'PUT')[1]).toMatchObject({ periodId: 'p1' });
   });
 
-  it('closes the file picker for a user who may create but not edit', async () => {
-    stubApi(routes);
+  it('closes the file picker for a user who may not edit', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
     const user = userEvent.setup();
-    form(null, { canEdit: false });
+    form('c1', { canEdit: false });
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
 

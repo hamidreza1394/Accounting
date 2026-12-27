@@ -121,8 +121,8 @@ describe('WarehouseForm', () => {
       </>,
     );
 
-    await waitFor(() => expect(screen.getAllByLabelText('کد *')).toHaveLength(2));
-    const [first, second] = screen.getAllByLabelText('کد *');
+    await waitFor(() => expect(screen.getAllByLabelText('کد')).toHaveLength(2));
+    const [first, second] = screen.getAllByLabelText('کد');
     expect(first!.id).not.toBe(second!.id);
   });
 
@@ -281,7 +281,7 @@ describe('WarehouseForm attachments and reloading', () => {
   it('reads the already stored record of a new form instead of blanking it', async () => {
     const api = stubApi({
       ...formRoutes,
-      [`POST ${base}`]: { status: 200, body: detail() },
+      [`POST ${base}`]: { status: 200, body: detail({ code: '03' }) },
       [`GET ${base}/w1`]: { status: 200, body: detail({ rowVersion: 'v3', name: 'انبار تغییرکرده' }) },
       [`PUT ${base}/w1`]: { status: 409, body: { detail: 'inventory_concurrency_conflict' } },
       [`POST ${base}/w1/attachments`]: { status: 429, body: {} },
@@ -291,9 +291,13 @@ describe('WarehouseForm attachments and reloading', () => {
 
     await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
     await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
-    await attach(user);
+    // A half-typed note keeps the new form on screen after the save.
+    await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await user.type(Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input')).find((input) => !input.closest('[hidden]'))!, 'نیمه‌کاره');
     await user.click(save());
-    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    expect(await screen.findByText(/^ذخیره شد/)).toBeTruthy();
+    // Files can be attached once the record exists.
+    await attach(user);
     await user.click(save());
     await user.click(await newer());
 
@@ -715,21 +719,21 @@ describe('WarehouseForm saving', () => {
     expect(sent(api, 'PUT')[1]).toMatchObject({ rowVersion: 'v9', name: 'تغییر دیگران' });
   });
 
-  it('drops typed chat text when «ذخیره و جدید» starts another warehouse', async () => {
+  it('drops a half-typed note when «ذخیره و جدید» starts another warehouse', async () => {
     stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail({ code: '03' }) } });
     const user = userEvent.setup();
     inRouter(<WarehouseForm warehouseId={null} {...rights} />);
     await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
     await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
-    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
-    const chat = () => document.querySelector<HTMLInputElement>('[role="tabpanel"] fieldset textarea, [role="tabpanel"] fieldset input')!;
-    await user.type(chat(), 'پیام نیمه‌کاره');
+    await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    const chat = () => Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input, [role="tabpanel"] fieldset textarea')).find((field) => !field.closest('[hidden]'))!;
+    await user.type(chat(), 'یادداشت نیمه‌کاره');
 
     await user.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
     // Nothing is sent or dropped before the user decides.
     await user.click(await screen.findByRole('button', { name: 'دور ریختن و ادامه' }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
-    await user.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
 
     expect(chat().value).toBe('');
   });

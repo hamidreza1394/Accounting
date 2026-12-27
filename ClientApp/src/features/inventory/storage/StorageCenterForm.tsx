@@ -491,6 +491,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
     { id: 'taf', label: 'اطلاعات تفصیلی' },
     { id: 'links', label: 'تفصیلی‌های مرتبط' },
   ];
+  // A record that is not stored yet shows only what can be filled in for it.
+  const shownTabs = centerId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'notes' || item.id === 'links');
   const newRecordHistory: HistoryState = centerId ? history : { entries: [], error: null };
 
   return (
@@ -583,7 +585,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
       <div className="flex flex-col">
         <section className="panel min-h-[640px] min-w-0">
-          <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={tabItems} value={tab} onSelect={setTab} />
+          <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={shownTabs} value={tab} onSelect={setTab} />
           <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
             <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
               {tab === 'main' ? (
