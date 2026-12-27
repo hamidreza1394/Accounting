@@ -39,9 +39,10 @@ import {
   ChevronsRight,
   ChevronsLeft,
   Search,
+  CalendarRange,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
-import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
+import { isInstallationAdministrator, isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
 import { moduleCodes, noModuleCode, type NavModule } from '@/lib/modules';
 import { useTradeAccess } from '@/features/trade/access/TradeAccess';
 import { NestedNavSections, SubNavIcon } from './NestedNavSections';
@@ -241,6 +242,7 @@ export const navigation: NavEntry[] = [
         { label: 'مجوزهای دسترسی', icon: LockKeyhole, to: '/admin/access', glyph: 'key' },
         { label: 'واحدهای سازمانی', icon: Building2, to: '/hr/org/units', glyph: 'unit', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
         { label: 'سمت‌های سازمانی', icon: BriefcaseBusiness, to: '/hr/org/positions', glyph: 'pos', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
+        { label: 'سال‌های مالی', icon: CalendarRange, to: '/company/fiscal-periods', glyph: 'settings', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'کاربران شرکت جاری', icon: Users, to: '/company/users', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'درخواست‌های عضویت', icon: UserCheck, to: '/admin/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'درخواست‌های عضویت من', icon: ClipboardList, to: '/account/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
@@ -481,6 +483,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return canAccess('admin.security.view');
         case '/company/users':
           return companyCodes.includes('users.list');
+        case '/company/fiscal-periods':
+          return isInstallationAdministrator(access) || companyCodes.includes('fiscal.periods.view');
         case '/admin/membership-requests':
           return companyCodes.includes('users.membership.approve');
         case '/hr/org/units':

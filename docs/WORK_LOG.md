@@ -6019,3 +6019,9 @@ origin/main
 - اصلاح (فقط زیرساخت تست، بدون تغییر کد پاک‌سازی): `SweepUntilGone` با انتظار کران‌دار ۳۰ ثانیه تا قابل‌مشاهده‌شدن انتشار قفل/session، سپس همان `Assert.False` با همان پیام و همان قدرت. هیچ retry یا تأخیر خودسرانه‌ای به `TrySweepOrphans` اضافه نشد، هیچ بررسی مالکیتی تضعیف و هیچ تستی Skip/حذف نشد.
 - آزمون Vendor: `CallerCancellationIsPropagatedInsteadOfATemporaryFailure` افزوده شد تا تفکیک «لغو فراخواننده» از «timeout داخلی» قفل شود.
 - اجرا: در این محیط SDK دات‌نت و SQL Server موجود نیست؛ تأیید از طریق GitHub Actions همین commit.
+
+## 2026-12-27 — مرحلهٔ ۱ تنظیمات دوره‌ای: ایجاد و بستن سال مالی و قفل‌گذاری دوره (D-175)
+
+- تغییر: API و صفحهٔ سال‌های مالی، قفل‌های `sp_getapplock`، یازده Trigger محافظ دورهٔ بسته (Migration `20261227190518_AddFiscalPeriodGuards`).
+- آزمون محلی با SQL Server واقعی: 3800 تست، 3770 موفق، 0 ناموفق، 30 اجرا نشده. `npm test`: 1735 موفق و 3 ناموفق محیطی که روی `main` هم تکرار شد.
+- جزئیات، ریسک‌ها و کارهای باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-fiscal-period-lifecycle.md`.

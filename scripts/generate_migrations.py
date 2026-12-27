@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "AddStorageCenters"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261225124524"
-CURRENT_MIGRATION_NAME = "AddUnitsOfMeasure"
-CURRENT_MIGRATION_CLASS = "AddUnitsOfMeasure"
+CURRENT_MIGRATION_ID = "20261227190518"
+CURRENT_MIGRATION_NAME = "AddFiscalPeriodGuards"
+CURRENT_MIGRATION_CLASS = "AddFiscalPeriodGuards"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,38 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    "20261227190518": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'fiscal.periods.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1227-4d00-8000-000000000001', 'fiscal.periods.view', N'مشاهده سال\u200cهای مالی', N'اجازه مشاهده فهرست سال\u200cهای مالی شرکت.', 30019, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'fiscal.periods.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1227-4d00-8000-000000000002', 'fiscal.periods.create', N'ایجاد سال مالی', N'اجازه ایجاد سال مالی جدید.', 30020, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'fiscal.periods.close') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1227-4d00-8000-000000000003', 'fiscal.periods.close', N'بستن سال مالی', N'اجازه بستن سال مالی باز؛ پس از بستن فقط خواندنی است.', 30021, SYSDATETIME());",
+            "EXEC(N'CREATE TRIGGER [TR_FiscalPeriods_Guard] ON [FiscalPeriods] AFTER UPDATE AS BEGIN SET NOCOUNT ON; BEGIN TRY IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE (i.[Status] <> d.[Status] OR i.[StartDate] <> d.[StartDate] OR i.[EndDate] <> d.[EndDate] OR i.[CompanyId] <> d.[CompanyId]) AND APPLOCK_MODE(''public'', N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), i.[Id])), ''Transaction'') <> ''Exclusive'') THROW 51413, ''Changing a fiscal period needs its exclusive lock.'', 1; END TRY BEGIN CATCH IF ERROR_NUMBER() = 3918 THROW 51413, ''Changing a fiscal period needs its exclusive lock.'', 1; THROW; END CATCH; END');",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryCodingSettings_FiscalPeriodGuard] ON [InventoryCodingSettings] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_UnitOfMeasureVersions_FiscalPeriodGuard] ON [UnitOfMeasureVersions] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryCodingLayers_FiscalPeriodGuard] ON [InventoryCodingLayers] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[SettingsId] <> d.[SettingsId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT s.[FiscalPeriodId] FROM [InventoryCodingSettings] AS s WHERE s.[Id] IN (SELECT [SettingsId] FROM inserted UNION SELECT [SettingsId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryItemAttributes_FiscalPeriodGuard] ON [InventoryItemAttributes] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[SettingsId] <> d.[SettingsId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT s.[FiscalPeriodId] FROM [InventoryCodingSettings] AS s WHERE s.[Id] IN (SELECT [SettingsId] FROM inserted UNION SELECT [SettingsId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryAttributeValues_FiscalPeriodGuard] ON [InventoryAttributeValues] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[AttributeId] <> d.[AttributeId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [InventoryItemAttributes] AS a INNER JOIN [InventoryCodingSettings] AS s ON s.[Id] = a.[SettingsId] WHERE a.[Id] IN (SELECT [AttributeId] FROM inserted UNION SELECT [AttributeId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryAttributeTreeLevels_FiscalPeriodGuard] ON [InventoryAttributeTreeLevels] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[AttributeId] <> d.[AttributeId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [InventoryItemAttributes] AS a INNER JOIN [InventoryCodingSettings] AS s ON s.[Id] = a.[SettingsId] WHERE a.[Id] IN (SELECT [AttributeId] FROM inserted UNION SELECT [AttributeId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_UnitOfMeasureNotes_FiscalPeriodGuard] ON [UnitOfMeasureNotes] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[UnitOfMeasureVersionId] <> d.[UnitOfMeasureVersionId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [UnitOfMeasureVersions] AS s WHERE s.[Id] IN (SELECT [UnitOfMeasureVersionId] FROM inserted UNION SELECT [UnitOfMeasureVersionId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_UnitOfMeasureMessages_FiscalPeriodGuard] ON [UnitOfMeasureMessages] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[UnitOfMeasureVersionId] <> d.[UnitOfMeasureVersionId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [UnitOfMeasureVersions] AS s WHERE s.[Id] IN (SELECT [UnitOfMeasureVersionId] FROM inserted UNION SELECT [UnitOfMeasureVersionId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_UnitOfMeasureAttachments_FiscalPeriodGuard] ON [UnitOfMeasureAttachments] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[UnitOfMeasureVersionId] <> d.[UnitOfMeasureVersionId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [UnitOfMeasureVersions] AS s WHERE s.[Id] IN (SELECT [UnitOfMeasureVersionId] FROM inserted UNION SELECT [UnitOfMeasureVersionId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_UnitOfMeasureUploads_FiscalPeriodGuard] ON [UnitOfMeasureUploads] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[UnitOfMeasureVersionId] <> d.[UnitOfMeasureVersionId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT DISTINCT s.[FiscalPeriodId] FROM [UnitOfMeasureVersions] AS s WHERE s.[Id] IN (SELECT [UnitOfMeasureVersionId] FROM inserted UNION SELECT [UnitOfMeasureVersionId] FROM deleted); DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+        ],
+        [
+            'DROP TRIGGER IF EXISTS [TR_FiscalPeriods_Guard];',
+            'DROP TRIGGER IF EXISTS [TR_InventoryCodingSettings_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_UnitOfMeasureVersions_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_InventoryCodingLayers_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_InventoryItemAttributes_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_InventoryAttributeValues_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_InventoryAttributeTreeLevels_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_UnitOfMeasureNotes_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_UnitOfMeasureMessages_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_UnitOfMeasureAttachments_FiscalPeriodGuard];',
+            'DROP TRIGGER IF EXISTS [TR_UnitOfMeasureUploads_FiscalPeriodGuard];',
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1227-4d00-8000-000000000001', 'f47a2026-1227-4d00-8000-000000000002', 'f47a2026-1227-4d00-8000-000000000003') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
     "20261225124524": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.units.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1225-4d00-8000-000000000001', 'inventory.units.view', N'مشاهده واحدهای سنجش', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel واحدهای سنجش.', 30014, SYSDATETIME());",
@@ -846,7 +878,17 @@ def generate_model(entity_types: list[dict[str, Any]], indent: str) -> list[str]
             lines[-1] = lines[-1] + ";"
 
         lines.append("")
-        lines.append(f'{indent}{INDENT}b.ToTable({literal(entity["table"])});')
+        if entity["triggers"]:
+            # The EF Core form of a table with triggers, and the annotation it adds for SQL Server.
+            lines.append(f'{indent}{INDENT}b.ToTable({literal(entity["table"])}, null, t =>')
+            lines.append(f"{indent}{INDENT * 2}{{")
+            for trigger in entity["triggers"]:
+                lines.append(f"{indent}{INDENT * 3}t.HasTrigger({literal(trigger)});")
+            lines.append(f"{indent}{INDENT * 2}}});")
+            lines.append("")
+            lines.append(f'{indent}{INDENT}b.HasAnnotation("SqlServer:UseSqlOutputClause", false);')
+        else:
+            lines.append(f'{indent}{INDENT}b.ToTable({literal(entity["table"])});')
         lines.append(f"{indent}}});")
 
     # The relationships of the dependent entities.
@@ -1207,6 +1249,26 @@ def check_reviewed_sql(directory: str) -> list[str]:
     return problems
 
 
+def check_declared_triggers(repository_root: str) -> list[str]:
+    """A trigger the model declares (HasTrigger) must be created by reviewed SQL of a migration.
+
+    EF Core creates no trigger itself, so a declaration alone would promise a guard the
+    database does not have.
+    """
+    created = {
+        name
+        for up, _ in HAND_WRITTEN_SQL.values()
+        for statement in up
+        for name in re.findall(r"CREATE TRIGGER \[(\w+)\]", statement)
+    }
+    return [
+        f"The model declares the trigger '{name}' of '{entity['table']}', but no reviewed SQL creates it."
+        for entity in derive_model(repository_root)["entities"]
+        for name in entity["triggers"]
+        if name not in created
+    ]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=".")
@@ -1252,6 +1314,7 @@ def main(argv: list[str]) -> int:
                 for line in diff:
                     print(line, file=sys.stderr)
         problems.extend(check_reviewed_sql(directory))
+        problems.extend(check_declared_triggers(arguments.repo_root))
         if problems:
             for problem in problems:
                 print(f"error: {problem}", file=sys.stderr)

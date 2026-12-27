@@ -32,6 +32,7 @@ public static class InstallationAdminAudit
 		"AdminUserSessionRevoked", "AdminUserSessionsRevoked",
 		"CompanyModuleActivated", "CompanyModuleDeactivated",
 		"SecurityAuditExported",
+		"FiscalPeriodCreated", "FiscalPeriodClosed",
 	];
 
 	/// <summary>
@@ -43,6 +44,8 @@ public static class InstallationAdminAudit
 	[
 		"CompanyModuleActivated",
 		"CompanyModuleDeactivated",
+		"FiscalPeriodCreated",
+		"FiscalPeriodClosed",
 	];
 
 	public const string InstallationAdministratorActorMarker = "\"actorKind\":\"InstallationAdministrator\"";

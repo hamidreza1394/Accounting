@@ -385,3 +385,12 @@ Migration 20261103160000_AddCompanyRoleMembershipRowVersions به‌صورت ا�
 Guardهای scripts/migration_model.py و scripts/verify_migration_model.py باید facet مربوط به RowVersion و پارامتر rowVersion:true در AddColumn را مقایسه کنند؛ هر دو تست tooling در scripts/tests/test_migration_tooling.py پوشش داده شده‌اند. تست SQL Server در CompanyRoleMembersSqlServerTests ابتدا داده موجود می‌سازد، Migration را Down/Up می‌کند، tokenهای 8 بایتی و یکتا را بررسی می‌کند و سپس رقابت writerها را در سه endpoint آزمایش می‌کند.
 
 این Migration هنوز فقط در PR است و تا سبز شدن CI و تأیید SQL Server integration test، وضعیت آن Verified یا آماده استقرار محسوب نمی‌شود.
+
+## `AddFiscalPeriodGuards` — محافظ دورهٔ مالی (D-175، 2026-12-27)
+
+Migration `20261227190518_AddFiscalPeriodGuards` سه ردیف مجوز `fiscal.periods.*` و یازده Trigger می‌سازد و هیچ جدول یا ستونی را تغییر نمی‌دهد. Triggerها در Configurationها با `HasTrigger` اعلام شده‌اند (برای این‌که EF از `OUTPUT` بدون `INTO` استفاده نکند) و SQL آن‌ها در `HAND_WRITTEN_SQL` ثبت است؛ `generate_migrations.py --check` برابری Triggerهای اعلام‌شده و ساخته‌شده را بررسی می‌کند.
+
+- اثر بر دادهٔ موجود: ندارد. از این پس هر تغییر در تنظیمات و ویژگی‌های کدگذاری و نسخه، یادداشت، پیام، پیوست و بارگذاریِ واحد سنجشِ دورهٔ بسته (مراکز و انبارها هنوز دوره‌ای نیستند و Trigger ندارند)، حتی با SQL مستقیم، رد می‌شود و تغییر `FiscalPeriods.Status` بدون قفل Exclusive ممکن نیست.
+- اصلاح دستی پایگاه داده: اسکریپت اصلاحی باید درون تراکنش، ابتدا قفل شرکت و سپس قفل دوره را Exclusive بگیرد.
+- اعمال و بازگشت فقط در پنجرهٔ توقف: نسخهٔ قدیمی برنامه Trigger را نمی‌شناسد و با `OUTPUT` بدون `INTO` می‌نویسد که SQL Server آن را روی جدول دارای Trigger رد می‌کند (خطای ۳۳۴). پس هنگام اعمال، نمونهٔ قدیمی نباید در حال سرویس باشد.
+- بازگشت: برنامه متوقف شود، **ابتدا `Down`** و سپس نسخهٔ قبلی برنامه اجرا شود. `Down` (حذف Triggerها، و حذف مجوزهای fiscal.periods فقط اگر به هیچ نقشی اعطا نشده باشند). پیش از اعمال پشتیبان بگیرید.

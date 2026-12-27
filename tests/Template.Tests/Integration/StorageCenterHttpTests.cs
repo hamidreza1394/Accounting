@@ -1,3 +1,4 @@
+using Infrastructure.FiscalPeriods;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -150,6 +151,35 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     private static string Version(JsonElement detail) => detail.GetProperty("rowVersion").GetString()!;
 
     private static string Id(JsonElement detail) => detail.GetProperty("id").GetString()!;
+
+    /// <summary>The first center of a company reads the period; it has to take the year's locks before that read (D-175).</summary>
+    [Fact]
+    public async Task CreatingACenterWhileTheYearIsBeingClosed_WaitsAndIsThenRefused()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        using var scope = factory.Services.CreateScope();
+        var closer = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+        await using var closing = await closer.Database.BeginTransactionAsync(Token);
+        await FiscalPeriodLock.LockCompanyAsync(closer, setup.Company.Id, Token);
+        await FiscalPeriodLock.LockPeriodsAsync(closer, [setup.PeriodId], Token);
+
+        var create = TradeHttp.SendAsync(client, HttpMethod.Post, Url, Center(setup, "مرکز هم‌زمان"));
+        await Task.Delay(TimeSpan.FromSeconds(2), Token);
+        Assert.False(create.IsCompleted, "the create did not wait for the close");
+
+        await closer.FiscalPeriods.Where(x => x.Id == setup.PeriodId)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, FiscalPeriodStatus.Closed), Token);
+        await closing.CommitAsync(Token);
+
+        var response = await create;
+        var text = await response.Content.ReadAsStringAsync(Token);
+        Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"{(int)response.StatusCode}: {text}");
+        Assert.Contains("module_period_read_only", text, StringComparison.Ordinal);
+        Assert.False(await factory.WithDatabaseAsync(db => db.StorageCenters.AnyAsync(x => x.CompanyId == setup.Company.Id)));
+    }
 
     [Fact]
     public async Task CreateAssignsNextCode_NormalizesTheName_AndRecordsHistory()

@@ -558,6 +558,7 @@ class Configuration:
     def __init__(self, entity_clr_name: str) -> None:
         self.entity_clr_name = entity_clr_name
         self.table: str | None = None
+        self.triggers: list[str] = []
         self.key: list[str] | None = None
         self.key_name: str | None = None
         self.alternate_keys: list[list[str]] = []
@@ -614,6 +615,13 @@ def extract_configurations(repository_root: str) -> dict[str, Configuration]:
     return configurations
 
 
+# The one callback the model records: a table with a database trigger. EF Core then avoids an
+# OUTPUT clause without INTO, which SQL Server refuses for such a table.
+TRIGGER_TABLE = re.compile(
+    r'\s*"[^"]+"\s*,\s*(?P<t>\w+)\s*=>\s*(?P=t)\.HasTrigger\(\s*"(?P<trigger>\w+)"\s*\)\s*'
+)
+
+
 def apply_configuration_statement(
     configuration: Configuration, statement: str, file_name: str
 ) -> None:
@@ -625,12 +633,16 @@ def apply_configuration_statement(
     if table_match:
         check_chain(calls, "ToTable", file_name, normalized)
         for method, arguments in calls:
+            trigger = method == "ToTable" and TRIGGER_TABLE.fullmatch(arguments)
+            if trigger:
+                configuration.triggers.append(trigger.group("trigger"))
+                continue
             if method == "ToTable" and not re.fullmatch(r'\s*"[^"]+"\s*', arguments):
                 # A schema or a callback (t => t.ExcludeFromMigrations()) changes the mapping;
                 # the model records only the table name, so such a call would be half read.
                 raise ModelExtractionError(
                     f"{file_name}: '.ToTable(...)' accepts only the table name as a string "
-                    f"literal, got: {arguments.strip()!r}."
+                    f"literal, optionally with one HasTrigger, got: {arguments.strip()!r}."
                 )
         configuration.table = table_match.group("name")
         return
@@ -1095,6 +1107,7 @@ def derive_model(repository_root: str) -> dict[str, Any]:
                 "column_index": {column["name"]: column for column in columns},
                 "clr_name": clr_name,
                 "table": table_name,
+                "triggers": sorted(configuration.triggers) if configuration else [],
                 "columns": columns,
                 "primary_key": primary_key,
                 "primary_key_name": primary_key_name,

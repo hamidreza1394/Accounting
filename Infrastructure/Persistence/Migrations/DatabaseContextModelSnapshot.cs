@@ -1072,7 +1072,12 @@ namespace Data.Migrations
                     b.HasIndex("CompanyId", "StartDate", "EndDate")
                         .IsUnique();
 
-                    b.ToTable("FiscalPeriods", (string)null);
+                    b.ToTable("FiscalPeriods", null, t =>
+                        {
+                            t.HasTrigger("TR_FiscalPeriods_Guard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InstallationIdentity", b =>
@@ -1315,7 +1320,12 @@ namespace Data.Migrations
 
                     b.HasIndex("TenantId", "CompanyId", "SettingsId");
 
-                    b.ToTable("InventoryItemAttributes", (string)null);
+                    b.ToTable("InventoryItemAttributes", null, t =>
+                        {
+                            t.HasTrigger("TR_InventoryItemAttributes_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InventoryAttributeTreeLevel", b =>
@@ -1359,7 +1369,12 @@ namespace Data.Migrations
 
                     b.HasIndex("TenantId", "CompanyId", "AttributeId");
 
-                    b.ToTable("InventoryAttributeTreeLevels", (string)null);
+                    b.ToTable("InventoryAttributeTreeLevels", null, t =>
+                        {
+                            t.HasTrigger("TR_InventoryAttributeTreeLevels_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InventoryAttributeValue", b =>
@@ -1403,7 +1418,12 @@ namespace Data.Migrations
 
                     b.HasIndex("TenantId", "CompanyId", "AttributeId");
 
-                    b.ToTable("InventoryAttributeValues", (string)null);
+                    b.ToTable("InventoryAttributeValues", null, t =>
+                        {
+                            t.HasTrigger("TR_InventoryAttributeValues_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InventoryCodingLayer", b =>
@@ -1447,7 +1467,12 @@ namespace Data.Migrations
 
                     b.HasIndex("TenantId", "CompanyId", "SettingsId");
 
-                    b.ToTable("InventoryCodingLayers", (string)null);
+                    b.ToTable("InventoryCodingLayers", null, t =>
+                        {
+                            t.HasTrigger("TR_InventoryCodingLayers_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InventoryCodingSettings", b =>
@@ -1534,7 +1559,12 @@ namespace Data.Migrations
 
                     b.HasIndex("FiscalPeriodId", "CompanyId");
 
-                    b.ToTable("InventoryCodingSettings", (string)null);
+                    b.ToTable("InventoryCodingSettings", null, t =>
+                        {
+                            t.HasTrigger("TR_InventoryCodingSettings_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.InventoryRegion", b =>
@@ -2728,7 +2758,12 @@ namespace Data.Migrations
 
                     b.HasIndex("UnitOfMeasureVersionId", "CompanyId", "TenantId");
 
-                    b.ToTable("UnitOfMeasureAttachments", (string)null);
+                    b.ToTable("UnitOfMeasureAttachments", null, t =>
+                        {
+                            t.HasTrigger("TR_UnitOfMeasureAttachments_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.UnitOfMeasureMessage", b =>
@@ -2768,7 +2803,12 @@ namespace Data.Migrations
 
                     b.HasIndex("UnitOfMeasureVersionId", "CompanyId", "TenantId");
 
-                    b.ToTable("UnitOfMeasureMessages", (string)null);
+                    b.ToTable("UnitOfMeasureMessages", null, t =>
+                        {
+                            t.HasTrigger("TR_UnitOfMeasureMessages_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.UnitOfMeasureNote", b =>
@@ -2816,7 +2856,12 @@ namespace Data.Migrations
 
                     b.HasIndex("UnitOfMeasureVersionId", "CompanyId", "TenantId");
 
-                    b.ToTable("UnitOfMeasureNotes", (string)null);
+                    b.ToTable("UnitOfMeasureNotes", null, t =>
+                        {
+                            t.HasTrigger("TR_UnitOfMeasureNotes_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.UnitOfMeasureUpload", b =>
@@ -2848,7 +2893,12 @@ namespace Data.Migrations
 
                     b.HasIndex("UnitOfMeasureVersionId", "CompanyId", "TenantId");
 
-                    b.ToTable("UnitOfMeasureUploads", (string)null);
+                    b.ToTable("UnitOfMeasureUploads", null, t =>
+                        {
+                            t.HasTrigger("TR_UnitOfMeasureUploads_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.UnitOfMeasureVersion", b =>
@@ -2941,7 +2991,12 @@ namespace Data.Migrations
 
                     b.HasIndex("UnitOfMeasureId", "CompanyId", "TenantId");
 
-                    b.ToTable("UnitOfMeasureVersions", (string)null);
+                    b.ToTable("UnitOfMeasureVersions", null, t =>
+                        {
+                            t.HasTrigger("TR_UnitOfMeasureVersions_FiscalPeriodGuard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.User", b =>

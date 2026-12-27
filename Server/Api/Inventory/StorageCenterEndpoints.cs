@@ -44,6 +44,7 @@ public static partial class StorageCenterEndpoints
 	public static RouteGroupBuilder MapStorageCenterEndpoints(this RouteGroupBuilder api)
 	{
 		var centers = api.MapGroup("/inventory/storage-centers");
+		centers.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Read(centers.MapGet("", ListAsync));
 		Read(centers.MapGet("/options", OptionsAsync));
 		Read(centers.MapGet("/{centerId:guid}", GetAsync));
@@ -61,6 +62,7 @@ public static partial class StorageCenterEndpoints
 		Write(centers.MapPost("/{centerId:guid}/attachments/{attachmentId:guid}/delete", DeleteAttachmentAsync), EditPermission);
 
 		var regions = api.MapGroup("/inventory/regions");
+		regions.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Write(regions.MapPost("", CreateRegionAsync), CreatePermission);
 		Write(regions.MapPut("/{regionId:guid}", UpdateRegionAsync), EditPermission);
 		Write(regions.MapPost("/{regionId:guid}/delete", DeleteRegionAsync), DeletePermission);
@@ -367,7 +369,7 @@ public static partial class StorageCenterEndpoints
 			? []
 			: await Warehouses(database, scope).Where(x => x.StorageCenterId == center.Id).ToListAsync(cancellationToken);
 		// A new code must not be written with a length that the settings are changing at the same moment.
-		await using var transaction = create ? await SerializableAsync(database, cancellationToken) : null;
+		await using var transaction = create ? await SerializableAsync(database, scope, cancellationToken) : null;
 		var (codeLength, _) = await CodeLengthAsync(database, scope, warehouse: false, cancellationToken);
 
 		var errors = new List<string>();
@@ -817,7 +819,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// A file, note or warehouse added between the checks below and the delete would be erased with the center.
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var center = await Centers(database, scope).Include(x => x.Docks).SingleOrDefaultAsync(x => x.Id == centerId, cancellationToken);
 		if (center is null)
 		{
@@ -905,7 +907,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// Serializable: two users must not add the same sibling name at the same time.
-		await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var regions = await Regions(database, scope).ToListAsync(cancellationToken);
 		var depth = 0;
 		for (var parent = request.ParentId; parent is not null; depth++)
@@ -975,7 +977,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid(["عنوان بخش را وارد کنید (حداکثر ۱۰۰ نویسه)."]);
 		}
 
-		await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var regions = await Regions(database, scope).ToListAsync(cancellationToken);
 		var region = regions.SingleOrDefault(x => x.Id == regionId);
 		if (region is null)
@@ -1318,7 +1320,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// Two uploads at once must not both take the last free slot.
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
 		if (uploadId is { } repeated
 			&& await Attachments(database, scope).AnyAsync(x => x.Id == repeated && x.CenterId == centerId, cancellationToken))
@@ -1459,11 +1461,31 @@ public static partial class StorageCenterEndpoints
 			DetailsJson = details,
 		};
 
+	/// <summary>
+	/// A serializable write of the working context. The fiscal period locks come first, before any row is read, so
+	/// the transaction cannot form a cycle with closing the year (D-175).
+	/// </summary>
 	private static async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> SerializableAsync(
-		Data.DatabaseContext database, CancellationToken cancellationToken) =>
-		database.Database.IsRelational()
-			? await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
-			: null;
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		if (!database.Database.IsRelational())
+		{
+			return null;
+		}
+
+		var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		try
+		{
+			await Infrastructure.FiscalPeriods.FiscalPeriodLock.EnterWriteAsync(
+				database, scope.CompanyId, scope.PeriodId, cancellationToken);
+			return transaction;
+		}
+		catch
+		{
+			await transaction.DisposeAsync();
+			throw;
+		}
+	}
 
 	private static async Task<IResult?> TrySaveAsync(Data.DatabaseContext database, CancellationToken cancellationToken)
 	{

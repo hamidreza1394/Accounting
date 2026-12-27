@@ -130,6 +130,13 @@ class BaselineTests(MutationBase):
             self.assertEqual(0, code, f"{guard} failed on the unmodified copy:\n{output}")
 
 
+class TriggerDeclarationMutationTests(MutationBase):
+    def test_declared_trigger_without_reviewed_sql(self):
+        self.mutate("../Configurations/FiscalPeriodConfiguration.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Nobody_Creates")'),
+                    "generate", "no reviewed SQL creates it")
+
+
 class ReviewedSqlMutationTests(MutationBase):
     REASON = "differ from the reviewed list"
 

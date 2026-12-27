@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureVersionConfiguration : IEntityTypeConfigurati
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureVersion> builder)
 	{
-		builder.ToTable("UnitOfMeasureVersions");
+		builder.ToTable("UnitOfMeasureVersions", table => table.HasTrigger("TR_UnitOfMeasureVersions_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.HasAlternateKey(x => new { x.Id, x.CompanyId, x.TenantId });
 		builder.Property(x => x.Name).HasMaxLength(100).IsRequired();

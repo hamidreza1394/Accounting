@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureAttachmentConfiguration : IEntityTypeConfigur
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureAttachment> builder)
 	{
-		builder.ToTable("UnitOfMeasureAttachments");
+		builder.ToTable("UnitOfMeasureAttachments", table => table.HasTrigger("TR_UnitOfMeasureAttachments_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.Property(x => x.FileName).HasMaxLength(200).IsRequired();

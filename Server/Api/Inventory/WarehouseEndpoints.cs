@@ -45,6 +45,7 @@ public static partial class StorageCenterEndpoints
 	private static void MapWarehouseEndpoints(RouteGroupBuilder api)
 	{
 		var warehouses = api.MapGroup("/inventory/warehouses");
+		warehouses.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Read(warehouses.MapGet("", WarehouseListAsync));
 		Read(warehouses.MapGet("/options", WarehouseOptionsAsync));
 		Read(warehouses.MapGet("/{warehouseId:guid}", WarehouseGetAsync));
@@ -300,7 +301,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		Warehouse? warehouse = null;
 		if (warehouseId is not null)
 		{
@@ -761,7 +762,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var warehouse = await Warehouses(database, scope).SingleOrDefaultAsync(x => x.Id == warehouseId, cancellationToken);
 		if (warehouse is null)
 		{
@@ -962,7 +963,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid([$"دست‌کم یک کالا و یک انبار انتخاب کنید (حداکثر {Fa(MaxItemAssignments)} ارتباط در هر بار)."]);
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var targets = await Warehouses(database, scope).Where(x => warehouseIds.Contains(x.Id)).ToListAsync(cancellationToken);
 		if (targets.Count != warehouseIds.Count || targets.Any(x => x.Status == WarehouseStatus.Inactive))
 		{
@@ -1154,7 +1155,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var existing = await Warehouses(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);
 		var codes = existing.Select(x => x.Code).ToHashSet();
@@ -1342,7 +1343,7 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		if (!await Warehouses(database, scope).AnyAsync(x => x.Id == warehouseId, cancellationToken))
 		{
 			return NotFound();

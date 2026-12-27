@@ -1,0 +1,85 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RouteView, RouterProvider, type Route } from '../../lib/router';
+import { json, stubApi, type ApiCall } from '../../test/adminUsers';
+import { FiscalPeriodsPage } from './FiscalPeriodsPage';
+
+const onUnauthenticated = vi.fn((): boolean => false);
+const listPath = '/api/v1/admin/companies/a/fiscal-periods';
+const periods = [
+  { id: 'p2', title: 'سال ۱۴۰۵', startDate: '2026-03-21', endDate: '2027-03-20', status: 'open' },
+  { id: 'p1', title: 'سال ۱۴۰۴', startDate: '2025-03-21', endDate: '2026-03-20', status: 'closed' },
+];
+
+function api(flags: { canCreate: boolean; canClose: boolean }, closeStatus = 200) {
+  const calls: ApiCall[] = [];
+  stubApi((call) => {
+    calls.push(call);
+    if (call.path === '/api/v1/antiforgery/token') return json({ headerName: 'X-XSRF-TOKEN', requestToken: 't' });
+    if (call.path === listPath && call.method === 'GET') return json({ periods, ...flags });
+    if (call.path === `${listPath}/p2/close`) return closeStatus === 200 ? json({ ...periods[0], status: 'closed' }) : new Response(null, { status: closeStatus });
+    return new Response(null, { status: 404 });
+  });
+  return calls;
+}
+
+function setup() {
+  const routes: Route[] = [
+    { path: '/company/fiscal-periods', element: () => <FiscalPeriodsPage onUnauthenticated={onUnauthenticated} companyId="a" companyName="شرکت الف" />, title: 'سال‌ها' },
+  ];
+  window.history.pushState(null, '', '/app/company/fiscal-periods');
+  return render(
+    <RouterProvider routes={routes}>
+      <RouteView />
+    </RouterProvider>,
+  );
+}
+
+describe('FiscalPeriodsPage', () => {
+  beforeEach(() => {
+    onUnauthenticated.mockReset();
+    onUnauthenticated.mockReturnValue(false);
+  });
+
+  it('shows the years and offers no change the server did not allow', async () => {
+    api({ canCreate: false, canClose: false });
+    setup();
+    expect(await screen.findByText('سال ۱۴۰۵')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'ایجاد سال مالی' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /بستن سال/ })).toBeNull();
+  });
+
+  it('closes a year only after the confirmation, and only the open one can be closed', async () => {
+    const calls = api({ canCreate: true, canClose: true });
+    const user = userEvent.setup();
+    setup();
+    expect(screen.queryByRole('button', { name: 'بستن سال مالی سال ۱۴۰۴' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' }));
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+    const dialog = screen.getByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'بستن سال' }));
+    expect(await screen.findByText('سال مالی «سال ۱۴۰۵» بسته شد.')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((call) => call.path === listPath)).toHaveLength(2));
+    expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([`${listPath}/p2/close`]);
+  });
+
+  it('reloads the list when a close is refused', async () => {
+    const calls = api({ canCreate: false, canClose: true }, 409);
+    const user = userEvent.setup();
+    setup();
+    await user.click(await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'بستن سال' }));
+    await waitFor(() => expect(calls.filter((call) => call.path === listPath)).toHaveLength(2));
+    expect(screen.queryByRole('status', { name: /بسته شد/ })).toBeNull();
+  });
+
+  it('does not send an incomplete year', async () => {
+    const calls = api({ canCreate: true, canClose: false });
+    const user = userEvent.setup();
+    setup();
+    await user.click(await screen.findByRole('button', { name: 'ایجاد سال مالی' }));
+    expect(screen.getByText('عنوان، تاریخ شروع و تاریخ پایان را وارد کنید.')).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+});
