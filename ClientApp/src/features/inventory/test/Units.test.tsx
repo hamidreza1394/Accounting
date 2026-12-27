@@ -31,6 +31,12 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
+
 describe('UnitsPage', () => {
   it('lists the units with the shared toolbar', async () => {
     stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units': { status: 200, body: list } });
@@ -96,7 +102,7 @@ describe('UnitForm', () => {
     const name = await screen.findByLabelText(/^عنوان$/);
     await waitFor(() => expect(name).toHaveValue('کیلوگرم'));
 
-    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText(unitText.unsaved)).toBeNull();
     await userEvent.type(name, ' صنعتی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
@@ -125,7 +131,7 @@ describe('UnitForm', () => {
 
     await userEvent.type(name, '  ');
 
-    expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText(unitText.unsaved)).toBeNull();
   });
 
   it('keeps a typed but unsent message from being lost with the tab', async () => {
@@ -284,6 +290,7 @@ describe('creating a unit when the answer is lost', () => {
     inRouter(<UnitForm unitId={null} {...rights} />);
     await fill();
     await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     await userEvent.type(screen.getByRole('textbox', { name: 'متن یادداشت' }), 'سلام');
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره و بستن' }));
@@ -320,15 +327,16 @@ describe('attachments after a lost answer', () => {
       return api(input as string, init);
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(screen.queryByText(unitText.unsaved)).toBeNull());
     await userEvent.click(screen.getByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     // The removal is reported as incomplete, but the pending id is dropped once the record no longer lists it.
     expect((await screen.findByRole('alert')).textContent).toContain(unitText.filesIncomplete);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(screen.queryByText(unitText.unsaved)).toBeNull());
     expect(screen.queryByText(unitText.unsaved)).toBeNull();
   });
 
@@ -347,8 +355,9 @@ describe('attachments after a lost answer', () => {
       return api(input as string, init);
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(screen.queryByText(unitText.unsaved)).toBeNull());
     await userEvent.click(screen.getByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await screen.findByRole('alert');
@@ -395,6 +404,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
     await save();
     await screen.findByRole('alert');
     await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     await userEvent.type(screen.getByRole('textbox', { name: 'متن یادداشت' }), 'سلام');
     await userEvent.click(screen.getByRole('button', { name: 'افزودن یادداشت' }));
     // The second attempt carries it, and its answer is lost too.
@@ -497,6 +507,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
     await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
     await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     await userEvent.type(await screen.findByLabelText('عنوان یادداشت'), 'یادداشت اول');
     await userEvent.click(screen.getByRole('button', { name: 'افزودن یادداشت' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));

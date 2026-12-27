@@ -4,9 +4,14 @@ import { dockProblem, fa, latinDigits, nextCode, pairProblem, phoneMessage, post
 import { EditGrid } from './EditGrid';
 import { TabList } from './formParts';
 import { Icon } from './icons';
+import { LockBar } from './sectionLock';
 import { RegionCombo, SpriteIcon } from './RegionCombo';
 
 export type MainTabProps = {
+  sub: CenterSub;
+  setSub: (sub: CenterSub) => void;
+  locked: boolean;
+  toggleLock: () => void;
   draft: CenterDraft;
   options: CenterOptions;
   centerId: string | null;
@@ -21,12 +26,13 @@ export type MainTabProps = {
   reloadOptions: () => void;
 };
 
-type Sub = 'docks' | 'stores' | 'pairs';
+export type CenterSub = 'docks' | 'stores' | 'pairs';
+type Sub = CenterSub;
 let dockSequence = 0;
 
 export function MainTab(props: MainTabProps) {
   const { draft, options, centerId, savedStatus, codeLocked, usedWarehouseIds, canCreate, change, createWarehouse, openRegions, reloadOptions } = props;
-  const [sub, setSub] = useState<Sub>('docks');
+  const { sub, setSub, locked, toggleLock } = props;
   const tabsId = useId();
   const [newStore, setNewStore] = useState('');
 
@@ -164,6 +170,8 @@ export function MainTab(props: MainTabProps) {
             ]}
           />
           <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${sub}`} className="flex min-w-0 flex-col gap-2.5">
+            <LockBar locked={locked} disabled={false} onToggle={toggleLock} />
+            <fieldset disabled={locked}>
             {sub === 'docks' ? (
               <EditGrid
                 label="جایگاه‌ها"
@@ -333,6 +341,7 @@ export function MainTab(props: MainTabProps) {
                 ]}
               />
             ) : null}
+            </fieldset>
           </div>
       </section>
     </div>

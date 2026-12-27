@@ -36,6 +36,12 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
+
 describe('WarehousesPage', () => {
   const page = async () => {
     stubApi({
@@ -202,6 +208,7 @@ const newer = () => screen.findByRole('button', { name: 'بارگذاری نسخ
 const otherContext = /شرکت یا دوره مالی فعال تغییر کرده است/;
 const attach = async (user: ReturnType<typeof userEvent.setup>, name = 'نامه.txt') => {
   await user.click(await screen.findByRole('tab', { name: /پیوست/ }));
+  await unlock();
   await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], name));
 };
 
@@ -293,6 +300,7 @@ describe('WarehouseForm attachments and reloading', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
     // A half-typed note keeps the new form on screen after the save.
     await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     await user.type(Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input')).find((input) => !input.closest('[hidden]'))!, 'نیمه‌کاره');
     await user.click(save());
     expect(await screen.findByText(/^ذخیره شد/)).toBeTruthy();
@@ -341,6 +349,7 @@ describe('WarehouseForm attachments and reloading', () => {
     inRouter(<WarehouseForm warehouseId="w1" {...rights} />);
 
     await user.click(await screen.findByRole('tab', { name: /پیوست/ }));
+    await unlock();
     await user.click(screen.getByRole('button', { name: 'حذف پیوست قدیمی.txt' }));
     await user.click(save());
 
@@ -458,7 +467,10 @@ describe('BulkAddDialog', () => {
 const item = (overrides: Record<string, unknown> = {}) => ({
   productId: 'i1', code: '1001', name: 'پیچ', group: '', location: '-', minQuantity: null, maxQuantity: null, otherWarehouses: [], ...overrides,
 });
-const openItems = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole('tab', { name: /جانمایی/ }));
+const openItems = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('tab', { name: /جانمایی/ }));
+  await unlock();
+};
 
 describe('WarehouseForm items', () => {
   const show = (items: unknown[], put: unknown = { status: 200, body: detail() }) => {
@@ -726,6 +738,7 @@ describe('WarehouseForm saving', () => {
     await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
     await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
     await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     const chat = () => Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input, [role="tabpanel"] fieldset textarea')).find((field) => !field.closest('[hidden]'))!;
     await user.type(chat(), 'یادداشت نیمه‌کاره');
 
@@ -734,6 +747,7 @@ describe('WarehouseForm saving', () => {
     await user.click(await screen.findByRole('button', { name: 'دور ریختن و ادامه' }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
 
     expect(chat().value).toBe('');
   });

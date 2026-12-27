@@ -279,3 +279,7 @@
 .sc .tab.small[aria-selected="true"] .n { color: var(--sc-ink); }
 .sc .eg .th { background: #e6f4f4; color: var(--sc-teal); border-bottom: 2px solid #b6dcdc; }
 }
+.lock-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+.lock-state { font-size: 11px; border-radius: 999px; padding: 2px 10px; background: #eef2f5; color: var(--sc-muted); }
+.lock-state.open { background: #e6f4f4; color: #1d6a70; }
+.lock-bar .btn[aria-pressed='true'] { border-color: #2f8d93; background: #e6f4f4; }

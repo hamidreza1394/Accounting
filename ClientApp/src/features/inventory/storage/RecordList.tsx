@@ -68,7 +68,6 @@ export type RecordListConfig<R extends RecordRow> = {
   errors: (reason: unknown, writing: boolean) => string[];
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
-  copy?: (row: R, periodId: string, all: readonly R[]) => Promise<string>;
   exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[], periodId: string) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
   headerActions?: (writes: boolean) => ReactNode;
@@ -289,11 +288,8 @@ export function RecordList<R extends RecordRow>({
       setBusy(false);
     }
   }
-  const copy = (row: R) => {
-    if (!data || !config.copy) return;
-    const run = config.copy;
-    void report(() => run(row, data.periodId, all), true);
-  };
+  // Nothing is written yet: the new form opens filled, and the user saves it.
+  const copy = (row: R) => openInNewTab(`${config.route}/new?from=${row.id}`);
   const exportRows = (rows: R[]) => {
     if (!data) return;
     void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
@@ -476,7 +472,7 @@ export function RecordList<R extends RecordRow>({
                 setPicked(row.id);
                 setDrawer('detail');
               })}
-              {writes && canCreate && config.copy ? menuItem('رونوشت', 'copy', () => copy(row)) : null}
+              {writes && canCreate ? menuItem('کپی', 'copy', () => copy(row)) : null}
               {config.rowActions?.(row, writes).map((action) => menuItem(action.label, action.icon, action.run))}
               {menuItem('خروجی Excel', 'export', () => exportRows([row]))}
               {menuItem('چاپ شناسنامه', 'print', () => toPrint('card', row.id))}
@@ -539,7 +535,7 @@ export function RecordList<R extends RecordRow>({
     edit: { ...when(one, () => one && open(one.id)), label: writes && canEdit ? 'ویرایش' : 'مشاهده' },
     // A single record is deleted on its own tab, where it is in full view; several are confirmed here.
     delete: when(writes && canDelete && targets.length > 0, () => (one ? navigate(`${config.route}/${one.id}?delete`) : setDeleting(targets))),
-    copy: when(writes && canCreate && config.copy && one, () => one && copy(one)),
+    copy: when(writes && canCreate && one, () => one && copy(one)),
     print: { run: () => toggleDrawer('print'), pressed: drawer === 'print' },
     reload: {
       run: () => {

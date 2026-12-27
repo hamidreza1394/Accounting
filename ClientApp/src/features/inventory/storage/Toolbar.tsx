@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
 import { shortcutKeys, type ShortcutId } from './shortcuts';
 import sprite from './toolbar.svg?no-inline';
@@ -10,7 +10,7 @@ const tools = {
   open: { icon: 'open', label: 'باز کردن', shortcut: undefined },
   save: { icon: 'save', label: 'ذخیره', shortcut: 'save' },
   delete: { icon: 'delete', label: 'حذف', shortcut: 'delete' },
-  copy: { icon: 'copy', label: 'رونوشت', shortcut: 'copy' },
+  copy: { icon: 'copy', label: 'کپی', shortcut: 'copy' },
   print: { icon: 'print', label: 'چاپ', shortcut: 'print' },
   reload: { icon: 'reload', label: 'بارگذاری مجدد', shortcut: 'reload' },
   changes: { icon: 'bell', label: 'اعلان تغییرات', shortcut: 'changes' },
@@ -40,7 +40,7 @@ export type ToolId = keyof typeof tools;
 const layouts: Record<'list' | 'form', (ToolId[] | 'status')[]> = {
   list: [['new', 'edit', 'delete', 'copy'], ['selectAll'], 'status', ['count', 'advancedFilter', 'filterRow', 'groups', 'columns', 'dense', 'cards'],
     ['import', 'export', 'design', 'print', 'reload'], ['changes']],
-  form: [['new', 'open'], ['save', 'saveNew', 'saveClose'], ['delete', 'copy', 'print', 'reload', 'back'], 'status', ['changes']],
+  form: [['new', 'open'], ['save', 'saveNew', 'saveClose'], ['edit', 'delete', 'copy', 'print', 'reload', 'back'], 'status', ['changes']],
 };
 
 const statusTools = ['active', 'suspended', 'inactive'] as const;
@@ -49,6 +49,8 @@ export type ToolAction = {
   run: () => void;
   disabled?: boolean;
   pressed?: boolean;
+  /** Why the command is off now; shown with its name. */
+  reason?: string | undefined;
   /** Overrides the common name, e.g. «مشاهده» where editing is not allowed. */
   label?: string;
 };
@@ -132,6 +134,7 @@ export function Toolbar({
 }) {
   const [statusOpen, setStatusOpen] = useState(false);
   const statusMenu = useRef<HTMLDivElement>(null);
+  const tipId = useId();
   useEffect(() => {
     if (!statusOpen) return undefined;
     const close = (event: Event) => {
@@ -152,6 +155,7 @@ export function Toolbar({
     const keys = tool.shortcut ? shortcutKeys[tool.shortcut] : undefined;
     // `aria-disabled`, not `disabled`: the keyboard must still reach the button to read its name.
     const off = !action || action.disabled === true;
+    const why = off ? action?.reason : undefined;
     return (
       <button
         key={id}
@@ -163,6 +167,7 @@ export function Toolbar({
         data-hint={keys?.replace('Shift+', '⇧').replace('+', '\n')}
         aria-pressed={action?.pressed}
         aria-disabled={off || undefined}
+        aria-describedby={why ? `${tipId}-${id}` : undefined}
         onClick={off ? undefined : () => {
           setStatusOpen(false);
           action.run();
@@ -171,20 +176,21 @@ export function Toolbar({
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
-        {inMenu ? <span aria-hidden="true">{name}</span> : <Tip text={name} {...(keys ? { keys } : {})} />}
+        {inMenu ? <span aria-hidden="true">{name}</span> : <Tip text={why ? `${name}: ${why}` : name} {...(keys ? { keys } : {})} {...(why ? { id: `${tipId}-${id}` } : {})} />}
       </button>
     );
   };
   // The state of the open record; a list, where rows may differ, names none.
   const current = statusTools.find((id) => actions[id]?.pressed);
+  const noStatus = statusTools.every((id) => !actions[id] || (actions[id].disabled && !actions[id].pressed));
   const status = (
     <div key="status" className="tgroup smenu" ref={statusMenu}>
-      <button type="button" className="sbtn" data-state={current} aria-haspopup="true" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>
+      <button type="button" className="sbtn" data-state={current} aria-haspopup="true" aria-expanded={statusOpen} aria-disabled={noStatus || undefined} onClick={() => setStatusOpen(!noStatus && !statusOpen)}>
         <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
           <use href={`${sprite}#${current ? tools[current].icon : 'active'}`} />
         </svg>
         <span>
-          تغییر وضعیت: <b>{current ? tools[current].label : '—'}</b>
+          وضعیت: <b>{current ? tools[current].label : '—'}</b>
         </span>
         <Icon name="chev" size={15} />
       </button>
@@ -196,18 +202,16 @@ export function Toolbar({
   );
   return (
     <div className="toolbar" role="toolbar" aria-label={label}>
-      {layouts[kind].map((group) =>
-        group === 'status' ? (
-          // A record that is not stored yet has no state to change.
-          kind === 'form' && !actions.active ? null : (
-          status
-          )
-        ) : (
+      {layouts[kind].map((group) => {
+        // A record that is not stored yet has no state to change and nothing to be told about.
+        if (kind === 'form' && !actions.active && (group === 'status' || group[0] === 'changes')) return null;
+        if (group === 'status') return status;
+        return (
           <div key={group[0]} className="tgroup">
             {group.map((id) => button(id))}
           </div>
-        ),
-      )}
+        );
+      })}
       {extra ? <div className="tgroup">{extra}</div> : null}
       <span className="flex-1" />
       <div className="tgroup">{button('help')}</div>
@@ -225,7 +229,15 @@ export function statusActions<T extends 'active' | 'suspended' | 'inactive'>(inp
 }): Partial<Record<ToolId, ToolAction>> {
   if (!input.stored) return {};
   return Object.fromEntries(
-    statusTools.map((id) => [id, { run: () => input.choose(id as T), pressed: input.current === id, disabled: input.locked || !input.allowed(id as T) }]),
+    statusTools.map((id) => [
+      id,
+      {
+        run: () => input.choose(id as T),
+        pressed: input.current === id,
+        disabled: input.locked || input.current === id || !input.allowed(id as T),
+        reason: input.current === id ? 'وضعیت فعلی است.' : undefined,
+      },
+    ]),
   );
 }
 

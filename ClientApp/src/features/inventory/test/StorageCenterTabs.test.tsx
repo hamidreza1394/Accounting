@@ -71,6 +71,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
+
 describe('storage center tabs', () => {
   it('moves a created center to its own tab and closes the new-record tab', async () => {
     api();
@@ -120,6 +126,8 @@ describe('storage center tabs', () => {
       </AppShell>,
     );
     const user = userEvent.setup();
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     const close = () => user.click(tabbar().querySelector<HTMLElement>('.faranou-tab-close')!);
     await close();

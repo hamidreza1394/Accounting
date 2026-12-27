@@ -70,8 +70,10 @@ export function tabKeyOf(pathname: string, search: string): string {
 
 /** Where to navigate so that `pathname` opens in a tab of its own, beside any already open. */
 export function copyPath(tabs: readonly WorkspaceTab[], pathname: string): string {
-  const open = tabs.filter((tab) => tab.key === pathname || tab.key.startsWith(`${pathname}?${copyParam}=`));
-  return open.length === 0 ? pathname : `${pathname}?${copyParam}=${Math.max(...open.map((tab) => copyNumber(tab.key))) + 1}`;
+  const [base = pathname, query] = pathname.split('?');
+  const open = tabs.filter((tab) => tab.key === base || tab.key.startsWith(`${base}?${copyParam}=`));
+  if (open.length === 0) return pathname;
+  return `${base}?${query ? `${query}&` : ''}${copyParam}=${Math.max(...open.map((tab) => copyNumber(tab.key))) + 1}`;
 }
 
 /** The tab label: the page-declared record name wins over the route title; copies are numbered. */

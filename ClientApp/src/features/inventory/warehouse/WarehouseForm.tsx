@@ -11,18 +11,19 @@ import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
-import { fa, normalizedName, reassignedCode, statusChoices } from '../storage/formModel';
+import { fa, reassignedCode, statusChoices } from '../storage/formModel';
 import { GridTable, TabList } from '../storage/formParts';
 import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
+import { LockBar, useSectionLock } from '../storage/sectionLock';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { requestPrint } from '../storage/printModel';
 import {
   addWarehouseType,
-  copyWarehouse,
   deleteWarehouse,
   loadWarehouse,
   loadWarehouseHistory,
+  copyOfWarehouse,
   loadWarehouseOptions,
   loadWarehouses,
   removeWarehouseAttachment,
@@ -104,6 +105,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const location = useLocation();
   /** Set by the list's delete command: the record opens here and asks before it is removed. */
   const deleteAsked = new URLSearchParams(location.search).has('delete');
+  /** The record a new form was asked to copy. */
+  const copyFrom = new URLSearchParams(location.search).get('from');
+  const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -121,6 +125,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const [attempt, setAttempt] = useState(0);
   /** Changes when «ذخیره و جدید» starts another record in place, so typed chat and note text is dropped. */
   const [generation, setGeneration] = useState(0);
+  const { locked, toggle: toggleLock } = useSectionLock(generation);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
   const [confirming, setConfirming] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -217,8 +222,14 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             const value = blankWarehouse(nextOptions.nextCode ?? '');
             setDraft(value);
             setBaseline(value);
+            ready.current = true;
+            if (!copyFrom) return undefined;
+            return loadWarehouse(copyFrom, controller.signal).then((source) => {
+              if (!controller.signal.aborted) setDraft(copyOfWarehouse(draftOf(source), value.code));
+            });
           }
           ready.current = true;
+          return undefined;
         });
       })
       .catch((error: unknown) => {
@@ -340,6 +351,13 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         setDiscardFor(after);
         return;
       }
+      // A stored record with nothing changed has nothing to write.
+      if (warehouseId && !dirty && !unsentChat && !unsentNote) {
+        if (after === 'new') openInNewTab(`${warehousesRoute}/new`);
+        else if (after === 'close') setLeaving('now');
+        else setMessage('تغییری برای ذخیره نیست.');
+        return;
+      }
       if (incompleteMessage) {
         setTab('items');
         setErrors([incompleteMessage]);
@@ -419,23 +437,6 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
 
-  const copy = () =>
-    run(async () => {
-      const [fresh, list] = await Promise.all([loadWarehouseOptions(), loadWarehouses()]);
-      if (!sameContext(fresh.periodId)) return;
-      if (!fresh.nextCode) {
-        setErrors(['کد خالی باقی نمانده است.']);
-        return;
-      }
-      const taken = new Set(list.items.map((item) => normalizedName(item.name)));
-      let name = `${draft.name} (رونوشت)`;
-      for (let n = 2; taken.has(normalizedName(name)); n += 1) name = `${draft.name} (رونوشت ${fa(n)})`;
-      const result = await copyWarehouse(periodId, draft, fresh.nextCode, name);
-      storageChanged();
-      setMessage(`رونوشت «${name}» ساخته شد.`);
-      navigate(`${warehousesRoute}/${result.id}`);
-    });
-
   const confirmDelete = () =>
     run(async () => {
       if (!detail) return;
@@ -509,7 +510,27 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     navigate(`${warehousesRoute}/print`);
   };
 
-  const canSave = !readOnly && !busy && (warehouseId === null || dirty);
+  const canSave = !readOnly && !busy;
+  const section = tab === 'items' || tab === 'notes' || tab === 'files' ? tab : null;
+  // Why writing is off, said on the buttons it turns off.
+  const noWrite = !allowsWrites
+    ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
+    : !(warehouseId ? canEdit : canCreate)
+      ? `دسترسی ${warehouseId ? 'ویرایش' : 'ایجاد'} ندارید.`
+      : stale !== null
+        ? 'این رکورد در جای دیگری تغییر کرده است.'
+        : undefined;
+  const stillNew = warehouseId === null ? 'در حال تعریف رکورد جدید هستید.' : undefined;
+  const discardAndReload = () => {
+    setConfirmReload(false);
+    setDraft(baseline);
+    setPending([]);
+    setRemoved([]);
+    setUnsentChat(false);
+    setUnsentNote(false);
+    setGeneration((current) => current + 1);
+    setAttempt((value) => value + 1);
+  };
   askDeleteRef.current = canDelete && allowsWrites ? () => { setErrors([]); setConfirming(true); } : null;
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
   const typeTitle = options.types.find((item) => item.key === draft.type)?.title ?? '—';
@@ -598,13 +619,19 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             label="عملیات فرم"
             actions={{
               open: { run: () => setPicking(true) },
-              new: { run: () => openInNewTab(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
+              new: { run: () => openInNewTab(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              edit: {
+                label: 'ویرایش بخش جاری',
+                run: () => section && toggleLock(section),
+                pressed: section !== null && !locked(section),
+                disabled: section === null || readOnly,
+                reason: section === null ? 'این زبانه مورد قفل‌شونده ندارد.' : noWrite,
+              },
               save: { run: () => void save('stay'), disabled: !canSave },
-              delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null },
-              copy: { run: () => void copy(), disabled: !warehouseId || !canCreate || !allowsWrites || dirty || busy },
+              copy: { run: () => openInNewTab(`${warehousesRoute}/new?from=${warehouseId}`), disabled: !warehouseId || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null, reason: stillNew ?? noWrite },
               print: { run: print, disabled: !warehouseId },
-              // Reading the record again would drop unsaved work, so it waits for a clean form.
-              reload: { run: () => setAttempt((value) => value + 1), disabled: !warehouseId || dirty || unsentChat || unsentNote || busy },
+              reload: { run: () => (dirty || unsentChat || unsentNote ? setConfirmReload(true) : setAttempt((value) => value + 1)), disabled: !warehouseId || busy, reason: stillNew },
               changes: { run: checkChanges },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
@@ -635,8 +662,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         aria-label={tabItems.find((item) => item.id === tab)?.label}
         className="min-w-0 px-[22px] py-[18px]"
       >
+          {section !== null && tab !== 'main' ? <LockBar locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
           {tab === 'items' ? (
-            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
+            <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy || locked('items')} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
           ) : null}
           <fieldset disabled={readOnly || busy}>
             {tab === 'main' ? (
@@ -655,9 +683,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               <ChatTab draft={draft} change={change} onUnsent={setUnsentChat} />
             </div>
             <div key={`notes-${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-4">
-              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
+              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} locked={locked('notes')} />
             </div>
-            {tab === 'files' ? <FilesTab canUpload={canEdit} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
+            {tab === 'files' ? <FilesTab canUpload={canEdit} locked={locked('files')} recordName="انبار" centerId={warehouseId ?? detail?.id ?? null} url={warehouseAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
           </fieldset>
 
           {tab === 'log'
@@ -746,6 +774,16 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         onCancel={() => setDiscardFor(null)}
       />
 
+      <ConfirmDialog
+        open={confirmReload}
+        title="بارگذاری مجدد"
+        description="تغییرات ذخیره‌نشدهٔ این تب از بین می‌رود."
+        confirmLabel="بارگذاری مجدد"
+        cancelLabel="انصراف"
+        tone="danger"
+        onConfirm={discardAndReload}
+        onCancel={() => setConfirmReload(false)}
+      />
       <ConfirmDialog
         open={confirming}
         tone="danger"

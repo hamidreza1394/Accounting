@@ -5,19 +5,17 @@ import { useNavigate } from '@/lib/router';
 import { statusLabel } from '../storage/api';
 import { withKeys } from '../storage/shortcuts';
 import { storageChanged } from '../storage/changes';
-import { fa, normalizedName } from '../storage/formModel';
+import { fa } from '../storage/formModel';
 import { Icon } from '../storage/icons';
 import { Drawer } from '../storage/ListDrawers';
 import { RecordList, type RecordListConfig, type RecordListProps } from '../storage/RecordList';
 import {
   changeWarehouseStatus,
-  copyWarehouse,
   deleteWarehouse,
   download,
   exportUrl,
   importWarehouses,
   loadWarehouse,
-  loadWarehouseOptions,
   loadWarehouses,
   templateUrl,
   warehouseErrors,
@@ -175,15 +173,6 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
       errors: warehouseErrors,
       changeStatus: changeWarehouseStatus,
       remove: deleteWarehouse,
-      async copy(row, period, all) {
-        const [detail, options] = await Promise.all([loadWarehouse(row.id), loadWarehouseOptions()]);
-        if (!options.nextCode) return 'کد خالی باقی نمانده است.';
-        const taken = new Set(all.map((other) => normalizedName(other.name)));
-        let name = `${detail.name} (رونوشت)`;
-        for (let n = 2; taken.has(normalizedName(name)); n += 1) name = `${detail.name} (رونوشت ${fa(n)})`;
-        await copyWarehouse(period, detail, options.nextCode, name);
-        return `رونوشت «${name}» ساخته شد.`;
-      },
       exportRows(rows, _visible, all) {
         if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
         // The ids go in the address, which is short: a long list names what it leaves out instead, and is never widened.

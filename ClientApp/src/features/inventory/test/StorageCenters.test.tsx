@@ -91,6 +91,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
+
 describe('regionTree', () => {
   it('orders children under their parent and names the full path', () => {
     expect(regionTree([...regions].reverse()).map((node) => [node.path, node.depth])).toEqual([
@@ -177,7 +183,7 @@ describe('StorageCentersPage', () => {
     const names = () => within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     const before = names();
     // The groups of the approved design: record commands, then selection, then the state menu.
-    expect(before.slice(0, 5)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'انتخاب همه']);
+    expect(before.slice(0, 5)).toEqual(['جدید', 'ویرایش', 'حذف', 'کپی', 'انتخاب همه']);
     expect(within(toolbar).getByRole('button', { name: 'ویرایش' })).toHaveAttribute('aria-disabled', 'true');
 
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
@@ -202,7 +208,7 @@ describe('StorageCentersPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
     expect(screen.queryByRole('menuitem', { name: 'حذف' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'رونوشت' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'کپی' })).toBeNull();
   });
 
   it('offers viewing instead of editing without the edit permission', async () => {
@@ -290,13 +296,17 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     await user.type(screen.getByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
     await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
+    await unlock();
     await user.click(screen.getByRole('button', { name: 'افزودن انبار' }));
     expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
     await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
+    await unlock();
     await user.click(screen.getByRole('button', { name: 'افزودن اتصال' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
     await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
@@ -311,6 +321,8 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     expect(screen.getByRole('img', { name: /نام جایگاه.*الزامی/ })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -328,6 +340,8 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'جستجو در جایگاه‌ها' }));
     await user.type(screen.getByRole('textbox', { name: 'عبارت جستجو' }), 'جنوبی');
     const grid = screen.getByRole('table', { name: 'جایگاه‌ها' });
@@ -432,6 +446,7 @@ describe('StorageCenterForm', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
@@ -452,6 +467,7 @@ describe('StorageCenterForm after a failed upload', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
@@ -481,13 +497,14 @@ describe('StorageCenterForm attachments and new records', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
 
     expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
     expect(sent(api, 'POST')).toHaveLength(1);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(screen.queryByText('تغییرات ذخیره نشده')).toBeNull());
   });
 
   it('keeps a refused file that has the name and size of one just uploaded', async () => {
@@ -505,6 +522,7 @@ describe('StorageCenterForm attachments and new records', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, [new File(['abc'], 'نامه.txt'), new File(['xyz'], 'نامه.txt')]);
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
@@ -531,6 +549,7 @@ describe('StorageCenterForm attachments and new records', () => {
 describe('StorageCenterForm resumed after a version conflict or a context change', () => {
   const attach = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
   };
   const save = () => screen.getByRole('button', { name: 'ذخیره' });
@@ -588,6 +607,7 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
     // A half-typed note keeps the new form on screen after the save.
     await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
     await user.type(Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input')).find((input) => !input.closest('[hidden]'))!, 'نیمه‌کاره');
     await user.click(save());
     expect(await screen.findByText(/^ذخیره شد/)).toBeTruthy();
@@ -653,6 +673,7 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     form('c1', { canEdit: false });
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
 
     expect((document.querySelector('input[type="file"]') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
