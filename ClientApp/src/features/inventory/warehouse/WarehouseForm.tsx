@@ -15,7 +15,7 @@ import { fa, normalizedName, reassignedCode, statusChoices } from '../storage/fo
 import { GridTable, TabList } from '../storage/formParts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { Icon, type IconName } from '../storage/icons';
+import type { IconName } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
 import {
   addWarehouseType,
