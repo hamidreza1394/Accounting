@@ -12,6 +12,13 @@ public sealed class IsolatedDatabaseOwnershipTests
 {
 	private static readonly TimeSpan AnyAge = TimeSpan.FromHours(-24); // makes every database "old enough": age is not the proof under test.
 
+	/// <summary>
+	/// How long the test waits for a release to become visible to the server. Closing a connection is immediate on the
+	/// client, but SQL Server destroys that session (and releases its session-scoped application lock, or its row in
+	/// sys.dm_exec_sessions) on its own schedule, so a sweep right after the close is still looking at the old state.
+	/// </summary>
+	private static readonly TimeSpan ReleaseConvergence = TimeSpan.FromSeconds(30);
+
 	[Fact]
 	public async Task Sweep_NeverDropsLiveOwnerOrSessionedOrForeignDatabases_AndDropsOnlyOnceOwnerIsGone()
 	{
@@ -53,7 +60,7 @@ public sealed class IsolatedDatabaseOwnershipTests
 			// The owner dies: SQL Server releases its session lock, the next sweep may remove the database.
 			liveLease.Dispose();
 			liveLease = null;
-			IntegrationDatabase.TrySweepOrphans(master, baseName, AnyAge);
+			SweepUntilGone(master, baseName, live);
 			Assert.False(Exists(master, live), "after the owner's session ended its database must be swept");
 			Assert.True(Exists(master, sessioned));
 			Assert.True(Exists(master, notHex));
@@ -62,7 +69,7 @@ public sealed class IsolatedDatabaseOwnershipTests
 			// The sweep never uses ROLLBACK IMMEDIATE: a sessioned database stays even when the lease is free.
 			sessionHolder.Dispose();
 			sessionHolder = null;
-			IntegrationDatabase.TrySweepOrphans(master, baseName, AnyAge);
+			SweepUntilGone(master, baseName, sessioned);
 			Assert.False(Exists(master, sessioned), "once the last session ended the ownerless database is swept");
 			Assert.True(Exists(master, notHex));
 			Assert.True(Exists(master, other));
@@ -201,6 +208,20 @@ public sealed class IsolatedDatabaseOwnershipTests
 			try { File.Delete(readyFile); } catch (IOException) { }
 		}
 	}
+
+	/// <summary>
+	/// Sweeps until the database is gone, then returns; it waits at most <see cref="ReleaseConvergence"/>.
+	/// The sweeper itself must never wait or retry: it treats "the ownership lease can be taken" as proof that the owner
+	/// exited, and skipping a database whose session the server has not reaped yet is exactly the safe answer. Only the
+	/// test waits, and it waits for the server to publish the release it was asked to perform — the same convergence the
+	/// killed-process test above waits for. The assertion that follows stays a single hard statement.
+	/// </summary>
+	private static void SweepUntilGone(string master, string baseName, string database) =>
+		WaitUntil(() =>
+		{
+			IntegrationDatabase.TrySweepOrphans(master, baseName, AnyAge);
+			return !Exists(master, database);
+		}, ReleaseConvergence);
 
 	private static void WaitUntil(Func<bool> condition, TimeSpan timeout)
 	{

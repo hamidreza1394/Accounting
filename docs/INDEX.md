@@ -306,5 +306,4 @@
 |---|---|
 | [handoffs/ISSUE-1026-database-recovery.md](handoffs/ISSUE-1026-database-recovery.md) | تحویل بازیابی گرافیکی اتصال دیتابیس پیش از ورود و مقاومت راه‌اندازی (#1026، تصمیم‌های Accepted D-145 و D-146؛ تفکیک کد اجراشدهٔ محلی از `C# build/tests & SQL Server tests are Not Verified locally`) |
 | D-145 و D-146 در [DECISIONS.md](DECISIONS.md) | ADRهای بازیابی اتصال دیتابیس Vendor پیش از ورود و اصلاحیه‌های امنیتی/معماری بازبینی PR #1028 (Append-only) |
-
-| [handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md](handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md) | اصلاح محدود timeout/cancellation در Vendor signing readiness probe و تست regression؛ CI هنوز نیازمند تأیید است (2026-12-27) |
+| [handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md](handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md) | اصلاح محدود timeout/cancellation در Vendor signing readiness probe، تست regression و اصلاح نوسان تست مالکیت دیتابیس که `.NET CI` را قرمز کرده بود (2026-12-27) |

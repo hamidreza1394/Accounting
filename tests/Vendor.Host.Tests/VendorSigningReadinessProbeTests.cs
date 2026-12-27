@@ -30,8 +30,13 @@ public sealed class VendorSigningReadinessProbeTests
 
     private static Task<VendorSigningProbeOutcome> ProbeAsync(
         Signer signer, VendorSigningReadinessProbe.TrustLookup trust, TimeSpan? limit = null) =>
+        ProbeWithAsync(signer, trust, TestContext.Current.CancellationToken, limit);
+
+    private static Task<VendorSigningProbeOutcome> ProbeWithAsync(
+        Signer signer, VendorSigningReadinessProbe.TrustLookup trust, CancellationToken cancellationToken,
+        TimeSpan? limit = null) =>
         VendorSigningReadinessProbe.ProbeAsync(signer, signer.Sign, trust, NullLogger.Instance,
-            VendorSigningPurpose.License, TestContext.Current.CancellationToken, limit);
+            VendorSigningPurpose.License, cancellationToken, limit);
 
     [Fact]
     public async Task SoftwareKeyRegisteredInTrustIsReady()
@@ -84,6 +89,23 @@ public sealed class VendorSigningReadinessProbeTests
         Assert.Equal(VendorSigningProbeOutcome.TemporaryFailure,
             await ProbeAsync(signer, Trust(null), TimeSpan.FromMilliseconds(50)));
         await cancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// A caller cancellation is not a readiness verdict. A shutting-down host must observe the caller's cancellation
+    /// instead of the "ask again later" answer that an internal probe timeout reports: the two are only
+    /// distinguishable while the caller's own token is checked before the generic failure handling.
+    /// </summary>
+    [Fact]
+    public async Task CallerCancellationIsPropagatedInsteadOfATemporaryFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var signer = new Signer((_, _) => new TaskCompletionSource<LicenseSigningResult>().Task);
+
+        var probe = ProbeWithAsync(signer, Trust(null), cancellation.Token, TimeSpan.FromMinutes(5));
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe);
     }
 
     [Fact]

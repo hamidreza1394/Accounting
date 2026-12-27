@@ -6009,3 +6009,13 @@ origin/main
 - تغییرات Vendor-only؛ بدون Server/**، Customer consumer، Customer schema/migration یا secret. قرارداد signer fail-closed و provider selection تغییر نکرد.
 - Branch: fix/vendor-signing-probe-timeout-cancellation; PR: #1064; implementation commit: bf58da237f194010439eabaf77030ddd387a3553.
 - تست محلی اجرا نشده؛ CI روی PR باید تأیید شود. دو یافتهٔ دیگر #1057 (QuickInstall و BusinessLists) هنوز بررسی‌نشده‌اند.
+
+## 2026-12-27 — PR #1064: ریشه‌یابی شکست `.NET CI` و اصلاح نوسان تست زیرساخت مالکیت دیتابیس
+
+- مشاهده: job `build-and-test-core` (run 52073733030) یک تست ناموفق از ۱۷۹۶ داشت: `Template.Tests.Integration.IsolatedDatabaseOwnershipTests.Sweep_NeverDropsLiveOwnerOrSessionedOrForeignDatabases_AndDropsOnlyOnceOwnerIsGone` در خط ۵۷ («after the owner's session ended its database must be swept»). job تجمیعی `build-and-test` فقط به‌خاطر قرمز بودن همین نیمه شکست خورد، نه به‌دلیل نقص مستقل.
+- نامرتبط‌بودن با این PR (اثبات): diff شاخه هیچ فایلی زیر `tests/Template.Tests/**` را تغییر نمی‌دهد و آخرین اجرای `main@472c2da` (run 52051523420) با همین کد تست سبز بود؛ پس این یک نوسان در زیرساخت تست است، نه تغییر رفتار این PR.
+- خطای 4060 علت نبود (رد فرضیهٔ «دسترس‌نبودن دیتابیس»): پیام `Cannot open database "FaranouTests"` از `PendingDatabaseMigrationCheckService` می‌آید که در نخستین راه‌اندازی میزبان در هر پردازش، پیش از ساخت دیتابیس توسط `EnsureSchemaAsync`، به‌صورت `LogWarning` ثبت می‌شود؛ دیتابیسی که هنوز وجود ندارد دقیقاً همین 4060 را برمی‌گرداند. یک هشدار مورد انتظار است، نه خطای ورود کاربر `sa`.
+- ریشهٔ واقعی (رد فرضیهٔ نقص در پاک‌سازی): مالکیت با `sp_getapplock` و `LockOwner='Session'` است و SQL Server قفل را هنگام نابودی session آزاد می‌کند، نه هنگام `SqlConnection.Dispose()` در سمت کلاینت. تست بلافاصله پس از `Dispose()` یک Sweep تک‌شات اجرا می‌کرد و حذف را انتظار داشت؛ sweeper اگر قفل هنوز گرفته‌نشده باشد «مالک زنده» فرض می‌کند و دیتابیس را (درست و fail-closed) نگه می‌دارد. در بار CI (کلاس‌های موازی زیاد و DDL سنگین روی همان SQL Server) این فاصله از چند میلی‌ثانیه بیشتر می‌شود. همان الگوی درست در تست همسایهٔ «پردازهٔ کشته‌شده» با `WaitUntil` پیاده شده بود؛ تست تازه فاقد آن بود.
+- اصلاح (فقط زیرساخت تست، بدون تغییر کد پاک‌سازی): `SweepUntilGone` با انتظار کران‌دار ۳۰ ثانیه تا قابل‌مشاهده‌شدن انتشار قفل/session، سپس همان `Assert.False` با همان پیام و همان قدرت. هیچ retry یا تأخیر خودسرانه‌ای به `TrySweepOrphans` اضافه نشد، هیچ بررسی مالکیتی تضعیف و هیچ تستی Skip/حذف نشد.
+- آزمون Vendor: `CallerCancellationIsPropagatedInsteadOfATemporaryFailure` افزوده شد تا تفکیک «لغو فراخواننده» از «timeout داخلی» قفل شود.
+- اجرا: در این محیط SDK دات‌نت و SQL Server موجود نیست؛ تأیید از طریق GitHub Actions همین commit.

@@ -3,7 +3,7 @@
 - **Issue:** https://github.com/hamidreza1394/Accounting/issues/1057
 - **Agent/مسئول:** ChatGPT
 - **تاریخ:** 2026-12-27
-- **وضعیت:** ناقص — تغییر پیاده‌سازی و regression test ثبت شده؛ CI هنوز تأیید نشده است.
+- **وضعیت:** پیاده‌سازی و تست regression ثبت شده، اصلاح نوسان تست زیرساخت اعمال شده؛ تأیید نهایی = نتیجهٔ GitHub Actions روی همین commit.
 
 ## هدف و معیارهای پذیرش
 - [x] در timeout پروب، cancellation token محدود به زمان به signer منتقل شود.
@@ -51,3 +51,21 @@
 - Test-first commit: f28ceee2c3d0e98432503e50d0406723d962d076
 - Implementation commit: bf58da237f194010439eabaf77030ddd387a3553
 - Pull Request: https://github.com/hamidreza1394/Accounting/pull/1064
+
+## دور دوم — ریشه‌یابی شکست `.NET CI` (run 52073733030) و اصلاح تست زیرساخت
+
+شکست در job `build-and-test-core` یک تست نامرتبط با این PR بود و job تجمیعی `build-and-test` فقط به‌خاطر همان نیمه قرمز شد.
+
+| مورد | ارزیابی | شاهد |
+|---|---|---|
+| نقص واقعی در پاک‌سازی/چرخهٔ عمر lease؟ | خیر | sweeper اگر قفل مالکیت گرفته‌نشده باشد دیتابیس را نگه می‌دارد؛ این دقیقاً رفتار امن مورد نظر است و در Sweep نخست هم `dead` را حذف و `live` را نگه داشت. |
+| مشکل دسترس‌پذیری/SQL Server 4060؟ | خیر | پیام `Cannot open database "FaranouTests"` از `PendingDatabaseMigrationCheckService` (سطح Warning) در نخستین راه‌اندازی میزبان **پیش از** ساخت دیتابیس توسط `EnsureSchemaAsync` می‌آید؛ دیتابیس ناموجود همان 4060 را برمی‌گرداند. |
+| مشکل Connection Pool؟ | خیر | همهٔ اتصال‌های این تست `Pooling=false` هستند؛ `DropDatabase` هم روی اتصال غیرPool اجرا می‌شود. |
+| Race موازی‌سازی/جداسازی تست؟ | **بله (ریشه)** | `sp_getapplock` با `LockOwner='Session'` است و SQL Server قفل را هنگام نابودی session آزاد می‌کند، نه هنگام `Dispose()` کلاینت؛ assertion خط ۵۷ یک Sweep تک‌شات بلافاصله بعد از `Dispose()` می‌خواست. |
+| مشکل آماده‌بودن گذرای SQL Server؟ | خیر | خطای گذرا هیچ اثری در این تست ندارد؛ تست در انزوا (۳ اجرای مستند در همین سند) و روی `main@472c2da` سبز بود. |
+
+- تغییر: `SweepUntilGone` با انتظار کران‌دار (۳۰ ثانیه) پیش از همان `Assert.False`؛ Sweep دوم/سوم تا قابل‌مشاهده‌شدن انتشار قفل/session تکرار می‌شود. همان الگویی که تست همسایهٔ «پردازهٔ زنده/کشته‌شده» از پیش استفاده می‌کرد.
+- بدون تغییر: `IntegrationDatabase.TrySweepOrphans` و `AcquireLease` (هیچ retry/تأخیر در کد پاک‌سازی، هیچ تضعیف بررسی مالکیت)، هیچ تست حذف/Skip/تضعیف نشد.
+- افزودهٔ تست Vendor: `CallerCancellationIsPropagatedInsteadOfATemporaryFailure` — لغو فراخواننده باید `OperationCanceledException` بدهد و نه `TemporaryFailure`؛ این تفکیک، هستهٔ درستی تغییر این PR است.
+- مسیر واقعی انتقال cancellation در providerهای concrete (بررسی کد، نه ادعا): `ProbeSignAsync` در `WindowsCng*SigningProvider` و `Pkcs11*SigningProvider` همان token را به `module.SignAsync` می‌دهند؛ ماژول‌ها `ThrowIfCancellationRequested`، `WaitAsync(token)` و `Task.Run(action, token)` دارند و `OperationCanceledException` را (به‌جای تبدیل به `Unavailable`) دوباره پرتاب می‌کنند. پس در timeout، کار **صف‌شده** لغو می‌شود؛ فراخوانی PKCS#11 که از پیش در حال اجرا باشد در میانهٔ فراخوانی کتابخانه قطع نمی‌شود و نتیجه‌اش دور ریخته می‌شود — این محدودیت صادقانه باقی می‌ماند.
+- اجرا: SDK دات‌نت/SQL Server در این محیط نیست؛ شاهد اجرا فقط GitHub Actions روی همین commit است.
