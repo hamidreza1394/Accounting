@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { formatDateTime } from '@/lib/format';
 import { useNavigate } from '@/lib/router';
 import { statusLabel } from '../storage/api';
@@ -127,6 +127,7 @@ export type WarehousesPageProps = Omit<RecordListProps, 'storageKey'> & { storag
 
 export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: WarehousesPageProps) {
   const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
   /** The warehouses ticked when the bulk-add dialog opens; null while it is closed. */
@@ -136,7 +137,7 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
   const canAddItems = props.canEdit === true;
 
   const config = useMemo<RecordListConfig<ListRow>>(() => {
-    const openForm = (id: string) => navigate(`${warehousesRoute}/${id}`);
+    const openForm = (id: string) => openInNewTab(`${warehousesRoute}/${id}`);
     return {
       route: warehousesRoute,
       crumb: 'انبار ‹ اطلاعات پایه ‹ فهرست‌ها',

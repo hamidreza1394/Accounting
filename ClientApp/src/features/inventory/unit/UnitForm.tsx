@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
-import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -153,6 +153,7 @@ function sentMatchScore(sent: UnitDraft, stored: UnitDetail): number {
 
 export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: UnitFormProps) {
   const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
   const location = useLocation();
@@ -503,7 +504,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         show(hasFiles ? await loadUnit(unitId) : result);
         setSaved(true);
         setMessage('');
-        if (after === 'new') navigate(`${unitsRoute}/new`);
+        if (after === 'new') openInNewTab(`${unitsRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
         return;
@@ -666,9 +667,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               load={async (signal) => (await loadUnits(signal)).items.map((item) => ({ id: item.id, code: String(item.code), name: item.name, status: item.status }))}
               onOpen={(next) => {
                 setPicking(false);
-                navigate(`${unitsRoute}/${next}`);
+                openInNewTab(`${unitsRoute}/${next}`);
               }}
-              onNew={canCreate && allowsWrites ? () => navigate(`${unitsRoute}/new`) : undefined}
+              onNew={canCreate && allowsWrites ? () => openInNewTab(`${unitsRoute}/new`) : undefined}
               onClose={closePicker}
             />
           ) : null}
@@ -677,7 +678,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             label={unitText.formActions}
             actions={{
               open: { run: () => setPicking(true) },
-              new: { run: () => navigate(`${unitsRoute}/new`), disabled: unitId === null || !canCreate || !allowsWrites },
+              new: { run: () => openInNewTab(`${unitsRoute}/new`), disabled: unitId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null },
               print: { run: () => { requestPrint({ kind: 'units', ids: null, layoutId: 'card', recordId: unitId }); navigate(`${unitsRoute}/print`); }, disabled: !unitId },

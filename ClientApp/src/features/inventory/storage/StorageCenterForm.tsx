@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
-import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -61,6 +61,7 @@ const maxAttachments = 20;
 
 export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, canAddWarehouse, onUnauthenticated }: StorageCenterFormProps) {
   const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
   const location = useLocation();
@@ -359,7 +360,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         show(hasFiles ? await loadCenter(centerId) : result);
         setSaved(true);
         setMessage('');
-        if (after === 'new') navigate(`${centersRoute}/new`);
+        if (after === 'new') openInNewTab(`${centersRoute}/new`);
         // Closed by the effect below, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
         return;
@@ -546,9 +547,9 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               load={async (signal) => (await loadCenters(signal)).items}
               onOpen={(id) => {
                 setPicking(false);
-                navigate(`${centersRoute}/${id}`);
+                openInNewTab(`${centersRoute}/${id}`);
               }}
-              onNew={canCreate && allowsWrites ? () => navigate(`${centersRoute}/new`) : undefined}
+              onNew={canCreate && allowsWrites ? () => openInNewTab(`${centersRoute}/new`) : undefined}
               onClose={closePicker}
             />
           ) : null}
@@ -557,7 +558,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
             label="عملیات فرم"
             actions={{
               open: { run: () => setPicking(true) },
-              new: { run: () => navigate(`${centersRoute}/new`), disabled: centerId === null || !canCreate || !allowsWrites },
+              new: { run: () => openInNewTab(`${centersRoute}/new`), disabled: centerId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: askDelete, disabled: !centerId || !canDelete || !allowsWrites || busy || stale !== null },
               print: { run: () => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }, disabled: !centerId },

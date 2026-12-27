@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
-import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -98,6 +98,7 @@ const statusRows = (entries: HistoryEntry[]) =>
 
 export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: WarehouseFormProps) {
   const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
   const location = useLocation();
@@ -389,7 +390,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
       if (warehouseId) {
         setSaved(true);
         setMessage('');
-        if (after === 'new') navigate(`${warehousesRoute}/new`);
+        if (after === 'new') openInNewTab(`${warehousesRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
         return;
@@ -586,9 +587,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               load={async (signal) => (await loadWarehouses(signal)).items}
               onOpen={(next) => {
                 setPicking(false);
-                navigate(`${warehousesRoute}/${next}`);
+                openInNewTab(`${warehousesRoute}/${next}`);
               }}
-              onNew={canCreate && allowsWrites ? () => navigate(`${warehousesRoute}/new`) : undefined}
+              onNew={canCreate && allowsWrites ? () => openInNewTab(`${warehousesRoute}/new`) : undefined}
               onClose={closePicker}
             />
           ) : null}
@@ -597,7 +598,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             label="عملیات فرم"
             actions={{
               open: { run: () => setPicking(true) },
-              new: { run: () => navigate(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
+              new: { run: () => openInNewTab(`${warehousesRoute}/new`), disabled: warehouseId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: () => { setErrors([]); setConfirming(true); }, disabled: !warehouseId || !canDelete || !allowsWrites || busy || stale !== null },
               copy: { run: () => void copy(), disabled: !warehouseId || !canCreate || !allowsWrites || dirty || busy },

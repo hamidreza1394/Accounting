@@ -3,6 +3,7 @@ import { UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useNavigate } from '@/lib/router';
+import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
 import { fa, statusChoices } from './formModel';
@@ -231,8 +232,9 @@ export function RecordList<R extends RecordRow>({
   const targets = checkedRows.length > 0 ? checkedRows : pickedRow ? [pickedRow] : [];
   const live = filterOn ? liveConditions(conditions) : [];
 
-  const open = (id: string) => navigate(`${config.route}/${id}`);
-  const create = () => navigate(`${config.route}/new`);
+  const openInNewTab = useOpenInNewTab();
+  const open = (id: string) => openInNewTab(`${config.route}/${id}`);
+  const create = () => openInNewTab(`${config.route}/new`);
   const toPrint = (layoutId: string | null, recordId: string | null) => {
     requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
     navigate(`${config.route}/print`);
