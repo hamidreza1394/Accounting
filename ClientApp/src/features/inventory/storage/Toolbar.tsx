@@ -24,6 +24,7 @@ const tools = {
   dense: { icon: 'dense', label: 'نمای فشرده', shortcut: 'dense' },
   cards: { icon: 'cards', label: 'نمای کارتی', shortcut: 'cards' },
   selectAll: { icon: 'selectall', label: 'انتخاب همه', shortcut: 'selectAll' },
+  stats: { icon: 'stats', label: 'آمار وضعیت', shortcut: undefined },
   count: { icon: 'count', label: 'تعداد رکوردها', shortcut: 'count' },
   import: { icon: 'import', label: 'دریافت از Excel', shortcut: 'import' },
   export: { icon: 'export', label: 'خروجی Excel', shortcut: 'export' },
@@ -38,7 +39,7 @@ export type ToolId = keyof typeof tools;
 
 /** The groups of the approved design, from the start of the row. «status» is a menu of the three states. */
 const layouts: Record<'list' | 'form', (ToolId[] | 'status')[]> = {
-  list: [['new', 'edit', 'delete', 'copy'], ['selectAll'], 'status', ['count', 'advancedFilter', 'filterRow', 'groups', 'columns', 'dense', 'cards'],
+  list: [['new', 'edit', 'delete', 'copy'], ['selectAll'], 'status', ['stats', 'count', 'advancedFilter', 'filterRow', 'groups', 'columns', 'dense', 'cards'],
     ['import', 'export', 'design', 'print', 'reload'], ['changes']],
   form: [['new', 'open'], ['save', 'saveNew', 'saveClose'], ['edit', 'delete', 'copy', 'print', 'reload', 'back'], 'status', ['changes']],
 };

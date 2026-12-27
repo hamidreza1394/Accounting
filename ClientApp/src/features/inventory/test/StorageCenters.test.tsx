@@ -135,6 +135,7 @@ describe('StorageCentersPage', () => {
     await page();
     expect(rowNames()).toEqual(['مرکز شیراز', 'مرکز تهران']);
     expect(screen.getByText('تعطیلی مرکز')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'آمار وضعیت' }));
     const segments = () => within(screen.getByRole('group', { name: 'وضعیت' }));
     await userEvent.click(segments().getByRole('button', { name: /^غیرفعال/ }));
     expect(rowNames()).toEqual(['مرکز شیراز']);

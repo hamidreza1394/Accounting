@@ -560,8 +560,6 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   return (
     <div className="sc" ref={root}>
-      <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی انبار</span>
-
       {!allowsWrites ? (
         <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
           دورهٔ مالی بسته است. این انبار فقط خواندنی است.
@@ -662,7 +660,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         aria-label={tabItems.find((item) => item.id === tab)?.label}
         className="min-w-0 px-[22px] py-[18px]"
       >
-          {section !== null && tab !== 'main' ? <LockBar locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
+          {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : section === 'notes' ? 'یادداشت‌ها' : 'اقلام'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
           {tab === 'items' ? (
             <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy || locked('items')} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
           ) : null}

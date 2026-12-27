@@ -663,8 +663,6 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
   return (
     <div className="sc" ref={root}>
-      <span className="text-xs text-[var(--sc-muted)]">{unitText.crumb}</span>
-
       {!allowsWrites ? (
         <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
           {unitText.closedPeriod}
@@ -759,7 +757,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       <section className="panel min-h-[420px] min-w-0">
         <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={shownTabs} value={tab} onSelect={setTab} />
         <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
-          {section !== null && tab !== 'main' ? <LockBar locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
+          {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : 'یادداشت‌ها'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
           <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
             {tab === 'main' ? (
               <div className="fgrid">

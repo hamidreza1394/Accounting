@@ -168,7 +168,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
       <div className="eg-bar">
         <button
           type="button"
-          className="tb tbx-sm eg-add"
+          className="tb tbx-sm eg-add eg-new"
           aria-label={`افزودن ${noun}`}
           aria-describedby={addTip}
           // Not `disabled`: the button stays reachable by keyboard and touch, so the reason can be read.
@@ -183,6 +183,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           }}
         >
           <Icon name="plus" stroke={2.5} />
+          <span aria-hidden="true">ردیف جدید</span>
           <Tip id={addTip} text={addRefusal ?? (readOnly ? 'این فرم اکنون تغییر نمی‌کند' : pending ? 'اول ردیف ناقص را کامل یا حذف کنید' : `افزودن ${noun}`)} />
         </button>
         <button
@@ -211,6 +212,7 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
           <Icon name="search" />
           <Tip text="جستجو در ردیف‌ها" />
         </button>
+        <span className="eg-count">{rows.length.toLocaleString('fa-IR')} ردیف</span>
       </div>
     </div>
   );

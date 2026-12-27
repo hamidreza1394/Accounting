@@ -556,8 +556,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   return (
     <div className="sc" ref={root}>
-      <span className="text-xs text-[var(--sc-muted)]">انبار ‹ اطلاعات پایه ‹ معرفی</span>
-
       {!allowsWrites ? (
         <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
           دورهٔ مالی بسته است. این مرکز فقط خواندنی است.
@@ -653,7 +651,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         <section className="panel min-h-[640px] min-w-0">
           <TabList<TabId> idBase={tabsId} label="بخش‌های فرم" items={shownTabs} value={tab} onSelect={setTab} />
           <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
-            {section !== null && tab !== 'main' ? <LockBar locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
+            {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : section === 'notes' ? 'یادداشت‌ها' : section === 'taf' ? 'اطلاعات تفصیلی' : 'اقلام'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
             <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
               {tab === 'main' ? (
                 <MainTab

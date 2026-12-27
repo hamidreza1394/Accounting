@@ -147,6 +147,7 @@ export function RecordList<R extends RecordRow>({
   });
   const [size, setSize] = useState(10);
   const [dense, setDense] = useState(false);
+  const [showStats, setShowStats] = useState(false);
   const [cardMode, setCardMode] = useState(false);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -537,6 +538,7 @@ export function RecordList<R extends RecordRow>({
     delete: when(writes && canDelete && targets.length > 0, () => (one ? navigate(`${config.route}/${one.id}?delete`) : setDeleting(targets))),
     copy: when(writes && canCreate && one, () => one && copy(one)),
     print: { run: () => toggleDrawer('print'), pressed: drawer === 'print' },
+    stats: { run: () => setShowStats(!showStats), pressed: showStats },
     reload: {
       run: () => {
         reload();
@@ -572,15 +574,84 @@ export function RecordList<R extends RecordRow>({
 
   return (
     <div className="sc ls" ref={root}>
-      <span className="crumb">{config.crumb}</span>
-      <div className="ls-head">
-        <div className="anchor">
-          <h1 tabIndex={-1}>
+      <div className="panel">
+      <div className="hd">
+        <span className="hd-badge" aria-hidden="true">{data ? fa(all.length) : '—'}</span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h1 className="page-title">{config.label}</h1>
+          <span className="crumb">{config.crumb}</span>
+        </div>
+        <div className="grow" />
+        {data ? (
+            <div className="quick">
+              <span>جستجو</span>
+              <input
+                className="in"
+                aria-label="جستجوی سریع"
+                {...keyProps('جستجوی سریع', 'search')}
+                placeholder={config.searchPlaceholder}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+        ) : null}
+        {config.headerActions?.(writes)}
+      </div>
+
+      {data && !writes ? (
+        <div role="status" className="closed-note">
+          دورهٔ مالی بسته است؛ اطلاعات فقط قابل مشاهده است.
+        </div>
+      ) : null}
+      {error ? <ErrorState message={error} onRetry={reload} /> : null}
+      {!data && !error ? <LoadingState label={config.loadingText} /> : null}
+
+      {data ? (
+        <section aria-label="فهرست">
+          <div className="tools">
+            <Toolbar
+              kind="list"
+              label="ابزار فهرست"
+              actions={toolActions}
+              extra={config.selectionActions?.(targets, writes).map((action) => (
+                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
+              ))}
+            />
+          </div>
+          {showStats ? (
+          <div className="ls-top">
+            <div role="group" aria-label="وضعیت" className="segments">
+              {(['', 'active', 'suspended', 'inactive'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="st"
+                  aria-pressed={status === value}
+                  onClick={() => {
+                    setStatus(value);
+                    setPage(1);
+                  }}
+                >
+                  <span className={value ? `sc-status-${value}` : 'muted'}>
+                    <Icon name={value ? statusOf[value].icon : 'list'} size={16} stroke={1.9} />
+                  </span>
+                  {value ? statusLabel[value] : 'همه'}
+                  <span className="n">{fa(value ? viewed.filter((row) => row.source.status === value).length : viewed.length)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          ) : null}
+        <div className="anchor repbar">
+          <h2 tabIndex={-1}>
             <button type="button" className="view-switch" aria-haspopup="menu" aria-expanded={viewOpen} onClick={() => setViewOpen(!viewOpen)}>
               {views.find(([id]) => id === view)?.[1]}
               <Icon name="chev" size={17} />
             </button>
-          </h1>
+          </h2>
           {viewOpen ? (
             <div role="menu" className="pop view-menu">
               {views.map(([id, label]) => (
@@ -605,71 +676,8 @@ export function RecordList<R extends RecordRow>({
             </div>
           ) : null}
         </div>
-        <div className="grow" />
-        {config.headerActions?.(writes)}
-      </div>
-
-      {data && !writes ? (
-        <div role="status" className="closed-note">
-          دورهٔ مالی بسته است؛ اطلاعات فقط قابل مشاهده است.
-        </div>
-      ) : null}
-      {error ? <ErrorState message={error} onRetry={reload} /> : null}
-      {!data && !error ? <LoadingState label={config.loadingText} /> : null}
-
-      {data ? (
-        <section className="panel" aria-label="فهرست">
-          <div className="ls-top">
-            <div role="group" aria-label="وضعیت" className="segments">
-              {(['', 'active', 'suspended', 'inactive'] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="st"
-                  aria-pressed={status === value}
-                  onClick={() => {
-                    setStatus(value);
-                    setPage(1);
-                  }}
-                >
-                  <span className={value ? `sc-status-${value}` : 'muted'}>
-                    <Icon name={value ? statusOf[value].icon : 'list'} size={16} stroke={1.9} />
-                  </span>
-                  {value ? statusLabel[value] : 'همه'}
-                  <span className="n">{fa(value ? viewed.filter((row) => row.source.status === value).length : viewed.length)}</span>
-                </button>
-              ))}
-            </div>
-            <div className="grow" />
-            <div className="quick">
-              <input
-                className="in"
-                aria-label="جستجوی سریع"
-                {...keyProps('جستجوی سریع', 'search')}
-                placeholder={config.searchPlaceholder}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(1);
-                }}
-              />
-              <Icon name="search" size={16} />
-            </div>
-          </div>
-
-          <div className="tools">
-            <Toolbar
-              kind="list"
-              label="ابزار فهرست"
-              actions={toolActions}
-              extra={config.selectionActions?.(targets, writes).map((action) => (
-                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
-              ))}
-            />
-          </div>
-          <div className="selection-line">
-            {targets.length > 0 ? (
-              <>
+          {targets.length > 0 ? (
+            <div className="selection-line">
                 <b>{fa(targets.length)} انتخاب‌شده</b>
                 <button
                   type="button"
@@ -683,11 +691,8 @@ export function RecordList<R extends RecordRow>({
                 >
                   <Icon name="x" size={15} />
                 </button>
-              </>
-            ) : (
-              <span className="hint">دوبار کلیک روی ردیف: ویرایش</span>
-            )}
-          </div>
+            </div>
+          ) : null}
 
           {chips.length > 0 ? (
             <div className="chips">
@@ -708,7 +713,7 @@ export function RecordList<R extends RecordRow>({
           {!cardMode ? (
             <>
               <div
-                className="group-bar"
+                className={group.length === 0 ? 'group-bar idle' : 'group-bar'}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
@@ -903,6 +908,7 @@ export function RecordList<R extends RecordRow>({
           </div>
         </section>
       ) : null}
+      </div>
 
       {drawer === 'print' ? <PrintDrawer profile={config.print} storageKey={storageKey} onClose={closeDrawer} onPrint={(id) => toPrint(id, pickedRow?.id ?? null)} onDesign={() => toPrint(null, null)} /> : null}
       {drawer === 'filter' ? (

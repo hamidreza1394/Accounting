@@ -170,7 +170,10 @@ export function MainTab(props: MainTabProps) {
             ]}
           />
           <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${sub}`} className="flex min-w-0 flex-col gap-2.5">
-            <LockBar locked={locked} disabled={false} onToggle={toggleLock} />
+            <LockBar
+              title={sub === 'docks' ? 'جایگاه ارسال و دریافت' : sub === 'stores' ? 'انبار' : 'جایگاه–انبار'}
+              count={sub === 'docks' ? draft.docks.length : sub === 'stores' ? draft.warehouseIds.length : draft.dockPairs.length}
+              locked={locked} disabled={false} onToggle={toggleLock} />
             <fieldset disabled={locked}>
             {sub === 'docks' ? (
               <EditGrid

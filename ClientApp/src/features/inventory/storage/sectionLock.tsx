@@ -20,9 +20,13 @@ export function useSectionLock(resetKey: unknown) {
   return { locked, toggle };
 }
 
-export function LockBar({ locked, disabled, onToggle }: { locked: boolean; disabled: boolean; onToggle: () => void }) {
+export function LockBar({ title, count, locked, disabled, onToggle }: { title: string; count?: number; locked: boolean; disabled: boolean; onToggle: () => void }) {
   return (
-    <div className="lock-bar">
+    <div className={locked ? 'lock-bar' : 'lock-bar editing'}>
+      <span className="lock-title">
+        {title}
+        {count === undefined ? null : <em>{count.toLocaleString('fa-IR')}</em>}
+      </span>
       <span className={locked ? 'lock-state' : 'lock-state open'}>{locked ? 'فقط خواندنی' : 'در حال ویرایش'}</span>
       <button type="button" className="btn" aria-label="ویرایش این بخش" aria-pressed={!locked} disabled={disabled} onClick={onToggle}>
         <SpriteIcon id="edit" size={16} />
