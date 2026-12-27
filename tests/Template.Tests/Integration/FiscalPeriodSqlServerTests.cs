@@ -626,6 +626,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         // The suffix is never cut: the database deleted at the end must not be the shared one.
         var name = builder.InitialCatalog;
         builder.InitialCatalog = $"{name[..Math.Min(name.Length, 60)]}_mig{Guid.NewGuid():N}";
+        Assert.NotEqual(name, builder.InitialCatalog, StringComparer.OrdinalIgnoreCase);
         var options = new DbContextOptionsBuilder<Data.DatabaseContext>().UseSqlServer(builder.ConnectionString).Options;
         await using var context = new Data.DatabaseContext(options);
         try

@@ -41,6 +41,7 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
   const [notice, setNotice] = useState<string | null>(null);
   const [closing, setClosing] = useState<Period | null>(null);
   const [confirmingCreate, setConfirmingCreate] = useState(false);
+  const [createFailed, setCreateFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,7 +60,12 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
 
   // The workspace asks before closing the tab or changing context while the form holds input or a request runs.
   const unsaved = title !== '' || startDate !== '' || endDate !== '';
-  useFormGuard({ dirty: unsaved, saving: busy, title: 'ایجاد سال مالی' });
+  useFormGuard({
+    dirty: unsaved,
+    saving: busy,
+    errorMessage: createFailed && unsaved ? 'ایجاد سال مالی انجام نشد.' : null,
+    title: 'ایجاد سال مالی',
+  });
 
   usePageBreadcrumb([{ label: 'شرکت' }, { label: 'سال‌های مالی' }]);
 
@@ -99,6 +105,9 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
       setTitle('');
       setStartDate('');
       setEndDate('');
+      setCreateFailed(false);
+    } else {
+      setCreateFailed(true);
     }
     setConfirmingCreate(false);
   }

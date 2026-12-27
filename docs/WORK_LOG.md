@@ -6025,3 +6025,7 @@ origin/main
 - تغییر: API و صفحهٔ سال‌های مالی، قفل‌های `sp_getapplock`، یازده Trigger محافظ دورهٔ بسته (Migration `20261227190518_AddFiscalPeriodGuards`).
 - آزمون محلی با SQL Server واقعی: 3800 تست، 3770 موفق، 0 ناموفق، 30 اجرا نشده. `npm test`: 1735 موفق و 3 ناموفق محیطی که روی `main` هم تکرار شد.
 - جزئیات، ریسک‌ها و کارهای باقی‌مانده: `docs/handoffs/ISSUE-UNNUMBERED-fiscal-period-lifecycle.md`.
+
+### پیگیری بازبینی PR #1066 (سال مالی)
+- ترتیب بستن سال‌ها، رد تغییر شناسهٔ دوره، نگهبان فرم (شامل خطای ذخیره) و مقایسهٔ Triggerهای Snapshot به تفکیک جدول.
+- تست محلی: FiscalPeriodSqlServerTests ۱۶/۱۶، تست tooling ۳۶/۳۶، mutation ۳۵/۳۵، تست‌های client بخش company ۱۲/۱۲، typecheck و build موفق. وضعیت خطای ذخیرهٔ فرم تست خودکار جداگانه ندارد.

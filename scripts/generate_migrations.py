@@ -1256,25 +1256,30 @@ def check_declared_triggers(repository_root: str) -> list[str]:
     database does not have.
     """
     created = {
-        name
+        (table, name)
         for up, _ in HAND_WRITTEN_SQL.values()
         for statement in up
-        for name in re.findall(r"CREATE TRIGGER \[(\w+)\]", statement)
+        for name, table in re.findall(r"CREATE TRIGGER \[(\w+)\] ON \[(\w+)\]", statement)
     }
     entities = derive_model(repository_root)["entities"]
-    declared = sorted(name for entity in entities for name in entity["triggers"])
+    declared = sorted((entity["table"], name) for entity in entities for name in entity["triggers"])
     snapshot = os.path.join(repository_root, MIGRATIONS_DIRECTORY, f"{SNAPSHOT_CLASS}.cs")
+    recorded, table = [], None
     with open(snapshot, encoding="utf-8-sig") as handle:
-        recorded = sorted(re.findall(r'\.HasTrigger\("(\w+)"\)', handle.read()))
-    mismatch = [] if recorded == declared else [
+        # A trigger belongs to the table of the ToTable call it is declared in.
+        for match in re.finditer(r'\.ToTable\("(\w+)"|\.HasTrigger\("(\w+)"\)', handle.read()):
+            if match.group(1):
+                table = match.group(1)
+            else:
+                recorded.append((table, match.group(2)))
+    mismatch = [] if sorted(recorded) == declared else [
         "The triggers of the model snapshot differ from the ones the configurations declare: "
         f"{sorted(set(recorded) ^ set(declared))}."
     ]
     return mismatch + [
-        f"The model declares the trigger '{name}' of '{entity['table']}', but no reviewed SQL creates it."
-        for entity in entities
-        for name in entity["triggers"]
-        if name not in created
+        f"The model declares the trigger '{name}' of '{table}', but no reviewed SQL creates it."
+        for table, name in declared
+        if (table, name) not in created
     ]
 
 

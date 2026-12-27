@@ -141,6 +141,13 @@ class TriggerDeclarationMutationTests(MutationBase):
                     lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Renamed")'),
                     "generate", "triggers of the model snapshot differ")
 
+    def test_triggers_swapped_between_tables_in_the_snapshot(self):
+        first, second = 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_InventoryCodingSettings_FiscalPeriodGuard")'
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(replace_once(replace_once(t, first, "HasTrigger(@)"), second, first),
+                                           "HasTrigger(@)", second),
+                    "generate", "triggers of the model snapshot differ")
+
 
 class ReviewedSqlMutationTests(MutationBase):
     REASON = "differ from the reviewed list"
