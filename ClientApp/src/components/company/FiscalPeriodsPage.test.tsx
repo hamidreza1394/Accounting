@@ -54,8 +54,9 @@ describe('FiscalPeriodsPage', () => {
     const calls = api({ canCreate: true, canClose: true });
     const user = userEvent.setup();
     setup();
+    const open = await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' });
     expect(screen.queryByRole('button', { name: 'بستن سال مالی سال ۱۴۰۴' })).toBeNull();
-    await user.click(await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' }));
+    await user.click(open);
     expect(calls.some((call) => call.method === 'POST')).toBe(false);
     const dialog = screen.getByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'بستن سال' }));
@@ -71,7 +72,8 @@ describe('FiscalPeriodsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'بستن سال' }));
     await waitFor(() => expect(calls.filter((call) => call.path === listPath)).toHaveLength(2));
-    expect(screen.queryByRole('status', { name: /بسته شد/ })).toBeNull();
+    expect(screen.queryByText('سال مالی «سال ۱۴۰۵» بسته شد.')).toBeNull();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 
   it('does not send an incomplete year', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, getJson, sendJson } from '../../api/client';
 import { formatPersianDate } from '../../lib/date';
+import { useFormGuard } from '../../lib/formGuard';
 import { usePageBreadcrumb } from '@/components/shell/PageBreadcrumb';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/button';
@@ -55,6 +56,10 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
       });
     return () => controller.abort();
   }, [path, attempt, onUnauthenticated]);
+
+  // The workspace asks before closing the tab or changing context while the form holds input or a request runs.
+  const unsaved = title !== '' || startDate !== '' || endDate !== '';
+  useFormGuard({ dirty: unsaved, saving: busy, title: 'ایجاد سال مالی' });
 
   usePageBreadcrumb([{ label: 'شرکت' }, { label: 'سال‌های مالی' }]);
 

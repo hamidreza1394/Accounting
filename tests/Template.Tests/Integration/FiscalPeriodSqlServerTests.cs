@@ -90,6 +90,20 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         }
     }
 
+    /// <summary>Returns once another session waits for a lock that this open transaction holds.</summary>
+    internal static async Task UntilBlockedByAsync(FaranouApplicationFactory factory, Data.DatabaseContext holder)
+    {
+        var session = await holder.Database.SqlQueryRaw<short>("SELECT @@SPID AS [Value]").SingleAsync(Token);
+        var watch = Stopwatch.StartNew();
+        while (await factory.WithDatabaseAsync(database => database.Database
+            .SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE blocking_session_id = {session}")
+            .SingleAsync(Token)) == 0)
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(12), "nothing waited for the lock");
+            await Task.Delay(100, Token);
+        }
+    }
+
     private Task<FiscalPeriodStatus> StatusAsync(Guid periodId) => factory.WithDatabaseAsync(database =>
         database.FiscalPeriods.AsNoTracking().Where(x => x.Id == periodId).Select(x => x.Status).SingleAsync());
 
@@ -150,7 +164,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         await FiscalPeriodLock.EnterWriteAsync(writer, setup.Company.Id, setup.PeriodId, Token);
 
         var close = CloseAsync(client, setup.Company.Id, setup.PeriodId);
-        await Task.Delay(TimeSpan.FromSeconds(2), Token);
+        await UntilBlockedByAsync(factory, writer);
         Assert.False(close.IsCompleted, "close did not wait for the writer");
 
         await transaction.CommitAsync(Token);
@@ -174,7 +188,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         var writer = writerScope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
         await using var writing = await writer.Database.BeginTransactionAsync(IsolationLevel.Serializable, Token);
         var enter = FiscalPeriodLock.EnterWriteAsync(writer, setup.Company.Id, setup.PeriodId, Token);
-        await Task.Delay(TimeSpan.FromSeconds(2), Token);
+        await UntilBlockedByAsync(factory, closer);
         Assert.False(enter.IsCompleted, "the writer did not wait for the close");
 
         await closer.FiscalPeriods.Where(x => x.Id == setup.PeriodId)
@@ -554,6 +568,35 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
     }
 
     [Fact]
+    public async Task ALaterYearCannotCloseWhileAnEarlierOneIsOpen()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        var later = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2040-01-01", "2040-12-31")))
+            .GetProperty("id").GetGuid();
+
+        await RefusedAsync(await CloseAsync(client, setup.Company.Id, later),
+            HttpStatusCode.Conflict, "fiscal_period_earlier_open");
+
+        Assert.Equal(FiscalPeriodStatus.Open, await StatusAsync(later));
+        await ReadAsync(await CloseAsync(client, setup.Company.Id, setup.PeriodId));
+        await ReadAsync(await CloseAsync(client, setup.Company.Id, later));
+    }
+
+    [Fact]
+    public async Task TheIdOfAYearCannotBeRewritten()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+
+        Assert.Equal(FiscalPeriodLock.MovedPeriodError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
+            database.Database.ExecuteSqlRawAsync(
+                "UPDATE [FiscalPeriods] SET [Id] = NEWID(), [Status] = 2 WHERE [Id] = {0}", [setup.PeriodId], Token))));
+        Assert.Equal(FiscalPeriodStatus.Open, await StatusAsync(setup.PeriodId));
+    }
+
+    [Fact]
     public async Task AFailureAtTheLastStep_LeavesNoYearAndNoCopyBehind()
     {
         RequireSqlServer();
@@ -580,7 +623,9 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
     {
         RequireSqlServer();
         var builder = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString);
-        builder.InitialCatalog = $"{builder.InitialCatalog}_mig{Guid.NewGuid():N}"[..Math.Min(100, builder.InitialCatalog.Length + 36)];
+        // The suffix is never cut: the database deleted at the end must not be the shared one.
+        var name = builder.InitialCatalog;
+        builder.InitialCatalog = $"{name[..Math.Min(name.Length, 60)]}_mig{Guid.NewGuid():N}";
         var options = new DbContextOptionsBuilder<Data.DatabaseContext>().UseSqlServer(builder.ConnectionString).Options;
         await using var context = new Data.DatabaseContext(options);
         try

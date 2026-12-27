@@ -167,7 +167,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         await FiscalPeriodLock.LockPeriodsAsync(closer, [setup.PeriodId], Token);
 
         var create = TradeHttp.SendAsync(client, HttpMethod.Post, Url, Center(setup, "مرکز هم‌زمان"));
-        await Task.Delay(TimeSpan.FromSeconds(2), Token);
+        await FiscalPeriodSqlServerTests.UntilBlockedByAsync(factory, closer);
         Assert.False(create.IsCompleted, "the create did not wait for the close");
 
         await closer.FiscalPeriods.Where(x => x.Id == setup.PeriodId)

@@ -136,6 +136,11 @@ class TriggerDeclarationMutationTests(MutationBase):
                     lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Nobody_Creates")'),
                     "generate", "no reviewed SQL creates it")
 
+    def test_trigger_renamed_in_the_snapshot_only(self):
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Renamed")'),
+                    "generate", "triggers of the model snapshot differ")
+
 
 class ReviewedSqlMutationTests(MutationBase):
     REASON = "differ from the reviewed list"

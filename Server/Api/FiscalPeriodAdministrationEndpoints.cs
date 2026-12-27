@@ -123,7 +123,8 @@ public static class FiscalPeriodAdministrationEndpoints
         }
 
         // There is no edit or delete of a year yet, so a mistyped end date would block every later one.
-        if (end > start.AddMonths(MaxPeriodMonths))
+        // The first test keeps AddMonths inside the range of DateOnly.
+        if (start < DateOnly.MaxValue.AddMonths(-MaxPeriodMonths) && end > start.AddMonths(MaxPeriodMonths))
         {
             return Problem(StatusCodes.Status400BadRequest, "fiscal_period_too_long", "طول سال مالی نمی‌تواند بیش از ۲۴ ماه باشد.");
         }
@@ -202,7 +203,7 @@ public static class FiscalPeriodAdministrationEndpoints
         var existing = await database.FiscalPeriods.AsNoTracking()
             .Where(x => x.CompanyId == companyId)
             .OrderBy(x => x.StartDate).ThenBy(x => x.EndDate)
-            .Select(x => new { x.Id, x.StartDate })
+            .Select(x => new { x.Id, x.StartDate, x.Status })
             .ToListAsync(cancellationToken);
         if (existing.FirstOrDefault(x => x.Id == periodId) is not { } target)
         {
@@ -210,6 +211,13 @@ public static class FiscalPeriodAdministrationEndpoints
         }
 
         // The earlier periods are the sources of the snapshot, so they are held too.
+        // Years close in order. While an earlier one is open, what a later one inherits from it could still change.
+        if (existing.Any(x => x.StartDate < target.StartDate && x.Status == FiscalPeriodStatus.Open))
+        {
+            return Problem(StatusCodes.Status409Conflict, "fiscal_period_earlier_open",
+                "ابتدا سال مالی باز قبلی را ببندید.");
+        }
+
         await FiscalPeriodLock.LockPeriodsAsync(
             database, existing.Where(x => x.StartDate <= target.StartDate).Select(x => x.Id), cancellationToken);
         var period = await database.FiscalPeriods
