@@ -301,6 +301,11 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		if (warehouseId is null)
+		{
+			await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, warehouse: true, cancellationToken);
+		}
+
 		Warehouse? warehouse = null;
 		if (warehouseId is not null)
 		{

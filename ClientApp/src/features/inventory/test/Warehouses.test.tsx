@@ -716,7 +716,7 @@ describe('WarehouseForm saving', () => {
   });
 
   it('drops typed chat text when «ذخیره و جدید» starts another warehouse', async () => {
-    stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail() } });
+    stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail({ code: '03' }) } });
     const user = userEvent.setup();
     inRouter(<WarehouseForm warehouseId={null} {...rights} />);
     await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
@@ -877,5 +877,19 @@ describe('grid buttons without captions', () => {
     button.focus();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(button).toHaveAttribute('data-tip-off');
+  });
+});
+
+describe('a suggested code taken by someone else', () => {
+  it('leaves the code to the server and says which one was stored', async () => {
+    const api = stubApi({ ...formRoutes, [`POST ${base}`]: { status: 200, body: detail({ code: '04' }) } });
+    const user = userEvent.setup();
+    inRouter(<WarehouseForm warehouseId={null} {...rights} />);
+    await user.type(await screen.findByLabelText(/^عنوان انبار/), 'انبار مواد');
+    await user.selectOptions(screen.getByRole('combobox', { name: /مرکز نگهداری کالا/ }), 'c1');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(await screen.findByText(/کد ۰۳ را هم‌زمان کاربر دیگری گرفته بود؛ کد ۰۴ ثبت شد/)).toBeTruthy();
+    expect(sent(api, 'POST')[0]).toMatchObject({ code: '' });
   });
 });

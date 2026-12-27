@@ -27,7 +27,7 @@ import {
   type CenterOptions,
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
-import { blankDraft, draftOf, fa, incompleteLists, missingFields, requiredTotal, statusChoices } from './formModel';
+import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode, requiredTotal, statusChoices } from './formModel';
 import { TabList } from './formParts';
 import { Toolbar } from './Toolbar';
 import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
@@ -311,7 +311,11 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         return;
       }
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
-      const result = await saveCenter(centerId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
+      const id = centerId ?? detail?.id ?? null;
+      // An untouched suggested code is left to the server, so two people who saw the same one both get saved.
+      const auto = !id && draft.code === options?.nextCode;
+      const result = await saveCenter(id, periodId, detail?.rowVersion ?? null, auto ? { ...draft, code: '' } : draft);
+      const reassigned = auto && result.code !== draft.code ? reassignedCode(draft.code, result.code) : '';
       storageChanged();
       // Stored: whatever fails from here on, a retry must update this record with its new version.
       rebase(result);
@@ -358,14 +362,14 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         setTafsiliOn(false);
         setGeneration((current) => current + 1);
         setSaved(true);
-        setMessage('');
+        setMessage(reassigned);
         setTab('main');
         return;
       }
-      // Moving to the record's own page would drop the unsent text, so the form stays where it is.
-      if (after === 'stay' && (unsentChat || unsentNote)) {
+      // Moving on would drop the unsent text, or hide that another code was stored, so the form stays where it is.
+      if (reassigned || (after === 'stay' && (unsentChat || unsentNote))) {
         setSaved(true);
-        setMessage('');
+        setMessage(reassigned);
         return;
       }
       if (after === 'stay') navigate(`${centersRoute}/${result.id}`);

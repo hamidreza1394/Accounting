@@ -50,6 +50,10 @@ export const statusChoices: { value: CenterStatus; label: string; icon: 'check' 
   { value: 'inactive', label: 'غیرفعال', icon: 'ban' },
 ];
 
+/** Told when someone else stored the suggested code first. */
+export const reassignedCode = (suggested: string, stored: string) =>
+  `ذخیره شد. کد ${fa(suggested)} را هم‌زمان کاربر دیگری گرفته بود؛ کد ${fa(stored)} ثبت شد.`;
+
 /** The next free code of the configured length, or null when none is left. */
 export function nextCode(taken: readonly string[], length: number): string | null {
   const used = new Set(taken.map(Number));

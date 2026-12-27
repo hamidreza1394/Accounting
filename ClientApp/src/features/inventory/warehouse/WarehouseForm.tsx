@@ -11,7 +11,7 @@ import { formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
-import { fa, normalizedName, statusChoices } from '../storage/formModel';
+import { fa, normalizedName, reassignedCode, statusChoices } from '../storage/formModel';
 import { GridTable, TabList } from '../storage/formParts';
 import { Toolbar } from '../storage/Toolbar';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
@@ -348,7 +348,11 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         return;
       }
       // A new record whose files failed is already stored: saving again updates it instead of adding a second one.
-      const result = await saveWarehouse(warehouseId ?? detail?.id ?? null, periodId, detail?.rowVersion ?? null, draft);
+      const id = warehouseId ?? detail?.id ?? null;
+      // An untouched suggested code is left to the server, so two people who saw the same one both get saved.
+      const auto = !id && draft.code === options?.nextCode;
+      const result = await saveWarehouse(id, periodId, detail?.rowVersion ?? null, auto ? { ...draft, code: '' } : draft);
+      const reassigned = auto && result.code !== draft.code ? reassignedCode(draft.code, result.code) : '';
       storageChanged();
       rebase(result);
       const hasFiles = pending.length > 0 || removed.length > 0;
@@ -396,14 +400,14 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         setDraft(value);
         setBaseline(value);
         setSaved(true);
-        setMessage('');
+        setMessage(reassigned);
         setTab('main');
         return;
       }
-      // Moving to the record's own page would drop the unsent text, so the form stays where it is.
-      if (after === 'stay' && (unsentChat || unsentNote)) {
+      // Moving on would drop the unsent text, or hide that another code was stored, so the form stays where it is.
+      if (reassigned || (after === 'stay' && (unsentChat || unsentNote))) {
         setSaved(true);
-        setMessage('');
+        setMessage(reassigned);
         return;
       }
       if (after === 'stay') navigate(`${warehousesRoute}/${stored.id}`);

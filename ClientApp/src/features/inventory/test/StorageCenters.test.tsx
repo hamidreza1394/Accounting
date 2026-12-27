@@ -273,7 +273,8 @@ describe('StorageCenterForm', () => {
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
-    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '01', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
+    // The suggestion was not touched, so the server picks the code; the answer of this mock is '01', as suggested.
+    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
   });
 
   it('keeps a warehouse of another center closed and pairs a dock with a linked one', async () => {
