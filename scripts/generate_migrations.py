@@ -1255,12 +1255,6 @@ def check_declared_triggers(repository_root: str) -> list[str]:
     EF Core creates no trigger itself, so a declaration alone would promise a guard the
     database does not have.
     """
-    created = {
-        (table, name)
-        for up, _ in HAND_WRITTEN_SQL.values()
-        for statement in up
-        for name, table in re.findall(r"CREATE TRIGGER \[(\w+)\] ON \[(\w+)\]", statement)
-    }
     entities = derive_model(repository_root)["entities"]
     declared = sorted((entity["table"], name) for entity in entities for name in entity["triggers"])
     snapshot = os.path.join(repository_root, MIGRATIONS_DIRECTORY, f"{SNAPSHOT_CLASS}.cs")
@@ -1291,7 +1285,7 @@ def check_declared_triggers(repository_root: str) -> list[str]:
     return mismatch + undeclared + [
         f"The model declares the trigger '{name}' of '{table}', but no reviewed SQL creates it."
         for table, name in declared
-        if (table, name) not in created
+        if (table, name) not in active
     ]
 
 
