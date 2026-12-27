@@ -15,12 +15,14 @@ import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { requestPrint } from '../storage/printModel';
 import { useShortcuts } from '../storage/shortcuts';
+import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import {
   deleteUnit,
   loadUnit,
   loadUnitHistory,
   loadUnitOptions,
+  loadUnits,
   removeUnitAttachment,
   saveUnit,
   unitAttachmentUrl,
@@ -47,7 +49,7 @@ export type UnitFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'proc';
+type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
 
@@ -170,6 +172,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>('main');
+  const [picking, setPicking] = useState(false);
+  const closePicker = useCallback(() => setPicking(false), []);
   const [attempt, setAttempt] = useState(0);
   /** Bumped when a write that leaves the row version unchanged (attachments) still wrote history. */
   const [historyAttempt, setHistoryAttempt] = useState(0);
@@ -598,16 +602,17 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   };
   askDeleteRef.current = canDelete && allowsWrites ? askDelete : null;
 
-  const attachmentCount = savedAttachments.length + pending.length;
-  const noteCount = draft.notes.length + attachmentCount;
   const tabItems: { id: TabId; label: string; count?: number }[] = [
     { id: 'main', label: unitText.tabs.main },
     { id: 'log', label: unitText.tabs.log },
     { id: 'audit', label: unitText.tabs.audit, ...(historyCount ? { count: historyCount } : {}) },
     { id: 'chat', label: unitText.tabs.chat, ...(draft.messages.length ? { count: draft.messages.length } : {}) },
-    { id: 'notes', label: unitText.tabs.notes, ...(noteCount ? { count: noteCount } : {}) },
+    { id: 'notes', label: unitText.tabs.notes, ...(draft.notes.length ? { count: draft.notes.length } : {}) },
+    { id: 'files', label: unitText.tabs.files, ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
     { id: 'proc', label: unitText.tabs.proc },
   ];
+  // A record that is not stored yet shows only what can be filled in for it.
+  const shownTabs = unitId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'notes');
   const newRecordHistory: HistoryState = unitId ? history : { entries: [], error: null };
 
   return (
@@ -654,11 +659,24 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           <div className="flex-1" />
           {dirty ? <span className="rounded-lg bg-[var(--sc-mark-soft)] px-2.5 py-1 text-xs text-[var(--sc-warn)]">{unitText.unsaved}</span> : null}
         </div>
-        <div className="bar">
+        <div className="bar anchor">
+          {picking ? (
+            <OpenPicker
+              label={unitText.openList}
+              load={async (signal) => (await loadUnits(signal)).items.map((item) => ({ id: item.id, code: String(item.code), name: item.name, status: item.status }))}
+              onOpen={(next) => {
+                setPicking(false);
+                navigate(`${unitsRoute}/${next}`);
+              }}
+              onNew={canCreate && allowsWrites ? () => navigate(`${unitsRoute}/new`) : undefined}
+              onClose={closePicker}
+            />
+          ) : null}
           <Toolbar
             kind="form"
             label={unitText.formActions}
             actions={{
+              open: { run: () => setPicking(true) },
               new: { run: () => navigate(`${unitsRoute}/new`), disabled: unitId === null || !canCreate || !allowsWrites },
               save: { run: () => void save('stay'), disabled: !canSave },
               delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null },
@@ -686,22 +704,26 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       </div>
 
       <section className="panel min-h-[420px] min-w-0">
-        <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={tabItems} value={tab} onSelect={setTab} />
+        <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={shownTabs} value={tab} onSelect={setTab} />
         <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
           <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
             {tab === 'main' ? (
-              <div className="grid max-w-3xl gap-3.5 md:grid-cols-2">
-                <label className="l">
-                  {unitText.nameRequired}
-                  <input className="in" maxLength={100} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
-                </label>
-                <label className="l">
-                  {unitText.shortName}
-                  <input className="in" maxLength={20} value={draft.shortName} onChange={(event) => change({ shortName: event.target.value })} />
-                </label>
-                <label className="l">
-                  {unitText.dimensionRequired}
-                  <select className="in" value={draft.dimension} onChange={(event) => change({ dimension: event.target.value })}>
+              <div className="fgrid">
+                <div className="fl">
+                  <label htmlFor={`${tabsId}-code`}>{unitText.code}</label>
+                  <input id={`${tabsId}-code`} className="in" readOnly dir="ltr" value={fa(code)} />
+                </div>
+                <div className="fl">
+                  <label className="req" htmlFor={`${tabsId}-name`}>{unitText.name}</label>
+                  <input id={`${tabsId}-name`} className="in" maxLength={100} aria-required value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+                </div>
+                <div className="fl">
+                  <label htmlFor={`${tabsId}-short`}>{unitText.shortName}</label>
+                  <input id={`${tabsId}-short`} className="in" maxLength={20} value={draft.shortName} onChange={(event) => change({ shortName: event.target.value })} />
+                </div>
+                <div className="fl">
+                  <label className="req" htmlFor={`${tabsId}-dimension`}>{unitText.dimension}</label>
+                  <select id={`${tabsId}-dimension`} className="in" aria-required value={draft.dimension} onChange={(event) => change({ dimension: event.target.value })}>
                     <option value="">{unitText.chooseDimension}</option>
                     {options.dimensions.map((item) => (
                       <option key={item.key} value={item.key}>
@@ -709,12 +731,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
                 {draft.status !== 'active' ? (
-                  <label className="l md:col-span-2">
-                    {unitText.statusReasonRequired}
-                    <input className="in" maxLength={500} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
-                  </label>
+                  <div className="fl full">
+                    <label className="req" htmlFor={`${tabsId}-reason`}>{unitText.statusReason}</label>
+                    <input id={`${tabsId}-reason`} className="in" maxLength={500} aria-required value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -726,8 +748,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
             </div>
             <div key={`notes:${unitId}:${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-5">
               <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
-              <FilesTab canUpload={canEdit} recordName={unitText.noun} centerId={unitId ?? detail?.id ?? null} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
             </div>
+            {tab === 'files' ? <FilesTab canUpload={canEdit} recordName={unitText.noun} centerId={unitId ?? detail?.id ?? null} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
             {tab === 'proc' ? <ProcessTab noun="واحد" /> : null}
           </fieldset>
         </div>

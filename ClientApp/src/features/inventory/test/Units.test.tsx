@@ -47,7 +47,7 @@ describe('UnitForm for a user who may only create', () => {
   it('opens with the form metadata and needs nothing the view permission grants', async () => {
     stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
     inRouter(<UnitForm unitId={null} canCreate canEdit={false} canDeactivate={false} canDelete={false} onUnauthenticated={() => true} />);
-    await screen.findByLabelText(/^عنوان \*/);
+    await screen.findByLabelText(/^عنوان$/);
 
     // The next code comes from the options answer alone: no unit, note, message or file is read for it.
     expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent?.trim() === 'کد ۲')).toBeTruthy();
@@ -60,7 +60,7 @@ describe('UnitForm', () => {
   it('keeps «جدید» off on a new unit and names the missing fields', async () => {
     stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await screen.findByLabelText(/^عنوان \*/);
+    await screen.findByLabelText(/^عنوان$/);
 
     expect(screen.getByRole('button', { name: 'جدید' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -76,7 +76,7 @@ describe('UnitForm', () => {
       'GET /api/v1/inventory/units/u1/history': { status: 200, body: [] },
     });
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    await screen.findByLabelText(/^عنوان \*/);
+    await screen.findByLabelText(/^عنوان$/);
 
     await userEvent.click(screen.getByRole('button', { name: 'غیرفعال' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -93,7 +93,7 @@ describe('UnitForm', () => {
       'PUT /api/v1/inventory/units/u1': { status: 409, body: { status: 409, detail: 'inventory_duplicate_unit' } },
     });
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    const name = await screen.findByLabelText(/^عنوان \*/);
+    const name = await screen.findByLabelText(/^عنوان$/);
     await waitFor(() => expect(name).toHaveValue('کیلوگرم'));
 
     expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
@@ -115,7 +115,7 @@ describe('UnitForm', () => {
       ...extra,
     });
     inRouter(<UnitForm unitId="u1" {...rights} />);
-    const name = await screen.findByLabelText(/^عنوان \*/);
+    const name = await screen.findByLabelText(/^عنوان$/);
     await waitFor(() => expect(name).toHaveValue('کیلوگرم'));
     return name;
   };
@@ -133,7 +133,7 @@ describe('UnitForm', () => {
     const leaving = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     expect(leaving()).toBe(true);
 
-    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /مکالمات/ }));
     await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
 
     expect(leaving()).toBe(false);
@@ -150,13 +150,13 @@ describe('UnitForm', () => {
       'POST /api/v1/inventory/units': { status: 201, body: detail },
     });
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره و جدید' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('دوره');
-    expect(screen.getByLabelText(/^عنوان \*/)).toHaveValue('کیلوگرم');
+    expect(screen.getByLabelText(/^عنوان$/)).toHaveValue('کیلوگرم');
     expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 });
@@ -179,7 +179,7 @@ describe('unit export', () => {
 
 describe('creating a unit when the answer is lost', () => {
   const fill = async () => {
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
   };
   const sent = (api: ReturnType<typeof stubApi>) =>
@@ -238,7 +238,7 @@ describe('creating a unit when the answer is lost', () => {
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     // The later edit stays to be saved, and the colleague's note is in the form that will save it.
-    await waitFor(() => expect(screen.getByRole('tab', { name: /یادداشت و پیوست/ }).textContent).toContain('۱'));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /یادداشت‌ها/ }).textContent).toContain('۱'));
     expect(screen.getByLabelText('عنوان اختصار')).toHaveValue('kg');
   });
 
@@ -261,7 +261,7 @@ describe('creating a unit when the answer is lost', () => {
     inRouter(<UnitForm unitId={null} {...rights} />);
     await fill();
     const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
-    const name = () => screen.getByLabelText(/^عنوان \*/);
+    const name = () => screen.getByLabelText(/^عنوان$/);
     await save();
     await screen.findByRole('alert');
     await userEvent.clear(name());
@@ -279,17 +279,17 @@ describe('creating a unit when the answer is lost', () => {
     expect(sent(api)).toHaveLength(2);
   });
 
-  it('asks before «ذخیره و بستن» drops an unsent message, and sends nothing until then', async () => {
+  it('asks before «ذخیره و بستن» drops an unsent note, and sends nothing until then', async () => {
     const api = stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units/options': { status: 200, body: options } });
     inRouter(<UnitForm unitId={null} {...rights} />);
     await fill();
-    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'متن یادداشت' }), 'سلام');
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره و بستن' }));
     await userEvent.click(await screen.findByRole('button', { name: 'بازگشت به فرم' }));
 
-    expect(screen.getByRole('textbox', { name: 'پیام' })).toHaveValue('سلام');
+    expect(screen.getByRole('textbox', { name: 'متن یادداشت' })).toHaveValue('سلام');
     expect(sent(api)).toHaveLength(0);
   });
 });
@@ -321,7 +321,7 @@ describe('attachments after a lost answer', () => {
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
-    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /پیوست‌ها/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -348,7 +348,7 @@ describe('attachments after a lost answer', () => {
     }));
     inRouter(<UnitForm unitId="u1" {...rights} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
-    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /پیوست‌ها/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'حذف پیوست report.pdf' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await screen.findByRole('alert');
@@ -365,7 +365,7 @@ describe('attachments after a lost answer', () => {
 });
 
 describe('recovering a create whose attempts differ only in their messages', () => {
-  it('recovers against the message that was actually sent, so it is stored once', async () => {
+  it('recovers against the note that was actually sent, so it is stored once', async () => {
     let createId = '';
     let posts = 0;
     const api = stubApi({
@@ -382,26 +382,26 @@ describe('recovering a create whose attempts differ only in their messages', () 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) !== `/api/v1/inventory/units/${createId}` || !createId) return api(input as string, init);
       const body = stored
-        ? { ...detail, id: createId, messages: [{ id: 'm1', text: 'سلام', author: 'کاربر', createdAtUtc: '2026-12-01T08:00:00Z' }] }
+        ? { ...detail, id: createId, notes: [{ id: 'n1', title: 'بدون عنوان', text: 'سلام', isPinned: false, author: 'کاربر', createdAtUtc: '2026-12-01T08:00:00Z' }] }
         : { detail: 'storage_not_found' };
       return new Response(JSON.stringify(body), { status: stored ? 200 : 404, headers: { 'Content-Type': 'application/json' } });
     }));
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
     const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    // The first attempt carries no message and its answer is lost.
+    // The first attempt carries no note and its answer is lost.
     await save();
     await screen.findByRole('alert');
-    await userEvent.click(screen.getByRole('tab', { name: /گفتگو/ }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'پیام' }), 'سلام');
-    await userEvent.click(screen.getByRole('button', { name: 'ارسال' }));
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'متن یادداشت' }), 'سلام');
+    await userEvent.click(screen.getByRole('button', { name: 'افزودن یادداشت' }));
     // The second attempt carries it, and its answer is lost too.
     await save();
     await waitFor(() => expect(posts).toBe(2));
 
-    // The stored record is the second attempt: its message is the one already sent, not one typed later.
+    // The stored record is the second attempt: its note is the one already sent, not one typed later.
     stored = true;
     await save();
 
@@ -435,7 +435,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
     }));
 
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
     const save = () => userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await save();
@@ -464,7 +464,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
       },
     });
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await screen.findByRole('alert');
@@ -479,7 +479,7 @@ describe('recovering a create whose attempts differ only in their messages', () 
     // The server's own answer proves the record is stored; the form lets it go and opens blank
     // instead of looping on a refusal the retry can never pass. Nothing is sent twice.
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('ثبت شده است'));
-    expect((screen.getByLabelText(/^عنوان \*/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/^عنوان$/) as HTMLInputElement).value).toBe('');
     expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
   });
 
@@ -494,9 +494,9 @@ describe('recovering a create whose attempts differ only in their messages', () 
       },
     });
     inRouter(<UnitForm unitId={null} {...rights} />);
-    await userEvent.type(await screen.findByLabelText(/^عنوان \*/), 'کیلوگرم');
+    await userEvent.type(await screen.findByLabelText(/^عنوان$/), 'کیلوگرم');
     await userEvent.selectOptions(screen.getByLabelText(/^بعد سنجش/), 'weight');
-    await userEvent.click(screen.getByRole('tab', { name: /یادداشت و پیوست/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
     await userEvent.type(await screen.findByLabelText('عنوان یادداشت'), 'یادداشت اول');
     await userEvent.click(screen.getByRole('button', { name: 'افزودن یادداشت' }));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
