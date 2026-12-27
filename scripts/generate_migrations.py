@@ -1276,7 +1276,19 @@ def check_declared_triggers(repository_root: str) -> list[str]:
         "The triggers of the model snapshot differ from the ones the configurations declare: "
         f"{sorted(set(recorded) ^ set(declared))}."
     ]
-    return mismatch + [
+    # The other direction: a trigger the reviewed SQL leaves in the database must stay declared,
+    # or EF Core writes with an OUTPUT clause that SQL Server refuses on that table.
+    active = set()
+    for migration in sorted(HAND_WRITTEN_SQL):
+        for statement in HAND_WRITTEN_SQL[migration][0]:
+            dropped = set(re.findall(r"DROP TRIGGER (?:IF EXISTS )?\[(\w+)\]", statement))
+            active = {pair for pair in active if pair[1] not in dropped}
+            active.update((table, name) for name, table in re.findall(r"CREATE TRIGGER \[(\w+)\] ON \[(\w+)\]", statement))
+    undeclared = [
+        f"The reviewed SQL leaves the trigger '{name}' on '{table}', but no configuration declares it."
+        for table, name in sorted(active - set(declared))
+    ]
+    return mismatch + undeclared + [
         f"The model declares the trigger '{name}' of '{table}', but no reviewed SQL creates it."
         for table, name in declared
         if (table, name) not in created

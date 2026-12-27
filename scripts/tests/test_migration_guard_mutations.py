@@ -148,6 +148,11 @@ class TriggerDeclarationMutationTests(MutationBase):
                                            "HasTrigger(@)", second),
                     "generate", "triggers of the model snapshot differ")
 
+    def test_trigger_no_longer_declared_although_the_sql_creates_it(self):
+        self.mutate("../Configurations/UnitOfMeasureUploadConfiguration.cs",
+                    lambda t: replace_once(t, ', table => table.HasTrigger("TR_UnitOfMeasureUploads_FiscalPeriodGuard")', ""),
+                    "generate", "no configuration declares it")
+
 
 class ReviewedSqlMutationTests(MutationBase):
     REASON = "differ from the reviewed list"
