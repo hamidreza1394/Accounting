@@ -28,10 +28,8 @@ public sealed class DiskFileStore : IFileStore
 
 		_root = Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
 		// An update replaces the installation folder, so files kept inside it would be left behind.
-		var application = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
-		var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-		_insideApplication = string.Equals(Path.TrimEndingDirectorySeparator(_root), application, comparison)
-			|| _root.StartsWith(application + Path.DirectorySeparatorChar, comparison);
+		// Links are followed, so an alias outside the folder that leads into it is refused too.
+		_insideApplication = Infrastructure.DatabaseSetup.DatabaseSettingsLocation.IsInside(_root, AppContext.BaseDirectory);
 	}
 
 	public async Task<string> SaveAsync(Guid tenantId, Guid companyId, Guid fileId, DateTime utcNow,

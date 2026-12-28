@@ -49,6 +49,27 @@ public sealed class FileStoreTests : IDisposable
         Assert.False(Directory.Exists(inside));
     }
 
+    [Fact]
+    public void ALinkThatLeadsIntoTheInstallationIsRefused()
+    {
+        Assert.SkipUnless(!OperatingSystem.IsWindows(), "Creating a link needs extra rights on Windows.");
+        var target = Path.Combine(AppContext.BaseDirectory, "linked-files-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(root);
+        var alias = Path.Combine(root, "alias");
+        try
+        {
+            Directory.CreateSymbolicLink(alias, target);
+
+            Assert.False(Store(alias).Status().Available);
+        }
+        finally
+        {
+            Directory.Delete(alias);
+            Directory.Delete(target);
+        }
+    }
+
     [Theory]
     [InlineData("../outside")]
     [InlineData("a/../../outside")]
