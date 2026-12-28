@@ -666,9 +666,17 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
     {
         RequireSqlServer();
         var setup = await SeedAsync();
-        var otherTenant = Guid.NewGuid();
+        // A real second owner: both foreign keys of the change must be satisfiable, so only the guard can refuse it.
+        var stranger = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("other-"));
+        var otherTenant = await TradeHttp.TenantOfAsync(factory, stranger.Id);
         Task<Guid?> TenantAsync() => factory.WithDatabaseAsync(database => database.FiscalPeriods.AsNoTracking()
             .Where(x => x.Id == setup.PeriodId).Select(x => x.TenantId).SingleAsync());
+        Assert.Null(await TenantAsync());
+
+        // The exemption is only for the tenant of the row's own company: any other tenant needs the lock, even from NULL.
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
+            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}",
+                [otherTenant, setup.PeriodId], Token))));
         Assert.Null(await TenantAsync());
 
         // D-092: the operator manifest fills a year that has no tenant yet with the tenant of its own company.
@@ -678,14 +686,11 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
 
         // Anything else is an ownership change: it needs the exclusive lock, like a status or a date change.
         Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
-            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}",
-                [otherTenant, setup.PeriodId], Token))));
-        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
             database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = NULL WHERE [Id] = {0}",
                 [setup.PeriodId], Token))));
         Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
             database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [CompanyId] = {0} WHERE [Id] = {1}",
-                [Guid.NewGuid(), setup.PeriodId], Token))));
+                [stranger.Id, setup.PeriodId], Token))));
 
         Assert.Equal(setup.TenantId, await TenantAsync());
 
