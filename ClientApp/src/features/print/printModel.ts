@@ -1,6 +1,6 @@
 import { getJson, sendJson } from '@/api/client';
-import type { CenterStatus } from './api';
-import { fa, latinDigits } from './formModel';
+import type { CenterStatus } from '../inventory/storage/api';
+import { fa, latinDigits } from '../inventory/storage/formModel';
 
 export type ElementType = 'text' | 'sign' | 'stamp' | 'image' | 'line' | 'rect' | 'qr' | 'bar' | 'field';
 export const elementTypes: Record<ElementType, { label: string; glyph: string }> = {
@@ -212,7 +212,7 @@ export async function saveSharedPrintStore(profile: PrintProfile, store: PrintSt
 }
 
 /** What a list asked to print: its filtered rows, a layout and a picked record. In memory only. */
-export type PrintRequest = { kind: PrintKindId; ids: string[] | null; layoutId: string | null; recordId: string | null };
+export type PrintRequest = { kind: PrintKindId; ids: string[] | null; layoutId: string | null; recordId: string | null; action?: 'new' | 'copy' | undefined };
 export const emptyRequest = (kind: PrintKindId): PrintRequest => ({ kind, ids: null, layoutId: null, recordId: null });
 const requests: Partial<Record<PrintKindId, PrintRequest>> = {};
 /** The same object until a new request of that kind arrives, so it can back an external store. */
@@ -242,6 +242,14 @@ export function subscribePrint(listener: () => void): () => void {
 export function pageSize(doc: PrintDoc): { width: number; height: number } {
   const [a, b] = doc.size === 'A4' ? [595, 842] : [420, 595];
   return doc.orient === 'p' ? { width: a, height: b } : { width: b, height: a };
+}
+
+/** An element placed for a portrait A4 sheet stays on a shorter or narrower one (landscape, A5). */
+export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: number; w: number } {
+  const { width, height } = pageSize(doc);
+  const w = Math.min(element.w, width);
+  const tall = element.type === 'stamp' || element.type === 'qr' ? 84 : element.type === 'sign' || element.type === 'rect' || element.type === 'bar' ? 64 : element.type === 'image' ? 80 : 28;
+  return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - tall - 24)), w };
 }
 
 /** A printed record: its cells by column id, already in display form. */
@@ -274,6 +282,10 @@ export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLin
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
   const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
-  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / doc.rowH)) pages.push([]);
+  // Signatures and stamps keep their own place, so the rows of the last sheet have to end above them.
+  const marks = doc.extras.filter((e) => e.type === 'sign' || e.type === 'stamp').map((e) => placed(e, doc).y);
+  const reserved = marks.length ? pageSize(doc).height - Math.round(doc.margin * 2.83) - Math.min(...marks) : 0;
+  const free = Math.max(0, perPage - Math.ceil(Math.max(below, reserved) / doc.rowH));
+  if (pages[pages.length - 1]!.length > free) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
 }

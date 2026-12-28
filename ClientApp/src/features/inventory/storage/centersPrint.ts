@@ -1,6 +1,6 @@
 import { loadCenter, loadCenters, loadOptions, statusLabel, storageErrors, type CenterDetail, type CenterList, type Warehouse } from './api';
 import { fa } from './formModel';
-import { baseDoc, onlyColumns, type CardData, type PrintProfile, type PrintStore } from './printModel';
+import { baseDoc, onlyColumns, type CardData, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { regionTree } from './regionTree';
 
 const signatures = ['امضای انباردار', 'تأیید مدیر'] as const;

@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
-import { centersPrint } from './centersPrint';
-import { useStorageChanges } from './changes';
-import { fa } from './formModel';
-import { Icon, type IconName } from './icons';
+import { centersPrint } from '../inventory/storage/centersPrint';
+import { useStorageChanges } from '../inventory/storage/changes';
+import { fa } from '../inventory/storage/formModel';
+import { Icon, type IconName } from '../inventory/storage/icons';
 import {
   elementTypes,
   fieldKinds,
@@ -31,8 +30,9 @@ import {
   type PrintStore,
   type SharedPrintStore,
 } from './printModel';
+import { PrintSheets } from './PrintSheets';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
-import './storage.css';
+import '../inventory/storage/storage.css';
 import './print.css';
 
 export type PrintDesignerProps = {
@@ -169,18 +169,7 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
     return (data ?? []).filter((item) => !scope || scope.has(item.id));
   }, [data, request]);
 
-  // The browser's own dialog chooses the printer or PDF; the sheets exist only while it is open.
   const ready = job !== null && data !== null && (!needsCard || card !== null);
-  useEffect(() => {
-    if (!ready) return;
-    const done = () => setJob(null);
-    window.addEventListener('afterprint', done);
-    const timer = window.setTimeout(() => window.print(), 50);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('afterprint', done);
-    };
-  }, [ready]);
 
   const context: PaperContext = {
     company: companyName,
@@ -212,6 +201,16 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
     setStore((s) => ({ ...s, layouts: [...s.layouts, { id: `u${n}`, name, doc: next }] }));
     open(`u${n}`);
   };
+  // «چاپ جدید» and «کپی از این چاپ» of the print dialog arrive here once, as an unsaved layout.
+  useEffect(() => {
+    const action = request.action;
+    if (!action) return;
+    delete request.action;
+    const source = store.layouts.find((l) => l.id === request.layoutId) ?? layout;
+    if (action === 'copy') create(`${source.name} (کپی)`, structuredClone(source.doc));
+    else create('چاپ جدید', { ...standardDoc(profile), title: 'چاپ جدید', extras: [] });
+  });
+
   const removeLayout = (id: string) => {
     const rest = store.layouts.filter((l) => l.id !== id);
     const removesCard = store.layouts.some((l) => l.id === id && l.doc.kind === 'card');
@@ -366,8 +365,8 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
   return (
     <div className="sc pd">
       <header className="pd-bar">
-        <button type="button" className="tb" onClick={() => navigate(profile.listRoute)}>
-          ‹ فهرست
+        <button type="button" className="btn exit" onClick={() => navigate(profile.listRoute)}>
+          ✕ بستن و خروج
         </button>
         <span className="sep" />
         <h1 tabIndex={-1}>طراحی چاپ</h1>
@@ -901,22 +900,9 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
         </div>
       ) : null}
 
-      {ready
-        ? createPortal(
-            <div className="print-root">
-              {Array.from({ length: job.copies }, (_, copy) =>
-                job.layouts.map((l) => {
-                  const printed = printLines(cells, l.doc);
-                  const all = printPages(printed.lines, l.doc);
-                  return all.map((rows, i) => (
-                    <PrintPaper profile={profile} key={`${copy}:${l.id}:${i}`} doc={l.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />
-                  ));
-                }),
-              )}
-            </div>,
-            document.body,
-          )
-        : null}
+      {ready ? (
+        <PrintSheets profile={profile} layouts={job.layouts} copies={job.copies} cells={cells} card={card} context={context} onDone={() => setJob(null)} />
+      ) : null}
     </div>
   );
 }

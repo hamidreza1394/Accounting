@@ -1,7 +1,7 @@
 import { formatPersianDate } from '@/lib/date';
 import { statusLabel } from '../storage/api';
 import { fa } from '../storage/formModel';
-import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { loadWarehouse, loadWarehouseOptions, loadWarehouses, warehouseErrors, warehousesRoute, itemName } from './api';
 
 const signatures = ['امضای انباردار', 'تأیید مدیر'] as const;

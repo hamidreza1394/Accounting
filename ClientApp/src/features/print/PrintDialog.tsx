@@ -1,0 +1,298 @@
+import { useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { UnauthenticatedError } from '@/api/client';
+import { AppRouteDataContext } from '@/components/AppRoutes';
+import { formatDate } from '@/lib/format';
+import { useNavigate } from '@/lib/router';
+import { fa } from '../inventory/storage/formModel';
+import { buildFile, download, outFileName, outFormats, outTable, type OutFormat } from './exporters';
+import { PrintPaper, type CardData, type PaperContext } from './PrintPaper';
+import { PrintSheets } from './PrintSheets';
+import { loadSharedPrintStore, pageSize, printLines, printPages, requestPrint, type PrintCells, type PrintProfile, type PrintStore } from './printModel';
+import '../inventory/storage/storage.css';
+import './print.css';
+
+/** Which records can be chosen for printing; `ids: null` is every record of the profile. */
+export type PrintChoice = { id: string; label: string; ids: string[] | null; recordId: string | null };
+
+type Props = {
+  profile: PrintProfile;
+  /** Where an earlier version kept layouts in this browser; a form leaves it to the company default. */
+  storageKey?: string;
+  /** The first one is used until another is chosen. */
+  scopes: readonly PrintChoice[];
+  /** Opens with this layout instead of the company's default one. */
+  layoutId?: string | null;
+  onClose: () => void;
+};
+
+const browserKeys = { centers: 'farano.storageCenters', warehouses: 'farano.warehouses', units: 'farano.units' } as const;
+
+/** «چاپ» of every form and list: the overview of the approved design, then «چاپ و خروجی». */
+export function PrintDialog({ profile, storageKey: given, scopes, layoutId = null, onClose }: Props) {
+  const session = useContext(AppRouteDataContext);
+  const navigate = useNavigate();
+  const [store, setStore] = useState<PrintStore | null>(null);
+  const [records, setRecords] = useState<PrintCells[] | null>(null);
+  const [card, setCard] = useState<{ id: string; data: CardData } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [mode, setMode] = useState<'pick' | 'out'>('pick');
+  const [scopeId, setScopeId] = useState(scopes[0]!.id);
+  const [zoom, setZoom] = useState(1);
+  const [page, setPage] = useState(1);
+  const [printing, setPrinting] = useState(false);
+  const [busy, setBusy] = useState<OutFormat | null>(null);
+  const [notice, setNotice] = useState('');
+  const dialog = useRef<HTMLDivElement>(null);
+  const storageKey = given ?? `${browserKeys[profile.kind]}:${session?.context.company.id ?? ''}`;
+
+  const fail = (reason: unknown) => {
+    if (reason instanceof UnauthenticatedError && session?.onUnauthenticated(reason)) return;
+    setError(profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.');
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([loadSharedPrintStore(storageKey, profile, controller.signal), profile.loadRecords(controller.signal)]).then(
+      ([shared, loaded]) => {
+        if (controller.signal.aborted) return;
+        setStore(shared.store);
+        setRecords(loaded);
+      },
+      (reason: unknown) => !controller.signal.aborted && fail(reason),
+    );
+    return () => controller.abort();
+    // Loaded once per opening; the callbacks of a render must not reload it.
+  }, [storageKey, profile]);
+
+  const layout = store ? (store.layouts.find((l) => l.id === (current ?? layoutId ?? store.defaultId)) ?? store.layouts[0]!) : null;
+  const scope = scopes.find((s) => s.id === scopeId) ?? scopes[0]!;
+  const wanted = scope.ids && new Set(scope.ids);
+  const cells = (records ?? []).filter((r) => !wanted || wanted.has(r.id));
+  const recordId = scope.recordId ?? cells[0]?.id ?? null;
+  const isCard = layout?.doc.kind === 'card';
+  const cardData = isCard && card?.id === recordId ? card.data : null;
+  const ready = layout !== null && records !== null && (!isCard || cardData !== null);
+
+  useEffect(() => {
+    if (!isCard || !recordId || !records) return;
+    const controller = new AbortController();
+    profile.loadCard(recordId, controller.signal).then(
+      (data) => !controller.signal.aborted && setCard({ id: recordId, data }),
+      (reason: unknown) => !controller.signal.aborted && fail(reason),
+    );
+    return () => controller.abort();
+  }, [isCard, recordId, records, profile]);
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dialog.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
+
+  const context: PaperContext = {
+    company: session?.context.company.name ?? '',
+    period: session?.context.fiscalPeriod.title ?? '',
+    user: session ? session.session.fullName || session.session.username : '',
+    date: formatDate(new Date().toISOString().slice(0, 10)),
+    logo: store?.logo ?? '',
+  };
+
+  const printed = layout ? printLines(cells, layout.doc) : null;
+  const sheets = layout && printed ? printPages(printed.lines, layout.doc) : [[]];
+  const shown = Math.min(page, sheets.length);
+  const empty = ready && !isCard && printed!.records.length === 0;
+  const usable = ready && !empty;
+
+  const toDesigner = (action?: 'new' | 'copy') => {
+    requestPrint({ kind: profile.kind, ids: scope.ids, layoutId: layout?.id ?? null, recordId, action });
+    onClose();
+    navigate(`${profile.listRoute}/print`);
+  };
+
+  const save = async (format: OutFormat) => {
+    setBusy(format);
+    setNotice('');
+    try {
+      const table = outTable(profile, layout!.doc, cells, cardData, context);
+      download(outFileName(table.title, format), await buildFile(format, table));
+      setNotice('فایل آماده شد.');
+    } catch {
+      setNotice('ساخت فایل انجام نشد؛ دوباره تلاش کنید.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const paper = (index: number) => (
+    <PrintPaper
+      profile={profile}
+      doc={layout!.doc}
+      context={context}
+      lines={sheets[index]!}
+      records={printed!.records}
+      page={index + 1}
+      pages={sheets.length}
+      card={cardData}
+    />
+  );
+  const scaled = (index: number, factor: number) => {
+    const size = pageSize(layout!.doc);
+    return (
+      <div key={index} className="holder-zoom" style={{ width: size.width * factor, height: size.height * factor }}>
+        <div className="scaled" dir="ltr" style={{ transform: `scale(${factor})`, width: size.width }}>
+          {paper(index)}
+        </div>
+      </div>
+    );
+  };
+  const zoomTools = (
+    <>
+      <button type="button" className="tb" aria-label="کوچک‌نمایی" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+        −
+      </button>
+      <button type="button" className="tb zoom" aria-label="اندازهٔ صفحه" onClick={() => setZoom(1)}>
+        {fa(Math.round(zoom * 100))}٪
+      </button>
+      <button type="button" className="tb" aria-label="بزرگ‌نمایی" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+        +
+      </button>
+    </>
+  );
+  const picker = (
+    <select className="in" aria-label="محدوده" value={scope.id} onChange={(event) => { setScopeId(event.target.value); setPage(1); }}>
+      {scopes.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.label}
+        </option>
+      ))}
+    </select>
+  );
+  const status = error ? (
+    <p role="alert">{error}</p>
+  ) : !ready ? (
+    <p role="status">در حال آماده‌سازی چاپ…</p>
+  ) : empty ? (
+    <p role="status">موردی برای چاپ وجود ندارد.</p>
+  ) : null;
+
+  return createPortal(
+    <div className="sc po">
+      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={mode === 'pick' ? 'چاپ' : 'چاپ و خروجی'} className={mode === 'pick' ? 'po-pick' : 'po-out'}>
+        {mode === 'pick' ? (
+          <>
+            <header className="po-head">
+              <h2>چاپ</h2>
+              <button type="button" className="tb" aria-label="بستن" onClick={onClose}>
+                ✕
+              </button>
+            </header>
+            <div className="po-body">
+              <nav className="po-list" aria-label="قالب‌های چاپ">
+                <ul>
+                  {store?.layouts.map((l) => (
+                    <li key={l.id}>
+                      <button type="button" className={l.id === layout?.id ? 'po-item on' : 'po-item'} aria-pressed={l.id === layout?.id} onClick={() => { setCurrent(l.id); setPage(1); }}>
+                        <span>{l.name}</span>
+                        {l.id === store.defaultId ? <b aria-label="پیش‌فرض">★</b> : null}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button type="button" className="po-link" disabled={!store} onClick={() => toDesigner('new')}>
+                  + چاپ جدید
+                </button>
+              </nav>
+              <section className="po-preview" aria-label="پیش‌نمایش">
+                <div className="po-view">{status ?? scaled(shown - 1, 0.5 * zoom)}</div>
+                <div className="po-tools">
+                  {zoomTools}
+                  {sheets.length > 1 ? (
+                    <>
+                      <button type="button" className="tb" aria-label="صفحهٔ قبل" disabled={shown <= 1} onClick={() => setPage(shown - 1)}>
+                        ›
+                      </button>
+                      <button type="button" className="tb" aria-label="صفحهٔ بعد" disabled={shown >= sheets.length} onClick={() => setPage(shown + 1)}>
+                        ‹
+                      </button>
+                    </>
+                  ) : null}
+                  {usable ? <small>صفحهٔ {fa(shown)} از {fa(sheets.length)}</small> : null}
+                </div>
+              </section>
+            </div>
+            <footer className="po-foot">
+              <button type="button" className="po-link" disabled={!store} onClick={() => toDesigner('copy')}>
+                کپی از این چاپ
+              </button>
+              {scopes.length > 1 ? picker : null}
+              <span className="grow" />
+              <button type="button" className="btn" disabled={!store} onClick={() => toDesigner()}>
+                طراحی
+              </button>
+              <button type="button" className="btn pri" disabled={!usable} onClick={() => { setMode('out'); setNotice(''); }}>
+                چاپ و خروجی
+              </button>
+            </footer>
+          </>
+        ) : (
+          <>
+            <header className="po-bar">
+              <button type="button" className="btn exit" onClick={onClose}>
+                ✕ بستن و خروج
+              </button>
+              <button type="button" className="btn" onClick={() => setMode('pick')}>
+                بازگشت
+              </button>
+              <select className="in" aria-label="قالب چاپ" value={layout!.id} onChange={(event) => { setCurrent(event.target.value); setPage(1); }}>
+                {store!.layouts.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <span className="grow" />
+              {zoomTools}
+              <button type="button" className="btn" onClick={() => toDesigner()}>
+                طراحی چاپ
+              </button>
+              <button type="button" className="btn pri" disabled={!usable || printing} onClick={() => setPrinting(true)}>
+                چاپ روی چاپگر
+              </button>
+            </header>
+            <div className="po-bar po-formats">
+              {outFormats.map(([id, label, hint]) => (
+                <button key={id} type="button" className="btn" title={hint} disabled={!usable || busy !== null} onClick={() => void save(id)}>
+                  {label}
+                </button>
+              ))}
+              <span className="grow" />
+              <label className="row-gap">
+                محدوده
+                {picker}
+              </label>
+            </div>
+            <p className="po-hint" role="status">
+              {notice || 'چاپگر، تعداد نسخه و دورو در پنجرهٔ چاپ مرورگر انتخاب می‌شود. برای PDF دقیقاً مطابق قالب، در همان پنجره «ذخیره به‌صورت PDF» را بزنید.'}
+            </p>
+            <div className="po-pages">{status ?? sheets.map((_, index) => scaled(index, zoom))}</div>
+          </>
+        )}
+      </div>
+      {printing && usable ? (
+        <PrintSheets profile={profile} layouts={[layout!]} copies={1} cells={cells} card={cardData} context={context} onDone={() => setPrinting(false)} />
+      ) : null}
+    </div>,
+    document.body,
+  );
+}

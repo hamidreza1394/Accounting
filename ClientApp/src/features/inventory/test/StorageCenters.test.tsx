@@ -10,7 +10,7 @@ import { regionTree } from '../storage/regionTree';
 import { RegionsPage } from '../storage/RegionsPage';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 import { StorageCentersPage } from '../storage/StorageCentersPage';
-import { PrintDesigner } from '../storage/PrintDesigner';
+import { PrintDesigner } from '../../print/PrintDesigner';
 import { code128, qrCode } from '../storage/codes';
 
 const region = (id: string, parentId: string | null, name: string, type: string) => ({

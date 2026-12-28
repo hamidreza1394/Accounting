@@ -19,7 +19,8 @@ import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { LockBar, useSectionLock } from '../storage/sectionLock';
 import { ChatTab, FilesTab, NotesTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { PrintDialog } from '../../print/PrintDialog';
+import { warehousesPrint } from './print';
 import {
   addWarehouseType,
   deleteWarehouse,
@@ -112,6 +113,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
   const [copying, setCopying] = useState(copyFrom !== null);
   const [confirmReload, setConfirmReload] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -523,10 +525,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     setBulk({ mode, products });
   };
 
-  const print = () => {
-    requestPrint({ kind: 'warehouses', ids: null, layoutId: 'card', recordId: warehouseId });
-    navigate(`${warehousesRoute}/print`);
-  };
+  const print = () => setPrinting(true);
 
   const canSave = !readOnly && !busy;
   const section = tab === 'items' || tab === 'notes' || tab === 'files' ? tab : null;
@@ -811,6 +810,17 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
         onCancel={() => setDiscardFor(null)}
       />
 
+      {printing && warehouseId ? (
+        <PrintDialog
+          profile={warehousesPrint}
+          layoutId="card"
+          scopes={[
+            { id: 'one', label: `همین ${warehousesPrint.noun}`, ids: [warehouseId], recordId: warehouseId },
+            { id: 'all', label: 'همهٔ فهرست', ids: null, recordId: warehouseId },
+          ]}
+          onClose={() => setPrinting(false)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmReload}
         title="بارگذاری مجدد"

@@ -1,9 +1,10 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
-import { code128, qrCode } from './codes';
-import { fa } from './formModel';
+import { code128, qrCode } from '../inventory/storage/codes';
+import { fa } from '../inventory/storage/formModel';
 import {
   elementTypes,
   pageSize,
+  placed,
   type CardData,
   type PrintProfile,
   type PrintCells,
@@ -68,6 +69,11 @@ export function fieldText(element: PrintElement, context: PaperContext, count: n
 }
 
 export const elementName = (element: PrintElement) => `${elementTypes[element.type].glyph}  ${element.text || elementTypes[element.type].label}`;
+
+function position(element: PrintElement, doc: PrintDoc): CSSProperties {
+  const at = placed(element, doc);
+  return { left: at.x, top: at.y, width: at.w };
+}
 
 export function PrintPaper({
   profile,
@@ -208,7 +214,7 @@ export function PrintPaper({
         <div
           key={element.id}
           className={`element${element.lock ? ' locked' : ''}${events?.selected === element.id ? ' selected' : ''}`}
-          style={{ left: element.x, top: element.y, width: element.w, fontSize: element.fs, textAlign: element.align, fontWeight: element.bold ? 700 : 400, color: element.color }}
+          style={{ ...position(element, doc), fontSize: element.fs, textAlign: element.align, fontWeight: element.bold ? 700 : 400, color: element.color }}
           {...(events
             ? {
                 role: 'button',
