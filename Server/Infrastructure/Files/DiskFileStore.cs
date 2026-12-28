@@ -1,0 +1,152 @@
+using System.Text;
+
+namespace Infrastructure.Files;
+
+/// <summary>
+/// Files on the server's disk under <c>FileStorage:RootPath</c> as <c>{tenant}/{company}/{yyyy}/{MM}/{fileId}</c>
+/// (UTC date). Nothing a user typed is part of a path, and every path is checked to stay inside the root.
+/// </summary>
+public sealed class DiskFileStore : IFileStore
+{
+	public const string RootSetting = "FileStorage:RootPath";
+	private const string TemporaryFolder = ".tmp";
+	private const string ReportsFolder = "reports";
+	private readonly string _root;
+
+	public DiskFileStore(IConfiguration configuration)
+	{
+		var configured = configuration[RootSetting];
+		_root = Path.GetFullPath(string.IsNullOrWhiteSpace(configured)
+			? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer", "Files")
+			: Environment.ExpandEnvironmentVariables(configured));
+	}
+
+	public async Task<string> SaveAsync(Guid tenantId, Guid companyId, Guid fileId, DateTime utcNow,
+		ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+	{
+		var relative = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+			$"{tenantId:N}/{companyId:N}/{utcNow:yyyy}/{utcNow:MM}/{fileId:N}");
+		var target = Resolve(relative);
+		var temporary = Path.Combine(_root, TemporaryFolder, $"{fileId:N}.{Guid.NewGuid():N}");
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(temporary)!);
+			Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+			await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+			{
+				await stream.WriteAsync(content, cancellationToken);
+				stream.Flush(flushToDisk: true);
+			}
+
+			// Never overwrites: a file id is written exactly once.
+			File.Move(temporary, target, overwrite: false);
+			return relative;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			throw new FileStoreUnavailableException(exception);
+		}
+		finally
+		{
+			TryDelete(temporary);
+		}
+	}
+
+	public async Task<byte[]?> ReadAsync(string relativePath, CancellationToken cancellationToken)
+	{
+		var path = Resolve(relativePath);
+		try
+		{
+			return await File.ReadAllBytesAsync(path, cancellationToken);
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return null;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			throw new FileStoreUnavailableException(exception);
+		}
+	}
+
+	public void Delete(string relativePath) => TryDelete(Resolve(relativePath));
+
+	public IEnumerable<(string RelativePath, DateTime WrittenUtc)> Enumerate()
+	{
+		if (!Directory.Exists(_root))
+		{
+			yield break;
+		}
+
+		foreach (var path in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+		{
+			var relative = Path.GetRelativePath(_root, path).Replace('\\', '/');
+			if (!relative.StartsWith(ReportsFolder + "/", StringComparison.Ordinal))
+			{
+				yield return (relative, File.GetLastWriteTimeUtc(path));
+			}
+		}
+	}
+
+	public FileStoreStatus Status()
+	{
+		try
+		{
+			Directory.CreateDirectory(_root);
+			var probe = Path.Combine(_root, $".probe-{Guid.NewGuid():N}");
+			File.WriteAllBytes(probe, [1]);
+			File.Delete(probe);
+			return new FileStoreStatus(_root, true, FreeSpace());
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return new FileStoreStatus(_root, false, null);
+		}
+	}
+
+	public async Task<string> WriteReportAsync(string name, string content, CancellationToken cancellationToken)
+	{
+		var path = Resolve($"{ReportsFolder}/{name}");
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		await File.WriteAllTextAsync(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), cancellationToken);
+		return path;
+	}
+
+	private long? FreeSpace()
+	{
+		try
+		{
+			return new DriveInfo(_root).AvailableFreeSpace;
+		}
+		catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
+
+	private string Resolve(string relativePath)
+	{
+		if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+		{
+			throw new InvalidOperationException("A stored file path must be relative.");
+		}
+
+		var full = Path.GetFullPath(Path.Combine(_root, relativePath));
+		var prefix = Path.EndsInDirectorySeparator(_root) ? _root : _root + Path.DirectorySeparatorChar;
+		return full.StartsWith(prefix, StringComparison.Ordinal)
+			? full
+			: throw new InvalidOperationException("A stored file path leaves the storage folder.");
+	}
+
+	private static void TryDelete(string path)
+	{
+		try
+		{
+			File.Delete(path);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			// The sweep of files without a row removes it later.
+		}
+	}
+}

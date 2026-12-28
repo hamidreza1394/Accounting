@@ -125,7 +125,9 @@ public sealed class WarehouseAttachment : Seedwork.Entity
 	public Guid WarehouseId { get; set; }
 	public string FileName { get; set; } = string.Empty;
 	public int Size { get; set; }
+	/// <summary>Empty when the bytes are in the file store (<see cref="StoredFileId"/>).</summary>
 	public byte[] Content { get; set; } = [];
+	public Guid? StoredFileId { get; set; }
 	public DateTime CreatedAtUtc { get; set; }
 	public Guid CreatedByUserId { get; set; }
 }

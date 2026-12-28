@@ -139,6 +139,8 @@ public static class ModuleEnforcementRegistry
             "Writes the secret-free key-protection selection report only; reads no module-owned data."),
         new(typeof(Infrastructure.Licensing.InstallationIdentityRecoveryService),
             "Restores a lost installation ID from the installed license; reads no module-owned data."),
+        new(typeof(Infrastructure.Files.FileMaintenanceService),
+            "Retention of stored files by reference only; never reads or changes a module record."),
     ];
 
     private static ModuleDirectOperation Trade(Type serviceType) =>

@@ -56,6 +56,7 @@ public static class HrEmployeePhotoEndpoints
         ClaimsPrincipal principal,
         Data.DatabaseContext database,
         [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
+        [FromServices] Infrastructure.Files.FileService files,
         CancellationToken cancellationToken = default)
     {
         var (failure, _) = await HrOrganizationalStructureEndpoints.AuthorizeHrScopeAsync(
@@ -67,13 +68,20 @@ public static class HrEmployeePhotoEndpoints
 
         var photo = await database.CompanyEmployeePhotos.AsNoTracking()
             .Where(current => current.EmployeeId == employeeId && current.CompanyId == companyId)
-            .Select(current => new { current.Content, current.ContentType })
+            .Select(current => new { current.Content, current.ContentType, current.StoredFileId, current.TenantId })
             .FirstOrDefaultAsync(cancellationToken);
         if (photo is null) return TypedResults.NotFound();
 
+        var content = photo.StoredFileId is { } storedId
+            ? await files.ReadAsync(database, photo.TenantId ?? Guid.Empty, companyId, storedId, cancellationToken)
+            : photo.Content;
+        if (content is null)
+            return TypedResults.Json(new { error = "عکس در دسترس نیست. به مدیر سیستم اطلاع دهید." },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+
         HrOrganizationalStructureEndpoints.SetNoStore(httpContext);
         httpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return TypedResults.File(photo.Content, photo.ContentType);
+        return TypedResults.File(content, photo.ContentType);
     }
 
     public static async Task<IResult> PutPhotoAsync(
@@ -85,6 +93,7 @@ public static class HrEmployeePhotoEndpoints
         Data.DatabaseContext database,
         [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
         [FromServices] TimeProvider timeProvider,
+        [FromServices] Infrastructure.Files.FileService files,
         CancellationToken cancellationToken = default)
     {
         var (failure, scope) = await HrOrganizationalStructureEndpoints.AuthorizeHrScopeAsync(
@@ -133,15 +142,46 @@ public static class HrEmployeePhotoEndpoints
             database.CompanyEmployeePhotos.Add(existing);
         }
 
-        existing.Content = bytes;
-        existing.ContentType = contentType;
-        existing.ContentLength = bytes.Length;
+        var compressed = Infrastructure.Files.EmployeePhotoCompressor.Compress(bytes);
+        if (compressed is not { } photo)
+            return TypedResults.BadRequest(new { error = "تصویر خراب است یا ابعاد آن بیش از حد مجاز است." });
+
+        var tenantId = existing.TenantId ?? await database.Companies.Where(company => company.Id == companyId)
+            .Select(company => company.TenantId).SingleOrDefaultAsync(cancellationToken);
+        // A company whose ownership is not assigned yet keeps the bytes in the database, as before; the transfer
+        // moves them once the tenant is known.
+        Infrastructure.Files.StagedFile? staged = null;
+        if (tenantId is { } tenant)
+        {
+            try
+            {
+                staged = await files.StageAsync(database, tenant, companyId, scope!.UserId, "employee-photo",
+                    photo.ContentType, photo.Content, nowUtc, cancellationToken);
+            }
+            catch (Infrastructure.Files.FileStoreUnavailableException)
+            {
+                return TypedResults.Json(new { error = "پوشهٔ فایل‌ها در دسترس نیست و چیزی ثبت نشد." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            await Infrastructure.Files.FileService.ReleaseAsync(database, tenant, companyId, existing.StoredFileId,
+                nowUtc, cancellationToken);
+            existing.TenantId = tenant;
+        }
+
+        using var stagedFile = staged;
+        existing.StoredFileId = staged?.File.Id;
+        existing.Content = staged is null ? photo.Content : [];
+        existing.ContentType = photo.ContentType;
+        existing.ContentLength = photo.Content.Length;
+        contentType = photo.ContentType;
         existing.UpdatedAtUtc = nowUtc;
-        existing.UpdatedByUserId = scope!.UserId;
+        existing.UpdatedByUserId = scope.UserId;
 
         AddAudit(database, httpContext, scope.UserId, companyId, employeeId, "HrEmployeePhotoSet", nowUtc,
-            new { contentType, length = bytes.Length });
+            new { contentType, length = photo.Content.Length });
         await database.SaveChangesAsync(cancellationToken);
+        staged?.Keep();
 
         HrOrganizationalStructureEndpoints.SetNoStore(httpContext);
         return TypedResults.NoContent();
@@ -156,6 +196,7 @@ public static class HrEmployeePhotoEndpoints
         Data.DatabaseContext database,
         [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
         [FromServices] TimeProvider timeProvider,
+        [FromServices] Infrastructure.Files.FileService files,
         CancellationToken cancellationToken = default)
     {
         var (failure, scope) = await HrOrganizationalStructureEndpoints.AuthorizeHrScopeAsync(
@@ -172,6 +213,8 @@ public static class HrEmployeePhotoEndpoints
                 cancellationToken);
         if (existing is null) return TypedResults.NoContent();
 
+        await Infrastructure.Files.FileService.ReleaseAsync(database, existing.TenantId ?? Guid.Empty, companyId,
+            existing.StoredFileId, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
         database.CompanyEmployeePhotos.Remove(existing);
         AddAudit(database, httpContext, scope!.UserId, companyId, employeeId, "HrEmployeePhotoRemoved",
             timeProvider.GetUtcNow().UtcDateTime, new { });

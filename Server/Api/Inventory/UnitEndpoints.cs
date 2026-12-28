@@ -1142,7 +1142,7 @@ public static partial class StorageCenterEndpoints
 	}
 
 	private static async Task<IResult> DownloadUnitAttachmentAsync(
-		Guid unitId, Guid attachmentId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
+		Guid unitId, Guid attachmentId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] Infrastructure.Files.FileService files,
 		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -1158,11 +1158,26 @@ public static partial class StorageCenterEndpoints
 
 		var file = await UnitFiles(database, scope).AsNoTracking()
 			.SingleOrDefaultAsync(x => x.Id == attachmentId && x.UnitOfMeasureVersionId == version.Id, cancellationToken);
-		return file is null ? NotFound() : TypedResults.File(file.Content, "application/octet-stream", file.FileName);
+		if (file is null)
+		{
+			return NotFound();
+		}
+
+		var content = file.StoredFileId is { } storedId
+			? await files.ReadAsync(database, scope.TenantId, scope.CompanyId, storedId, cancellationToken)
+			: file.Content;
+		if (content is null)
+		{
+			return Problem(StatusCodes.Status503ServiceUnavailable, "file_unavailable", "فایل در دسترس نیست. به مدیر سیستم اطلاع دهید.");
+		}
+
+		httpContext.Response.Headers.XContentTypeOptions = "nosniff";
+		return TypedResults.File(content, "application/octet-stream", file.FileName);
 	}
 
 	private static async Task<IResult> UploadUnitAttachmentAsync(
 		Guid unitId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
+		[FromServices] Infrastructure.Files.FileService files,
 		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -1198,6 +1213,11 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
+		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
+		{
+			return Invalid([refused]);
+		}
+
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
@@ -1228,6 +1248,19 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
+		Infrastructure.Files.StagedFile staged;
+		try
+		{
+			staged = await files.StageAsync(database, scope.TenantId, scope.CompanyId, scope.UserId, fileName,
+				Infrastructure.Files.FileContentRules.Detect(content), content, now, cancellationToken);
+		}
+		catch (Infrastructure.Files.FileStoreUnavailableException)
+		{
+			return Problem(StatusCodes.Status503ServiceUnavailable, "file_store_unavailable", "پوشهٔ فایل‌ها در دسترس نیست و چیزی ثبت نشد.");
+		}
+
+		// Unless the row is saved, leaving this method removes the written file again.
+		using var stagedFile = staged;
 		var attachment = new UnitOfMeasureAttachment
 		{
 			TenantId = scope.TenantId,
@@ -1235,7 +1268,7 @@ public static partial class StorageCenterEndpoints
 			UnitOfMeasureVersionId = version.Id,
 			FileName = fileName,
 			Size = content.Length,
-			Content = content,
+			StoredFileId = staged.File.Id,
 			CreatedAtUtc = now,
 			CreatedByUserId = scope.UserId,
 		};
@@ -1257,6 +1290,8 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
+		// From here only the commit is left; an unclear commit must never cost the file.
+		staged.Keep();
 		if (transaction is not null)
 		{
 			await transaction.CommitAsync(cancellationToken);
@@ -1267,6 +1302,7 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> DeleteUnitAttachmentAsync(
 		Guid unitId, Guid attachmentId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
+		[FromServices] Infrastructure.Files.FileService files,
 		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -1304,6 +1340,8 @@ public static partial class StorageCenterEndpoints
 				: NotFound();
 		}
 
+		await Infrastructure.Files.FileService.ReleaseAsync(database, scope.TenantId, scope.CompanyId, file.StoredFileId,
+			timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 		database.UnitOfMeasureAttachments.Remove(file);
 		AddHistory(database, httpContext, scope, UnitEntity, version.Id, "UnitAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
