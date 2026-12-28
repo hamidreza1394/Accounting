@@ -169,6 +169,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const copyFrom = new URLSearchParams(location.search).get('from');
   // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
   const [copying, setCopying] = useState(copyFrom !== null);
+  /** Set once the copied source is in the draft; until then a refused copy has to replace the loading state. */
+  const copied = useRef(false);
   const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
@@ -259,6 +261,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         if (controller.signal.aborted) return;
         if (openedPeriod.current !== null && next.periodId !== openedPeriod.current) {
           setErrors([contextChangedMessage]);
+          if (copyFrom !== null && !copied.current) setLoadError(contextChangedMessage);
           return;
         }
         openedPeriod.current = next.periodId;
@@ -274,6 +277,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
           const name = `${source.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
           // Notes and messages belong to the original.
           setDraft({ ...source, name, status: 'active', statusReason: '', notes: [], messages: [] });
+          copied.current = true;
           setCopying(false);
           return;
         }

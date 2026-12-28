@@ -162,6 +162,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
   /** Set once the fields are on screen; until then a refusal has to replace the loading state. */
   const ready = useRef(false);
+  /** Set once the copied source is in the draft; until then a refused copy has to replace the loading state. */
+  const copied = useRef(false);
   /** The record a «new» form has already stored, so reloading it does not blank the form. */
   const stored = useRef<string | null>(null);
   stored.current = detail?.id ?? null;
@@ -216,7 +218,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     // The options decide first: after a context change the record's result is ignored.
     detailRequest.catch(() => {});
     const refuse = () => {
-      if (!ready.current) setLoadError(contextChangedMessage);
+      if (!ready.current || (copyFrom !== null && !copied.current)) setLoadError(contextChangedMessage);
     };
     optionsRequest
       .then((nextOptions) => {
@@ -237,6 +239,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             return loadWarehouse(copyFrom, controller.signal).then((source) => {
               if (controller.signal.aborted) return;
               setDraft(copyOfWarehouse(draftOf(source), value.code));
+              copied.current = true;
               setCopying(false);
             });
           }

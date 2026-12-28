@@ -718,15 +718,6 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                 <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} locked={locked('notes')} />
               </div>
               {tab === 'files' ? <FilesTab canUpload={canEdit} locked={locked('files')} centerId={centerId ?? detail?.id ?? null} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
-              {tab === 'proc' ? (
-                <div className="flex flex-col gap-4">
-                  <RelatedWarehouses
-                    warehouses={options.warehouses.filter((warehouse) => detail?.warehouseIds.includes(warehouse.id))}
-                    onOpen={(id) => openInNewTab(`/inventory/warehouses/${id}`)}
-                  />
-                  <ProcessTab />
-                </div>
-              ) : null}
               {tab === 'taf' ? (
                 <fieldset disabled={locked('taf')}>
                 <TafsiliTab
@@ -740,6 +731,16 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               ) : null}
               {tab === 'links' ? <LinksTab /> : null}
             </fieldset>
+            {/* Outside the fieldset: opening a related record changes nothing, so it works in a read-only form too. */}
+            {tab === 'proc' ? (
+              <div className="flex flex-col gap-4">
+                <RelatedWarehouses
+                  warehouses={options.warehouses.filter((warehouse) => detail?.warehouseIds.includes(warehouse.id))}
+                  onOpen={(id) => openInNewTab(`/inventory/warehouses/${id}`)}
+                />
+                <ProcessTab />
+              </div>
+            ) : null}
           </div>
         </section>
 

@@ -379,6 +379,17 @@ describe('StorageCenterForm', () => {
     expect(within(table).getByRole('button', { name: 'باز کردن انبار انبار مواد' })).toBeTruthy();
   });
 
+  it('can open a related warehouse from a closed period', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ warehouseIds: ['w1'], allowsWrites: false }) },
+    });
+    form('c1');
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'فرآیندهای مرتبط' }));
+    expect((screen.getByRole('button', { name: 'باز کردن انبار انبار مواد' }) as HTMLButtonElement).closest('fieldset:disabled')).toBeNull();
+  });
+
   it('warns about a concurrent edit instead of overwriting it', async () => {
     stubApi({
       ...routes,
