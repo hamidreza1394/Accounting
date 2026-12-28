@@ -253,6 +253,24 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     }
 
     [Fact]
+    public async Task ADeletedUnitGivesItsCodeBackInTheSameYear()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "The filtered unique index needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var client = await SignInAsync(first);
+        var kilo = await CreateAsync(client, first, "کیلوگرم");
+        await CreateAsync(client, first, "متر", "length");
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, $"{Url}/{Id(kilo)}/delete",
+            new { periodId = first.PeriodId, rowVersion = Version(kilo) })).StatusCode);
+
+        Assert.Equal(1, (await ReadAsync(await client.GetAsync($"{Url}/options", Token))).GetProperty("nextCode").GetInt32());
+        await CreateAsync(client, first, "لیتر", "volume");
+        await CreateAsync(client, first, "تن");
+
+        Assert.Equal(new[] { 1, 2, 3 }, (await ListAsync(client)).Select(x => x.Code).Order().ToArray());
+    }
+
+    [Fact]
     public async Task OneNoteSentTwiceIsRefused()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
@@ -368,9 +386,9 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
             new { periodId = second.PeriodId, rowVersion = Version(gone) })).StatusCode);
         var litre = await CreateAsync(next, second, "لیتر", "volume");
 
-        // A deleted unit's code is not reused and it is not carried in again.
-        Assert.Equal(3, litre.GetProperty("code").GetInt32());
-        Assert.Equal([(Id(kilo), 1, "کیلو"), (Id(litre), 3, "لیتر")], await ListAsync(next));
+        // A deleted unit gives its code back (owner decision, 2026-12-28); the unit itself is not carried in again.
+        Assert.Equal(2, litre.GetProperty("code").GetInt32());
+        Assert.Equal([(Id(kilo), 1, "کیلو"), (Id(litre), 2, "لیتر")], await ListAsync(next));
         await RefusedAsync(await PostAsync(next, Url, new { periodId = second.PeriodId, name = "کیلو", dimension = "weight" }),
             HttpStatusCode.Conflict, "inventory_duplicate_unit");
 
@@ -651,8 +669,8 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         var second = await LaterPeriodAsync(first);
         using var next = await SignInAsync(second);
         await CreateAsync(next, second, "متر", "length");
-        // The removed unit's code stays taken, so the new unit does not take number one.
-        Assert.Equal(2, (await ListAsync(next)).Single().Code);
+        // A removed unit gives its code back, so the new unit takes number one (owner decision, 2026-12-28).
+        Assert.Equal(1, (await ListAsync(next)).Single().Code);
         Assert.Equal(2, await RowsAsync(second));
 
         // A unit the earlier period gains afterwards is not copied into the initialized one.
@@ -660,7 +678,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         await CreateAsync(back, first, "لیتر", "volume");
         using var again = await SignInAsync(second);
         var only = await ListAsync(again);
-        Assert.Equal(2, only.Single().Code);
+        Assert.Equal(1, only.Single().Code);
         Assert.Equal("متر", only.Single().Name);
         Assert.Equal(2, await RowsAsync(second));
 

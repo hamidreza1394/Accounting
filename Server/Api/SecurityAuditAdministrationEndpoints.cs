@@ -55,6 +55,8 @@ public static class SecurityAuditAdministrationEndpoints
             ["CompanyMembershipApproved"] = "تأیید عضویت شرکت",
             ["CompanyMembershipRejected"] = "رد درخواست عضویت شرکت",
             ["SecurityAuditExported"] = "خروجی گزارش امنیتی",
+            ["FiscalPeriodCreated"] = "ایجاد سال مالی",
+            ["FiscalPeriodClosed"] = "بستن سال مالی",
             ["LicenseImported"] = "ورود مجوز",
             ["InstallationIdentityEnrolled"] = "ثبت هویت نصب",
             ["VendorCommandRecorded"] = "ثبت فرمان عملیاتی فروشنده (اعمال‌نشده)",

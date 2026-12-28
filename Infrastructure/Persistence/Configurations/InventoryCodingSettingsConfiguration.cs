@@ -7,7 +7,7 @@ internal sealed class InventoryCodingSettingsConfiguration : IEntityTypeConfigur
 {
 	public void Configure(EntityTypeBuilder<Domain.InventoryCodingSettings> builder)
 	{
-		builder.ToTable("InventoryCodingSettings");
+		builder.ToTable("InventoryCodingSettings", table => table.HasTrigger("TR_InventoryCodingSettings_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Separator).HasMaxLength(1).IsUnicode(false).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();

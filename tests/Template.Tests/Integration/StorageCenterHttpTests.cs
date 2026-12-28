@@ -1,3 +1,4 @@
+using Infrastructure.FiscalPeriods;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Server.Api;
 using Server.Api.Inventory;
 using Xunit;
 
@@ -150,6 +152,35 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
     private static string Version(JsonElement detail) => detail.GetProperty("rowVersion").GetString()!;
 
     private static string Id(JsonElement detail) => detail.GetProperty("id").GetString()!;
+
+    /// <summary>The first center of a company reads the period; it has to take the year's locks before that read (D-176).</summary>
+    [Fact]
+    public async Task CreatingACenterWhileTheYearIsBeingClosed_WaitsAndIsThenRefused()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        using var scope = factory.Services.CreateScope();
+        var closer = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+        await using var closing = await closer.Database.BeginTransactionAsync(Token);
+        await FiscalPeriodLock.LockCompanyAsync(closer, setup.Company.Id, Token);
+        await FiscalPeriodLock.LockPeriodsAsync(closer, [setup.PeriodId], Token);
+
+        var create = TradeHttp.SendAsync(client, HttpMethod.Post, Url, Center(setup, "مرکز هم‌زمان"));
+        await FiscalPeriodSqlServerTests.UntilBlockedByAsync(factory, closer);
+        Assert.False(create.IsCompleted, "the create did not wait for the close");
+
+        await closer.FiscalPeriods.Where(x => x.Id == setup.PeriodId)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, FiscalPeriodStatus.Closed), Token);
+        await closing.CommitAsync(Token);
+
+        var response = await create;
+        var text = await response.Content.ReadAsStringAsync(Token);
+        Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"{(int)response.StatusCode}: {text}");
+        Assert.Contains("module_period_read_only", text, StringComparison.Ordinal);
+        Assert.False(await factory.WithDatabaseAsync(db => db.StorageCenters.AnyAsync(x => x.CompanyId == setup.Company.Id)));
+    }
 
     [Fact]
     public async Task CreateAssignsNextCode_NormalizesTheName_AndRecordsHistory()
@@ -573,6 +604,43 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         var other = await SeedAsync();
         using var stranger = await SignInAsync(other);
         await RefusedAsync(await stranger.GetAsync($"{path}/{Id(file)}", Token), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task ARetriedUploadAfterThePeriodIsClosed_IsNotANewUpload()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open,
+            [.. All, FiscalPeriodAdministrationEndpoints.ClosePermission]);
+        using var client = await SignInAsync(setup);
+        var center = await CreateAsync(client, Center(setup, "مرکز"));
+        var path = $"{Url}/{Id(center)}/attachments";
+
+        var saved = new
+        {
+            periodId = setup.PeriodId,
+            uploadId = Guid.NewGuid(),
+            name = "نامه.txt",
+            content = Convert.ToBase64String([4, 5]),
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await TradeHttp.SendAsync(client, HttpMethod.Post, path, saved)).StatusCode);
+
+        Assert.True((await TradeHttp.SendAsync(client, HttpMethod.Post,
+            $"/api/v1/admin/companies/{setup.Company.Id}/fiscal-periods/{setup.PeriodId}/close")).IsSuccessStatusCode);
+
+        // The same upload id writes nothing, so its answer does not change when the period is closed in between.
+        Assert.Equal(HttpStatusCode.NoContent, (await TradeHttp.SendAsync(client, HttpMethod.Post, path, saved)).StatusCode);
+
+        // A new upload is a write and the closed period refuses it.
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, path, new
+        {
+            periodId = setup.PeriodId,
+            uploadId = Guid.NewGuid(),
+            name = "تازه.txt",
+            content = Convert.ToBase64String([6]),
+        }), HttpStatusCode.Conflict, "module_period_read_only");
+
+        Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token)))
+            .GetProperty("attachments").EnumerateArray());
     }
 
     [Fact]

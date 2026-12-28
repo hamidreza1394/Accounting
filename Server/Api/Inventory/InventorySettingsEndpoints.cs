@@ -24,6 +24,7 @@ public static class InventorySettingsEndpoints
 	public static RouteGroupBuilder MapInventorySettingsEndpoints(this RouteGroupBuilder api)
 	{
 		var settings = api.MapGroup("/inventory/settings");
+		settings.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		settings.MapGet("", GetAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, ViewPermission, CompanyModuleAccessIntent.Read,
 				alternativeReadPermissions: [CreatePermission, EditPermission])
@@ -187,6 +188,7 @@ public static class InventorySettingsEndpoints
 		await using var transaction = database.Database.IsRelational()
 			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
 			: null;
+		await Infrastructure.FiscalPeriods.FiscalPeriodLock.EnterWriteAsync(database, scope.CompanyId, periodId, cancellationToken);
 		// Code lengths are fixed from the first storage center and warehouse of the company on.
 		var centerCode = await database.StorageCenters
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
@@ -344,6 +346,41 @@ public static class InventorySettingsEndpoints
 		}
 
 		return null;
+	}
+
+	/// <summary>
+	/// Gives a period without saved settings its own copy of the latest earlier ones. Used when a period is created
+	/// or closed, by a caller that holds the exclusive fiscal period locks. Items and stock are never copied.
+	/// </summary>
+	internal static async Task SnapshotAsync(
+		Data.DatabaseContext database, Guid tenantId, Guid companyId, Guid periodId, DateOnly startDate, Guid userId,
+		DateTime now, CancellationToken cancellationToken)
+	{
+		if (await database.InventoryCodingSettings.AnyAsync(
+				x => x.CompanyId == companyId && x.TenantId == tenantId && x.FiscalPeriodId == periodId, cancellationToken))
+		{
+			return;
+		}
+
+		var (previous, _) = await PreviousAsync(database, tenantId, companyId, startDate, cancellationToken);
+		if (previous is null)
+		{
+			return;
+		}
+
+		var settings = new InventoryCodingSettings
+		{
+			TenantId = tenantId,
+			CompanyId = companyId,
+			FiscalPeriodId = periodId,
+			CreatedAtUtc = now,
+			CreatedByUserId = userId,
+			UpdatedAtUtc = now,
+			UpdatedByUserId = userId,
+		};
+		database.InventoryCodingSettings.Add(settings);
+		Apply(settings, ToDraft(previous), Rows(previous).ToDictionary(x => x.Id, x => x.StableKey));
+		await database.SaveChangesAsync(cancellationToken);
 	}
 
 	/// <summary>The settings of the latest earlier period that has any.</summary>
