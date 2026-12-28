@@ -1,11 +1,13 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
-import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFormGuard } from '@/lib/formGuard';
+import { StaleChanges } from '../storage/StaleChanges';
+import type { CenterStatus } from '../storage/api';
 import { DiscardDialog } from '../storage/DiscardDialog';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel } from '../storage/api';
@@ -13,15 +15,17 @@ import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { Icon } from '../storage/icons';
 import { requestPrint } from '../storage/printModel';
 import { useShortcuts } from '../storage/shortcuts';
-import { Toolbar } from '../storage/Toolbar';
+import { OpenPicker } from '../storage/OpenPicker';
+import { statusActions, Toolbar } from '../storage/Toolbar';
+import { LockBar, useSectionLock } from '../storage/sectionLock';
 import {
   deleteUnit,
   loadUnit,
   loadUnitHistory,
   loadUnitOptions,
+  loadUnits,
   removeUnitAttachment,
   saveUnit,
   unitAttachmentUrl,
@@ -48,9 +52,12 @@ export type UnitFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'proc';
+type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
+
+/** The server's limit of a unit title, as the input above enforces it. */
+const maxNameLength = 100;
 
 const blankDraft = (): UnitDraft => ({ name: '', shortName: '', dimension: '', status: 'active', statusReason: '', notes: [], messages: [] });
 const draftOf = (detail: UnitDetail): UnitDraft => ({
@@ -152,11 +159,17 @@ function sentMatchScore(sent: UnitDraft, stored: UnitDetail): number {
 
 export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: UnitFormProps) {
   const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
   const root = useRef<HTMLDivElement>(null);
   useShortcuts(root);
   const location = useLocation();
   /** Set by the list's delete command: the record opens here and asks before it is removed. */
   const deleteAsked = new URLSearchParams(location.search).has('delete');
+  /** The record a new form was asked to copy. */
+  const copyFrom = new URLSearchParams(location.search).get('from');
+  // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
+  const [copying, setCopying] = useState(copyFrom !== null);
+  const [confirmReload, setConfirmReload] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -171,6 +184,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>('main');
+  const [picking, setPicking] = useState(false);
+  const closePicker = useCallback(() => setPicking(false), []);
   const [attempt, setAttempt] = useState(0);
   /** Bumped when a write that leaves the row version unchanged (attachments) still wrote history. */
   const [historyAttempt, setHistoryAttempt] = useState(0);
@@ -181,6 +196,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [removed, setRemoved] = useState<string[]>([]);
   /** Counts «ذخیره و جدید», so the editors kept mounted start empty for the next unit. */
   const [generation, setGeneration] = useState(0);
+  const { locked, toggle: toggleLock } = useSectionLock(generation);
   const tabsId = useId();
   /** Names the record a create makes, so it can be found again when the answer is lost. */
   const createId = useRef(newUploadId());
@@ -199,7 +215,10 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   const [unsentChat, setUnsentChat] = useState(false);
   const [unsentNote, setUnsentNote] = useState(false);
   const [discardFor, setDiscardFor] = useState<After | null>(null);
-  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title });
+  // The save lives below the loading states, which hooks must not follow.
+  const saveAndClose = useRef<() => void>(() => {});
+  const onSaveAndClose = useCallback(() => saveAndClose.current(), []);
+  const guard = useFormGuard({ dirty: (dirty || unsentChat || unsentNote) && leaving === null, saving: busy, errorMessage: failure, title, onSaveAndClose });
 
   const failed = useCallback(
     (error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error),
@@ -246,7 +265,18 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         const record = recordId ? await loadUnit(recordId, controller.signal) : null;
         if (controller.signal.aborted) return;
         setOptions(next);
-        if (!record) return;
+        if (!record) {
+          if (!copyFrom) return;
+          const source = draftOf(await loadUnit(copyFrom, controller.signal));
+          if (controller.signal.aborted) return;
+          // The original title gives way to the suffix, within the server's length limit.
+          const suffix = ' (کپی)';
+          const name = `${source.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
+          // Notes and messages belong to the original.
+          setDraft({ ...source, name, status: 'active', statusReason: '', notes: [], messages: [] });
+          setCopying(false);
+          return;
+        }
         if (record.periodId !== openedPeriod.current) {
           // Another tab moved the context between the two reads, so the record answers in another
           // period than the form's own: it is not adopted, and the save would be refused anyway.
@@ -309,7 +339,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
   // A failed reload keeps the form, and with it the text not yet sent.
   if (loadError && !detail) return <ErrorState message={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
-  if (!options || (unitId && !detail)) return <LoadingState label={unitText.loading} />;
+  if (!options || (unitId ? !detail : copying)) return <LoadingState label={unitText.loading} />;
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
@@ -369,6 +399,13 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       // Both leave this form: what was typed but not sent goes only if the user says so.
       if (after !== 'stay' && (unsentChat || unsentNote) && !discard) {
         setDiscardFor(after);
+        return;
+      }
+      // A stored record with nothing changed has nothing to write.
+      if (unitId && !dirty && !unsentChat && !unsentNote) {
+        if (after === 'new') openInNewTab(`${unitsRoute}/new`);
+        else if (after === 'close') setLeaving('now');
+        else setMessage('تغییری برای ذخیره نیست.');
         return;
       }
       if (missing.length > 0) {
@@ -500,7 +537,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         show(hasFiles ? await loadUnit(unitId) : result);
         setSaved(true);
         setMessage('');
-        if (after === 'new') navigate(`${unitsRoute}/new`);
+        if (after === 'new') openInNewTab(`${unitsRoute}/new`);
         // Closed by the effect above, after the form is registered as clean.
         if (after === 'close') setLeaving('now');
         return;
@@ -541,6 +578,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       if (after === 'stay' && !tabs) return;
       setLeaving(after === 'stay' ? 'whenHidden' : 'now');
     });
+  saveAndClose.current = () => void save('close');
 
   const confirmDelete = () =>
     run(async () => {
@@ -583,7 +621,27 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
     else setRemoved((current) => [...current, id]);
   };
 
-  const canSave = !readOnly && !busy && (unitId === null || dirty);
+  const canSave = !readOnly && !busy;
+  const section = tab === 'notes' || tab === 'files' ? tab : null;
+  // Why writing is off, said on the buttons it turns off.
+  const noWrite = !allowsWrites
+    ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
+    : !(unitId ? canEdit : canCreate)
+      ? `دسترسی ${unitId ? 'ویرایش' : 'ایجاد'} ندارید.`
+      : stale !== null
+        ? 'این رکورد در جای دیگری تغییر کرده است.'
+        : undefined;
+  const stillNew = unitId === null ? 'در حال تعریف رکورد جدید هستید.' : undefined;
+  const discardAndReload = () => {
+    setConfirmReload(false);
+    setDraft(baseline);
+    setPending([]);
+    setRemoved([]);
+    setUnsentChat(false);
+    setUnsentNote(false);
+    setGeneration((current) => current + 1);
+    setAttempt((value) => value + 1);
+  };
   const savedStatus = detail?.status ?? 'active';
   const status = statusChoices.find((choice) => choice.value === draft.status) ?? statusChoices[0]!;
   const code = detail?.code ?? options.nextCode;
@@ -599,22 +657,21 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   };
   askDeleteRef.current = canDelete && allowsWrites ? askDelete : null;
 
-  const attachmentCount = savedAttachments.length + pending.length;
-  const noteCount = draft.notes.length + attachmentCount;
   const tabItems: { id: TabId; label: string; count?: number }[] = [
     { id: 'main', label: unitText.tabs.main },
     { id: 'log', label: unitText.tabs.log },
     { id: 'audit', label: unitText.tabs.audit, ...(historyCount ? { count: historyCount } : {}) },
     { id: 'chat', label: unitText.tabs.chat, ...(draft.messages.length ? { count: draft.messages.length } : {}) },
-    { id: 'notes', label: unitText.tabs.notes, ...(noteCount ? { count: noteCount } : {}) },
+    { id: 'notes', label: unitText.tabs.notes, ...(draft.notes.length ? { count: draft.notes.length } : {}) },
+    { id: 'files', label: unitText.tabs.files, ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
     { id: 'proc', label: unitText.tabs.proc },
   ];
+  // A record that is not stored yet shows only what can be filled in for it.
+  const shownTabs = unitId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'notes');
   const newRecordHistory: HistoryState = unitId ? history : { entries: [], error: null };
 
   return (
     <div className="sc" ref={root}>
-      <span className="text-xs text-[var(--sc-muted)]">{unitText.crumb}</span>
-
       {!allowsWrites ? (
         <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">
           {unitText.closedPeriod}
@@ -623,6 +680,19 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       {stale === 'changed' ? (
         <Alert tone="warning" action={<Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>{unitText.loadFresh}</Button>}>
           {unitText.changedElsewhere}
+          <StaleChanges
+            mine={draft}
+            load={async () => draftOf(await loadUnit(unitId ?? detail?.id ?? ''))}
+            fields={[
+              ['name', unitText.name],
+              ['shortName', 'نام کوتاه'],
+              ['dimension', unitText.dimension, (value) => options.dimensions.find((item) => item.key === value)?.title ?? '—'],
+              ['status', 'وضعیت', (value) => statusLabel[value as CenterStatus]],
+              ['statusReason', 'دلیل وضعیت'],
+              ['notes', 'یادداشت‌ها'],
+              ['messages', 'پیام‌ها'],
+            ]}
+          />
         </Alert>
       ) : null}
       {stale === 'gone' ? (
@@ -642,39 +712,64 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
 
       <div className="panel">
         <div className="hd">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[var(--sc-tint)] text-[var(--sc-teal)]">
-            <Icon name="boxes" size={22} />
-          </span>
+          <span className="hd-badge" aria-hidden="true">{fa(code)}</span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[19px] font-bold">{draft.name || unitText.newTitle}</h1>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--sc-muted)]">
+            <div className="hd-meta">
               <span>
                 {unitText.code} {fa(code)}
               </span>
-              <span className={`inline-flex items-center gap-1.5 sc-status-${status.value}`}>
-                <Icon name={status.icon} size={14} stroke={2} />
-                {statusLabel[status.value]}
-              </span>
+              <span>{statusLabel[status.value]}</span>
             </div>
           </div>
           <div className="flex-1" />
           {dirty ? <span className="rounded-lg bg-[var(--sc-mark-soft)] px-2.5 py-1 text-xs text-[var(--sc-warn)]">{unitText.unsaved}</span> : null}
         </div>
-        <div className="bar">
+        <div className="bar anchor">
+          {picking ? (
+            <OpenPicker
+              label={unitText.openList}
+              load={async (signal) => (await loadUnits(signal)).items.map((item) => ({ id: item.id, code: String(item.code), name: item.name, status: item.status }))}
+              onOpen={(next) => {
+                setPicking(false);
+                openInNewTab(`${unitsRoute}/${next}`);
+              }}
+              onNew={canCreate && allowsWrites ? () => openInNewTab(`${unitsRoute}/new`) : undefined}
+              onClose={closePicker}
+            />
+          ) : null}
           <Toolbar
             kind="form"
             label={unitText.formActions}
             actions={{
-              new: { run: () => navigate(`${unitsRoute}/new`), disabled: unitId === null || !canCreate || !allowsWrites },
+              open: { run: () => setPicking(true) },
+              new: { run: () => openInNewTab(`${unitsRoute}/new`), disabled: unitId === null || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              edit: {
+                label: 'ویرایش بخش جاری',
+                run: () => section && toggleLock(section),
+                pressed: section !== null && !locked(section),
+                disabled: section === null || readOnly,
+                reason: section === null ? 'این زبانه مورد قفل‌شونده ندارد.' : noWrite,
+              },
               save: { run: () => void save('stay'), disabled: !canSave },
-              delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null },
+              copy: { run: () => openInNewTab(`${unitsRoute}/new?from=${unitId}`), disabled: !unitId || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null, reason: stillNew ?? noWrite },
               print: { run: () => { requestPrint({ kind: 'units', ids: null, layoutId: 'card', recordId: unitId }); navigate(`${unitsRoute}/print`); }, disabled: !unitId },
-              // Reading the record again would drop unsaved work, so it waits for a clean form.
-              reload: { run: () => setAttempt((value) => value + 1), disabled: !unitId || dirty || unsentChat || unsentNote || busy },
+              reload: { run: () => (dirty || unsentChat || unsentNote ? setConfirmReload(true) : setAttempt((value) => value + 1)), disabled: !unitId || busy, reason: stillNew },
               changes: { run: () => setMessage(unitText.noNews) },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
               saveClose: { run: () => void save('close'), disabled: !canSave },
               back: { run: () => navigate(unitsRoute) },
+              ...statusActions({
+                stored: unitId !== null,
+                current: draft.status,
+                locked: readOnly || busy,
+                allowed: (value) => canDeactivate || value === savedStatus,
+                choose: (value) => {
+                  setTab('main');
+                  change({ status: value });
+                },
+              }),
               help: { run: () => setMessage(unitText.help) },
             }}
           />
@@ -682,22 +777,27 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       </div>
 
       <section className="panel min-h-[420px] min-w-0">
-        <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={tabItems} value={tab} onSelect={setTab} />
+        <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={shownTabs} value={tab} onSelect={setTab} />
         <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
+          {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : 'یادداشت‌ها'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
           <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
             {tab === 'main' ? (
-              <div className="grid max-w-3xl gap-3.5 md:grid-cols-2">
-                <label className="l">
-                  {unitText.nameRequired}
-                  <input className="in" maxLength={100} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
-                </label>
-                <label className="l">
-                  {unitText.shortName}
-                  <input className="in" maxLength={20} value={draft.shortName} onChange={(event) => change({ shortName: event.target.value })} />
-                </label>
-                <label className="l">
-                  {unitText.dimensionRequired}
-                  <select className="in" value={draft.dimension} onChange={(event) => change({ dimension: event.target.value })}>
+              <div className="fgrid">
+                <div className="fl">
+                  <label htmlFor={`${tabsId}-code`}>{unitText.code}</label>
+                  <input id={`${tabsId}-code`} className="in" readOnly dir="ltr" value={fa(code)} />
+                </div>
+                <div className="fl">
+                  <label className="req" htmlFor={`${tabsId}-name`}>{unitText.name}</label>
+                  <input id={`${tabsId}-name`} className="in" maxLength={100} aria-required value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+                </div>
+                <div className="fl">
+                  <label htmlFor={`${tabsId}-short`}>{unitText.shortName}</label>
+                  <input id={`${tabsId}-short`} className="in" maxLength={20} value={draft.shortName} onChange={(event) => change({ shortName: event.target.value })} />
+                </div>
+                <div className="fl">
+                  <label className="req" htmlFor={`${tabsId}-dimension`}>{unitText.dimension}</label>
+                  <select id={`${tabsId}-dimension`} className="in" aria-required value={draft.dimension} onChange={(event) => change({ dimension: event.target.value })}>
                     <option value="">{unitText.chooseDimension}</option>
                     {options.dimensions.map((item) => (
                       <option key={item.key} value={item.key}>
@@ -705,29 +805,12 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
                       </option>
                     ))}
                   </select>
-                </label>
-                <div className="flex flex-col gap-[5px]">
-                  <span className="l">{unitText.status}</span>
-                  <div className="seg" role="group" aria-label={unitText.status}>
-                    {statusChoices.map((choice) => (
-                      <button
-                        key={choice.value}
-                        type="button"
-                        aria-pressed={draft.status === choice.value}
-                        disabled={!canDeactivate && choice.value !== savedStatus}
-                        onClick={() => change({ status: choice.value })}
-                      >
-                        <Icon name={choice.icon} size={16} stroke={2} className={`sc-status-${choice.value}`} />
-                        {choice.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
                 {draft.status !== 'active' ? (
-                  <label className="l md:col-span-2">
-                    {unitText.statusReasonRequired}
-                    <input className="in" maxLength={500} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
-                  </label>
+                  <div className="fl full">
+                    <label className="req" htmlFor={`${tabsId}-reason`}>{unitText.statusReason}</label>
+                    <input id={`${tabsId}-reason`} className="in" maxLength={500} aria-required value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -738,9 +821,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               <ChatTab draft={draft} change={change} onUnsent={setUnsentChat} />
             </div>
             <div key={`notes:${unitId}:${generation}`} hidden={tab !== 'notes'} className="flex flex-col gap-5">
-              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} />
-              <FilesTab canUpload={canEdit} recordName={unitText.noun} centerId={unitId ?? detail?.id ?? null} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} />
+              <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} locked={locked('notes')} />
             </div>
+            {tab === 'files' ? <FilesTab canUpload={canEdit} locked={locked('files')} recordName={unitText.noun} centerId={unitId ?? detail?.id ?? null} url={unitAttachmentUrl} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
             {tab === 'proc' ? <ProcessTab noun="واحد" /> : null}
           </fieldset>
         </div>
@@ -760,6 +843,16 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         onCancel={() => setDiscardFor(null)}
       />
 
+      <ConfirmDialog
+        open={confirmReload}
+        title="بارگذاری مجدد"
+        description="تغییرات ذخیره‌نشدهٔ این تب از بین می‌رود."
+        confirmLabel="بارگذاری مجدد"
+        cancelLabel="انصراف"
+        tone="danger"
+        onConfirm={discardAndReload}
+        onCancel={() => setConfirmReload(false)}
+      />
       <ConfirmDialog
         open={dialog === 'delete'}
         tone="danger"

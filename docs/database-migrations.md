@@ -386,7 +386,7 @@ Guardهای scripts/migration_model.py و scripts/verify_migration_model.py با
 
 این Migration هنوز فقط در PR است و تا سبز شدن CI و تأیید SQL Server integration test، وضعیت آن Verified یا آماده استقرار محسوب نمی‌شود.
 
-## `AddFiscalPeriodGuards` — محافظ دورهٔ مالی (D-175، 2026-12-27)
+## `AddFiscalPeriodGuards` — محافظ دورهٔ مالی (D-176، 2026-12-27)
 
 Migration `20261227190518_AddFiscalPeriodGuards` سه ردیف مجوز `fiscal.periods.*` و یازده Trigger می‌سازد و هیچ جدول یا ستونی را تغییر نمی‌دهد. Triggerها در Configurationها با `HasTrigger` اعلام شده‌اند (برای این‌که EF از `OUTPUT` بدون `INTO` استفاده نکند) و SQL آن‌ها در `HAND_WRITTEN_SQL` ثبت است؛ `generate_migrations.py --check` برابری Triggerهای اعلام‌شده و ساخته‌شده را بررسی می‌کند.
 

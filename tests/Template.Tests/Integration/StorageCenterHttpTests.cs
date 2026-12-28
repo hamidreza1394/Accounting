@@ -152,7 +152,7 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
 
     private static string Id(JsonElement detail) => detail.GetProperty("id").GetString()!;
 
-    /// <summary>The first center of a company reads the period; it has to take the year's locks before that read (D-175).</summary>
+    /// <summary>The first center of a company reads the period; it has to take the year's locks before that read (D-176).</summary>
     [Fact]
     public async Task CreatingACenterWhileTheYearIsBeingClosed_WaitsAndIsThenRefused()
     {

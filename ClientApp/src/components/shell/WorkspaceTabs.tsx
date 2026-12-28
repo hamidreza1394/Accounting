@@ -2,10 +2,10 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutE
 import { Plus, X } from 'lucide-react';
 import { ParamsScope, TabLocationScope, matchPath, setTabTitleSink, titleSuffix, useRouterContext, type Route } from '@/lib/router';
 import type { AccessStatus, Permission } from '@/lib/permissions';
-import { formStatusLabel, problemSummary, tabBlockedMessage, tabStatus } from '@/lib/formGuard';
+import { formStatusLabel, problemSummary, tabBlockedMessage, tabSaveAndClose, tabStatus } from '@/lib/formGuard';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { initialTabsState, tabLabel, tabsReducer, type TabsState, type WorkspaceTab } from '@/lib/workspaceTabs';
+import { copyPath, initialTabsState, tabLabel, tabsReducer, type TabsState, type WorkspaceTab } from '@/lib/workspaceTabs';
 import { tabContextScope, tabKeyPathname } from '@/lib/tabContext';
 import { PageBreadcrumbBar, PageBreadcrumbProvider } from './PageBreadcrumb';
 import { WorkspaceTabEntry } from './WorkspaceTabEntry';
@@ -17,6 +17,10 @@ export type WorkspaceTabsStore = {
   state: TabsState;
   /** Opens a fresh tab for `to` (or activates the existing one) through navigation. */
   openOrActivate: (to: string) => void;
+  /** Opens `pathname` in a tab of its own, even when a tab already shows it. */
+  openNewTab: (pathname: string) => void;
+  /** Closes several tabs at once; asks first when any of them holds unsaved changes. */
+  closeMany: (tabs: readonly WorkspaceTab[]) => void;
   /** Switches to an already-open tab, preserving its query string and scroll position. */
   activate: (tab: WorkspaceTab) => void;
   /** Closes a tab; closing the active one activates the right neighbour and follows it in the URL. */
@@ -47,6 +51,13 @@ function useWorkspaceTabs(): WorkspaceTabsStore {
 
 /** Read access to the workspace store for shell dialogs rendered inside the provider. */
 export { useWorkspaceTabs };
+
+/** "Open in a new tab" for pages that also run without the multi-tab shell (there it just navigates). */
+export function useOpenInNewTab(): (pathname: string) => void {
+  const store = useContext(WorkspaceTabsContext);
+  const { navigate } = useRouterContext();
+  return useCallback((pathname: string) => (store ? store.openNewTab(pathname) : navigate(pathname)), [store, navigate]);
+}
 
 /** The store when the multi-tab shell is present, `null` in single-page mode (pages that may run in both). */
 export function useOptionalWorkspaceTabs(): WorkspaceTabsStore | null {
@@ -90,6 +101,8 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
   // A tab holding a dirty form closes only after the shared ConfirmDialog says so (PR 5).
   const [pendingClose, setPendingClose] = useState<WorkspaceTab | null>(null);
 
+  const [pendingMany, setPendingMany] = useState<readonly WorkspaceTab[] | null>(null);
+
   // Navigation is the single source of truth: every location change opens or activates the
   // matching tab (same pathname = same tab; a different query = same tab, updated path).
   // Back/forward and refresh are just location changes, so they behave predictably.
@@ -127,6 +140,15 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
     navigate(next ? (remaining.find((entry) => entry.key === next)?.path ?? '/') : '/');
   };
 
+  const closeManyNow = (targets: readonly WorkspaceTab[]) => {
+    const current = stateRef.current;
+    const keys = targets.map((tab) => tab.key);
+    const remaining = current.tabs.filter((tab) => !keys.includes(tab.key));
+    const activeClosed = current.activeKey !== null && keys.includes(current.activeKey);
+    dispatch({ type: 'close-many', keys });
+    if (activeClosed) navigate(remaining[0]?.path ?? '/');
+  };
+
   const confirmPendingClose = () => {
     const tab = pendingClose;
     setPendingClose(null);
@@ -138,6 +160,13 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
     () => ({
       state,
       openOrActivate: (to: string) => navigate(to),
+      openNewTab: (pathname: string) => navigate(copyPath(stateRef.current.tabs, pathname)),
+      closeMany: (targets: readonly WorkspaceTab[]) => {
+        // A saving or failed form stays open (D-076); only resolved tabs may go.
+        const closable = targets.filter((tab) => ['clean', 'dirty'].includes(tabStatus(tab.key)) && !tabBlockedMessage(tab.key));
+        if (closable.some((tab) => tabStatus(tab.key) === 'dirty')) setPendingMany(closable);
+        else if (closable.length > 0) closeManyNow(closable);
+      },
       activate: (tab: WorkspaceTab) => {
         // The scroll position belongs to the tab we are leaving; the panes restore the new one.
         dispatch({ type: 'capture-scroll', key: stateRef.current.activeKey ?? '', scrollY: getWorkspaceScrollTop() });
@@ -166,7 +195,28 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
     <WorkspaceTabsContext.Provider value={store}>
       {children}
       <TabContextJanitor contextKey={workspaceTabs ? contextKey : null} />
-      <TabCloseDialog tab={pendingClose} onDismiss={() => setPendingClose(null)} onConfirmClose={confirmPendingClose} />
+      <TabCloseDialog tab={pendingClose} onDismiss={() => setPendingClose(null)} onConfirmClose={confirmPendingClose}
+        onSaveAndClose={(tab, save) => {
+          setPendingClose(null);
+          // In front, so that what stops the save is seen.
+          store.activate(tab);
+          save();
+        }}
+      />
+      <ConfirmDialog
+        open={pendingMany !== null}
+        title="بستن تب‌ها با تغییرات ذخیره‌نشده"
+        description={`تغییرات این تب‌ها از دست می‌رود: ${(pendingMany ?? []).filter((tab) => tabStatus(tab.key) === 'dirty').map((tab) => `«${tabLabel(tab)}»`).join('، ')}`}
+        confirmLabel="بستن بدون ذخیره"
+        cancelLabel="انصراف"
+        tone="danger"
+        onConfirm={() => {
+          // A row left unfinished while the dialog was open still keeps its tab.
+          if (pendingMany) closeManyNow(pendingMany.filter((tab) => !tabBlockedMessage(tab.key)));
+          setPendingMany(null);
+        }}
+        onCancel={() => setPendingMany(null)}
+      />
     </WorkspaceTabsContext.Provider>
   );
 }
@@ -203,7 +253,7 @@ function TabContextJanitor({ contextKey }: { contextKey: string | null }) {
  * confirmed the loss), while `Saving` and `Error` are refused outright — only a resolved tab
  * may close (D-076).
  */
-function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab | null; onDismiss: () => void; onConfirmClose: () => void }) {
+function TabCloseDialog({ tab, onDismiss, onConfirmClose, onSaveAndClose }: { tab: WorkspaceTab | null; onDismiss: () => void; onConfirmClose: () => void; onSaveAndClose: (tab: WorkspaceTab, save: () => void) => void }) {
   const status = tab ? tabStatus(tab.key) : 'clean';
   const label = tab ? tabLabel(tab) : '';
   if (!tab || status === 'clean') {
@@ -214,9 +264,11 @@ function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab 
     return <ConfirmDialog open title="خطا" description={blocked} confirmVisible={false} cancelLabel="قبول" onConfirm={onDismiss} onCancel={onDismiss} />;
   }
   if (status === 'dirty') {
+    const save = tabSaveAndClose(tab.key);
     return (
       <ConfirmDialog
         open
+        extraAction={save ? { label: 'ذخیره و بستن', onClick: () => onSaveAndClose(tab, save) } : null}
         title="بستن تب با تغییرات ذخیره‌نشده"
         description={`${problemSummary() || 'این صفحه تغییرات ذخیره‌نشده دارد.'} با بستن «${label}» از دست می‌روند.`}
         confirmLabel="بستن تب و از دست دادن تغییرات"
@@ -246,7 +298,7 @@ function TabCloseDialog({ tab, onDismiss, onConfirmClose }: { tab: WorkspaceTab 
 
 /** The tab strip under the header: one tab per open page, plus the "new tab" action. */
 export function WorkspaceTabsBar() {
-  const { state, activate, close, openHome } = useWorkspaceTabs();
+  const { state, activate, close, closeMany, openHome } = useWorkspaceTabs();
   const active = state.activeKey;
   const tablistRef = useRef<HTMLDivElement>(null);
 
@@ -297,6 +349,16 @@ export function WorkspaceTabsBar() {
       <button type="button" className="faranou-tabbar-new" aria-label="بازکردن تب جدید" title="بازکردن تب جدید" onClick={openHome}>
         <Plus size={16} aria-hidden="true" />
       </button>
+      {state.tabs.length > 1 ? (
+        <>
+          <button type="button" className="faranou-tabbar-bulk" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== active))}>
+            بستن بقیه
+          </button>
+          <button type="button" className="faranou-tabbar-bulk" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== '/'))}>
+            بستن همهٔ تب‌ها
+          </button>
+        </>
+      ) : null}
     </div>
   );
 }

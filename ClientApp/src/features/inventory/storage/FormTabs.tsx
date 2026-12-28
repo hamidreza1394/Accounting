@@ -119,7 +119,7 @@ export function ChatTab({ draft, change, onUnsent }: TalkProps) {
   );
 }
 
-export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { notify: (message: string) => void }) {
+export function NotesTab({ draft, change, notify, onUnsent, locked = false }: TalkProps & { notify: (message: string) => void; locked?: boolean }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -152,7 +152,7 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--sc-line)] bg-[#f8fafb] p-3">
+      <fieldset disabled={locked} className="flex flex-col gap-2 rounded-[10px] border border-[var(--sc-line)] bg-[#f8fafb] p-3">
         <input className="in" aria-label="عنوان یادداشت" placeholder="عنوان یادداشت" maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
         <textarea className="in h-[70px] py-1.5" aria-label="متن یادداشت" placeholder="متن یادداشت را بنویسید…" maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} />
         <div className="flex items-center gap-2">
@@ -163,7 +163,7 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
             انصراف
           </button>
         </div>
-      </div>
+      </fieldset>
       <input className="in max-w-xs" aria-label="جستجوی یادداشت" placeholder="جستجو در یادداشت‌ها" value={search} onChange={(event) => setSearch(event.target.value)} />
       {shown.map((note) => (
         <article key={note.key} className={note.isPinned ? 'note pinned' : 'note'}>
@@ -177,6 +177,7 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
               className={note.isPinned ? 'tb text-[#d9a24b]' : 'tb text-[#9fb6c6]'}
               aria-label={note.isPinned ? 'برداشتن سنجاق' : 'سنجاق کردن'}
               aria-pressed={note.isPinned}
+              disabled={locked}
               onClick={() => pin(note)}
             >
               <Icon name="star" size={16} />
@@ -185,6 +186,7 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
               type="button"
               className="tb"
               aria-label={`ویرایش یادداشت ${note.title}`}
+              disabled={locked}
               onClick={() => {
                 setEditing(note.key);
                 setTitle(note.title);
@@ -193,7 +195,7 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
             >
               ویرایش
             </button>
-            <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف یادداشت ${note.title}`} onClick={() => change({ notes: draft.notes.filter((item) => item.key !== note.key) })}>
+            <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف یادداشت ${note.title}`} disabled={locked} onClick={() => change({ notes: draft.notes.filter((item) => item.key !== note.key) })}>
               حذف
             </button>
           </div>
@@ -208,7 +210,8 @@ export function NotesTab({ draft, change, notify, onUnsent }: TalkProps & { noti
 export type PendingFile = { id: string; file: File };
 
 export function FilesTab({
-  canUpload,
+  canUpload: permitted,
+  locked = false,
   recordName = 'مرکز نگهداری',
   centerId,
   url = attachmentUrl,
@@ -219,6 +222,7 @@ export function FilesTab({
 }: {
   /** Uploading needs the edit permission, also for a record that is being created. */
   canUpload: boolean;
+  locked?: boolean;
   recordName?: string;
   centerId: string | null;
   url?: (recordId: string, attachmentId: string) => string;
@@ -231,6 +235,7 @@ export function FilesTab({
     ...saved.map((item) => ({ ...item, stored: true })),
     ...pending.map((item) => ({ id: item.id, name: item.file.name, size: item.file.size, stored: false })),
   ];
+  const canUpload = permitted && !locked;
   const drop = (event: DragEvent) => {
     event.preventDefault();
     if (canUpload) onAdd(Array.from(event.dataTransfer.files));
@@ -250,7 +255,7 @@ export function FilesTab({
           }}
         />
       </label>
-      {canUpload ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش {recordName} لازم است.</p>}
+      {permitted ? null : <p className="text-xs text-[var(--sc-warn)]">برای افزودن پیوست، مجوز ویرایش {recordName} لازم است.</p>}
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-2.5 rounded-lg border border-[var(--sc-line)] px-3 py-1.5">
           <span className="tag" dir="ltr">
@@ -267,7 +272,7 @@ export function FilesTab({
           </b>
           {row.stored ? null : <span className="text-[11px] text-[var(--sc-warn)]">با ذخیره بارگذاری می‌شود</span>}
           <span className="text-[var(--sc-muted)]">{fa(Math.max(1, Math.round(row.size / 1024)))} کیلوبایت</span>
-          <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف پیوست ${row.name}`} onClick={() => onRemove(row.id)}>
+          <button type="button" className="tb text-[var(--sc-danger)]" aria-label={`حذف پیوست ${row.name}`} disabled={locked} onClick={() => onRemove(row.id)}>
             حذف
           </button>
         </div>

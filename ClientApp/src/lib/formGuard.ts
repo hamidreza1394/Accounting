@@ -76,6 +76,7 @@ export type ProblemForm = {
 };
 
 const registry = new Map<string, FormGuardEntry>();
+const saveHandlers = new Map<string, () => void>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -140,6 +141,12 @@ export function problemForms(): readonly ProblemForm[] {
   return [...registry.values()].sort((left, right) => formStatusRank(right.status) - formStatusRank(left.status));
 }
 
+/** «ذخیره و بستن» of a tab whose only unresolved form offers it; `null` otherwise. */
+export function tabSaveAndClose(tabKey: string): (() => void) | null {
+  const forms = tabProblemForms(tabKey);
+  return forms.length === 1 ? saveHandlers.get(forms[0]!.id) ?? null : null;
+}
+
 const faNumber = new Intl.NumberFormat('fa-IR');
 
 /** Persian summary of what would be lost, used by the confirming dialogs. */
@@ -180,6 +187,8 @@ export type FormGuardInput = {
   dirtyMessage?: string;
   /** Refuses closing the tab with this message (an unfinished list row); counts only while not clean. */
   blockedMessage?: string | null;
+  /** Saves the form and closes its tab; offered by the close dialog. A refused save leaves the tab open. */
+  onSaveAndClose?: () => void;
 };
 
 export type FormGuard = {
@@ -207,6 +216,13 @@ export function useFormGuard(input: FormGuardInput): FormGuard {
   const tabKey = useContext(PaneTabKeyContext) ?? 'single-page';
   const { dirty, saving = false, errorMessage = null, title = defaultTitle, dirtyMessage = defaultDirtyMessage, blockedMessage = null } = input;
   const id = useMemo(() => `form-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`, []);
+
+  const { onSaveAndClose } = input;
+  useEffect(() => {
+    if (!onSaveAndClose) return undefined;
+    saveHandlers.set(id, onSaveAndClose);
+    return () => void saveHandlers.delete(id);
+  }, [id, onSaveAndClose]);
 
   const status: FormStatus = saving ? 'saving' : errorMessage ? 'error' : dirty ? 'dirty' : 'clean';
   const message = status === 'error' ? errorMessage || defaultDirtyMessage : status === 'dirty' ? dirtyMessage : null;

@@ -91,6 +91,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
+
 describe('regionTree', () => {
   it('orders children under their parent and names the full path', () => {
     expect(regionTree([...regions].reverse()).map((node) => [node.path, node.depth])).toEqual([
@@ -129,6 +135,7 @@ describe('StorageCentersPage', () => {
     await page();
     expect(rowNames()).toEqual(['مرکز شیراز', 'مرکز تهران']);
     expect(screen.getByText('تعطیلی مرکز')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'آمار وضعیت' }));
     const segments = () => within(screen.getByRole('group', { name: 'وضعیت' }));
     await userEvent.click(segments().getByRole('button', { name: /^غیرفعال/ }));
     expect(rowNames()).toEqual(['مرکز شیراز']);
@@ -176,7 +183,8 @@ describe('StorageCentersPage', () => {
     const toolbar = screen.getByRole('toolbar', { name: 'ابزار فهرست' });
     const names = () => within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     const before = names();
-    expect(before.slice(0, 7)).toEqual(['جدید', 'ویرایش', 'حذف', 'رونوشت', 'چاپ', 'بارگذاری مجدد', 'اعلان تغییرات']);
+    // The groups of the approved design: record commands, then selection, then the state menu.
+    expect(before.slice(0, 5)).toEqual(['جدید', 'ویرایش', 'حذف', 'کپی', 'انتخاب همه']);
     expect(within(toolbar).getByRole('button', { name: 'ویرایش' })).toHaveAttribute('aria-disabled', 'true');
 
     await userEvent.click(screen.getByLabelText('انتخاب مرکز شیراز'));
@@ -201,7 +209,7 @@ describe('StorageCentersPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
     expect(screen.queryByRole('menuitem', { name: 'حذف' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'معلق کردن' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'رونوشت' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'کپی' })).toBeNull();
   });
 
   it('offers viewing instead of editing without the edit permission', async () => {
@@ -213,8 +221,14 @@ describe('StorageCentersPage', () => {
 });
 
 describe('PrintDesigner', () => {
+  let api: ReturnType<typeof stubApi>;
   const designer = async () => {
-    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: list } });
+    api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: null } },
+      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: 'AAAAAAAAB9E=' } },
+    });
     inRouter(<PrintDesigner companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />);
     await screen.findByRole('heading', { name: 'طراحی چاپ' });
   };
@@ -232,7 +246,9 @@ describe('PrintDesigner', () => {
     await userEvent.keyboard('{ArrowLeft}');
     expect(screen.getByRole('button', { name: /متن دلخواه؛/ }).style.left).not.toBe(left);
     await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
-    expect(window.localStorage.getItem('test:list:print')).toContain('متن دلخواه');
+    await screen.findByText('قالب‌ها برای همهٔ کاربران شرکت ذخیره شد.');
+    const put = api.mock.calls.find(([, init]) => init?.method === 'PUT')!;
+    expect(String(put[1]!.body)).toContain('متن دلخواه');
   });
 
   it('manages several layouts and prints the chosen ones', async () => {
@@ -260,20 +276,22 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form(null);
 
-    const code = (await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement;
+    const code = (await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement;
     expect(code.value).toBe('01');
-    await user.type(screen.getByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
+    await user.type(screen.getByRole('textbox', { name: 'نام' }), 'مرکز تهران');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/برای ذخیره این موارد را پر کنید/)).toBeTruthy();
     expect(sent(api, 'POST')).toHaveLength(0);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
-    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
+    await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+  await user.click(screen.getByRole('option', { name: 'تهران' }));
+    await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
-    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '01', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
+    // The suggestion was not touched, so the server picks the code; the answer of this mock is '01', as suggested.
+    expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
   });
 
   it('keeps a warehouse of another center closed and pairs a dock with a linked one', async () => {
@@ -287,13 +305,17 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     await user.type(screen.getByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
     await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
+    await unlock();
     await user.click(screen.getByRole('button', { name: 'افزودن انبار' }));
     expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
     await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
+    await unlock();
     await user.click(screen.getByRole('button', { name: 'افزودن اتصال' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
     await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
@@ -308,6 +330,8 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     expect(screen.getByRole('img', { name: /نام جایگاه.*الزامی/ })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -325,6 +349,8 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'جستجو در جایگاه‌ها' }));
     await user.type(screen.getByRole('textbox', { name: 'عبارت جستجو' }), 'جنوبی');
     const grid = screen.getByRole('table', { name: 'جایگاه‌ها' });
@@ -340,7 +366,7 @@ describe('StorageCenterForm', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ codeLocked: true }) } });
     form('c1');
 
-    expect(((await screen.findByRole('textbox', { name: 'کد *' })) as HTMLInputElement).readOnly).toBe(true);
+    expect(((await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement).readOnly).toBe(true);
   });
 
   it('warns about a concurrent edit instead of overwriting it', async () => {
@@ -352,7 +378,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), ' نو');
+    await user.type(await screen.findByRole('textbox', { name: 'نام' }), ' نو');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' })).toBeTruthy();
@@ -368,7 +394,7 @@ describe('StorageCenterForm', () => {
     const user = userEvent.setup();
     form('c1');
 
-    await user.type(await screen.findByRole('textbox', { name: 'تلفن *' }), '12');
+    await user.type(await screen.findByRole('textbox', { name: 'تلفن' }), '12');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByText('شمارهٔ تلفن معتبر نیست.')).toBeTruthy();
@@ -381,7 +407,7 @@ describe('StorageCenterForm', () => {
     });
     form('c1');
 
-    const name = await screen.findByRole('textbox', { name: 'نام *' });
+    const name = await screen.findByRole('textbox', { name: 'نام' });
     expect(name.closest('fieldset')?.disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'حذف' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true');
@@ -401,7 +427,7 @@ describe('StorageCenterForm', () => {
     form('c1');
 
     await user.click(await screen.findByRole('button', { name: 'معلق' }));
-    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت *' }), 'انبارگردانی');
+    await user.type(screen.getByRole('textbox', { name: 'دلیل تغییر وضعیت' }), 'انبارگردانی');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1));
@@ -414,8 +440,8 @@ describe('StorageCenterForm', () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
     form('c1', { canDeactivate: false });
 
-    expect((await screen.findByRole('button', { name: 'معلق' }))).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'غیرفعال' })).toBeDisabled();
+    expect((await screen.findByRole('button', { name: 'معلق' }))).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'غیرفعال' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('sends a new note and message and uploads a chosen file after saving', async () => {
@@ -429,6 +455,7 @@ describe('StorageCenterForm', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
 
@@ -449,6 +476,7 @@ describe('StorageCenterForm after a failed upload', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
@@ -478,13 +506,14 @@ describe('StorageCenterForm attachments and new records', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
 
     expect(screen.getByRole('tab', { name: /پیوست‌ها/ }).textContent).toContain('۱');
     expect(sent(api, 'POST')).toHaveLength(1);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(screen.queryByText('تغییرات ذخیره نشده')).toBeNull());
   });
 
   it('keeps a refused file that has the name and size of one just uploaded', async () => {
@@ -502,6 +531,7 @@ describe('StorageCenterForm attachments and new records', () => {
     form('c1');
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, [new File(['abc'], 'نامه.txt'), new File(['xyz'], 'نامه.txt')]);
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
@@ -516,21 +546,19 @@ describe('StorageCenterForm attachments and new records', () => {
     expect(posts[2]).toMatchObject({ uploadId: posts[1]!.uploadId, content: 'eHl6' });
   });
 
-  it('takes no files from a user who may create but not edit', async () => {
+  it('shows only the tabs a record that is not stored yet can fill in', async () => {
     stubApi(routes);
-    const user = userEvent.setup();
-    form(null, { canEdit: false });
+    form(null);
 
-    await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
-    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
-
-    expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();
+    await screen.findByRole('textbox', { name: 'نام' });
+    expect(within(screen.getByRole('tablist', { name: 'بخش‌های فرم' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['اطلاعات اصلی', 'یادداشت‌ها', 'تفصیلی‌های مرتبط']);
   });
 });
 
 describe('StorageCenterForm resumed after a version conflict or a context change', () => {
   const attach = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
     await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(['abc'], 'نامه.txt'));
   };
   const save = () => screen.getByRole('button', { name: 'ذخیره' });
@@ -581,13 +609,19 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     const user = userEvent.setup();
     form(null);
 
-    await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r2');
-    await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-    await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'خیابان آزمون');
-    await attach(user);
+    await user.type(await screen.findByRole('textbox', { name: 'نام' }), 'مرکز تهران');
+    await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+  await user.click(screen.getByRole('option', { name: 'تهران' }));
+    await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
+    // A half-typed note keeps the new form on screen after the save.
+    await user.click(screen.getByRole('tab', { name: /یادداشت‌ها/ }));
+    await unlock();
+    await user.type(Array.from(document.querySelectorAll<HTMLInputElement>('[role="tabpanel"] fieldset input')).find((input) => !input.closest('[hidden]'))!, 'نیمه‌کاره');
     await user.click(save());
-    expect(await screen.findByText(/پیوست‌ها کامل ذخیره نشدند/)).toBeTruthy();
+    expect(await screen.findByText(/^ذخیره شد/)).toBeTruthy();
+    // Files can be attached once the record exists.
+    await attach(user);
     await user.click(save());
     await user.click(await screen.findByRole('button', { name: 'بارگذاری نسخهٔ تازه' }));
 
@@ -642,12 +676,13 @@ describe('StorageCenterForm resumed after a version conflict or a context change
     expect(sent(api, 'PUT')[1]).toMatchObject({ periodId: 'p1' });
   });
 
-  it('closes the file picker for a user who may create but not edit', async () => {
-    stubApi(routes);
+  it('closes the file picker for a user who may not edit', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail() } });
     const user = userEvent.setup();
-    form(null, { canEdit: false });
+    form('c1', { canEdit: false });
 
     await user.click(await screen.findByRole('tab', { name: /پیوست‌ها/ }));
+    await unlock();
 
     expect((document.querySelector('input[type="file"]') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText('برای افزودن پیوست، مجوز ویرایش مرکز نگهداری لازم است.')).toBeTruthy();

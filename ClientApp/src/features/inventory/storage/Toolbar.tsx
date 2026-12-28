@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Icon } from './icons';
 import { shortcutKeys, type ShortcutId } from './shortcuts';
 import sprite from './toolbar.svg?no-inline';
 
@@ -6,9 +7,10 @@ import sprite from './toolbar.svg?no-inline';
 const tools = {
   new: { icon: 'new', label: 'جدید', shortcut: 'new' },
   edit: { icon: 'edit', label: 'ویرایش', shortcut: 'edit' },
+  open: { icon: 'open', label: 'باز کردن', shortcut: undefined },
   save: { icon: 'save', label: 'ذخیره', shortcut: 'save' },
   delete: { icon: 'delete', label: 'حذف', shortcut: 'delete' },
-  copy: { icon: 'copy', label: 'رونوشت', shortcut: 'copy' },
+  copy: { icon: 'copy', label: 'کپی', shortcut: 'copy' },
   print: { icon: 'print', label: 'چاپ', shortcut: 'print' },
   reload: { icon: 'reload', label: 'بارگذاری مجدد', shortcut: 'reload' },
   changes: { icon: 'bell', label: 'اعلان تغییرات', shortcut: 'changes' },
@@ -22,6 +24,7 @@ const tools = {
   dense: { icon: 'dense', label: 'نمای فشرده', shortcut: 'dense' },
   cards: { icon: 'cards', label: 'نمای کارتی', shortcut: 'cards' },
   selectAll: { icon: 'selectall', label: 'انتخاب همه', shortcut: 'selectAll' },
+  stats: { icon: 'stats', label: 'آمار وضعیت', shortcut: undefined },
   count: { icon: 'count', label: 'تعداد رکوردها', shortcut: 'count' },
   import: { icon: 'import', label: 'دریافت از Excel', shortcut: 'import' },
   export: { icon: 'export', label: 'خروجی Excel', shortcut: 'export' },
@@ -30,21 +33,25 @@ const tools = {
   saveClose: { icon: 'saveclose', label: 'ذخیره و بستن', shortcut: 'saveClose' },
   back: { icon: 'back', label: 'بازگشت به فهرست', shortcut: 'open' },
   help: { icon: 'help', label: 'راهنما', shortcut: 'help' },
-} as const satisfies Record<string, { icon: string; label: string; shortcut: ShortcutId }>;
+} as const satisfies Record<string, { icon: string; label: string; shortcut: ShortcutId | undefined }>;
 
 export type ToolId = keyof typeof tools;
 
-/** `null` draws a separator. «راهنما» is always last. */
-const layouts: Record<'list' | 'form', (ToolId | null)[]> = {
-  list: ['new', 'edit', 'delete', 'copy', 'print', 'reload', 'changes', null, 'active', 'suspended', 'inactive', null,
-    'advancedFilter', 'filterRow', 'columns', 'groups', 'dense', 'cards', 'selectAll', 'count', null, 'import', 'export', 'design'],
-  form: ['new', 'save', 'delete', 'copy', 'print', 'reload', 'changes', null, 'saveNew', 'saveClose', 'back'],
+/** The groups of the approved design, from the start of the row. «status» is a menu of the three states. */
+const layouts: Record<'list' | 'form', (ToolId[] | 'status')[]> = {
+  list: [['new', 'edit', 'delete', 'copy'], ['selectAll'], 'status', ['stats', 'count', 'advancedFilter', 'filterRow', 'groups', 'columns', 'dense', 'cards'],
+    ['import', 'export', 'design', 'print', 'reload'], ['changes']],
+  form: [['new', 'open'], ['save', 'saveNew', 'saveClose'], ['edit', 'delete', 'copy', 'print', 'reload', 'back'], 'status', ['changes']],
 };
+
+const statusTools = ['active', 'suspended', 'inactive'] as const;
 
 export type ToolAction = {
   run: () => void;
   disabled?: boolean;
   pressed?: boolean;
+  /** Why the command is off now; shown with its name. */
+  reason?: string | undefined;
   /** Overrides the common name, e.g. «مشاهده» where editing is not allowed. */
   label?: string;
 };
@@ -126,39 +133,122 @@ export function Toolbar({
   /** Commands only this screen has; they sit before «راهنما». */
   extra?: ReactNode;
 }) {
-  const button = (id: ToolId) => {
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusMenu = useRef<HTMLDivElement>(null);
+  const tipId = useId();
+  useEffect(() => {
+    if (!statusOpen) return undefined;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        // Focus must not stay on a button of the menu that has just been hidden.
+        if (statusMenu.current?.contains(document.activeElement)) statusMenu.current.querySelector<HTMLButtonElement>('.sbtn')?.focus();
+        setStatusOpen(false);
+      } else if (!statusMenu.current?.contains(event.target as Node)) setStatusOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [statusOpen]);
+
+  const button = (id: ToolId, inMenu = false) => {
     const tool = tools[id];
     const action = actions[id];
     const name = action?.label ?? tool.label;
+    const keys = tool.shortcut ? shortcutKeys[tool.shortcut] : undefined;
     // `aria-disabled`, not `disabled`: the keyboard must still reach the button to read its name.
     const off = !action || action.disabled === true;
+    const why = off ? action?.reason : undefined;
     return (
       <button
         key={id}
         type="button"
-        className="tbx"
+        className={inMenu ? 'tbx smi' : 'tbx'}
         aria-label={name}
         data-shortcut={tool.shortcut}
-        aria-keyshortcuts={shortcutKeys[tool.shortcut]}
-        data-hint={shortcutKeys[tool.shortcut]?.replace('Shift+', '⇧').replace('+', '\n')}
+        aria-keyshortcuts={keys}
+        data-hint={keys?.replace('Shift+', '⇧').replace('+', '\n')}
         aria-pressed={action?.pressed}
         aria-disabled={off || undefined}
-        onClick={off ? undefined : action.run}
+        aria-describedby={why ? `${tipId}-${id}` : undefined}
+        onClick={off ? undefined : () => {
+          setStatusOpen(false);
+          action.run();
+        }}
       >
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
           <use href={`${sprite}#${tool.icon}`} />
         </svg>
-        <Tip text={name} keys={shortcutKeys[tool.shortcut]} />
+        {inMenu ? (
+          <>
+            <span aria-hidden="true">{name}</span>
+            {why ? <small id={`${tipId}-${id}`} className="why">{why}</small> : null}
+          </>
+        ) : <Tip text={why ? `${name}: ${why}` : name} {...(keys ? { keys } : {})} {...(why ? { id: `${tipId}-${id}` } : {})} />}
       </button>
     );
   };
+  // The state of the open record; a list, where rows may differ, names none.
+  const current = statusTools.find((id) => actions[id]?.pressed);
+  const noStatus = statusTools.every((id) => !actions[id] || (actions[id].disabled && !actions[id].pressed));
+  const status = (
+    <div key="status" className="tgroup smenu" ref={statusMenu}>
+      <button type="button" className="sbtn" data-state={current} aria-haspopup="true" aria-expanded={statusOpen} aria-disabled={noStatus || undefined} onClick={() => setStatusOpen(!noStatus && !statusOpen)}>
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+          <use href={`${sprite}#${current ? tools[current].icon : 'active'}`} />
+        </svg>
+        <span>
+          وضعیت: <b>{current ? tools[current].label : '—'}</b>
+        </span>
+        <Icon name="chev" size={15} />
+      </button>
+      {/* Always in the page, so the keys of the three states work while the menu is shut. */}
+      <div className="slist" role="group" aria-label="منوی وضعیت" data-open={statusOpen || undefined}>
+        {statusTools.map((id) => button(id, true))}
+      </div>
+    </div>
+  );
   return (
     <div className="toolbar" role="toolbar" aria-label={label}>
-      {layouts[kind].map((id, index) => (id ? button(id) : <span key={`sep${index}`} className="tsep" />))}
-      {extra}
+      {layouts[kind].map((group) => {
+        // A record that is not stored yet has no state to change and nothing to be told about.
+        if (kind === 'form' && !actions.active && (group === 'status' || group[0] === 'changes')) return null;
+        if (group === 'status') return status;
+        return (
+          <div key={group[0]} className="tgroup">
+            {group.map((id) => button(id))}
+          </div>
+        );
+      })}
+      {extra ? <div className="tgroup">{extra}</div> : null}
       <span className="flex-1" />
-      {button('help')}
+      <div className="tgroup">{button('help')}</div>
     </div>
+  );
+}
+
+/** The three states of a stored record, as commands of its form. A new record offers none. */
+export function statusActions<T extends 'active' | 'suspended' | 'inactive'>(input: {
+  stored: boolean;
+  current: T;
+  locked: boolean;
+  allowed: (value: T) => boolean;
+  choose: (value: T) => void;
+}): Partial<Record<ToolId, ToolAction>> {
+  if (!input.stored) return {};
+  return Object.fromEntries(
+    statusTools.map((id) => [
+      id,
+      {
+        run: () => input.choose(id as T),
+        pressed: input.current === id,
+        disabled: input.locked || input.current === id || !input.allowed(id as T),
+        reason: input.current === id ? 'وضعیت فعلی است.' : undefined,
+      },
+    ]),
   );
 }
 

@@ -302,6 +302,11 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		if (warehouseId is null)
+		{
+			await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "warehouse", cancellationToken);
+		}
+
 		Warehouse? warehouse = null;
 		if (warehouseId is not null)
 		{
@@ -1156,6 +1161,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "warehouse", cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var existing = await Warehouses(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);
 		var codes = existing.Select(x => x.Code).ToHashSet();

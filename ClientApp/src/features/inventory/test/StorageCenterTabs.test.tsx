@@ -56,10 +56,11 @@ async function fillAndPress(button: string) {
     </AppShell>,
   );
   const user = userEvent.setup();
-  await user.type(await screen.findByRole('textbox', { name: 'نام *' }), 'مرکز تهران');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'بخش *' }), 'r1');
-  await user.type(screen.getByRole('textbox', { name: 'تلفن *' }), '021-88123456');
-  await user.type(screen.getByRole('textbox', { name: 'آدرس *' }), 'نشانی');
+  await user.type(await screen.findByRole('textbox', { name: 'نام' }), 'مرکز تهران');
+  await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+    await user.click(screen.getByRole('option', { name: 'تهران' }));
+  await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+  await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'نشانی');
   await user.click(screen.getByRole('button', { name: button }));
 }
 
@@ -69,6 +70,12 @@ afterEach(() => {
   resetFormsForTests();
   vi.unstubAllGlobals();
 });
+
+/** Lists inside a record are read only until «ویرایش» opens the section on screen. */
+async function unlock() {
+  const button = screen.queryByRole('button', { name: 'ویرایش این بخش', pressed: false });
+  if (button) await userEvent.click(button);
+}
 
 describe('storage center tabs', () => {
   it('moves a created center to its own tab and closes the new-record tab', async () => {
@@ -93,7 +100,7 @@ describe('storage center tabs', () => {
     await fillAndPress('ذخیره و جدید');
 
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
-    expect((screen.getByRole('textbox', { name: 'نام *' }) as HTMLInputElement).value).toBe('');
+    expect((screen.getByRole('textbox', { name: 'نام' }) as HTMLInputElement).value).toBe('');
     expect(window.location.pathname).toBe('/app/inventory/storage-centers/new');
   });
 
@@ -119,6 +126,8 @@ describe('storage center tabs', () => {
       </AppShell>,
     );
     const user = userEvent.setup();
+    await screen.findByRole('button', { name: 'ویرایش این بخش' });
+    await unlock();
     await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
     const close = () => user.click(tabbar().querySelector<HTMLElement>('.faranou-tab-close')!);
     await close();
