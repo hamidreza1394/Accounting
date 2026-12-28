@@ -455,11 +455,31 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var rows = await RowsScopeAsync(database, scope, cancellationToken);
-		// The whole definition set of the period counted here, removed rows included: they are carried in as well, so
-		// their codes stay taken and the number offered is the one the create will really use.
-		var last = await UnitVersions(database, rows).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
-		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
+		var taken = await TakenUnitCodesAsync(database, rows, cancellationToken);
+		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, FirstFreeCode(taken),
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
+	}
+
+	/// <summary>The codes in use in a period. A removed unit gives its code back (owner decision, 2026-12-28).</summary>
+	private static async Task<HashSet<int>> TakenUnitCodesAsync(Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		(await UnitVersions(database, scope).Where(x => !x.IsRemoved).Select(x => x.Code).ToListAsync(cancellationToken)).ToHashSet();
+
+	private static int FirstFreeCode(HashSet<int> taken)
+	{
+		var code = 1;
+		while (taken.Contains(code))
+		{
+			code++;
+		}
+
+		return code;
+	}
+
+	private static int TakeFirstFreeCode(HashSet<int> taken)
+	{
+		var code = FirstFreeCode(taken);
+		taken.Add(code);
+		return code;
 	}
 
 	private static async Task<IResult> UnitGetAsync(
@@ -691,7 +711,7 @@ public static partial class StorageCenterEndpoints
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
 				UnitOfMeasureId = identity.Id,
-				Code = (await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0) + 1,
+				Code = FirstFreeCode(await TakenUnitCodesAsync(database, scope, cancellationToken)),
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
 			};
@@ -1038,7 +1058,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid(["تعداد واحدهای سنجش از سقف مجاز بیشتر می‌شود."]);
 		}
 
-		var code = await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		var taken = await TakenUnitCodesAsync(database, scope, cancellationToken);
 		var dimensions = DimensionTitles.Select(StorageCenterRules.NameKey).ToList();
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -1088,7 +1108,7 @@ public static partial class StorageCenterEndpoints
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
 				UnitOfMeasureId = identity.Id,
-				Code = ++code,
+				Code = TakeFirstFreeCode(taken),
 				Name = name,
 				NormalizedName = nameKey,
 				ShortName = shortName,

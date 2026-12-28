@@ -3029,7 +3029,8 @@ namespace Data.Migrations
                     b.HasIndex("FiscalPeriodId", "CompanyId");
 
                     b.HasIndex("CompanyId", "FiscalPeriodId", "Code")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[IsRemoved] = 0");
 
                     b.HasIndex("CompanyId", "FiscalPeriodId", "NormalizedName")
                         .IsUnique();
