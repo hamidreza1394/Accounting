@@ -23,6 +23,13 @@ public static class PrintTemplateRules
 
 	private static readonly string[] Aligns = ["right", "center", "left"];
 
+	/// <summary>Names the reader would find on every object, never on one of its rows.</summary>
+	private static readonly string[] PrototypeKeys =
+	[
+		"__proto__", "constructor", "prototype", "toString", "valueOf", "toLocaleString", "hasOwnProperty",
+		"isPrototypeOf", "propertyIsEnumerable",
+	];
+
 	private static readonly string[] Kinds = ["list", "card"];
 
 	private static readonly string[] Themes = ["formal", "minimal", "color"];
@@ -214,10 +221,11 @@ public static class PrintTemplateRules
 	private static bool IsText(JsonElement owner, string name, int min, int max) =>
 		owner.TryGetProperty(name, out var value) && IsTextValue(value, min, max);
 
-	/// <summary>A column name: letters, digits, dash and underscore, so a key of the prototype chain never passes.</summary>
+	/// <summary>A column name: letters, digits, dash and underscore, and never a name of the prototype chain.</summary>
 	private static bool IsKey(JsonElement value) =>
 		value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 32 } text
-		&& text.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
+		&& text.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
+		&& !PrototypeKeys.Contains(text, StringComparer.Ordinal);
 
 	private static bool IsTextValue(JsonElement value, int min, int max) =>
 		value.ValueKind == JsonValueKind.String && value.GetString() is { } text
