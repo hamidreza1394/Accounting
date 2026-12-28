@@ -33,7 +33,7 @@ import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode
 import { TabList } from './formParts';
 import { statusActions, Toolbar } from './Toolbar';
 import { LockBar, useSectionLock } from './sectionLock';
-import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
+import { AuditTab, ChatTab, FilesTab, LinksTab, NotesTab, ProcessTab, RelatedWarehouses, StatusLogTab, TafsiliTab, type HistoryState, type PendingFile } from './FormTabs';
 import { MainTab, type CenterSub } from './MainTab';
 import { OpenPicker } from './OpenPicker';
 import { regionTree } from './regionTree';
@@ -718,7 +718,15 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                 <NotesTab draft={draft} change={change} notify={setMessage} onUnsent={setUnsentNote} locked={locked('notes')} />
               </div>
               {tab === 'files' ? <FilesTab canUpload={canEdit} locked={locked('files')} centerId={centerId ?? detail?.id ?? null} saved={savedAttachments} pending={pending} onAdd={addFiles} onRemove={removeFile} /> : null}
-              {tab === 'proc' ? <ProcessTab /> : null}
+              {tab === 'proc' ? (
+                <div className="flex flex-col gap-4">
+                  <RelatedWarehouses
+                    warehouses={options.warehouses.filter((warehouse) => detail?.warehouseIds.includes(warehouse.id))}
+                    onOpen={(id) => openInNewTab(`/inventory/warehouses/${id}`)}
+                  />
+                  <ProcessTab />
+                </div>
+              ) : null}
               {tab === 'taf' ? (
                 <fieldset disabled={locked('taf')}>
                 <TafsiliTab
