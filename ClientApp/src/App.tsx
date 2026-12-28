@@ -190,10 +190,11 @@ export function App({ navigate = defaultNavigate }: { navigate?: Navigate }) {
             context: readyContext,
             access: companyPermissions.access,
             refreshAccess: companyPermissions.refresh,
+            refreshContext: reload,
             onUnauthenticated: handleUnauthenticated,
           }
         : null,
-    [readySession, readyContext, companyPermissions.access, companyPermissions.refresh, handleUnauthenticated],
+    [readySession, readyContext, companyPermissions.access, companyPermissions.refresh, reload, handleUnauthenticated],
   );
 
   if (state.kind === 'loading') {

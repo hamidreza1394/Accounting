@@ -951,7 +951,11 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
-		await transaction.CommitAsync(cancellationToken);
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
 		return TypedResults.Ok(RegionRowOf(region));
 	}
 
@@ -1014,7 +1018,11 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
-		await transaction.CommitAsync(cancellationToken);
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
 		return TypedResults.Ok(RegionRowOf(region));
 	}
 

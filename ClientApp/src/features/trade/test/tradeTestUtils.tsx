@@ -88,6 +88,7 @@ const routeData = {
   },
   access: { status: 'ready', isInstallationAdministrator: false, companyId: 'c0000000-0000-4000-8000-000000000001', companyCodes: [] },
   refreshAccess: () => undefined,
+  refreshContext: () => undefined,
   onUnauthenticated: (): boolean => false,
 } as unknown as AppRouteData;
 
