@@ -144,7 +144,7 @@ public static class FiscalPeriodAdministrationEndpoints
 
         // A new year only follows the existing ones: no overlap, and no invented history before them.
         var lastEnd = existing.Count > 0 ? existing.Max(x => x.EndDate) : (DateOnly?)null;
-        if (lastEnd is { } end && start <= end)
+        if (lastEnd is { } lastStoredEnd && start <= lastStoredEnd)
         {
             return Problem(StatusCodes.Status409Conflict, "fiscal_period_overlap",
                 "تاریخ شروع سال مالی جدید باید بعد از پایان آخرین سال مالی باشد.");

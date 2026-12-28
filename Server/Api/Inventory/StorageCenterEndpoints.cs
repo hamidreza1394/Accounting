@@ -57,8 +57,10 @@ public static partial class StorageCenterEndpoints
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
 
 		Read(centers.MapGet("/{centerId:guid}/attachments/{attachmentId:guid}", DownloadAttachmentAsync));
+		// The attachment belongs to the center, not to a period, and repeating an upload writes nothing: the handler
+		// answers a repeated upload id itself and refuses a new one while the period is closed.
 		Write(centers.MapPost("/{centerId:guid}/attachments", UploadAttachmentAsync)
-			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission, Sensitive);
+			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission, Sensitive, periodIndependent: true);
 		Write(centers.MapPost("/{centerId:guid}/attachments/{attachmentId:guid}/delete", DeleteAttachmentAsync), EditPermission);
 
 		var regions = api.MapGroup("/inventory/regions");
@@ -77,8 +79,8 @@ public static partial class StorageCenterEndpoints
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
 		// Bulk status changes and multi-file saves are ordinary work; only deleting and uploading stay on the narrow budget.
-		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
-			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, permission, CompanyModuleAccessIntent.Write)
+		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy, bool periodIndependent = false) => route
+			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, permission, CompanyModuleAccessIntent.Write, periodIndependent: periodIndependent)
 			.RequireRateLimiting(policy);
 	}
 
@@ -1332,6 +1334,14 @@ public static partial class StorageCenterEndpoints
 			&& await Attachments(database, scope).AnyAsync(x => x.Id == earlier && x.CenterId == centerId, cancellationToken))
 		{
 			return TypedResults.NoContent();
+		}
+
+		// Nothing was written above, so the endpoint may read the request before the gate's period answer: a new
+		// upload is still a write and needs an open period, which the lock below checks again.
+		if (!scope.AllowsWrites)
+		{
+			return Problem(StatusCodes.Status409Conflict, "module_period_read_only",
+				"دوره مالی بسته است و تغییر داده‌های آن مجاز نیست.");
 		}
 
 		// Two uploads at once must not both take the last free slot.
