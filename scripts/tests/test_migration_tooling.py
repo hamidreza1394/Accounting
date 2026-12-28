@@ -14,12 +14,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 REPO = os.path.abspath(os.path.join(SCRIPTS, ".."))
 sys.path.insert(0, SCRIPTS)
 
 import ef_model  # noqa: E402
+import generate_migrations  # noqa: E402
 import migration_model  # noqa: E402
 import verify_migration_model  # noqa: E402
 
@@ -454,6 +456,52 @@ class EfToolsSnapshotFormTests(unittest.TestCase):
         source = EF_TOOLS_SNAPSHOT.replace('b.ToTable("Children");', "")
         with self.assertRaises(migration_model.MigrationModelError):
             migration_model.parse_generated_model(source)
+
+
+class TableTriggerTests(unittest.TestCase):
+    def apply(self, statement):
+        configuration = ef_model.Configuration(entity_clr_name="Domain.Item")
+        ef_model.apply_configuration_statement(configuration, statement, "ItemConfiguration.cs")
+        return configuration
+
+    def test_table_with_one_trigger_is_read(self):
+        configuration = self.apply('builder.ToTable("Items", table => table.HasTrigger("TR_Items"))')
+        self.assertEqual(("Items", ["TR_Items"]), (configuration.table, configuration.triggers))
+
+    def test_any_other_table_callback_is_still_rejected(self):
+        for statement in (
+            'builder.ToTable("Items", table => table.ExcludeFromMigrations())',
+            'builder.ToTable("Items", table => table.HasTrigger("TR_Items").ExcludeFromMigrations())',
+            'builder.ToTable("Items", "sales", table => table.HasTrigger("TR_Items"))',
+        ):
+            with self.subTest(statement=statement), self.assertRaises(ef_model.ModelExtractionError):
+                self.apply(statement)
+
+    def test_the_trigger_callback_of_a_snapshot_does_not_end_the_entity_block(self):
+        source = EF_TOOLS_SNAPSHOT.replace(
+            'b.ToTable("Children");',
+            'b.ToTable("Children", null, t =>\n                {\n                    t.HasTrigger("TR_Children");\n                });',
+        )
+        self.assertNotEqual(source, EF_TOOLS_SNAPSHOT)
+        model = migration_model.parse_generated_model(source)
+        self.assertEqual("Children", model["entities"]["Domain.Child"]["table"])
+
+
+class DeclaredTriggerTests(unittest.TestCase):
+    def problems_with(self, *statements):
+        later = {"99999999999999_Later": (list(statements), [])}
+        with mock.patch.dict(generate_migrations.HAND_WRITTEN_SQL, later):
+            return "\n".join(generate_migrations.check_declared_triggers(REPO))
+
+    def test_the_repository_is_consistent(self):
+        self.assertEqual("", self.problems_with())
+
+    def test_a_trigger_dropped_later_but_still_declared_is_reported(self):
+        self.assertIn("no reviewed SQL creates it", self.problems_with("DROP TRIGGER [TR_FiscalPeriods_Guard];"))
+
+    def test_a_trigger_declared_nowhere_is_reported(self):
+        self.assertIn("no configuration declares it",
+                      self.problems_with("CREATE TRIGGER [TR_Unlisted] ON [FiscalPeriods] AFTER UPDATE AS SELECT 1;"))
 
 
 if __name__ == "__main__":

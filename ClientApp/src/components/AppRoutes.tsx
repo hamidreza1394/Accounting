@@ -71,6 +71,10 @@ const LazyCompanyUsersPage = lazy(() =>
   import('./company/CompanyUsersPage').then((module) => ({ default: module.CompanyUsersPage })),
 );
 
+const LazyFiscalPeriodsPage = lazy(() =>
+  import('./company/FiscalPeriodsPage').then((module) => ({ default: module.FiscalPeriodsPage })),
+);
+
 function useCanHint(): CanHint {
   const { access } = useAppRouteData();
   return useCallback((permission, companyId) => can(access, permission, companyId), [access]);
@@ -206,6 +210,18 @@ function CompanyUsersRoute() {
   );
 }
 
+function FiscalPeriodsRoute() {
+  const { context, onUnauthenticated } = useAppRouteData();
+  return (
+    <LazyFiscalPeriodsPage
+      key={context.company.id}
+      onUnauthenticated={onUnauthenticated}
+      companyId={context.company.id}
+      companyName={context.company.name}
+    />
+  );
+}
+
 /**
  * Routes under `/app`. Admin pages are lazy chunks so the dashboard bundle stays small. The
  * `permission` is a UI hint only; the server decides (D-064). List specific paths first.
@@ -226,6 +242,8 @@ const baseRoutes: readonly Route[] = [
   { path: '/admin/roles/:roleId', element: RoleDetailRoute, title: 'جزئیات گروه دسترسی', permission: 'admin.roles.view' },
   // No UI permission hint: the company permission users.list is not in the session; the server decides (403/404).
   { path: '/company/users', element: CompanyUsersRoute, title: 'کاربران شرکت' },
+  // No UI permission hint: the company permission is not in the session; the server decides (403/404).
+  { path: '/company/fiscal-periods', element: FiscalPeriodsRoute, title: 'سال‌های مالی' },
   { path: '/admin/security/audit', element: SecurityAuditRoute, title: 'گزارش امنیت و سوابق', permission: 'admin.security.view' },
   // No UI permission hint: the approver permission is per company and not in the session; the server decides (404).
   { path: '/admin/membership-requests', element: PendingMembershipRequestsRoute, title: 'درخواست‌های عضویت' },

@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureUploadConfiguration : IEntityTypeConfiguratio
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureUpload> builder)
 	{
-		builder.ToTable("UnitOfMeasureUploads");
+		builder.ToTable("UnitOfMeasureUploads", table => table.HasTrigger("TR_UnitOfMeasureUploads_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.HasOne<Domain.UnitOfMeasureVersion>().WithMany()

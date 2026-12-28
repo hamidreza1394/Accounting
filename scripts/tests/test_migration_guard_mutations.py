@@ -130,6 +130,30 @@ class BaselineTests(MutationBase):
             self.assertEqual(0, code, f"{guard} failed on the unmodified copy:\n{output}")
 
 
+class TriggerDeclarationMutationTests(MutationBase):
+    def test_declared_trigger_without_reviewed_sql(self):
+        self.mutate("../Configurations/FiscalPeriodConfiguration.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Nobody_Creates")'),
+                    "generate", "no reviewed SQL creates it")
+
+    def test_trigger_renamed_in_the_snapshot_only(self):
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Renamed")'),
+                    "generate", "triggers of the model snapshot differ")
+
+    def test_triggers_swapped_between_tables_in_the_snapshot(self):
+        first, second = 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_InventoryCodingSettings_FiscalPeriodGuard")'
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(replace_once(replace_once(t, first, "HasTrigger(@)"), second, first),
+                                           "HasTrigger(@)", second),
+                    "generate", "triggers of the model snapshot differ")
+
+    def test_trigger_no_longer_declared_although_the_sql_creates_it(self):
+        self.mutate("../Configurations/UnitOfMeasureUploadConfiguration.cs",
+                    lambda t: replace_once(t, ', table => table.HasTrigger("TR_UnitOfMeasureUploads_FiscalPeriodGuard")', ""),
+                    "generate", "no configuration declares it")
+
+
 class ReviewedSqlMutationTests(MutationBase):
     REASON = "differ from the reviewed list"
 

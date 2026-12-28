@@ -33,13 +33,14 @@
 | ۵.۳ | کارکنان | آیتم | `/hr/org/employees` | `hr.employees.view` | hr |
 | ۶ | **مدیریت سیستم** (باز) | گروه | — | — | — |
 | ۶.۱ | مدیریت کاربران | آیتم | `/admin/users` | `admin.users.view` | identity-admin |
-| ۶.۲ | کاربران شرکت جاری | آیتم | `/company/users` | `users.list` (کد شرکت) | membership |
-| ۶.۳ | گروه‌های دسترسی | آیتم | `/admin/roles` | `admin.roles.view` | access-admin |
-| ۶.۴ | کاتالوگ و جزئیات مجوزها | آیتم | `/admin/permissions` | `admin.permissions.view` | access-admin |
-| ۶.۵ | درخواست‌های عضویت | آیتم | `/admin/membership-requests` | `users.membership.approve` | membership |
-| ۶.۶ | درخواست‌های عضویت من | آیتم | `/account/membership-requests` | همیشه | membership |
-| ۶.۷ | گزارش امنیت و سوابق | آیتم | `/admin/security/audit` | `admin.security.view` | security-audit |
-| ۶.۸ | سیاست‌های امنیتی | آیتم | به‌زودی | همیشه (غیرفعال) | security-audit |
+| ۶.۲ | سال‌های مالی | آیتم | `/company/fiscal-periods` | `fiscal.periods.view` (کد شرکت) یا مدیر نصب | fiscal |
+| ۶.۳ | کاربران شرکت جاری | آیتم | `/company/users` | `users.list` (کد شرکت) | membership |
+| ۶.۴ | گروه‌های دسترسی | آیتم | `/admin/roles` | `admin.roles.view` | access-admin |
+| ۶.۵ | کاتالوگ و جزئیات مجوزها | آیتم | `/admin/permissions` | `admin.permissions.view` | access-admin |
+| ۶.۶ | درخواست‌های عضویت | آیتم | `/admin/membership-requests` | `users.membership.approve` | membership |
+| ۶.۷ | درخواست‌های عضویت من | آیتم | `/account/membership-requests` | همیشه | membership |
+| ۶.۸ | گزارش امنیت و سوابق | آیتم | `/admin/security/audit` | `admin.security.view` | security-audit |
+| ۶.۹ | سیاست‌های امنیتی | آیتم | به‌زودی | همیشه (غیرفعال) | security-audit |
 | ۷ | راهنما و پشتیبانی | آیتم بالا | به‌زودی | همیشه (غیرفعال) | support |
 
 صفحات خارج از شل (خارج از این منو): `/enroll` و `/provisioning/import` (صفحات first-run لایسنس) و `/Account/Login` (صفحهٔ Razor ورود).
@@ -74,6 +75,7 @@
 | `/admin/roles/new` | ایجاد گروه دسترسی | access-admin | `admin.roles.create` | فرم گروه‌های دسترسی | — |
 | `/admin/roles/:roleId` | جزئیات گروه دسترسی | access-admin | `admin.roles.view` | فرم گروه‌های دسترسی | اعضا و انتقال |
 | `/company/users` | کاربران شرکت | membership | `users.list` (سرور) | منو | — |
+| `/company/fiscal-periods` | سال‌های مالی | fiscal | `fiscal.periods.view` / `create` / `close` (سرور) | منو | فهرست، ایجاد و بستن سال؛ بستن با تأیید و بدون بازگشایی |
 | `/admin/security/audit` | گزارش امنیت و سوابق | security-audit | `admin.security.view` | منو | فیلتر تاریخ شمسی/کاربر/شرکت |
 | `/admin/membership-requests` | درخواست‌های عضویت | membership | `users.membership.approve` (سرور) | منو | صف تأیید |
 | `/account/membership-requests` | درخواست‌های عضویت من | membership | همیشه | منو | — |

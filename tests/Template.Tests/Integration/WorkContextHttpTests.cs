@@ -464,12 +464,8 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 		await Browser.SignInAsync(client, user);
 		await SelectAsync(client, company.Id, periodId);
 
-		await Factory.WithDatabaseAsync(async database =>
-		{
-			var period = await database.FiscalPeriods.SingleAsync(item => item.Id == periodId);
-			period.Status = Domain.FiscalPeriodStatus.Archived;
-			await database.SaveChangesAsync();
-		});
+		await Factory.WithDatabaseAsync(database => TestData.SetPeriodStatusAsync(
+			database, periodId, Domain.FiscalPeriodStatus.Archived));
 
 		Assert.Equal(JsonValueKind.Null, (await GetContextAsync(client)).GetProperty("current").ValueKind);
 	}
@@ -575,12 +571,8 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 	public async Task ACompanyWithOnlyAClosedPeriod_CanBeEnteredReadOnly_AndTheModeFollowsTheDatabase()
 	{
 		var (user, company, periodId) = await UserWithOneOpenPeriodAsync();
-		await Factory.WithDatabaseAsync(async database =>
-		{
-			var period = await database.FiscalPeriods.SingleAsync(item => item.Id == periodId);
-			period.Status = Domain.FiscalPeriodStatus.Closed;
-			await database.SaveChangesAsync();
-		});
+		await Factory.WithDatabaseAsync(database => TestData.SetPeriodStatusAsync(
+			database, periodId, Domain.FiscalPeriodStatus.Closed));
 		using var client = Factory.CreateBrowser();
 		await Browser.SignInAsync(client, user);
 
@@ -593,12 +585,8 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 		Assert.Equal("readOnly", current.GetProperty("fiscalPeriod").GetProperty("accessMode").GetString());
 
 		// The period is reopened: the very next read reports full access.
-		await Factory.WithDatabaseAsync(async database =>
-		{
-			var period = await database.FiscalPeriods.SingleAsync(item => item.Id == periodId);
-			period.Status = Domain.FiscalPeriodStatus.Open;
-			await database.SaveChangesAsync();
-		});
+		await Factory.WithDatabaseAsync(database => TestData.SetPeriodStatusAsync(
+			database, periodId, Domain.FiscalPeriodStatus.Open));
 		var reopened = (await GetContextAsync(client)).GetProperty("current");
 		Assert.Equal("readWrite", reopened.GetProperty("fiscalPeriod").GetProperty("accessMode").GetString());
 	}
