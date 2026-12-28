@@ -43,6 +43,14 @@ describe('PrintDialog', () => {
     expect(document.activeElement).toBe(stops[0]);
   });
 
+  it('says there is nothing to print for a card of an empty list', async () => {
+    const card = [{ id: 'c1', name: 'کارت', doc: { ...standardDoc(centersPrint), kind: 'card' as const } }];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ content: { layouts: card, defaultId: 'c1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    render(<RouterProvider routes={[]}><PrintDialog profile={{ ...profile, loadRecords: async () => [] }} scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    expect(await screen.findByText('موردی برای چاپ وجود ندارد.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'چاپ و خروجی' })).toBeDisabled();
+  });
+
   it('closes with Escape', () => {
     const onClose = open();
     fireEvent.keyDown(window, { key: 'Escape' });

@@ -124,7 +124,8 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   const printed = layout ? printLines(cells, layout.doc) : null;
   const sheets = layout && printed ? printPages(printed.lines, layout.doc) : [[]];
   const shown = Math.min(page, sheets.length);
-  const empty = ready && !isCard && printed!.records.length === 0;
+  // A card needs a record; an empty scope has none, and that is not «still loading».
+  const empty = layout !== null && records !== null && (isCard ? !recordId : printed!.records.length === 0);
   const usable = ready && !empty;
 
   const toDesigner = (action?: 'new' | 'copy') => {
@@ -194,10 +195,10 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   const problem = error ?? (isCard ? cardError : null);
   const status = problem ? (
     <p role="alert">{problem}</p>
-  ) : !ready ? (
-    <p role="status">در حال آماده‌سازی چاپ…</p>
   ) : empty ? (
     <p role="status">موردی برای چاپ وجود ندارد.</p>
+  ) : !ready ? (
+    <p role="status">در حال آماده‌سازی چاپ…</p>
   ) : null;
 
   return createPortal(
