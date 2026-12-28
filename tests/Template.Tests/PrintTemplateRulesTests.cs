@@ -61,6 +61,11 @@ public sealed class PrintTemplateRulesTests
 	[InlineData("""{"sec":[true]}""")]
 	[InlineData("""{"size":"A3"}""")]
 	[InlineData("""{"kind":"card","theme":"wild"}""")]
+	[InlineData("""{"sortBy":"__proto__"}""")]
+	[InlineData("""{"groupBy":"constructor"}""")]
+	[InlineData("""{"rowH":0}""")]
+	[InlineData("""{"font":0}""")]
+	[InlineData("""{"margin":-1}""")]
 	public void Refuses_a_body_of_another_type_than_the_one_it_is_read_as(string doc) => Assert.False(CheckDoc(doc));
 
 	[Fact]

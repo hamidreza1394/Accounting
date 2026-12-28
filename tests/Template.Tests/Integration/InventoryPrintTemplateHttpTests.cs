@@ -318,11 +318,10 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
             SaveAsync(one, setup, Content("چاپ الف")),
             SaveAsync(two, setup, Content("چاپ ب")));
 
-        Assert.Contains(responses, response => response.IsSuccessStatusCode);
-        foreach (var response in responses.Where(response => !response.IsSuccessStatusCode))
-        {
-            await RefusedAsync(response, HttpStatusCode.Conflict, "inventory_print_template_changed");
-        }
+        // Exactly one of the two wins; the other is told that the layouts were saved in between and stores nothing.
+        Assert.Equal(1, responses.Count(response => response.IsSuccessStatusCode));
+        await RefusedAsync(responses.Single(response => !response.IsSuccessStatusCode),
+            HttpStatusCode.Conflict, "inventory_print_template_changed");
 
         Assert.Equal(1, await StoredCountAsync(setup.Company.Id));
         var stored = await ReadAsync(await one.GetAsync(Templates, Token));

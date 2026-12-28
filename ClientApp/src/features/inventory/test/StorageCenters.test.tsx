@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
@@ -14,6 +14,7 @@ import { PrintDesigner } from '../storage/PrintDesigner';
 import { code128, qrCode } from '../storage/codes';
 import { contextChangedMessage } from '../storage/api';
 import { copiedName } from '../storage/formModel';
+import { emptyRequest, requestPrint } from '../storage/printModel';
 
 const region = (id: string, parentId: string | null, name: string, type: string) => ({
   id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
@@ -332,6 +333,11 @@ describe('PrintDesigner', () => {
             name: 'چاپ قدیمی',
             doc: {
               title: 'چاپ قدیمی',
+              // Values an older store may hold: a key of the prototype chain, and a row of no height that divides by zero.
+              sortBy: '__proto__',
+              groupBy: 'constructor',
+              margin: 122.3,
+              rowH: 0,
               extras: [
                 { id: 1, type: { toString: null }, x: 10, y: 10, w: 100 },
                 { id: 2, type: 'text', text: 'متن سالم', x: 20, y: 20, w: 120 },
@@ -366,12 +372,20 @@ describe('PrintDesigner', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
     await waitFor(() => expect(api.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
-    const put = sent(api, 'PUT')[0] as { companyId: string; content: { logo: string; layouts: { doc: { extras: { type: string; src?: string }[] } }[] } };
+    const put = sent(api, 'PUT')[0] as {
+      companyId: string;
+      content: { logo: string; layouts: { doc: { sortBy: string; groupBy: string; rowH: number; margin: number; extras: { type: string; src?: string }[] } }[] };
+    };
     expect(put.companyId).toBe('c1');
     expect(put.content.logo).toBe('');
     const extras = put.content.layouts[0]!.doc.extras;
     expect(extras.map((element) => element.type)).toEqual(['text', 'image']);
     expect(extras.every((element) => element.src === undefined)).toBe(true);
+    // The sort and the group name one of this print's own columns again, and the geometry can be paginated.
+    const doc = put.content.layouts[0]!.doc;
+    expect(doc.sortBy).toBe('code');
+    expect(doc.groupBy).toBe('');
+    expect(doc.rowH).toBeGreaterThanOrEqual(1);
   });
 
   it('manages several layouts and prints the chosen ones', async () => {
@@ -386,6 +400,36 @@ describe('PrintDesigner', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'چاپ' }));
     await waitFor(() => expect(print).toHaveBeenCalled());
     expect(document.querySelectorAll('body > .print-root .paper').length).toBe(2);
+  });
+
+  it('reads the company layouts again when a print asks for a layout this tab has not read', async () => {
+    const store = (id: string, name: string) => ({ defaultId: 'a', logo: '', layouts: [{ id, name, doc: { title: name, extras: [] } }] });
+    let reads = 0;
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': () => {
+        reads += 1;
+        // The second read carries a layout that another user saved after this tab opened.
+        return { status: 200, body: { companyId: 'c1', content: reads === 1 ? store('a', 'چاپ اول') : store('b', 'چاپ تازه'), rowVersion: 'v1' } };
+      },
+    });
+    inRouter(
+      <PrintDesigner companyId="c1" canEdit companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />,
+    );
+    const first = await screen.findByRole('button', { name: 'چاپ اول' });
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+
+    try {
+      act(() => requestPrint({ kind: 'centers', ids: null, layoutId: 'b', recordId: null }));
+
+      // The layouts are read again, and the one the print asked for is the one on screen.
+      expect(await screen.findByRole('button', { name: 'چاپ تازه' })).toHaveAttribute('aria-pressed', 'true');
+      expect(reads).toBe(2);
+    } finally {
+      // A request is remembered for the whole page, so the designer does not carry it into another test.
+      requestPrint(emptyRequest('centers'));
+    }
   });
 });
 
@@ -472,16 +516,16 @@ describe('StorageCenterForm', () => {
 
     await screen.findByRole('button', { name: 'ویرایش این بخش' });
     await unlock();
-    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(await screen.findByRole('button', { name: /^افزودن جایگاه/ }));
     await user.type(screen.getByRole('textbox', { name: 'نام جایگاه' }), 'بارانداز');
     await user.click(screen.getByRole('tab', { name: /^انبار(?!\s*و)/ }));
     await unlock();
-    await user.click(screen.getByRole('button', { name: 'افزودن انبار' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن انبار/ }));
     expect((screen.getByRole('option', { name: /انبار مواد/ }) as HTMLOptionElement).disabled).toBe(true);
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار برای اتصال' }), 'w2');
     await user.click(screen.getByRole('tab', { name: /جایگاه–انبار/ }));
     await unlock();
-    await user.click(screen.getByRole('button', { name: 'افزودن اتصال' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن اتصال/ }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'انبار' }), 'w2');
     await user.selectOptions(screen.getByRole('combobox', { name: 'جایگاه' }), 'بارانداز');
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -497,7 +541,7 @@ describe('StorageCenterForm', () => {
 
     await screen.findByRole('button', { name: 'ویرایش این بخش' });
     await unlock();
-    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(await screen.findByRole('button', { name: /^افزودن جایگاه/ }));
     expect(screen.getByRole('img', { name: /نام جایگاه.*الزامی/ })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();

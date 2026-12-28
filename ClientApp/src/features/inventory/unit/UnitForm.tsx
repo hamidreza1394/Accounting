@@ -274,6 +274,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         setOptions(next);
         if (!record) {
           if (!copyFrom) return;
+          // Until the source arrives the form stays shut, so a retry cannot be edited over and then replaced.
+          setCopying(true);
           const source = await loadUnit(copyFrom, controller.signal);
           if (controller.signal.aborted) return;
           if (source.periodId !== openedPeriod.current) {

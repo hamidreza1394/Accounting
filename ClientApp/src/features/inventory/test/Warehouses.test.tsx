@@ -516,7 +516,7 @@ describe('WarehouseForm items', () => {
     const { user } = show([item({ location: 'الف' }), item({ productId: 'i2', name: 'مهره', location: 'ب' })]);
     await openItems(user);
     const place = (name: RegExp) => user.click(screen.getByRole('button', { name }));
-    const add = () => screen.getByRole('button', { name: 'افزودن کالا' }) as HTMLButtonElement;
+    const add = () => screen.getByRole('button', { name: /^افزودن کالا —/ }) as HTMLButtonElement;
     const blanks = () => screen.queryAllByRole('textbox', { name: 'محل ردیف جدید' }) as HTMLInputElement[];
     await place(/^الف\s*[۰-۹]/);
     await user.click(add());
@@ -546,7 +546,7 @@ describe('WarehouseForm items', () => {
     await user.click(screen.getByRole('button', { name: 'افزودن محل' }));
     await user.type(screen.getByLabelText('نام محل'), 'ب{Enter}');
     await place(/^الف\s*[۰-۹]/);
-    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن کالا —/ }));
     expect(blanks().map((input) => input.value)).toEqual(['الف']);
 
     await user.clear(blanks()[0]!);
@@ -569,7 +569,7 @@ describe('WarehouseForm items', () => {
     const warnings = () => screen.queryAllByRole('img', { name: 'کالا الزامی است.' });
     const badge = (name: RegExp) => screen.getByRole('button', { name }).textContent;
     await place(/^الف\s*[۰-۹]/);
-    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن کالا —/ }));
 
     // The new row belongs to «الف»; the badge counts what the place shows, and every view lists the row.
     expect(warnings()).toHaveLength(1);
@@ -669,7 +669,7 @@ describe('WarehouseForm item rows', () => {
   it('adds an item inside the grid and sends it with the warehouse', async () => {
     const { api, user } = show();
     await openItems(user);
-    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن کالا —/ }));
     expect(screen.getByRole('img', { name: 'کالا الزامی است.' })).toBeTruthy();
     await user.click(save());
     expect(await screen.findByText(/اطلاعات لیست کامل نمی\u200cباشند/)).toBeTruthy();
@@ -687,7 +687,7 @@ describe('WarehouseForm item rows', () => {
   it('removes the selected row with the delete button', async () => {
     const { user } = show();
     await openItems(user);
-    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن کالا —/ }));
     await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
     expect(screen.queryByRole('img', { name: 'کالا الزامی است.' })).toBeNull();
   });
@@ -812,13 +812,13 @@ describe('ItemsTab on a read-only warehouse', () => {
     const item = { key: 'w1', productId: 'p1', code: '001', name: 'کالای آزمایشی', group: '', location: '', minQuantity: '', maxQuantity: '', otherWarehouses: [] };
     render(<ItemsTab items={[item]} change={change} readOnly openBulk={() => undefined} print={() => undefined} notify={() => undefined} canChooseProducts />);
 
-    expect(screen.getByRole('button', { name: 'افزودن کالا' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /^افزودن کالا —/ })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('checkbox', { name: 'انتخاب همهٔ کالاها' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /کالای آزمایشی/ })).toBeDisabled();
     expect(screen.queryByRole('combobox', { name: 'انتخاب کالا' })).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن کالا —/ }));
     await user.click(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' }));
     expect(change).not.toHaveBeenCalled();
   });
@@ -864,14 +864,14 @@ describe('grid buttons without captions', () => {
   it('give the reason of a refused command to screen readers', () => {
     render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" addRefusal="برای افزودن مجوز لازم است." onAdd={() => undefined} onRemove={() => undefined} />);
 
-    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
-    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /^افزودن ردیف/ })).toHaveAccessibleDescription('برای افزودن مجوز لازم است.');
+    expect(screen.getByRole('button', { name: /^افزودن ردیف/ })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('run nothing after a long press, so the name can be read, and close on Escape', () => {
     const add = vi.fn();
     render(<EditGrid label="جدول" noun="ردیف" rows={[]} columns={[]} empty="" onAdd={add} onRemove={() => undefined} />);
-    const button = screen.getByRole('button', { name: 'افزودن ردیف' });
+    const button = screen.getByRole('button', { name: /^افزودن ردیف/ });
     const at = (type: string, time: number) => {
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 });
       Object.defineProperties(event, { pointerType: { value: 'touch' }, timeStamp: { value: time } });

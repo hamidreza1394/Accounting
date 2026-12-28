@@ -7,7 +7,7 @@ import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
 import { centersPrint } from './centersPrint';
 import { useStorageChanges } from './changes';
-import { fa } from './formModel';
+import { copiedName, fa } from './formModel';
 import { Icon, type IconName } from './icons';
 import {
   elementTypes,
@@ -85,6 +85,14 @@ export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesigne
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { storageKey, companyId, onUnauthenticated } = props;
+  // A print request may name a layout that was saved after this tab read the company's layouts, so it reads again.
+  const wanted = useSyncExternalStore(subscribePrint, () => printScope(profile.kind).layoutId);
+  const lastWanted = useRef(wanted);
+  useEffect(() => {
+    if (lastWanted.current === wanted) return;
+    lastWanted.current = wanted;
+    if (wanted) setAttempt((n) => n + 1);
+  }, [wanted]);
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -145,6 +153,16 @@ function Designer({ profile, shared, companyId, canEdit, companyName, periodTitl
   // Layouts reach the company only through «ذخیرهٔ قالب», so unsaved work is guarded like any form.
   const [kept, setKept] = useState(() => JSON.stringify(store));
   useFormGuard({ dirty: JSON.stringify(store) !== kept, saving, title: 'طراحی چاپ' });
+  // The company's layouts were read again: they are taken over only when nothing here is unsaved.
+  const loaded = useRef(shared);
+  useEffect(() => {
+    if (loaded.current === shared) return;
+    loaded.current = shared;
+    if (JSON.stringify(store) !== kept) return;
+    version.current = shared.rowVersion;
+    setStore(shared.store);
+    setKept(JSON.stringify(shared.store));
+  }, [shared, store, kept]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
   useEffect(() => {
@@ -502,7 +520,7 @@ function Designer({ profile, shared, companyId, canEdit, companyName, periodTitl
                   <button type="button" className="btn pri grow" onClick={() => create(`چاپ جدید ${fa(store.layouts.length + 1)}`, { ...standardDoc(profile), extras: [] })}>
                     ＋ چاپ جدید
                   </button>
-                  <button type="button" className="btn grow" onClick={() => create(`${layout.name} (کپی)`, structuredClone(doc))}>
+                  <button type="button" className="btn grow" onClick={() => create(copiedName(layout.name, 100), structuredClone(doc))}>
                     کپی از همین
                   </button>
                 </div>

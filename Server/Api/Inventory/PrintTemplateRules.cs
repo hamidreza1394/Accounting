@@ -73,7 +73,7 @@ public static class PrintTemplateRules
 			return false;
 		}
 
-		foreach (var (name, max) in new[] { ("title", 120), ("watermark", 40), ("footer", 120), ("accent", 32), ("sortBy", 32), ("groupBy", 32) })
+		foreach (var (name, max) in new[] { ("title", 120), ("watermark", 40), ("footer", 120), ("accent", 32) })
 		{
 			if (doc.TryGetProperty(name, out var text) && !IsTextValue(text, 0, max))
 			{
@@ -81,9 +81,18 @@ public static class PrintTemplateRules
 			}
 		}
 
-		foreach (var name in new[] { "margin", "font", "rowH" })
+		// The sort and the group name one of the print's own columns; anything else (a prototype key, say) would
+		// reach the reader as a value it cannot use.
+		if ((doc.TryGetProperty("sortBy", out var sortBy) && !IsKey(sortBy))
+			|| (doc.TryGetProperty("groupBy", out var groupBy) && !IsKey(groupBy)))
 		{
-			if (doc.TryGetProperty(name, out var number) && !IsNumber(number, 0, 1000))
+			return false;
+		}
+
+		// A page without room for a row, or a row of no height, divides by zero in the reader's pagination.
+		foreach (var (name, min) in new[] { ("margin", 0.0), ("font", 1.0), ("rowH", 1.0) })
+		{
+			if (doc.TryGetProperty(name, out var number) && !IsNumber(number, min, 1000))
 			{
 				return false;
 			}
@@ -204,6 +213,11 @@ public static class PrintTemplateRules
 
 	private static bool IsText(JsonElement owner, string name, int min, int max) =>
 		owner.TryGetProperty(name, out var value) && IsTextValue(value, min, max);
+
+	/// <summary>A column name: letters, digits, dash and underscore, so a key of the prototype chain never passes.</summary>
+	private static bool IsKey(JsonElement value) =>
+		value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 32 } text
+		&& text.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
 	private static bool IsTextValue(JsonElement value, int min, int max) =>
 		value.ValueKind == JsonValueKind.String && value.GetString() is { } text

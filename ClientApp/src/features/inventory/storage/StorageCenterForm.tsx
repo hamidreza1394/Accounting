@@ -301,7 +301,9 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
-  const readOnly = !allowsWrites || !(centerId ? canEdit : canCreate) || stale !== null;
+  // After the first save the record exists, so what is written from now on needs the edit permission, not create.
+  const storedId = centerId ?? detail?.id ?? null;
+  const readOnly = !allowsWrites || !(storedId ? canEdit : canCreate) || stale !== null;
   const codeLocked = detail?.codeLocked ?? false;
   const usedWarehouseIds = detail?.usedWarehouseIds ?? [];
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
@@ -521,8 +523,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   // Why writing is off, said on the buttons it turns off.
   const noWrite = !allowsWrites
     ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
-    : !(centerId ? canEdit : canCreate)
-      ? `دسترسی ${centerId ? 'ویرایش' : 'ایجاد'} ندارید.`
+    : !(storedId ? canEdit : canCreate)
+      ? `دسترسی ${storedId ? 'ویرایش' : 'ایجاد'} ندارید.`
       : stale !== null
         ? 'این رکورد در جای دیگری تغییر کرده است.'
         : undefined;
@@ -530,6 +532,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const discardAndReload = () => {
     setConfirmReload(false);
     setDraft(baseline);
+    // The toggle belongs to the fields that are restored, not to what was typed.
+    setTafsiliOn(baseline.tafsiliCode !== '' || baseline.tafsiliTitle !== '');
     setPending([]);
     setRemoved([]);
     setUnsentChat(false);

@@ -218,6 +218,14 @@ function readDoc(value: unknown, profile: PrintProfile): PrintDoc {
   const result = doc as PrintDoc;
   result.statuses = { ...base.statuses, ...readFlags(result.statuses) } as PrintDoc['statuses'];
   result.sec = { ...base.sec, ...readFlags(result.sec) } as PrintDoc['sec'];
+  // A stored value outside what the designer can draw would break pagination or sorting, so it keeps the standard one.
+  result.margin = Math.max(0, result.margin);
+  result.font = Math.max(1, result.font);
+  result.rowH = Math.max(1, result.rowH);
+  const allowed = (value: string, options: readonly (readonly [string, string])[], fallback: string) =>
+    value === '' || options.some(([key]) => key === value) ? value : fallback;
+  result.sortBy = allowed(result.sortBy, profile.sortOptions, base.sortBy) || base.sortBy;
+  result.groupBy = allowed(result.groupBy, profile.groupOptions, base.groupBy);
   result.cols = readColumns(result.cols, base.cols, profile);
   // The elements are read one field at a time, so a stored one the designer cannot draw is left out, not thrown on.
   const extras: unknown[] = Array.isArray(result.extras) ? result.extras : [];
@@ -375,7 +383,9 @@ export type PrintCells = { id: string; statusId: CenterStatus; code: string; nam
 export type PrintLine = { group: string } | (PrintCells & { row: string });
 
 const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 2 };
-const compare = (a = '', b = '') => latinDigits(a).localeCompare(latinDigits(b), 'fa', { numeric: true });
+// A stored sort or group key that names no column yields no text, never an object that would throw here.
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+const compare = (a: unknown, b: unknown) => latinDigits(text(a)).localeCompare(latinDigits(text(b)), 'fa', { numeric: true });
 
 export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines: PrintLine[]; records: PrintCells[] } {
   const records = cells
@@ -388,7 +398,7 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
   records.forEach((record, index) => {
     const by = doc.groupBy;
     if (by && (index === 0 || records[index - 1]![by] !== record[by])) {
-      lines.push({ group: `${record[by]}  (${fa(records.filter((x) => x[by] === record[by]).length)} مورد)` });
+      lines.push({ group: `${text(record[by])}  (${fa(records.filter((x) => x[by] === record[by]).length)} مورد)` });
     }
     lines.push({ ...record, row: fa(index + 1) });
   });
@@ -396,10 +406,11 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
 }
 
 export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLine[][] {
-  const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / doc.rowH) - 1);
+  const rowH = Math.max(1, doc.rowH);
+  const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / rowH) - 1);
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
   const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
-  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / doc.rowH)) pages.push([]);
+  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / rowH)) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
 }

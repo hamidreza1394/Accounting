@@ -318,7 +318,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
-  const readOnly = !allowsWrites || !(warehouseId ? canEdit : canCreate) || stale !== null;
+  // After the first save the record exists, so what is written from now on needs the edit permission, not create.
+  const storedId = warehouseId ?? detail?.id ?? null;
+  const readOnly = !allowsWrites || !(storedId ? canEdit : canCreate) || stale !== null;
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
   const change = (patch: Partial<WarehouseDraft>) => {
     // A code the user typed (or picked) is theirs: a refreshed suggestion must not turn it back into «automatic».
@@ -551,8 +553,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   // Why writing is off, said on the buttons it turns off.
   const noWrite = !allowsWrites
     ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
-    : !(warehouseId ? canEdit : canCreate)
-      ? `دسترسی ${warehouseId ? 'ویرایش' : 'ایجاد'} ندارید.`
+    : !(storedId ? canEdit : canCreate)
+      ? `دسترسی ${storedId ? 'ویرایش' : 'ایجاد'} ندارید.`
       : stale !== null
         ? 'این رکورد در جای دیگری تغییر کرده است.'
         : undefined;
