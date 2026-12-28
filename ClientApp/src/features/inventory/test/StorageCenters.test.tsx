@@ -461,6 +461,36 @@ describe('PrintDesigner', () => {
       requestPrint(emptyRequest('centers'));
     }
   });
+
+  it('leaves no page of the old company on screen when the work context moved', async () => {
+    let reads = 0;
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': () => {
+        reads += 1;
+        // The same tab now answers for another company; nothing of the first one may be printed from here.
+        return {
+          status: 200,
+          body: { companyId: reads === 1 ? 'c1' : 'c2', content: { defaultId: 'a', logo: '', layouts: [{ id: 'a', name: 'چاپ اول', doc: { extras: [] } }] }, rowVersion: 'v1' },
+        };
+      },
+    });
+    inRouter(
+      <PrintDesigner companyId="c1" canEdit companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />,
+    );
+    await screen.findByRole('button', { name: 'چاپ اول' });
+
+    try {
+      act(() => requestPrint({ kind: 'centers', ids: null, layoutId: 'b', recordId: null }));
+
+      // The editor is replaced: the readings on screen belong to another company.
+      expect((await screen.findByRole('alert')).textContent).toMatch(/شرکت فعال تغییر کرده است/);
+      expect(screen.queryByRole('heading', { name: 'طراحی چاپ' })).toBeNull();
+    } finally {
+      requestPrint(emptyRequest('centers'));
+    }
+  });
 });
 
 describe('StorageCenterForm', () => {

@@ -85,6 +85,8 @@ function saveError(profile: PrintProfile, reason: unknown): string {
 export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesignerProps) {
   const [shared, setShared] = useState<SharedPrintStore | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The company of this page changed: what is on screen belongs to another one, so it may not be printed. */
+  const [blocked, setBlocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { storageKey, companyId, onUnauthenticated } = props;
   // A print request may name a layout that was saved after this tab read the company's layouts, so it reads again.
@@ -99,9 +101,15 @@ export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesigne
     const controller = new AbortController();
     setError(null);
     loadSharedPrintStore(storageKey, profile, companyId, controller.signal).then(
-      (next) => !controller.signal.aborted && setShared(next),
+      (next) => {
+        if (controller.signal.aborted) return;
+        setBlocked(false);
+        setShared(next);
+      },
       (reason: unknown) => {
         if (controller.signal.aborted || (reason instanceof UnauthenticatedError && onUnauthenticated(reason))) return;
+        // A work context that moved is not an ordinary refresh failure: nothing of the old company is kept on screen.
+        setBlocked(reason instanceof PrintContextChangedError);
         setError(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? null));
       },
     );
@@ -109,8 +117,9 @@ export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesigne
     // The session callback is a new function on each render of the route and must not reload the layouts.
   }, [attempt, storageKey, profile, companyId]);
 
-  // Only a first read that never arrived replaces the page; a failed refresh keeps the editor and what is typed in it.
-  if (error && !shared) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  // Only a first read that never arrived, or a page of another company, replaces the editor; a failed refresh keeps
+  // it and what is typed in it.
+  if (error && (!shared || blocked)) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!shared) return <LoadingState label="در حال آماده‌سازی چاپ…" />;
   return <Designer {...props} profile={profile} shared={shared} refreshError={error} onRefresh={() => setAttempt((n) => n + 1)} />;
 }
@@ -176,9 +185,10 @@ function Designer({
     version.current = shared.rowVersion;
     setStore(shared.store);
     setKept(JSON.stringify(shared.store));
-    // The print that asked for the refresh names the layout it wants; it is there now.
+    // The print that asked for the refresh names the layout it wants; it is there now, opened as a fresh layout so
+    // that undo cannot reach into another one.
     const asked = printScope(profile.kind).layoutId;
-    if (asked && shared.store.layouts.some((l) => l.id === asked)) setCurrent(asked);
+    if (asked && shared.store.layouts.some((l) => l.id === asked)) open(asked);
   }, [shared, store, kept, profile.kind]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
