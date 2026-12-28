@@ -121,6 +121,20 @@ export function App({ navigate = defaultNavigate }: { navigate?: Navigate }) {
   // context: the workspace stays mounted the whole time, so the open tabs and their global
   // forms survive the round trip. A failure lands in the shared error state; the previous
   // context and tabs remain untouched until the server accepts the new selection.
+  // Refreshing the work context from inside the workspace (the selected year was just closed) must not discard
+  // the open tabs or their forms: a failure keeps the ready state and is reported to the caller instead of
+  // replacing the shell with the full-page error of `reload`.
+  const refreshContext = useCallback(async (): Promise<boolean> => {
+    try {
+      const fresh = await getWorkContext();
+      setState((previous) => (previous.kind === 'ready' ? { ...previous, context: fresh } : previous));
+      return true;
+    } catch (error: unknown) {
+      handleUnauthenticated(error);
+      return false;
+    }
+  }, [handleUnauthenticated]);
+
   const changeContext = useCallback(() => {
     wantsSelection.current = true;
     const controller = new AbortController();
@@ -190,11 +204,11 @@ export function App({ navigate = defaultNavigate }: { navigate?: Navigate }) {
             context: readyContext,
             access: companyPermissions.access,
             refreshAccess: companyPermissions.refresh,
-            refreshContext: reload,
+            refreshContext,
             onUnauthenticated: handleUnauthenticated,
           }
         : null,
-    [readySession, readyContext, companyPermissions.access, companyPermissions.refresh, reload, handleUnauthenticated],
+    [readySession, readyContext, companyPermissions.access, companyPermissions.refresh, refreshContext, handleUnauthenticated],
   );
 
   if (state.kind === 'loading') {

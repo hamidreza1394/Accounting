@@ -25,7 +25,7 @@ function api(flags: { canCreate: boolean; canClose: boolean }, closeStatus = 200
   return calls;
 }
 
-const onContextRefresh = vi.fn();
+const onContextRefresh = vi.fn(async (): Promise<boolean> => true);
 
 /** The page as the route renders it: the selected year and the context refresh come from the shell. */
 function setup(context: { selectedPeriodId?: string } = {}) {
@@ -57,6 +57,7 @@ describe('FiscalPeriodsPage', () => {
     onUnauthenticated.mockReset();
     onUnauthenticated.mockReturnValue(false);
     onContextRefresh.mockReset();
+    onContextRefresh.mockResolvedValue(true);
   });
 
   it('shows the years and offers no change the server did not allow', async () => {
@@ -119,6 +120,18 @@ describe('FiscalPeriodsPage', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'بستن سال' }));
     await screen.findByText('سال مالی «سال ۱۴۰۵» بسته شد.');
     expect(onContextRefresh).not.toHaveBeenCalled();
+  });
+
+  it('says so when the opened year was closed but the access view could not be refreshed', async () => {
+    api({ canCreate: false, canClose: true });
+    const user = userEvent.setup();
+    onContextRefresh.mockResolvedValue(false);
+    setup({ selectedPeriodId: 'p2' });
+    await user.click(await screen.findByRole('button', { name: 'بستن سال مالی سال ۱۴۰۵' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'بستن سال' }));
+    expect(await screen.findByText(/وضعیت دسترسی تازه نشد/)).toBeInTheDocument();
+    // The close itself succeeded: the list is still there and says so.
+    expect(screen.getByText('سال مالی «سال ۱۴۰۵» بسته شد.')).toBeInTheDocument();
   });
 
   it('shows the years even when the calendar reached its last date, and stops offering a new one', async () => {

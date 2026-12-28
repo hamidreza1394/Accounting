@@ -19,9 +19,10 @@ export type AppRouteData = {
   refreshAccess: () => void;
   /**
    * Reloads the work context itself, e.g. after the year that was selected got closed: the shell derives the
-   * read-only mode from it. The reload keeps the workspace and its open tabs mounted.
+   * read-only mode from it. The reload keeps the workspace and its open tabs mounted; it answers false when the
+   * context could not be read, so the caller can say so instead of losing the workspace.
    */
-  refreshContext: () => void;
+  refreshContext: () => Promise<boolean>;
   onUnauthenticated: (error: unknown) => boolean;
 };
 

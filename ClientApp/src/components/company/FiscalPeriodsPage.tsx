@@ -20,8 +20,8 @@ type Props = {
   companyName?: string;
   /** The year the work context is sitting in: closing it changes what the shell may offer. */
   selectedPeriodId?: string;
-  /** Reloads the work context after the selected year was closed, so the read-only mode is shown. */
-  onContextRefresh?: () => void;
+  /** Reloads the work context after the selected year was closed, so the read-only mode is shown; false = it could not be read. */
+  onContextRefresh?: () => Promise<boolean>;
 };
 
 /** The last date the API accepts: the day after it does not exist, so no year can start there. */
@@ -131,8 +131,11 @@ export function FiscalPeriodsPage({
       `سال مالی «${period.title}» بسته شد.`,
     );
     setClosing(null);
-    // Closing the year the workspace sits in makes it read-only: the shell has to hear about it.
-    if (closed && period.id === selectedPeriodId) onContextRefresh?.();
+    // Closing the year the workspace sits in makes it read-only: the shell has to hear about it. A failed
+    // refresh must not look like a failed close, and it must not take the workspace down.
+    if (closed && period.id === selectedPeriodId && (await onContextRefresh?.()) === false) {
+      setError('سال مالی بسته شد، اما وضعیت دسترسی تازه نشد. صفحه را دوباره بارگذاری کنید.');
+    }
   }
 
   // The server keeps the calendar unbroken, so the next year starts the day after the last one ends; the field only
