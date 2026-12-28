@@ -28,6 +28,9 @@ const primary = 'rounded-lg bg-teal-deep px-4 py-2 text-sm font-medium text-whit
 const card = 'rounded-xl border border-line bg-white p-4';
 const cell = 'border-b border-line px-3 py-2 text-start';
 
+/** The server sends UTC instants; the list shows the calendar date where the administrator is. */
+const dateFa = (utc: string) => formatPersianDate(new Date(/[Zz]|[+-]\d\d:\d\d$/.test(utc) ? utc : `${utc}Z`).toLocaleDateString('en-CA'));
+
 export function FileStoragePage({ onUnauthenticated }: Props) {
   const [tab, setTab] = useState<Tab>('status');
   const [status, setStatus] = useState<StorageStatus | null>(null);
@@ -38,6 +41,7 @@ export function FileStoragePage({ onUnauthenticated }: Props) {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   const fail = useCallback((cause: unknown) => {
     if ((cause as { name?: string } | null)?.name === 'AbortError' || onUnauthenticated(cause)) return;
@@ -77,7 +81,7 @@ export function FileStoragePage({ onUnauthenticated }: Props) {
     setFiles(null);
     getFiles(tab === 'recycle', page, controller.signal).then(setFiles).catch(fail);
     return () => controller.abort();
-  }, [tab, page, fail]);
+  }, [tab, page, fail, attempt]);
 
   const act = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -99,7 +103,7 @@ export function FileStoragePage({ onUnauthenticated }: Props) {
   return (
     <div className="flex flex-col gap-4 p-4">
       <h1 className="text-xl font-bold text-navy">ذخیره‌سازی فایل‌ها</h1>
-      {error && <Alert tone="error" action={<button type="button" className={button} onClick={() => void load()}>تلاش دوباره</button>}>{error}</Alert>}
+      {error && <Alert tone="error" action={<button type="button" className={button} onClick={() => { setError(''); setAttempt((n) => n + 1); void load(); }}>تلاش دوباره</button>}>{error}</Alert>}
       <div role="tablist" aria-label="بخش‌ها" className="flex gap-2">
         {([['status', 'وضعیت و انتقال'], ['files', 'فایل‌ها'], ['recycle', 'سطل بازیافت']] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? primary : button} onClick={() => open(key)}>
@@ -162,7 +166,7 @@ export function FileStoragePage({ onUnauthenticated }: Props) {
               </label>
             )}
             {transfer?.running ? (
-              <button type="button" className={button} disabled={busy} onClick={() => void act(async () => { await stopTransfer(); await load(); })}>
+              <button type="button" className={button} disabled={busy} onClick={() => void act(async () => { await stopTransfer(transfer.runId!); await load(); })}>
                 توقف انتقال
               </button>
             ) : (
@@ -233,8 +237,8 @@ export function FileStoragePage({ onUnauthenticated }: Props) {
                       <td className={cell}><bdi>{file.name}</bdi></td>
                       <td className={cell}>{file.company}</td>
                       <td className={cell}>{sizeFa(file.size)}</td>
-                      <td className={cell}>{formatPersianDate(file.createdAtUtc)}</td>
-                      {tab === 'recycle' && <td className={cell}>{file.purgeAfterUtc ? formatPersianDate(file.purgeAfterUtc) : '—'}</td>}
+                      <td className={cell}>{dateFa(file.createdAtUtc)}</td>
+                      {tab === 'recycle' && <td className={cell}>{file.purgeAfterUtc ? dateFa(file.purgeAfterUtc) : '—'}</td>}
                     </tr>
                   ))}
                 </tbody>

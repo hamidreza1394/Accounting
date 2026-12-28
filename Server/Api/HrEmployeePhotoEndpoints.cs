@@ -136,15 +136,15 @@ public static class HrEmployeePhotoEndpoints
         var existing = await database.CompanyEmployeePhotos
             .FirstOrDefaultAsync(current => current.EmployeeId == employeeId && current.CompanyId == companyId,
                 cancellationToken);
+        var compressed = Infrastructure.Files.EmployeePhotoCompressor.Compress(bytes);
+        if (compressed is not { } photo)
+            return TypedResults.BadRequest(new { error = "تصویر خراب است یا ابعاد آن بیش از حد مجاز است." });
+
         if (existing is null)
         {
             existing = new Domain.CompanyEmployeePhoto { CompanyId = companyId, EmployeeId = employeeId };
             database.CompanyEmployeePhotos.Add(existing);
         }
-
-        var compressed = Infrastructure.Files.EmployeePhotoCompressor.Compress(bytes);
-        if (compressed is not { } photo)
-            return TypedResults.BadRequest(new { error = "تصویر خراب است یا ابعاد آن بیش از حد مجاز است." });
 
         var tenantId = existing.TenantId ?? await database.Companies.Where(company => company.Id == companyId)
             .Select(company => company.TenantId).SingleOrDefaultAsync(cancellationToken);
@@ -164,12 +164,17 @@ public static class HrEmployeePhotoEndpoints
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
-            await Infrastructure.Files.FileService.ReleaseAsync(database, tenant, companyId, existing.StoredFileId,
-                nowUtc, cancellationToken);
-            existing.TenantId = tenant;
         }
 
+        // Owned from here: a failure while releasing the previous file must not leave the new one behind.
         using var stagedFile = staged;
+        if (staged is not null)
+        {
+            await Infrastructure.Files.FileService.ReleaseAsync(database, staged.File.TenantId, companyId,
+                existing.StoredFileId, nowUtc, cancellationToken);
+            existing.TenantId = staged.File.TenantId;
+        }
+
         existing.StoredFileId = staged?.File.Id;
         existing.Content = staged is null ? photo.Content : [];
         existing.ContentType = photo.ContentType;

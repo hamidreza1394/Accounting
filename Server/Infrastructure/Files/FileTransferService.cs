@@ -39,6 +39,7 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 			.Join(database.UnitOfMeasureVersions, a => a.UnitOfMeasureVersionId, v => v.Id, (a, v) => new { a.Id, v.FiscalPeriodId })
 			.Join(database.FiscalPeriods.Where(p => p.Status != Domain.FiscalPeriodStatus.Open), a => a.FiscalPeriodId, p => p.Id, (a, p) => a.Id)
 			.ToListAsync(cancellationToken);
+		var closedIds = closed.ToHashSet();
 		var results = new List<TransferItem>(pending.Count);
 		foreach (var row in pending)
 		{
@@ -47,7 +48,7 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 				break;
 			}
 
-			var (status, reason) = closed.Contains(row.Id)
+			var (status, reason) = closedIds.Contains(row.Id)
 				? (TransferStatus.Skipped, "دورهٔ مالی بسته است؛ فایل در دیتابیس می‌ماند و از همان‌جا خوانده می‌شود.")
 				: await MoveAsync(database, row, cancellationToken);
 			database.ChangeTracker.Clear();
@@ -69,7 +70,7 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 		}
 
 		var stamp = timeProvider.GetUtcNow().UtcDateTime.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-		return await store.WriteReportAsync($"{operation}-{stamp}.csv", text.ToString(), cancellationToken);
+		return await store.WriteReportAsync($"{operation}-{stamp}-{Guid.NewGuid().ToString("N")[..8]}.csv", text.ToString(), cancellationToken);
 	}
 
 	/// <summary>Writes the bytes of files that only exist in the store back into the database column.</summary>
@@ -85,7 +86,7 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 		rows.AddRange((await database.UnitOfMeasureAttachments.AsNoTracking().Where(x => x.StoredFileId != null && x.Content.Length == 0)
 			.Select(x => new { x.Id, x.CompanyId, x.TenantId, x.StoredFileId, x.FileName }).ToListAsync(cancellationToken))
 			.Select(x => (UnitKind, x.Id, x.CompanyId, x.TenantId, x.StoredFileId!.Value, x.FileName)));
-		rows.AddRange((await database.CompanyEmployeePhotos.AsNoTracking().Where(x => x.StoredFileId != null && x.Content.Length == 0)
+		rows.AddRange((await database.CompanyEmployeePhotos.AsNoTracking().Where(x => x.StoredFileId != null)
 			.Select(x => new { x.Id, x.CompanyId, x.TenantId, x.StoredFileId }).ToListAsync(cancellationToken))
 			.Select(x => (PhotoKind, x.Id, x.CompanyId, x.TenantId ?? Guid.Empty, x.StoredFileId!.Value, "photo")));
 
@@ -105,8 +106,10 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 							.ExecuteUpdateAsync(s => s.SetProperty(x => x.Content, content), cancellationToken),
 						UnitKind => await database.UnitOfMeasureAttachments.Where(x => x.Id == row.Id)
 							.ExecuteUpdateAsync(s => s.SetProperty(x => x.Content, content), cancellationToken),
+						// The older build replaces a photo by writing Content only, so the pointer to the disk copy
+						// must go with it; otherwise a later upgrade would serve the old picture again.
 						_ => await database.CompanyEmployeePhotos.Where(x => x.Id == row.Id)
-							.ExecuteUpdateAsync(s => s.SetProperty(x => x.Content, content), cancellationToken),
+							.ExecuteUpdateAsync(s => s.SetProperty(x => x.Content, content).SetProperty(x => x.StoredFileId, (Guid?)null), cancellationToken),
 					};
 					(status, reason) = changed == 1 ? (TransferStatus.Moved, "") : (TransferStatus.Skipped, "رکورد دیگر وجود ندارد.");
 				}

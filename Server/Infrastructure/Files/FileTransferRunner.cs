@@ -1,7 +1,7 @@
 namespace Infrastructure.Files;
 
 public sealed record TransferState(bool Running, int Total, int Moved, int Skipped, int Failed, string? ReportPath,
-	IReadOnlyList<TransferItem> Problems, string? Error);
+	IReadOnlyList<TransferItem> Problems, string? Error, Guid? RunId);
 
 /// <summary>Runs one transfer at a time in the background for the administration page.</summary>
 public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime, ILogger<FileTransferRunner> logger)
@@ -9,6 +9,7 @@ public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplica
 	private const int ShownProblems = 200;
 	private readonly Lock _gate = new();
 	private CancellationTokenSource? _stop;
+	private Guid? _run;
 	private int _total, _moved, _skipped, _failed;
 	private string? _report, _error;
 	private readonly List<TransferItem> _problems = [];
@@ -19,7 +20,7 @@ public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplica
 		{
 			lock (_gate)
 			{
-				return new TransferState(_stop is not null, _total, _moved, _skipped, _failed, _report, [.. _problems], _error);
+				return new TransferState(_stop is not null, _total, _moved, _skipped, _failed, _report, [.. _problems], _error, _run);
 			}
 		}
 	}
@@ -37,6 +38,7 @@ public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplica
 
 			stop = _stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
 			(_total, _moved, _skipped, _failed, _report, _error) = (0, 0, 0, 0, null, null);
+			_run = Guid.NewGuid();
 			_problems.Clear();
 		}
 
@@ -44,11 +46,18 @@ public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplica
 		return true;
 	}
 
-	public void Stop()
+	/// <summary>Stops the run the administrator was looking at, never a later one.</summary>
+	public bool Stop(Guid runId)
 	{
 		lock (_gate)
 		{
-			_stop?.Cancel();
+			if (_stop is null || _run != runId)
+			{
+				return false;
+			}
+
+			_stop.Cancel();
+			return true;
 		}
 	}
 
@@ -95,6 +104,7 @@ public sealed class FileTransferRunner(IServiceScopeFactory scopes, IHostApplica
 		catch (Exception exception)
 		{
 			logger.LogError(exception, "The transfer report could not be written.");
+			lock (_gate) _error ??= "گزارش تک‌تک فایل‌ها ذخیره نشد؛ پوشهٔ فایل‌ها را بررسی کنید.";
 		}
 
 		lock (_gate)

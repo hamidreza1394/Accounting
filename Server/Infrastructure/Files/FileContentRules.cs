@@ -54,7 +54,8 @@ public static class FileContentRules
 		if (bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8)) return "image/webp";
 		if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8)) return "image/gif";
 		if (bytes.StartsWith("%PDF-"u8)) return "application/pdf";
-		if (bytes.StartsWith((ReadOnlySpan<byte>)[0x50, 0x4B, 0x03, 0x04])) return "application/zip";
+		// An empty archive has no entry, only the end record.
+		if (bytes.StartsWith((ReadOnlySpan<byte>)[0x50, 0x4B, 0x03, 0x04]) || bytes.StartsWith((ReadOnlySpan<byte>)[0x50, 0x4B, 0x05, 0x06])) return "application/zip";
 		return "application/octet-stream";
 	}
 
@@ -75,7 +76,8 @@ public static class FileContentRules
 	}
 
 	private static bool IsProgram(ReadOnlySpan<byte> bytes) =>
-		bytes.StartsWith("MZ"u8)
+		// Text may also begin with «MZ»; a real program header holds zero bytes.
+		(bytes.StartsWith("MZ"u8) && bytes[..Math.Min(bytes.Length, 64)].Contains((byte)0))
 		|| bytes.StartsWith((ReadOnlySpan<byte>)[0x7F, 0x45, 0x4C, 0x46])
 		|| bytes.StartsWith((ReadOnlySpan<byte>)[0xCA, 0xFE, 0xBA, 0xBE])
 		|| bytes.StartsWith((ReadOnlySpan<byte>)[0xCF, 0xFA, 0xED, 0xFE])

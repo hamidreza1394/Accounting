@@ -85,7 +85,13 @@ public sealed class DiskFileStore : IFileStore
 			yield break;
 		}
 
-		foreach (var path in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+		foreach (var path in Directory.EnumerateFiles(_root, "*", new EnumerationOptions
+		{
+			RecurseSubdirectories = true,
+			IgnoreInaccessible = false,
+			// A link or junction inside the folder must never lead the sweep to files outside it.
+			AttributesToSkip = FileAttributes.ReparsePoint,
+		}))
 		{
 			var relative = Path.GetRelativePath(_root, path).Replace('\\', '/');
 			if (!relative.StartsWith(ReportsFolder + "/", StringComparison.Ordinal))

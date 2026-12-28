@@ -74,9 +74,26 @@ public sealed class FileStoreTests : IDisposable
         Assert.NotNull(FileContentRules.Reject(name, content));
 
     [Fact]
+    public void AnEmptyArchiveAndTextBeginningWithMzAreAccepted_AProgramHeaderIsNot()
+    {
+        byte[] emptyZip = [0x50, 0x4B, 0x05, 0x06, .. new byte[18]];
+        Assert.Null(FileContentRules.Reject("empty.zip", emptyZip));
+        Assert.Null(FileContentRules.Reject("rates.csv", "MZN,amount\r\nMZN,100\r\n"u8.ToArray()));
+        Assert.NotNull(FileContentRules.Reject("note.txt", [0x4D, 0x5A, 0x90, 0x00, 3, 0, 0, 0]));
+    }
+
+    [Fact]
     public void AnEmployeePhotoIsTurnedUpright_AsItsCameraMarkedIt()
     {
         using var bitmap = new SKBitmap(40, 20);
+        // Red on the left, blue on the right: after a clockwise turn red is on top.
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.Blue);
+            using var paint = new SKPaint { Color = SKColors.Red };
+            canvas.DrawRect(0, 0, 20, 20, paint);
+        }
+
         using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
         var jpeg = data.ToArray();
         // An EXIF segment with orientation 6 (turn 90 degrees clockwise), placed right after the start of image.
@@ -92,6 +109,9 @@ public sealed class FileStoreTests : IDisposable
         Assert.NotNull(photo);
         using var upright = SKBitmap.Decode(photo.Value.Content);
         Assert.Equal((20, 40), (upright.Width, upright.Height));
+        var (top, bottom) = (upright.GetPixel(10, 5), upright.GetPixel(10, 35));
+        Assert.True(top.Red > 200 && top.Blue < 60);
+        Assert.True(bottom.Blue > 200 && bottom.Red < 60);
     }
 
     [Fact]

@@ -21,14 +21,16 @@ internal static class FileStorageAdministrationEndpoints
 		var group = api.MapGroup("/admin/file-storage")
 			.RequireAuthorization(policy => policy.RequireClaim(
 				Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType,
-				Infrastructure.Tenancy.CompanyAccessService.UserAccountKind))
-			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
-		group.MapGet("", GetStatusAsync);
-		group.MapGet("/files", GetFilesAsync);
-		group.MapGet("/transfer", GetTransferAsync);
-		group.MapPost("/transfer/start", StartTransferAsync);
-		group.MapPost("/transfer/stop", StopTransferAsync);
-		group.MapPost("/check", CheckAsync);
+				Infrastructure.Tenancy.CompanyAccessService.UserAccountKind));
+		// Progress is polled every two seconds, so reads use the normal limit and only the actions the strict one.
+		const string reads = Infrastructure.Security.RateLimitingPolicies.ApiPolicy;
+		const string actions = Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy;
+		group.MapGet("", GetStatusAsync).RequireRateLimiting(reads);
+		group.MapGet("/files", GetFilesAsync).RequireRateLimiting(reads);
+		group.MapGet("/transfer", GetTransferAsync).RequireRateLimiting(reads);
+		group.MapPost("/transfer/start", StartTransferAsync).RequireRateLimiting(actions);
+		group.MapPost("/transfer/stop", StopTransferAsync).RequireRateLimiting(actions);
+		group.MapPost("/check", CheckAsync).RequireRateLimiting(actions);
 		return api;
 	}
 
@@ -142,15 +144,22 @@ internal static class FileStorageAdministrationEndpoints
 			return TypedResults.Conflict(new { error = "پوشهٔ فایل‌ها در دسترس نیست." });
 		}
 
-		await AuditAsync(database, httpContext, principal, "FileTransferStarted", cancellationToken);
-		return runner.Start()
-			? TypedResults.NoContent()
-			: TypedResults.Conflict(new { error = "یک انتقال در حال اجراست." });
+		// The request is recorded before anything runs; «started» only when this request really started it.
+		await AuditAsync(database, httpContext, principal, "FileTransferStartRequested", cancellationToken);
+		if (!runner.Start())
+		{
+			return TypedResults.Conflict(new { error = "یک انتقال در حال اجراست." });
+		}
+
+		await AuditAsync(database, httpContext, principal, "FileTransferStarted", CancellationToken.None);
+		return TypedResults.NoContent();
 	}
+
+	internal sealed record StopRequest(Guid RunId);
 
 	internal static async Task<IResult> StopTransferAsync(HttpContext httpContext, ClaimsPrincipal principal,
 		[FromServices] Data.DatabaseContext database, [FromServices] IAntiforgery antiforgery,
-		[FromServices] FileTransferRunner runner, CancellationToken cancellationToken)
+		[FromServices] FileTransferRunner runner, [FromBody] StopRequest request, CancellationToken cancellationToken)
 	{
 		if (await Authorize(principal, database, cancellationToken) is { } refused)
 		{
@@ -162,7 +171,11 @@ internal static class FileStorageAdministrationEndpoints
 			return InvalidRequest();
 		}
 
-		runner.Stop();
+		if (!runner.Stop(request.RunId))
+		{
+			return TypedResults.Conflict(new { error = "این انتقال دیگر در حال اجرا نیست." });
+		}
+
 		await AuditAsync(database, httpContext, principal, "FileTransferStopRequested", cancellationToken);
 		return TypedResults.NoContent();
 	}

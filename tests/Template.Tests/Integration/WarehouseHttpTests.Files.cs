@@ -258,5 +258,7 @@ public sealed partial class WarehouseHttpTests
         Assert.Equal(HttpStatusCode.BadRequest,
             (await manager.PostAsJsonAsync($"{AdminUrl}/transfer/start", new { backupConfirmed = true }, Token)).StatusCode);
         Assert.True((await PostAsync(manager, $"{AdminUrl}/check", new { })).IsSuccessStatusCode);
+        // A stop names the run it was meant for; a run that is not going on is never stopped.
+        await RefusedAsync(await PostAsync(manager, $"{AdminUrl}/transfer/stop", new { runId = Guid.NewGuid() }), HttpStatusCode.Conflict);
     }
 }

@@ -35,6 +35,25 @@ describe('FileStoragePage', () => {
     await waitFor(() => expect(calls.some((call) => call.startsWith('POST') && call.endsWith('/admin/file-storage/transfer/start'))).toBe(true));
   });
 
+  it('lists files with timestamps, and retries the open tab after a failure', async () => {
+    let failing = true;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/files?')) {
+        if (failing) return Promise.resolve(json({ error: 'x' }, 500));
+        const file = { id: 'f', company: 'شرکت', name: 'سند.pdf', contentType: 'application/pdf', size: 1, createdAtUtc: '2026-12-28T10:45:36.123', deletedAtUtc: null, purgeAfterUtc: null };
+        return Promise.resolve(json({ total: 1, page: 1, pageSize: 50, items: [file] }));
+      }
+      return Promise.resolve(json(url.endsWith('/transfer') ? idle : status));
+    }));
+    render(<FileStoragePage onUnauthenticated={() => false} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'فایل‌ها' }));
+    const retry = await screen.findByRole('button', { name: 'تلاش دوباره' });
+    failing = false;
+    await userEvent.click(retry);
+    expect(await screen.findByText('سند.pdf')).toBeInTheDocument();
+  });
+
   it('says who may see the page when the server refuses', async () => {
     serve(true);
     render(<FileStoragePage onUnauthenticated={() => false} />);

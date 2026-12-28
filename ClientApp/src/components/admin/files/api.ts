@@ -10,7 +10,7 @@ export type FilePage = { total: number; page: number; pageSize: number; items: S
 export type TransferItem = { kind: string; attachmentId: string; name: string; status: number; reason: string };
 export type TransferState = {
   running: boolean; total: number; moved: number; skipped: number; failed: number;
-  reportPath: string | null; problems: TransferItem[]; error: string | null;
+  reportPath: string | null; problems: TransferItem[]; error: string | null; runId: string | null;
 };
 export type CheckResult = { total: number; problems: { fileId: string; company: string; name: string; problem: string }[] };
 
@@ -21,5 +21,5 @@ export const getFiles = async (recycled: boolean, page: number, signal?: AbortSi
   (await getJson(`${base}/files?recycled=${recycled}&page=${page}`, signal)) as FilePage;
 export const getTransfer = async (signal?: AbortSignal) => (await getJson(`${base}/transfer`, signal)) as TransferState;
 export const startTransfer = async () => { await sendJson('POST', `${base}/transfer/start`, { backupConfirmed: true }); };
-export const stopTransfer = async () => { await sendJson('POST', `${base}/transfer/stop`); };
+export const stopTransfer = async (runId: string) => { await sendJson('POST', `${base}/transfer/stop`, { runId }); };
 export const checkFiles = async () => (await (await sendJson('POST', `${base}/check`)).json()) as CheckResult;
