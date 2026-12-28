@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from 'react-dom';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
@@ -107,12 +109,24 @@ export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesigne
     // The session callback is a new function on each render of the route and must not reload the layouts.
   }, [attempt, storageKey, profile, companyId]);
 
-  if (error) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  // Only a first read that never arrived replaces the page; a failed refresh keeps the editor and what is typed in it.
+  if (error && !shared) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!shared) return <LoadingState label="در حال آماده‌سازی چاپ…" />;
-  return <Designer {...props} profile={profile} shared={shared} />;
+  return <Designer {...props} profile={profile} shared={shared} refreshError={error} onRefresh={() => setAttempt((n) => n + 1)} />;
 }
 
-function Designer({ profile, shared, companyId, canEdit, companyName, periodTitle, userName, onUnauthenticated }: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore }) {
+function Designer({
+  profile,
+  shared,
+  companyId,
+  canEdit,
+  companyName,
+  periodTitle,
+  userName,
+  onUnauthenticated,
+  refreshError,
+  onRefresh,
+}: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore; refreshError: string | null; onRefresh: () => void }) {
   const navigate = useNavigate();
   const [store, setStore] = useState<PrintStore>(shared.store);
   const version = useRef(shared.rowVersion);
@@ -162,7 +176,10 @@ function Designer({ profile, shared, companyId, canEdit, companyName, periodTitl
     version.current = shared.rowVersion;
     setStore(shared.store);
     setKept(JSON.stringify(shared.store));
-  }, [shared, store, kept]);
+    // The print that asked for the refresh names the layout it wants; it is there now.
+    const asked = printScope(profile.kind).layoutId;
+    if (asked && shared.store.layouts.some((l) => l.id === asked)) setCurrent(asked);
+  }, [shared, store, kept, profile.kind]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
   useEffect(() => {
@@ -420,6 +437,11 @@ function Designer({ profile, shared, companyId, canEdit, companyName, periodTitl
 
   return (
     <div className="sc pd">
+      {refreshError ? (
+        <Alert tone="error" action={<Button type="button" variant="outline" onClick={onRefresh}>تلاش دوباره</Button>}>
+          {refreshError}
+        </Alert>
+      ) : null}
       <header className="pd-bar">
         <button type="button" className="tb" onClick={() => navigate(profile.listRoute)}>
           ‹ فهرست

@@ -403,15 +403,16 @@ describe('PrintDesigner', () => {
   });
 
   it('reads the company layouts again when a print asks for a layout this tab has not read', async () => {
-    const store = (id: string, name: string) => ({ defaultId: 'a', logo: '', layouts: [{ id, name, doc: { title: name, extras: [] } }] });
+    const layout = (id: string, name: string) => ({ id, name, doc: { title: name, extras: [] } });
     let reads = 0;
     stubApi({
       ...routes,
       'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
       'GET /api/v1/inventory/storage-centers/print-templates': () => {
         reads += 1;
-        // The second read carries a layout that another user saved after this tab opened.
-        return { status: 200, body: { companyId: 'c1', content: reads === 1 ? store('a', 'چاپ اول') : store('b', 'چاپ تازه'), rowVersion: 'v1' } };
+        // The second read carries a layout that another user saved after this tab opened; the first one stays.
+        const layouts = reads === 1 ? [layout('a', 'چاپ اول')] : [layout('a', 'چاپ اول'), layout('b', 'چاپ تازه')];
+        return { status: 200, body: { companyId: 'c1', content: { defaultId: 'a', logo: '', layouts }, rowVersion: 'v1' } };
       },
     });
     inRouter(
@@ -428,6 +429,35 @@ describe('PrintDesigner', () => {
       expect(reads).toBe(2);
     } finally {
       // A request is remembered for the whole page, so the designer does not carry it into another test.
+      requestPrint(emptyRequest('centers'));
+    }
+  });
+
+  it('keeps the editor and its unsaved layouts when a background refresh fails', async () => {
+    let reads = 0;
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': () => {
+        reads += 1;
+        return reads === 1
+          ? { status: 200, body: { companyId: 'c1', content: { defaultId: 'a', logo: '', layouts: [{ id: 'a', name: 'چاپ اول', doc: { extras: [] } }] }, rowVersion: 'v1' } }
+          : { status: 500, body: { status: 500, detail: 'server_error' } };
+      },
+    });
+    inRouter(
+      <PrintDesigner companyId="c1" canEdit companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />,
+    );
+    await screen.findByRole('button', { name: 'چاپ اول' });
+
+    try {
+      act(() => requestPrint({ kind: 'centers', ids: null, layoutId: 'b', recordId: null }));
+
+      // The failure is said, but the page that holds the unsaved layouts stays where it is.
+      expect((await screen.findByRole('alert')).textContent).toContain('خطای غیرمنتظره');
+      expect(screen.getByRole('heading', { name: 'طراحی چاپ' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'ذخیرهٔ قالب' })).toBeTruthy();
+    } finally {
       requestPrint(emptyRequest('centers'));
     }
   });
