@@ -707,8 +707,23 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         Assert.Equal(setup.Company.Id, empty.Company);
 
         // D-092: the operator manifest fills a year that has no tenant yet with the tenant of its own company.
-        await factory.WithDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(
-            "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [owner, setup.PeriodId], Token));
+        var accepted = true;
+        var diagnosis = "the fill was accepted";
+        try
+        {
+            await factory.WithDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(
+                "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [owner, setup.PeriodId], Token));
+        }
+        catch (SqlException exception) when (exception.Number == FiscalPeriodLock.StatusWithoutLockError)
+        {
+            accepted = false;
+            var row = await factory.WithDatabaseAsync(database => database.Database.SqlQueryRaw<string>(
+                "SELECT CONCAT('periodTenant=', ISNULL(CONVERT(nvarchar(36), p.[TenantId]), 'null'), ' periodCompany=', CONVERT(nvarchar(36), p.[CompanyId]), ' companyTenant=', ISNULL(CONVERT(nvarchar(36), c.[TenantId]), 'null'), ' owner=', CONVERT(nvarchar(36), {1})) AS [Value] FROM [FiscalPeriods] AS p LEFT JOIN [Companies] AS c ON c.[Id] = p.[CompanyId] WHERE p.[Id] = {0}",
+                setup.PeriodId, owner).SingleAsync(Token));
+            diagnosis = $"{row} :: {definition}";
+        }
+
+        Assert.True(accepted, diagnosis);
         var filled = await StateAsync();
         Assert.Equal(owner, filled.Tenant);
         Assert.Equal(setup.Company.Id, filled.Company);
