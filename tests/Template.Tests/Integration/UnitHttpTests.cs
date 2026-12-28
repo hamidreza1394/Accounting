@@ -230,14 +230,15 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         var owner = await SeedAsync();
         using var first = await SignInAsync(owner);
         Assert.Equal(JsonValueKind.Null, (await ReadAsync(await first.GetAsync(url, Token))).GetProperty("content").ValueKind);
-        await ReadAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null }));
+        // The save names the company the layouts were read in; a body without it is refused rather than guessed.
+        await ReadAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = owner.Company.Id }));
         var saved = await ReadAsync(await first.GetAsync(url, Token));
         Assert.Equal("a", saved.GetProperty("content").GetProperty("defaultId").GetString());
 
         // A save that did not read the stored layouts must not replace them.
-        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null }),
+        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = owner.Company.Id }),
             HttpStatusCode.Conflict, "inventory_print_template_changed");
-        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content = new { layouts = Array.Empty<object>() }, rowVersion = Version(saved) }),
+        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content = new { layouts = Array.Empty<object>() }, rowVersion = Version(saved), companyId = owner.Company.Id }),
             HttpStatusCode.BadRequest, "inventory_print_template_invalid");
 
         var other = await SeedAsync();
@@ -247,7 +248,7 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
         var viewer = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.UnitViewPermission);
         using var reader = await SignInAsync(viewer);
         await ReadAsync(await reader.GetAsync(url, Token));
-        await RefusedAsync(await TradeHttp.SendAsync(reader, HttpMethod.Put, url, new { content, rowVersion = (string?)null }),
+        await RefusedAsync(await TradeHttp.SendAsync(reader, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = viewer.Company.Id }),
             HttpStatusCode.Forbidden);
     }
 

@@ -16,7 +16,9 @@ public sealed class PrintTemplateRulesTests
 
 	[Fact]
 	public void Accepts_a_store_with_embedded_pictures() =>
-		Assert.True(Check(Store("data:image/png;base64,AAAA", """[{"src":"data:image/jpeg;base64,AAAA"}]""")));
+		Assert.True(Check(Store(
+			"data:image/png;base64,AAAA",
+			"""[{"id":1,"type":"image","x":10,"y":10,"w":60,"src":"data:image/jpeg;base64,AAAA"}]""")));
 
 	[Theory]
 	[InlineData("https://example.test/logo.png")]
