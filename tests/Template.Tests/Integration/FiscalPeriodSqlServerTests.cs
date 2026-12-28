@@ -153,6 +153,18 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         await transaction.CommitAsync(Token);
     });
 
+    /// <summary>
+    /// Runs one guarded UPDATE of a year the way a writer outside this system behaves: in a transaction of its own
+    /// and without the locks. The transaction is required, because APPLOCK_MODE('Transaction') outside one raises
+    /// 3918, which the guard reports as 51413 as well: a lock-free change fails closed either way.
+    /// </summary>
+    private Task WithoutLockAsync(string sql, params object[] arguments) => factory.WithDatabaseAsync(async database =>
+    {
+        await using var transaction = await database.Database.BeginTransactionAsync(Token);
+        await database.Database.ExecuteSqlRawAsync(sql, arguments, Token);
+        await transaction.CommitAsync(Token);
+    });
+
     private static async Task<int> SqlErrorAsync(Func<Task> action)
     {
         var exception = await Assert.ThrowsAnyAsync<Exception>(action);
@@ -689,15 +701,11 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         });
 
         // D-092 fills a company before its years, so the tenant the trigger compares with is the tenant of the
-        // company itself. It is read straight from the database: the model stamps the year from the same column.
+        // company itself. The model stamps the year from the same column.
         var owner = await factory.WithDatabaseAsync(database => database.Database
             .SqlQueryRaw<Guid?>("SELECT [TenantId] AS [Value] FROM [Companies] WHERE [Id] = {0}", setup.Company.Id)
             .SingleAsync(Token));
-        var definition = await factory.WithDatabaseAsync(database => database.Database
-            .SqlQueryRaw<string>("SELECT OBJECT_DEFINITION(OBJECT_ID(N'TR_FiscalPeriods_Guard')) AS [Value]")
-            .SingleAsync(Token));
-        Assert.True(owner is not null, "the seeded company owns no tenant, so nothing can be filled");
-        Assert.Contains("WHEN d.[TenantId] IS NULL", definition, StringComparison.Ordinal);
+        Assert.NotNull(owner);
 
         // A year from before the backfill (D-092) has no tenant at all. Taking the tenant away is an ownership
         // change as well, so it needs the lock.
@@ -707,34 +715,17 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         Assert.Equal(setup.Company.Id, empty.Company);
 
         // D-092: the operator manifest fills a year that has no tenant yet with the tenant of its own company.
-        var accepted = true;
-        var diagnosis = "the fill was accepted";
-        try
-        {
-            await factory.WithDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(
-                "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [owner, setup.PeriodId], Token));
-        }
-        catch (SqlException exception) when (exception.Number == FiscalPeriodLock.StatusWithoutLockError)
-        {
-            accepted = false;
-            var row = await factory.WithDatabaseAsync(database => database.Database.SqlQueryRaw<string>(
-                "SELECT CONCAT('periodTenant=', ISNULL(CONVERT(nvarchar(36), p.[TenantId]), 'null'), ' periodCompany=', CONVERT(nvarchar(36), p.[CompanyId]), ' companyTenant=', ISNULL(CONVERT(nvarchar(36), c.[TenantId]), 'null'), ' owner=', CONVERT(nvarchar(36), {1})) AS [Value] FROM [FiscalPeriods] AS p LEFT JOIN [Companies] AS c ON c.[Id] = p.[CompanyId] WHERE p.[Id] = {0}",
-                setup.PeriodId, owner).SingleAsync(Token));
-            diagnosis = $"{row} :: {definition}";
-        }
-
-        Assert.True(accepted, diagnosis);
+        // It runs in its own transaction and without these locks, exactly like its SaveChanges does.
+        await WithoutLockAsync("UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", owner, setup.PeriodId);
         var filled = await StateAsync();
         Assert.Equal(owner, filled.Tenant);
         Assert.Equal(setup.Company.Id, filled.Company);
 
         // Anything else is an ownership change: it needs the exclusive lock, like a status or a date change.
-        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
-            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = NULL WHERE [Id] = {0}",
-                [setup.PeriodId], Token))));
-        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
-            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [CompanyId] = {0} WHERE [Id] = {1}",
-                [stranger.Id, setup.PeriodId], Token))));
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() =>
+            WithoutLockAsync("UPDATE [FiscalPeriods] SET [TenantId] = NULL WHERE [Id] = {0}", setup.PeriodId)));
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() =>
+            WithoutLockAsync("UPDATE [FiscalPeriods] SET [CompanyId] = {0} WHERE [Id] = {1}", stranger.Id, setup.PeriodId)));
         var unchanged = await StateAsync();
         Assert.Equal(owner, unchanged.Tenant);
         Assert.Equal(setup.Company.Id, unchanged.Company);
