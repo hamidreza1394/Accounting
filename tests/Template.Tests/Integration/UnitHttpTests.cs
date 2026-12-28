@@ -222,6 +222,37 @@ public sealed class UnitHttpTests : IClassFixture<ModuleProbeApplicationFactory>
     }
 
     [Fact]
+    public async Task PrintTemplatesAreSharedByTheCompany_AndSavingNeedsTheEditPermission()
+    {
+        const string url = "/api/v1/inventory/units/print-templates";
+        var content = new { defaultId = "a", logo = "", layouts = new[] { new { id = "a", name = "استاندارد", doc = new { extras = Array.Empty<object>() } } } };
+
+        var owner = await SeedAsync();
+        using var first = await SignInAsync(owner);
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync(await first.GetAsync(url, Token))).GetProperty("content").ValueKind);
+        // The save names the company the layouts were read in; a body without it is refused rather than guessed.
+        await ReadAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = owner.Company.Id }));
+        var saved = await ReadAsync(await first.GetAsync(url, Token));
+        Assert.Equal("a", saved.GetProperty("content").GetProperty("defaultId").GetString());
+
+        // A save that did not read the stored layouts must not replace them.
+        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = owner.Company.Id }),
+            HttpStatusCode.Conflict, "inventory_print_template_changed");
+        await RefusedAsync(await TradeHttp.SendAsync(first, HttpMethod.Put, url, new { content = new { layouts = Array.Empty<object>() }, rowVersion = Version(saved), companyId = owner.Company.Id }),
+            HttpStatusCode.BadRequest, "inventory_print_template_invalid");
+
+        var other = await SeedAsync();
+        using var second = await SignInAsync(other);
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync(await second.GetAsync(url, Token))).GetProperty("content").ValueKind);
+
+        var viewer = await SeedAsync(FiscalPeriodStatus.Open, StorageCenterEndpoints.UnitViewPermission);
+        using var reader = await SignInAsync(viewer);
+        await ReadAsync(await reader.GetAsync(url, Token));
+        await RefusedAsync(await TradeHttp.SendAsync(reader, HttpMethod.Put, url, new { content, rowVersion = (string?)null, companyId = viewer.Company.Id }),
+            HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task OneNoteSentTwiceIsRefused()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

@@ -52,6 +52,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: false, cancellationToken);
 		var existing = await Centers(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);
 		var codes = existing.Select(x => x.Code).ToHashSet();

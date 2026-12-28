@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { UnauthenticatedError } from '@/api/client';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
 import { centersPrint } from './centersPrint';
 import { useStorageChanges } from './changes';
-import { fa } from './formModel';
+import { copiedName, fa } from './formModel';
 import { Icon, type IconName } from './icons';
 import {
   elementTypes,
   fieldKinds,
   inks,
-  loadPrintStore,
+  loadSharedPrintStore,
+  pictureAccept,
+  pictureTypes,
+  PrintContextChangedError,
   pageSize,
   printLines,
   printPages,
   printScope,
-  savePrintStore,
+  saveSharedPrintStore,
   standardDoc,
   subscribePrint,
   type ElementType,
@@ -29,6 +34,7 @@ import {
   type PrintProfile,
   type PrintLayout,
   type PrintStore,
+  type SharedPrintStore,
 } from './printModel';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import './storage.css';
@@ -37,6 +43,10 @@ import './print.css';
 export type PrintDesignerProps = {
   /** Which records are printed; centers when not given. */
   profile?: PrintProfile;
+  /** The company the layouts belong to; a save that would leave it is refused. */
+  companyId: string;
+  /** Saving the shared layouts needs the form's edit permission; viewing and printing do not. */
+  canEdit: boolean;
   companyName: string;
   periodTitle: string;
   userName: string;
@@ -55,9 +65,81 @@ const tabs = [
 type Tab = (typeof tabs)[number][0];
 const maxPicture = 300 * 1024;
 
-export function PrintDesigner({ profile = centersPrint, companyName, periodTitle, userName, storageKey, onUnauthenticated }: PrintDesignerProps) {
+/** What a failed save says: the two shared-store clashes, refused content, and otherwise the form's own errors. */
+function saveError(profile: PrintProfile, reason: unknown): string {
+  if (reason instanceof ApiError) {
+    if (reason.problemCode === 'inventory_print_template_changed') {
+      return 'کاربر دیگری قالب‌های چاپ را تغییر داده است؛ برای دیدن آن، صفحه را تازه کنید.';
+    }
+    if (reason.problemCode === 'inventory_print_template_other_company') {
+      return 'شرکت فعال عوض شده است؛ قالب‌های چاپ این شرکت برای شرکت دیگری ذخیره نمی‌شوند. صفحه را در شرکت درست باز کنید.';
+    }
+    if (reason.problemCode === 'inventory_print_template_invalid') {
+      return 'قالب‌های این صفحه با ساختار قالب سرور سازگار نیستند؛ تصویرها و چاپ‌های قدیمی را بررسی کنید.';
+    }
+  }
+  return profile.errors(reason, true)[0] ?? 'ذخیره نشد.';
+}
+
+/** Loads the company's shared layouts before the designer starts, so that nothing is edited over an unread set. */
+export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesignerProps) {
+  const [shared, setShared] = useState<SharedPrintStore | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** The company of this page changed: what is on screen belongs to another one, so it may not be printed. */
+  const [blocked, setBlocked] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { storageKey, companyId, onUnauthenticated } = props;
+  // A print request may name a layout that was saved after this tab read the company's layouts, so it reads again.
+  const wanted = useSyncExternalStore(subscribePrint, () => printScope(profile.kind).layoutId);
+  const lastWanted = useRef(wanted);
+  useEffect(() => {
+    if (lastWanted.current === wanted) return;
+    lastWanted.current = wanted;
+    if (wanted) setAttempt((n) => n + 1);
+  }, [wanted]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    loadSharedPrintStore(storageKey, profile, companyId, controller.signal).then(
+      (next) => {
+        if (controller.signal.aborted) return;
+        setBlocked(false);
+        setShared(next);
+      },
+      (reason: unknown) => {
+        if (controller.signal.aborted || (reason instanceof UnauthenticatedError && onUnauthenticated(reason))) return;
+        // A work context that moved is not an ordinary refresh failure: nothing of the old company is kept on screen.
+        setBlocked(reason instanceof PrintContextChangedError);
+        setError(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? null));
+      },
+    );
+    return () => controller.abort();
+    // The session callback is a new function on each render of the route and must not reload the layouts.
+  }, [attempt, storageKey, profile, companyId]);
+
+  // Only a first read that never arrived, or a page of another company, replaces the editor; a failed refresh keeps
+  // it and what is typed in it.
+  if (error && (!shared || blocked)) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  if (!shared) return <LoadingState label="در حال آماده‌سازی چاپ…" />;
+  return <Designer {...props} profile={profile} shared={shared} refreshError={error} onRefresh={() => setAttempt((n) => n + 1)} />;
+}
+
+function Designer({
+  profile,
+  shared,
+  companyId,
+  canEdit,
+  companyName,
+  periodTitle,
+  userName,
+  onUnauthenticated,
+  refreshError,
+  onRefresh,
+}: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore; refreshError: string | null; onRefresh: () => void }) {
   const navigate = useNavigate();
-  const [store, setStore] = useState<PrintStore>(() => loadPrintStore(storageKey, profile));
+  const [store, setStore] = useState<PrintStore>(shared.store);
+  const version = useRef(shared.rowVersion);
+  const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
   const [past, setPast] = useState<PrintDoc[]>([]);
   const [future, setFuture] = useState<PrintDoc[]>([]);
@@ -65,7 +147,23 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() => {
+    const notes: string[] = [];
+    if (shared.unshared) {
+      notes.push(
+        canEdit
+          ? 'قالب‌های این مرورگر هنوز برای شرکت ذخیره نشده‌اند؛ «ذخیرهٔ قالب» را بزنید.'
+          : 'قالب‌های این مرورگر برای شرکت ذخیره نشده‌اند و ذخیرهٔ آن‌ها مجوز ویرایش می‌خواهد.',
+      );
+    }
+    // A picture of an older template stays out of the saved layout, and the user is told which formats are kept.
+    if (shared.unreadablePictures > 0) {
+      notes.push(
+        `${fa(shared.unreadablePictures)} تصویر از قالب‌های ذخیره‌شده با فرمت پشتیبانی‌نشده بود و کنار گذاشته شد؛ فقط PNG، JPEG، GIF و WebP پذیرفته می‌شود.`,
+      );
+    }
+    return notes.join(' ');
+  });
   const [data, setData] = useState<PrintCells[] | null>(null);
   const [recordId, setRecordId] = useState<string | null>(printScope(profile.kind).recordId);
   const [card, setCard] = useState<CardData | null>(null);
@@ -75,9 +173,23 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [copies, setCopies] = useState(1);
   const [job, setJob] = useState<{ layouts: PrintLayout[]; copies: number } | null>(null);
-  // Layouts live only in this browser after «ذخیرهٔ قالب», so unsaved work is guarded like any form.
+  // Layouts reach the company only through «ذخیرهٔ قالب», so unsaved work is guarded like any form.
   const [kept, setKept] = useState(() => JSON.stringify(store));
-  useFormGuard({ dirty: JSON.stringify(store) !== kept, saving: false, title: 'طراحی چاپ' });
+  useFormGuard({ dirty: JSON.stringify(store) !== kept, saving, title: 'طراحی چاپ' });
+  // The company's layouts were read again: they are taken over only when nothing here is unsaved.
+  const loaded = useRef(shared);
+  useEffect(() => {
+    if (loaded.current === shared) return;
+    loaded.current = shared;
+    if (JSON.stringify(store) !== kept) return;
+    version.current = shared.rowVersion;
+    setStore(shared.store);
+    setKept(JSON.stringify(shared.store));
+    // The print that asked for the refresh names the layout it wants; it is there now, opened as a fresh layout so
+    // that undo cannot reach into another one.
+    const asked = printScope(profile.kind).layoutId;
+    if (asked && shared.store.layouts.some((l) => l.id === asked)) open(asked);
+  }, [shared, store, kept, profile.kind]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
   useEffect(() => {
@@ -196,6 +308,25 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
     if (id === current) open(rest[0]!.id);
   };
 
+  const saveLayouts = () => {
+    if (!canEdit) return;
+    const sent = store;
+    setSaving(true);
+    saveSharedPrintStore(profile, sent, version.current, companyId).then(
+      (next) => {
+        version.current = next;
+        setKept(JSON.stringify(sent));
+        setSaving(false);
+        setMessage('قالب‌ها برای همهٔ کاربران شرکت ذخیره شد.');
+      },
+      (reason: unknown) => {
+        setSaving(false);
+        if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
+        setMessage(saveError(profile, reason));
+      },
+    );
+  };
+
   const { width, height } = pageSize(doc);
   const { lines, records } = printLines(cells, doc);
   const sheets = printPages(lines, doc);
@@ -270,8 +401,9 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/') || file.size > maxPicture) {
-      setMessage('فقط تصویر تا ۳۰۰ کیلوبایت پذیرفته می‌شود.');
+    // The same formats the server keeps, so nothing is added that the save would refuse.
+    if (!(pictureTypes as readonly string[]).includes(file.type) || file.size > maxPicture) {
+      setMessage('فقط تصویر PNG، JPEG، GIF یا WebP تا ۳۰۰ کیلوبایت پذیرفته می‌شود.');
       return;
     }
     const reader = new FileReader();
@@ -315,6 +447,11 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
 
   return (
     <div className="sc pd">
+      {refreshError ? (
+        <Alert tone="error" action={<Button type="button" variant="outline" onClick={onRefresh}>تلاش دوباره</Button>}>
+          {refreshError}
+        </Alert>
+      ) : null}
       <header className="pd-bar">
         <button type="button" className="tb" onClick={() => navigate(profile.listRoute)}>
           ‹ فهرست
@@ -370,17 +507,14 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
           ＋
         </button>
         <span className="sep" />
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => {
-            const written = savePrintStore(storageKey, store);
-            if (written) setKept(JSON.stringify(store));
-            setMessage(written ? 'قالب‌ها در همین مرورگر ذخیره شد.' : 'ذخیره نشد؛ حافظهٔ مرورگر پر یا بسته است.');
-          }}
-        >
-          ذخیرهٔ قالب
-        </button>
+        {canEdit ? (
+          <button type="button" className="btn ghost" disabled={saving} onClick={saveLayouts}>
+            ذخیرهٔ قالب
+          </button>
+        ) : (
+          // Viewing and printing stay open for a reader; only the shared save needs the edit permission.
+          <span className="muted small">ذخیرهٔ قالب مجوز ویرایش می‌خواهد.</span>
+        )}
         <button type="button" className="btn gold" onClick={startPrint}>
           چاپ
         </button>
@@ -418,7 +552,7 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
                   <button type="button" className="btn pri grow" onClick={() => create(`چاپ جدید ${fa(store.layouts.length + 1)}`, { ...standardDoc(profile), extras: [] })}>
                     ＋ چاپ جدید
                   </button>
-                  <button type="button" className="btn grow" onClick={() => create(`${layout.name} (کپی)`, structuredClone(doc))}>
+                  <button type="button" className="btn grow" onClick={() => create(copiedName(layout.name, 100), structuredClone(doc))}>
                     کپی از همین
                   </button>
                 </div>
@@ -482,7 +616,7 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
                 </div>
                 <label className="l">
                   لوگوی شرکت
-                  <input type="file" accept="image/*" onChange={(event) => readPicture(event, (logo) => setStore((s) => ({ ...s, logo })))} />
+                  <input type="file" accept={pictureAccept} onChange={(event) => readPicture(event, (logo) => setStore((s) => ({ ...s, logo })))} />
                 </label>
               </>
             ) : null}
@@ -705,7 +839,7 @@ export function PrintDesigner({ profile = centersPrint, companyName, periodTitle
                 {element.type === 'image' ? (
                   <label className="l">
                     فایل تصویر
-                    <input type="file" accept="image/*" onChange={(event) => readPicture(event, (src) => patchElement(element.id, { src }))} />
+                    <input type="file" accept={pictureAccept} onChange={(event) => readPicture(event, (src) => patchElement(element.id, { src }))} />
                   </label>
                 ) : null}
                 <div className="xyz">

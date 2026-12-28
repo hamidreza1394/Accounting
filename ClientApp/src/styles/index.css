@@ -1195,6 +1195,10 @@
 }
 .faranou-tabbar-new:hover { border-color: #b8d4e8; background: #f4f9fd; color: #123b61; }
 .faranou-tabbar-new:focus-visible { outline: 2px solid #f0b84a; outline-offset: 2px; }
+.faranou-tabbar-bulk { flex: none; white-space: nowrap; border: 1px solid transparent; border-radius: 8px; padding: 0.25rem 0.5rem; font-size: 0.72rem; color: #47606f; }
+.faranou-tabbar-bulk:hover { border-color: #b8d4e8; background: #f4f9fd; color: #123b61; }
+.faranou-tabbar-bulk:focus-visible { outline: 2px solid #f0b84a; outline-offset: 2px; }
+@media (max-width: 640px) { .faranou-tabbar-bulk { font-size: 0.65rem; padding: 0.2rem 0.3rem; } }
 /* Sticky offset mirrors the wrapped-header breakpoints used by the sidebar. */
 @media (max-width: 1100px) {
   .faranou-tabbar { top: var(--faranou-header-height, 150px); }

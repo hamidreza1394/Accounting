@@ -242,11 +242,12 @@ export async function saveWarehouse(id: string | null, periodId: string, rowVers
 }
 
 /** A new warehouse from another one: its settings and items, never its notes, messages or identifiers. */
-export async function copyWarehouse(periodId: string, draft: WarehouseDraft, code: string, name: string): Promise<WarehouseDetail> {
-  return saveWarehouse(null, periodId, null, {
+/** A copy starts as a new, active warehouse: identifiers, notes and messages stay with the original. */
+export function copyOfWarehouse(draft: WarehouseDraft, code: string): WarehouseDraft {
+  return {
     ...draft,
     code,
-    name,
+    name: `${draft.name} (کپی)`,
     status: 'active',
     statusReason: '',
     gln: '',
@@ -255,7 +256,10 @@ export async function copyWarehouse(periodId: string, draft: WarehouseDraft, cod
     tafsiliTitle: '',
     notes: [],
     messages: [],
-  });
+    // The server leaves the source warehouse out of its own «other warehouses» list, but the copy is a new
+    // warehouse, so the source is one of the warehouses that hold these products.
+    items: draft.items.map((item) => ({ ...item, otherWarehouses: [...item.otherWarehouses, draft.name] })),
+  };
 }
 
 export async function changeWarehouseStatus(id: string, periodId: string, rowVersion: string, next: CenterStatus, reason: string): Promise<void> {
