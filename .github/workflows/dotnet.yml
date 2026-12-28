@@ -191,10 +191,13 @@ jobs:
         if: failure()
         run: |
           sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' /tmp/dotnet-test.log > /tmp/dotnet-test.clean.log
-          grep -nE '^\s*(failed|\[FAIL\])\s' /tmp/dotnet-test.clean.log | head -n 10 | while IFS= read -r line; do
-            at="${line%%:*}"
-            echo "::error title=Failure detail::$(sed -n "${at},$((at + 30))p" /tmp/dotnet-test.clean.log | tr '\n' '~' | cut -c1-6000)"
+          grep -nE '^\s*(failed|\[FAIL\])\s' /tmp/dotnet-test.clean.log | head -n 20 | while IFS= read -r line; do
+            echo "::error title=Failed test::$line"
           done
+          first="$(grep -nE '^\s*(failed|\[FAIL\])\s' /tmp/dotnet-test.clean.log | head -n 1 | cut -d: -f1)"
+          if [ -n "$first" ]; then
+            echo "::error title=First failure details::$(sed -n "${first},$((first + 40))p" /tmp/dotnet-test.clean.log | tr '\n' '~' | cut -c1-6000)"
+          fi
       - name: Verify individual TRX reports were produced
         if: success()
         run: |
