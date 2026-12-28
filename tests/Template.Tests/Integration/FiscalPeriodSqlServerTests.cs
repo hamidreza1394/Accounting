@@ -689,14 +689,15 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         });
 
         // D-092 fills a company before its years, so the tenant the trigger compares with is the tenant of the
-        // company itself. The manifest has usually filled it already; pinning it keeps this test about the guard.
-        var owner = await factory.WithDatabaseAsync(async database =>
-        {
-            var company = await database.Companies.SingleAsync(x => x.Id == setup.Company.Id);
-            company.TenantId ??= setup.TenantId;
-            await database.SaveChangesAsync();
-            return company.TenantId.Value;
-        });
+        // company itself. It is read straight from the database: the model stamps the year from the same column.
+        var owner = await factory.WithDatabaseAsync(database => database.Database
+            .SqlQueryRaw<Guid?>("SELECT [TenantId] AS [Value] FROM [Companies] WHERE [Id] = {0}", setup.Company.Id)
+            .SingleAsync(Token));
+        var definition = await factory.WithDatabaseAsync(database => database.Database
+            .SqlQueryRaw<string>("SELECT OBJECT_DEFINITION(OBJECT_ID(N'TR_FiscalPeriods_Guard')) AS [Value]")
+            .SingleAsync(Token));
+        Assert.True(owner is not null, "the seeded company owns no tenant, so nothing can be filled");
+        Assert.Contains("WHEN d.[TenantId] IS NULL", definition, StringComparison.Ordinal);
 
         // A year from before the backfill (D-092) has no tenant at all. Taking the tenant away is an ownership
         // change as well, so it needs the lock.
