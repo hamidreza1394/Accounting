@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RouteView, RouterProvider, type Route } from '../../lib/router';
 import { json, stubApi, type ApiCall } from '../../test/adminUsers';
+import { formatPersianDate } from '../../lib/date';
 import { FiscalPeriodsPage } from './FiscalPeriodsPage';
 
 const onUnauthenticated = vi.fn((): boolean => false);
@@ -74,6 +75,14 @@ describe('FiscalPeriodsPage', () => {
     await waitFor(() => expect(calls.filter((call) => call.path === listPath)).toHaveLength(2));
     expect(screen.queryByText('سال مالی «سال ۱۴۰۵» بسته شد.')).toBeNull();
     expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('says which day a new year has to start on, because the calendar may not have a hole', async () => {
+    api({ canCreate: true, canClose: false });
+    setup();
+    const hint = await screen.findByText(/فاصلهٔ خالی بعداً پر نمی‌شود/);
+    // The last stored year ends on 2027-03-20, so the next one starts on 2027-03-21.
+    expect(hint.textContent).toContain(formatPersianDate('2027-03-21'));
   });
 
   it('does not send an incomplete year', async () => {

@@ -143,10 +143,20 @@ public static class FiscalPeriodAdministrationEndpoints
         }
 
         // A new year only follows the existing ones: no overlap, and no invented history before them.
-        if (existing.Count > 0 && start <= existing.Max(x => x.EndDate))
+        var lastEnd = existing.Count > 0 ? existing.Max(x => x.EndDate) : (DateOnly?)null;
+        if (lastEnd is { } end && start <= end)
         {
             return Problem(StatusCodes.Status409Conflict, "fiscal_period_overlap",
                 "تاریخ شروع سال مالی جدید باید بعد از پایان آخرین سال مالی باشد.");
+        }
+
+        // The calendar stays unbroken: there is no edit and no delete of a year, so a year skipped now could never be
+        // inserted later, and the dates between the two would belong to no period at all.
+        if (lastEnd is { } previousEnd
+            && (previousEnd == DateOnly.MaxValue || start != previousEnd.AddDays(1)))
+        {
+            return Problem(StatusCodes.Status409Conflict, "fiscal_period_gap",
+                "سال مالی تازه باید از روز بعدِ پایان آخرین سال مالی شروع شود؛ فاصلهٔ خالی بعداً پر نمی‌شود.");
         }
 
         var tenantId = await database.Companies.AsNoTracking()

@@ -1324,9 +1324,19 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
+		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
+		// A client that lost the answer repeats the same upload id. Nothing is written then, so the answer stays the
+		// same even when the period was closed in between; a genuinely new upload still needs the open period, which
+		// the write lock below checks before anything is read.
+		if (uploadId is { } earlier
+			&& await Attachments(database, scope).AnyAsync(x => x.Id == earlier && x.CenterId == centerId, cancellationToken))
+		{
+			return TypedResults.NoContent();
+		}
+
 		// Two uploads at once must not both take the last free slot.
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
-		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
+		// The same upload id may have been committed by a request that raced this one.
 		if (uploadId is { } repeated
 			&& await Attachments(database, scope).AnyAsync(x => x.Id == repeated && x.CenterId == centerId, cancellationToken))
 		{

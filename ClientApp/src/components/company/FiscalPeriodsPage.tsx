@@ -117,6 +117,13 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
     setClosing(null);
   }
 
+  // The server keeps the calendar unbroken, so the next year starts the day after the last one ends; the field only
+  // offers dates from there, so the refusal is not the first time the user hears about it.
+  const lastEnd = data?.periods.map((period) => period.endDate).sort().at(-1);
+  const nextStart = lastEnd
+    ? new Date(Date.parse(`${lastEnd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+    : null;
+
   const columns: readonly DataTableColumn<Period>[] = [
     { key: 'title', header: 'عنوان', cell: (period) => period.title },
     { key: 'start', header: 'شروع', cell: (period) => formatPersianDate(period.startDate) },
@@ -155,7 +162,7 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
             <Input value={title} maxLength={100} autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
           </FormField>
           <FormField label="تاریخ شروع" required>
-            <JalaliDateField value={startDate} onChange={setStartDate} />
+            <JalaliDateField value={startDate} onChange={setStartDate} {...(nextStart ? { min: nextStart } : {})} />
           </FormField>
           <FormField label="تاریخ پایان" required>
             <JalaliDateField value={endDate} onChange={setEndDate} {...(startDate ? { min: startDate } : {})} />
@@ -163,6 +170,11 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
           <Button type="submit" size="lg" disabled={busy}>
             ایجاد سال مالی
           </Button>
+          {nextStart ? (
+            <p className="text-xs text-sub sm:col-span-4">
+              سال مالی تازه باید از {formatPersianDate(nextStart)} شروع شود؛ فاصلهٔ خالی بعداً پر نمی‌شود.
+            </p>
+          ) : null}
         </form>
       ) : null}
 

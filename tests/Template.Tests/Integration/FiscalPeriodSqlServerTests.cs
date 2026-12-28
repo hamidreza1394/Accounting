@@ -126,6 +126,13 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         return settings.Id;
     });
 
+    /// <summary>The settings rows of one period of the setup company, with their layers.</summary>
+    private Task<List<InventoryCodingSettings>> SettingsOfAsync(Setup setup, Guid periodId) =>
+        factory.WithDatabaseAsync(database => database.InventoryCodingSettings.AsNoTracking()
+            .Include(x => x.Layers)
+            .Where(x => x.CompanyId == setup.Company.Id && x.FiscalPeriodId == periodId)
+            .ToListAsync());
+
     /// <summary>Flips the status the way the application must: under the exclusive locks.</summary>
     private static async Task SetStatusAsync(
         Data.DatabaseContext database, Guid companyId, Guid periodId, FiscalPeriodStatus status)
@@ -379,7 +386,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         });
         using var client = await SignInAsync(setup);
 
-        var created = await ReadAsync(await CreateAsync(client, setup.Company.Id, "2040-01-01", "2040-12-31"));
+        var created = await ReadAsync(await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-03-20"));
         var newId = created.GetProperty("id").GetGuid();
         await ReadAsync(await CloseAsync(client, setup.Company.Id, setup.PeriodId));
 
@@ -416,7 +423,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
             HttpStatusCode.Conflict, "fiscal_period_overlap");
         await RefusedAsync(await CreateAsync(client, setup.Company.Id, "2041-01-01", "2040-01-01"),
             HttpStatusCode.BadRequest, "fiscal_period_invalid");
-        await RefusedAsync(await CreateAsync(viewerClient, viewer.Company.Id, "2040-01-01", "2040-12-31"),
+        await RefusedAsync(await CreateAsync(viewerClient, viewer.Company.Id, "2027-03-21", "2028-03-20"),
             HttpStatusCode.Forbidden, "permission_denied");
         await RefusedAsync(await CloseAsync(viewerClient, viewer.Company.Id, viewer.PeriodId),
             HttpStatusCode.Forbidden, "permission_denied");
@@ -509,7 +516,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         });
         using var client = await SignInAsync(setup);
 
-        var newId = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2040-01-01", "2040-12-31")))
+        var newId = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-03-20")))
             .GetProperty("id").GetGuid();
 
         var versions = await factory.WithDatabaseAsync(database => database.UnitOfMeasureVersions.AsNoTracking()
@@ -573,7 +580,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         RequireSqlServer();
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
-        var later = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2040-01-01", "2040-12-31")))
+        var later = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-03-20")))
             .GetProperty("id").GetGuid();
 
         await RefusedAsync(await CloseAsync(client, setup.Company.Id, later),
@@ -606,7 +613,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
             services.AddDbContext<Data.DatabaseContext>(options => options.AddInterceptors(new FailOnAudit()))));
         using var client = await SignInAsync(setup, host);
 
-        var create = await CreateAsync(client, setup.Company.Id, "2040-01-01", "2040-12-31");
+        var create = await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-03-20");
         var close = await CloseAsync(client, setup.Company.Id, setup.PeriodId);
 
         Assert.Equal(HttpStatusCode.InternalServerError, create.StatusCode);
@@ -616,6 +623,135 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
         Assert.Equal(1, await factory.WithDatabaseAsync(database =>
             database.InventoryCodingSettings.CountAsync(x => x.CompanyId == setup.Company.Id)));
         Assert.Equal(FiscalPeriodStatus.Open, await StatusAsync(setup.PeriodId));
+    }
+
+    [Fact]
+    public async Task ANewYearStartsTheDayAfterTheLastOne_LeapDayIncluded()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        // The seeded year ends on 2027-03-20. There is no edit and no delete of a year, so a skipped day could never
+        // be covered later: the calendar may only continue where it stopped.
+        await RefusedAsync(await CreateAsync(client, setup.Company.Id, "2027-03-22", "2028-02-28"),
+            HttpStatusCode.Conflict, "fiscal_period_gap");
+        await RefusedAsync(await CreateAsync(client, setup.Company.Id, "2028-03-01", "2029-02-28"),
+            HttpStatusCode.Conflict, "fiscal_period_gap");
+
+        await ReadAsync(await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-02-28"));
+        // 2028 is a leap year: the day after 2028-02-28 is 2028-02-29, and a year may end on it.
+        await ReadAsync(await CreateAsync(client, setup.Company.Id, "2028-02-29", "2028-12-31"));
+        await RefusedAsync(await CreateAsync(client, setup.Company.Id, "2029-01-02", "2029-12-31"),
+            HttpStatusCode.Conflict, "fiscal_period_gap");
+        await ReadAsync(await CreateAsync(client, setup.Company.Id, "2029-01-01", "2029-12-31"));
+
+        var periods = (await ReadAsync(await client.GetAsync(Url(setup.Company.Id), Token)))
+            .GetProperty("periods").EnumerateArray()
+            .Select(x => $"{x.GetProperty("startDate").GetString()}..{x.GetProperty("endDate").GetString()}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(
+            [
+                "2026-03-21..2027-03-20",
+                "2027-03-21..2028-02-28",
+                "2028-02-29..2028-12-31",
+                "2029-01-01..2029-12-31",
+            ],
+            periods);
+    }
+
+    [Fact]
+    public async Task TheOwnershipOfAYearCannotChangeWithoutItsLock_ButTheD092ManifestFillsAnEmptyTenant()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+        var otherTenant = Guid.NewGuid();
+        Task<Guid?> TenantAsync() => factory.WithDatabaseAsync(database => database.FiscalPeriods.AsNoTracking()
+            .Where(x => x.Id == setup.PeriodId).Select(x => x.TenantId).SingleAsync());
+        Assert.Null(await TenantAsync());
+
+        // D-092: the operator manifest fills a year that has no tenant yet with the tenant of its own company.
+        await factory.WithDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(
+            "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [setup.TenantId, setup.PeriodId], Token));
+        Assert.Equal(setup.TenantId, await TenantAsync());
+
+        // Anything else is an ownership change: it needs the exclusive lock, like a status or a date change.
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
+            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}",
+                [otherTenant, setup.PeriodId], Token))));
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
+            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [TenantId] = NULL WHERE [Id] = {0}",
+                [setup.PeriodId], Token))));
+        Assert.Equal(FiscalPeriodLock.StatusWithoutLockError, await SqlErrorAsync(() => factory.WithDatabaseAsync(database =>
+            database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [CompanyId] = {0} WHERE [Id] = {1}",
+                [Guid.NewGuid(), setup.PeriodId], Token))));
+
+        Assert.Equal(setup.TenantId, await TenantAsync());
+
+        // With the lock held the same change goes through: the guard orders the change, it does not forbid it.
+        using var scope = factory.Services.CreateScope();
+        var locked = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+        await using var transaction = await locked.Database.BeginTransactionAsync(Token);
+        await FiscalPeriodLock.LockCompanyAsync(locked, setup.Company.Id, Token);
+        await FiscalPeriodLock.LockPeriodsAsync(locked, [setup.PeriodId], Token);
+        await locked.Database.ExecuteSqlRawAsync(
+            "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [otherTenant, setup.PeriodId], Token);
+        await transaction.CommitAsync(Token);
+        Assert.Equal(otherTenant, await TenantAsync());
+    }
+
+    [Fact]
+    public async Task AYearClosedWithoutItsOwnSettings_KeepsTheCopyItInherited()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        // The first year has no settings of its own yet, so the new year starts without a copy of them.
+        var newId = (await ReadAsync(await CreateAsync(client, setup.Company.Id, "2027-03-21", "2028-03-20")))
+            .GetProperty("id").GetGuid();
+        Assert.Empty(await SettingsOfAsync(setup, newId));
+
+        // Settings saved for the first year while it is still open are what the second year shows by inheritance.
+        var sourceId = await AddSettingsAsync(setup, setup.PeriodId);
+        await factory.WithDatabaseAsync(async database =>
+        {
+            database.Set<InventoryCodingLayer>().Add(new InventoryCodingLayer
+            {
+                TenantId = setup.TenantId,
+                CompanyId = setup.Company.Id,
+                SettingsId = sourceId,
+                Title = "گروه",
+            });
+            await database.SaveChangesAsync();
+        });
+
+        await ReadAsync(await CloseAsync(client, setup.Company.Id, setup.PeriodId));
+        await ReadAsync(await CloseAsync(client, setup.Company.Id, newId));
+
+        // Closing wrote what the second year showed as its own data, so the closed year no longer depends on anything.
+        var copy = Assert.Single(await SettingsOfAsync(setup, newId));
+        Assert.Equal("گروه", Assert.Single(copy.Layers).Title);
+
+        // The first year keeps exactly what it had, and the two rows are independent.
+        var source = Assert.Single(await SettingsOfAsync(setup, setup.PeriodId));
+        Assert.Equal("گروه", Assert.Single(source.Layers).Title);
+        Assert.NotEqual(Assert.Single(source.Layers).Id, Assert.Single(copy.Layers).Id);
+    }
+
+    [Fact]
+    public async Task TheFirstYearWithoutAnySettingsClosesWithoutInventingOne()
+    {
+        RequireSqlServer();
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+
+        await ReadAsync(await CloseAsync(client, setup.Company.Id, setup.PeriodId));
+
+        Assert.Equal(FiscalPeriodStatus.Closed, await StatusAsync(setup.PeriodId));
+        // Nothing was shown by inheritance, so nothing is frozen; the page still answers with the defaults.
+        Assert.Empty(await SettingsOfAsync(setup, setup.PeriodId));
     }
 
     [Fact]
