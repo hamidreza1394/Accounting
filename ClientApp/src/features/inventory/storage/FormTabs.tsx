@@ -354,6 +354,34 @@ export function TafsiliTab({ draft, change, parents, enabled, setEnabled }: Draf
 }
 
 /** The related detail accounts. Farano has no detail-account register yet, so the list stays empty. */
+/** The warehouses that use this center, as last read from the server (not the unsaved draft). */
+export function RelatedWarehouses({ warehouses, onOpen }: { warehouses: { id: string; code: string; name: string }[]; onOpen: (id: string) => void }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-xs font-bold">انبارهای مرتبط</h3>
+      <GridTable
+        label="انبارهای مرتبط"
+        empty="هیچ انباری به این مرکز وصل نیست."
+        rows={warehouses}
+        rowKey={(row) => row.id}
+        columns={[
+          { head: 'کد انبار', width: 'w-32', cell: (row) => <bdi dir="ltr">{row.code}</bdi> },
+          { head: 'نام انبار', width: '', cell: (row) => row.name },
+          {
+            head: 'عملیات',
+            width: 'w-28',
+            cell: (row) => (
+              <button type="button" className="btn" aria-label={`باز کردن انبار ${row.name}`} onClick={() => onOpen(row.id)}>
+                باز کردن
+              </button>
+            ),
+          },
+        ]}
+      />
+    </section>
+  );
+}
+
 export function LinksTab() {
   return (
     <div className="flex flex-col gap-3">

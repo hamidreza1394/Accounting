@@ -369,6 +369,16 @@ describe('StorageCenterForm', () => {
     expect(((await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement).readOnly).toBe(true);
   });
 
+  it('lists the warehouses of the saved center under the related processes', async () => {
+    stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers/c1': { status: 200, body: detail({ warehouseIds: ['w1'] }) } });
+    form('c1');
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'فرآیندهای مرتبط' }));
+    const table = screen.getByRole('table', { name: 'انبارهای مرتبط' });
+    expect(within(table).getByText('انبار مواد')).toBeTruthy();
+    expect(within(table).getByRole('button', { name: 'باز کردن انبار انبار مواد' })).toBeTruthy();
+  });
+
   it('warns about a concurrent edit instead of overwriting it', async () => {
     stubApi({
       ...routes,
