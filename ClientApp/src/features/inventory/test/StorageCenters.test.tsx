@@ -12,6 +12,8 @@ import { StorageCenterForm } from '../storage/StorageCenterForm';
 import { StorageCentersPage } from '../storage/StorageCentersPage';
 import { PrintDesigner } from '../storage/PrintDesigner';
 import { code128, qrCode } from '../storage/codes';
+import { contextChangedMessage } from '../storage/api';
+import { copiedName } from '../storage/formModel';
 
 const region = (id: string, parentId: string | null, name: string, type: string) => ({
   id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
@@ -116,6 +118,19 @@ describe('codes', () => {
   });
 });
 
+describe('copiedName', () => {
+  it('keeps «کپی» inside the server limit and never splits a surrogate pair', () => {
+    const long = 'م'.repeat(200);
+    expect(copiedName(long, 200)).toHaveLength(200);
+    expect(copiedName(long, 200).endsWith(' (کپی)')).toBe(true);
+
+    const emoji = `${'م'.repeat(195)}😀`;
+    // The half cut by the limit is dropped, so the stored title stays a valid string.
+    expect(copiedName(emoji, 200).endsWith(' (کپی)')).toBe(true);
+    expect(copiedName(emoji, 200)).not.toContain('\uD83D (کپی)');
+  });
+});
+
 describe('StorageCentersPage', () => {
   const page = async (props: Partial<Parameters<typeof StorageCentersPage>[0]> = {}) => {
     const api = stubApi({
@@ -124,7 +139,7 @@ describe('StorageCentersPage', () => {
       'POST /api/v1/inventory/storage-centers/c1/status': { status: 200, body: {} },
       'POST /api/v1/inventory/storage-centers/c2/delete': { status: 409, body: { detail: 'storage_center_in_use' } },
     });
-    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} {...props} />);
+    inRouter(<StorageCentersPage companyId="c1" canCreate canDeactivate canDelete onUnauthenticated={() => true} {...props} />);
     await screen.findByRole('table');
     return api;
   };
@@ -203,7 +218,7 @@ describe('StorageCentersPage', () => {
 
   it('offers no write in a closed period and hides status and delete without permission', async () => {
     stubApi({ ...routes, 'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, allowsWrites: false } } });
-    inRouter(<StorageCentersPage canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
+    inRouter(<StorageCentersPage companyId="c1" canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
     await screen.findByRole('table');
     expect(screen.getByRole('button', { name: 'جدید' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'عملیات مرکز تهران' }));
@@ -226,10 +241,20 @@ describe('PrintDesigner', () => {
     api = stubApi({
       ...routes,
       'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
-      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: null } },
-      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { content: null, rowVersion: 'AAAAAAAAB9E=' } },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: null } },
+      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: 'AAAAAAAAB9E=' } },
     });
-    inRouter(<PrintDesigner companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:list" onUnauthenticated={() => true} />);
+    inRouter(
+      <PrintDesigner
+        companyId="c1"
+        canEdit
+        companyName="شرکت آزمون"
+        periodTitle="۱۴۰۵"
+        userName="کاربر آزمون"
+        storageKey="test:list"
+        onUnauthenticated={() => true}
+      />,
+    );
     await screen.findByRole('heading', { name: 'طراحی چاپ' });
   };
   afterEach(() => window.localStorage.clear());
@@ -249,6 +274,104 @@ describe('PrintDesigner', () => {
     await screen.findByText('قالب‌ها برای همهٔ کاربران شرکت ذخیره شد.');
     const put = api.mock.calls.find(([, init]) => init?.method === 'PUT')!;
     expect(String(put[1]!.body)).toContain('متن دلخواه');
+  });
+
+  it('offers no shared save to a reader, while previewing and printing stay open', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: null } },
+    });
+    inRouter(
+      <PrintDesigner
+        companyId="c1"
+        canEdit={false}
+        companyName="شرکت آزمون"
+        periodTitle="۱۴۰۵"
+        userName="کاربر آزمون"
+        storageKey="test:list"
+        onUnauthenticated={() => true}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'طراحی چاپ' });
+    expect(screen.queryByRole('button', { name: 'ذخیرهٔ قالب' })).toBeNull();
+    expect(screen.getByText('ذخیرهٔ قالب مجوز ویرایش می‌خواهد.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'چاپ' })).toBeTruthy();
+  });
+
+  it('refuses layouts that answer for another company instead of drawing them', async () => {
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'other', content: null, rowVersion: null } },
+    });
+    inRouter(
+      <PrintDesigner
+        companyId="c1"
+        canEdit
+        companyName="شرکت آزمون"
+        periodTitle="۱۴۰۵"
+        userName="کاربر آزمون"
+        storageKey="test:list"
+        onUnauthenticated={() => true}
+      />,
+    );
+    expect(await screen.findByText(/شرکت فعال تغییر کرده است/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'طراحی چاپ' })).toBeNull();
+  });
+
+  it('reads a broken browser template without breaking, and saves only what the server keeps', async () => {
+    window.localStorage.setItem(
+      'test:list:print',
+      JSON.stringify({
+        defaultId: 'a',
+        logo: 'data:image/svg+xml;base64,AAAA',
+        layouts: [
+          {
+            id: 'a',
+            name: 'چاپ قدیمی',
+            doc: {
+              title: 'چاپ قدیمی',
+              extras: [
+                { id: 1, type: { toString: null }, x: 10, y: 10, w: 100 },
+                { id: 2, type: 'text', text: 'متن سالم', x: 20, y: 20, w: 120 },
+                { id: 3, type: 'image', src: 'data:image/bmp;base64,AAAA', x: 30, y: 30, w: 60 },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: null } },
+      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: 'AAAAAAAAB9E=' } },
+    });
+    inRouter(
+      <PrintDesigner
+        companyId="c1"
+        canEdit
+        companyName="شرکت آزمون"
+        periodTitle="۱۴۰۵"
+        userName="کاربر آزمون"
+        storageKey="test:list"
+        onUnauthenticated={() => true}
+      />,
+    );
+
+    // The stored element of an unknown type and the two pictures of an unsupported format are left out, not thrown on.
+    await screen.findByRole('heading', { name: 'طراحی چاپ' });
+    expect(screen.getByText(/کنار گذاشته شد/)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ قالب' }));
+    await waitFor(() => expect(api.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
+    const put = sent(api, 'PUT')[0] as { companyId: string; content: { logo: string; layouts: { doc: { extras: { type: string; src?: string }[] } }[] } };
+    expect(put.companyId).toBe('c1');
+    expect(put.content.logo).toBe('');
+    const extras = put.content.layouts[0]!.doc.extras;
+    expect(extras.map((element) => element.type)).toEqual(['text', 'image']);
+    expect(extras.every((element) => element.src === undefined)).toBe(true);
   });
 
   it('manages several layouts and prints the chosen ones', async () => {
@@ -292,6 +415,48 @@ describe('StorageCenterForm', () => {
     await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
     // The suggestion was not touched, so the server picks the code; the answer of this mock is '01', as suggested.
     expect(sent(api, 'POST')[0]).toMatchObject({ periodId: 'p1', rowVersion: null, code: '', name: 'مرکز تهران', regionId: 'r2', warehouseIds: [], status: 'active' });
+  });
+
+  it('sends a code the user typed, even when it is the suggested one', async () => {
+    const api = stubApi({
+      ...routes,
+      'POST /api/v1/inventory/storage-centers': { status: 200, body: detail() },
+    });
+    const user = userEvent.setup();
+    form(null);
+
+    const code = (await screen.findByRole('textbox', { name: 'کد' })) as HTMLInputElement;
+    expect(code.value).toBe('01');
+    await user.clear(code);
+    await user.type(code, '01');
+    await user.type(screen.getByRole('textbox', { name: 'نام' }), 'مرکز تهران');
+    await user.click(screen.getByRole('combobox', { name: 'بخش' }));
+    await user.click(screen.getByRole('option', { name: 'تهران' }));
+    await user.type(screen.getByRole('textbox', { name: 'تلفن' }), '021-88123456');
+    await user.type(screen.getByRole('textbox', { name: 'آدرس' }), 'خیابان آزمون');
+    await user.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // The user asked for this code, so a suggestion refresh must not send it as «automatic» (an empty code).
+    await waitFor(() => expect(sent(api, 'POST')).toHaveLength(1));
+    expect(sent(api, 'POST')[0]).toMatchObject({ code: '01' });
+  });
+
+  it('refuses a copy whose source is in another period', async () => {
+    const address = window.location.href;
+    window.history.pushState(null, '', '/app/inventory/storage-centers/new?from=c2');
+    try {
+      stubApi({
+        ...routes,
+        'GET /api/v1/inventory/storage-centers/c2': { status: 200, body: detail({ id: 'c2', periodId: 'p2' }) },
+      });
+      form(null);
+
+      expect(await screen.findByText(contextChangedMessage)).toBeTruthy();
+      expect(screen.queryByRole('textbox', { name: 'نام' })).toBeNull();
+    } finally {
+      // The next test renders a form at the address it expects.
+      window.history.pushState(null, '', address);
+    }
   });
 
   it('keeps a warehouse of another center closed and pairs a dock with a linked one', async () => {

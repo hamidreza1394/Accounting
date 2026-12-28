@@ -14,6 +14,9 @@ import {
   fieldKinds,
   inks,
   loadSharedPrintStore,
+  pictureAccept,
+  pictureTypes,
+  PrintContextChangedError,
   pageSize,
   printLines,
   printPages,
@@ -38,6 +41,10 @@ import './print.css';
 export type PrintDesignerProps = {
   /** Which records are printed; centers when not given. */
   profile?: PrintProfile;
+  /** The company the layouts belong to; a save that would leave it is refused. */
+  companyId: string;
+  /** Saving the shared layouts needs the form's edit permission; viewing and printing do not. */
+  canEdit: boolean;
   companyName: string;
   periodTitle: string;
   userName: string;
@@ -56,32 +63,48 @@ const tabs = [
 type Tab = (typeof tabs)[number][0];
 const maxPicture = 300 * 1024;
 
+/** What a failed save says: the two shared-store clashes, refused content, and otherwise the form's own errors. */
+function saveError(profile: PrintProfile, reason: unknown): string {
+  if (reason instanceof ApiError) {
+    if (reason.problemCode === 'inventory_print_template_changed') {
+      return 'کاربر دیگری قالب‌های چاپ را تغییر داده است؛ برای دیدن آن، صفحه را تازه کنید.';
+    }
+    if (reason.problemCode === 'inventory_print_template_other_company') {
+      return 'شرکت فعال عوض شده است؛ قالب‌های چاپ این شرکت برای شرکت دیگری ذخیره نمی‌شوند. صفحه را در شرکت درست باز کنید.';
+    }
+    if (reason.problemCode === 'inventory_print_template_invalid') {
+      return 'قالب‌های این صفحه با ساختار قالب سرور سازگار نیستند؛ تصویرها و چاپ‌های قدیمی را بررسی کنید.';
+    }
+  }
+  return profile.errors(reason, true)[0] ?? 'ذخیره نشد.';
+}
+
 /** Loads the company's shared layouts before the designer starts, so that nothing is edited over an unread set. */
 export function PrintDesigner({ profile = centersPrint, ...props }: PrintDesignerProps) {
   const [shared, setShared] = useState<SharedPrintStore | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const { storageKey, onUnauthenticated } = props;
+  const { storageKey, companyId, onUnauthenticated } = props;
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
-    loadSharedPrintStore(storageKey, profile, controller.signal).then(
+    loadSharedPrintStore(storageKey, profile, companyId, controller.signal).then(
       (next) => !controller.signal.aborted && setShared(next),
       (reason: unknown) => {
         if (controller.signal.aborted || (reason instanceof UnauthenticatedError && onUnauthenticated(reason))) return;
-        setError(profile.errors(reason, false)[0] ?? null);
+        setError(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? null));
       },
     );
     return () => controller.abort();
     // The session callback is a new function on each render of the route and must not reload the layouts.
-  }, [attempt, storageKey, profile]);
+  }, [attempt, storageKey, profile, companyId]);
 
   if (error) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!shared) return <LoadingState label="در حال آماده‌سازی چاپ…" />;
   return <Designer {...props} profile={profile} shared={shared} />;
 }
 
-function Designer({ profile, shared, companyName, periodTitle, userName, onUnauthenticated }: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore }) {
+function Designer({ profile, shared, companyId, canEdit, companyName, periodTitle, userName, onUnauthenticated }: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore }) {
   const navigate = useNavigate();
   const [store, setStore] = useState<PrintStore>(shared.store);
   const version = useRef(shared.rowVersion);
@@ -93,7 +116,23 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
-  const [message, setMessage] = useState(shared.unshared ? 'قالب‌های این مرورگر هنوز برای شرکت ذخیره نشده‌اند؛ «ذخیرهٔ قالب» را بزنید.' : '');
+  const [message, setMessage] = useState(() => {
+    const notes: string[] = [];
+    if (shared.unshared) {
+      notes.push(
+        canEdit
+          ? 'قالب‌های این مرورگر هنوز برای شرکت ذخیره نشده‌اند؛ «ذخیرهٔ قالب» را بزنید.'
+          : 'قالب‌های این مرورگر برای شرکت ذخیره نشده‌اند و ذخیرهٔ آن‌ها مجوز ویرایش می‌خواهد.',
+      );
+    }
+    // A picture of an older template stays out of the saved layout, and the user is told which formats are kept.
+    if (shared.unreadablePictures > 0) {
+      notes.push(
+        `${fa(shared.unreadablePictures)} تصویر از قالب‌های ذخیره‌شده با فرمت پشتیبانی‌نشده بود و کنار گذاشته شد؛ فقط PNG، JPEG، GIF و WebP پذیرفته می‌شود.`,
+      );
+    }
+    return notes.join(' ');
+  });
   const [data, setData] = useState<PrintCells[] | null>(null);
   const [recordId, setRecordId] = useState<string | null>(printScope(profile.kind).recordId);
   const [card, setCard] = useState<CardData | null>(null);
@@ -225,9 +264,10 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
   };
 
   const saveLayouts = () => {
+    if (!canEdit) return;
     const sent = store;
     setSaving(true);
-    saveSharedPrintStore(profile, sent, version.current).then(
+    saveSharedPrintStore(profile, sent, version.current, companyId).then(
       (next) => {
         version.current = next;
         setKept(JSON.stringify(sent));
@@ -237,11 +277,7 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
       (reason: unknown) => {
         setSaving(false);
         if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
-        setMessage(
-          reason instanceof ApiError && reason.problemCode === 'inventory_print_template_changed'
-            ? 'کاربر دیگری قالب‌های چاپ را تغییر داده است؛ برای دیدن آن، صفحه را تازه کنید.'
-            : (profile.errors(reason, true)[0] ?? 'ذخیره نشد.'),
-        );
+        setMessage(saveError(profile, reason));
       },
     );
   };
@@ -320,8 +356,9 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/') || file.size > maxPicture) {
-      setMessage('فقط تصویر تا ۳۰۰ کیلوبایت پذیرفته می‌شود.');
+    // The same formats the server keeps, so nothing is added that the save would refuse.
+    if (!(pictureTypes as readonly string[]).includes(file.type) || file.size > maxPicture) {
+      setMessage('فقط تصویر PNG، JPEG، GIF یا WebP تا ۳۰۰ کیلوبایت پذیرفته می‌شود.');
       return;
     }
     const reader = new FileReader();
@@ -420,9 +457,14 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
           ＋
         </button>
         <span className="sep" />
-        <button type="button" className="btn ghost" disabled={saving} onClick={saveLayouts}>
-          ذخیرهٔ قالب
-        </button>
+        {canEdit ? (
+          <button type="button" className="btn ghost" disabled={saving} onClick={saveLayouts}>
+            ذخیرهٔ قالب
+          </button>
+        ) : (
+          // Viewing and printing stay open for a reader; only the shared save needs the edit permission.
+          <span className="muted small">ذخیرهٔ قالب مجوز ویرایش می‌خواهد.</span>
+        )}
         <button type="button" className="btn gold" onClick={startPrint}>
           چاپ
         </button>
@@ -524,7 +566,7 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
                 </div>
                 <label className="l">
                   لوگوی شرکت
-                  <input type="file" accept="image/*" onChange={(event) => readPicture(event, (logo) => setStore((s) => ({ ...s, logo })))} />
+                  <input type="file" accept={pictureAccept} onChange={(event) => readPicture(event, (logo) => setStore((s) => ({ ...s, logo })))} />
                 </label>
               </>
             ) : null}
@@ -747,7 +789,7 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
                 {element.type === 'image' ? (
                   <label className="l">
                     فایل تصویر
-                    <input type="file" accept="image/*" onChange={(event) => readPicture(event, (src) => patchElement(element.id, { src }))} />
+                    <input type="file" accept={pictureAccept} onChange={(event) => readPicture(event, (src) => patchElement(element.id, { src }))} />
                   </label>
                 ) : null}
                 <div className="xyz">

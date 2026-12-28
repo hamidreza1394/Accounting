@@ -49,7 +49,7 @@ describe('WarehousesPage', () => {
       'GET /api/v1/inventory/warehouses': { status: 200, body: list },
       'GET /api/v1/inventory/warehouses/options': { status: 200, body: options },
     });
-    inRouter(<WarehousesPage {...rights} />);
+    inRouter(<WarehousesPage companyId="c1" {...rights} />);
     await screen.findByRole('table');
   };
 
@@ -776,7 +776,7 @@ describe('exporting a long filtered list', () => {
     });
     const addresses: string[] = [];
     const user = userEvent.setup();
-    inRouter(<WarehousesPage {...rights} />);
+    inRouter(<WarehousesPage companyId="c1" {...rights} />);
     await screen.findByRole('table');
 
     await user.type(screen.getByLabelText('جستجوی سریع'), 'انبار ');
@@ -796,7 +796,7 @@ describe('exporting a long filtered list', () => {
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       addresses.push(this.getAttribute('href') ?? '');
     });
-    inRouter(<WarehousesPage {...rights} />);
+    inRouter(<WarehousesPage companyId="c1" {...rights} />);
     await screen.findByRole('table');
 
     press('KeyX', { altKey: true });

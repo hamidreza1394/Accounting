@@ -89,7 +89,7 @@ function useUnitRoute() {
 
 function UnitsRoute() {
   const { contextKey, ...props } = useUnitRoute();
-  return <LazyUnitsPage key={contextKey} storageKey={`farano.units:${contextKey.split(':')[0]}`} {...props} />;
+  return <LazyUnitsPage key={contextKey} companyId={contextKey.split(':')[0]!} storageKey={`farano.units:${contextKey.split(':')[0]}`} {...props} />;
 }
 
 function NewUnitRoute() {
@@ -110,6 +110,8 @@ function UnitPrintRoute() {
     <LazyPrintDesigner
       key={contextKey}
       profile={unitsPrint}
+      companyId={data!.context.company.id}
+      canEdit={can(data!.access, 'inventory.units.edit', data!.context.company.id)}
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}
@@ -127,7 +129,7 @@ function useCanAddWarehouse() {
 
 function WarehousesRoute() {
   const { contextKey, ...props } = useWarehouseRoute();
-  return <LazyWarehousesPage key={contextKey} storageKey={`farano.warehouses:${contextKey.split(':')[0]}`} {...props} />;
+  return <LazyWarehousesPage key={contextKey} companyId={contextKey.split(':')[0]!} storageKey={`farano.warehouses:${contextKey.split(':')[0]}`} {...props} />;
 }
 
 function NewWarehouseRoute() {
@@ -148,6 +150,8 @@ function WarehousePrintRoute() {
     <LazyPrintDesigner
       key={contextKey}
       profile={warehousesPrint}
+      companyId={data!.context.company.id}
+      canEdit={can(data!.access, 'inventory.warehouses.edit', data!.context.company.id)}
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}
@@ -160,7 +164,7 @@ function WarehousePrintRoute() {
 function StorageCentersRoute() {
   const route = useStorageRoute();
   const { contextKey, ...props } = route;
-  return <LazyStorageCentersPage key={contextKey} storageKey={`farano.storageCenters:${contextKey.split(':')[0]}`} {...props} />;
+  return <LazyStorageCentersPage key={contextKey} companyId={contextKey.split(':')[0]!} storageKey={`farano.storageCenters:${contextKey.split(':')[0]}`} {...props} />;
 }
 
 function NewStorageCenterRoute() {
@@ -183,6 +187,8 @@ function PrintRoute() {
     <LazyPrintDesigner
       key={contextKey}
       profile={centersPrint}
+      companyId={data!.context.company.id}
+      canEdit={can(data!.access, 'inventory.storage-centers.edit', data!.context.company.id)}
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { fa } from './formModel';
 
 export type StaleField<T> = [key: keyof T & string, label: string, show?: (value: unknown) => string];
 
@@ -11,6 +12,34 @@ const plain = (value: unknown): string => {
 
 /** Rows carry a key made on the client, which says nothing about their content. */
 const content = (value: unknown) => JSON.stringify(value, (name, part: unknown) => (name === 'key' ? undefined : part));
+
+/** The first field of a row whose value differs, with both values; a changed row is named, not just counted. */
+function rowChange(own: unknown, stored: unknown): string | null {
+  if (typeof own !== 'object' || own === null || typeof stored !== 'object' || stored === null) {
+    return `${plain(own)} ← ${plain(stored)}`;
+  }
+  const mine = own as Record<string, unknown>;
+  const theirs = stored as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+    if (key === 'key' || content(mine[key]) === content(theirs[key])) continue;
+    return `${key}: ${plain(mine[key])} ← ${plain(theirs[key])}`;
+  }
+  return null;
+}
+
+/** Which rows of two lists differ, and how; an equal length alone says nothing about equal contents. */
+function rowDifferences(own: unknown, stored: unknown): string[] {
+  if (!Array.isArray(own) || !Array.isArray(stored)) return [];
+  const lines: string[] = [];
+  for (let index = 0; index < Math.max(own.length, stored.length) && lines.length < 3; index += 1) {
+    const mine = own[index];
+    const theirs = stored[index];
+    if (content(mine) === content(theirs)) continue;
+    const change = rowChange(mine, theirs);
+    lines.push(`ردیف ${fa(index + 1)}${change ? ` — ${change}` : ''}`);
+  }
+  return lines;
+}
 
 /**
  * After a save lost to another user's change: what differs between the form and the stored record, read without
@@ -54,12 +83,22 @@ export function StaleChanges<T extends object>({ mine, load, fields }: { mine: T
             {rows.map(([key, label, show = plain]) => {
               const own = show(mine[key]);
               const stored = show(theirs[key]);
+              // Lists of the same length can still differ in their rows, so the rows themselves are named.
+              const rowsChanged = own === stored ? rowDifferences(mine[key], theirs[key]) : [];
               return (
                 <tr key={key}>
                   <th scope="row">{label}</th>
                   <td>{own}</td>
-                  {/* Lists of the same length can still differ in their rows. */}
-                  <td>{own === stored ? `${stored} (محتوا تغییر کرده)` : stored}</td>
+                  <td>
+                    {own === stored ? `${stored} (محتوا تغییر کرده)` : stored}
+                    {rowsChanged.length > 0 ? (
+                      <ul className="stale-rows">
+                        {rowsChanged.map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </td>
                 </tr>
               );
             })}
