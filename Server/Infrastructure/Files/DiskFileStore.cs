@@ -12,6 +12,7 @@ public sealed class DiskFileStore : IFileStore
 	private const string TemporaryFolder = ".tmp";
 	private const string ReportsFolder = "reports";
 	private readonly string _root;
+	private readonly bool _insideApplication;
 
 	public DiskFileStore(IConfiguration configuration)
 	{
@@ -26,6 +27,11 @@ public sealed class DiskFileStore : IFileStore
 		}
 
 		_root = Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
+		// An update replaces the installation folder, so files kept inside it would be left behind.
+		var application = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+		var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+		_insideApplication = string.Equals(Path.TrimEndingDirectorySeparator(_root), application, comparison)
+			|| _root.StartsWith(application + Path.DirectorySeparatorChar, comparison);
 	}
 
 	public async Task<string> SaveAsync(Guid tenantId, Guid companyId, Guid fileId, DateTime utcNow,
@@ -33,6 +39,12 @@ public sealed class DiskFileStore : IFileStore
 	{
 		var relative = string.Create(System.Globalization.CultureInfo.InvariantCulture,
 			$"{tenantId:N}/{companyId:N}/{utcNow:yyyy}/{utcNow:MM}/{fileId:N}");
+		if (_insideApplication)
+		{
+			throw new FileStoreUnavailableException(new InvalidOperationException(
+				$"{RootSetting} must be outside the installation folder."));
+		}
+
 		var target = Resolve(relative);
 		var temporary = Path.Combine(_root, TemporaryFolder, $"{fileId:N}.{Guid.NewGuid():N}");
 		try
@@ -103,6 +115,11 @@ public sealed class DiskFileStore : IFileStore
 
 	public FileStoreStatus Status()
 	{
+		if (_insideApplication)
+		{
+			return new FileStoreStatus(_root, false, null);
+		}
+
 		try
 		{
 			Directory.CreateDirectory(_root);

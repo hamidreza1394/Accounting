@@ -48,7 +48,7 @@ public sealed class FileTransferService(FileService files, IFileStore store, Tim
 				break;
 			}
 
-			var (status, reason) = closedIds.Contains(row.Id)
+			var (status, reason) = row.Kind == UnitKind && closedIds.Contains(row.Id)
 				? (TransferStatus.Skipped, "دورهٔ مالی بسته است؛ فایل در دیتابیس می‌ماند و از همان‌جا خوانده می‌شود.")
 				: await MoveAsync(database, row, cancellationToken);
 			database.ChangeTracker.Clear();

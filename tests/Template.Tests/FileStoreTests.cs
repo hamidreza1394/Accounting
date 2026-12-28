@@ -37,6 +37,18 @@ public sealed class FileStoreTests : IDisposable
         Assert.Equal(path, Assert.Single(store.Enumerate()).RelativePath);
     }
 
+    [Fact]
+    public async Task AFolderInsideTheInstallationIsRefused_BecauseAnUpdateWouldLeaveItBehind()
+    {
+        var inside = Path.Combine(AppContext.BaseDirectory, "stored-files");
+        var store = Store(inside);
+
+        Assert.False(store.Status().Available);
+        await Assert.ThrowsAsync<FileStoreUnavailableException>(() =>
+            store.SaveAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, new byte[] { 1 }, Token));
+        Assert.False(Directory.Exists(inside));
+    }
+
     [Theory]
     [InlineData("../outside")]
     [InlineData("a/../../outside")]
