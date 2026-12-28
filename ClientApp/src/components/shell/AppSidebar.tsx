@@ -19,6 +19,7 @@ import {
   Gem,
   Handshake,
   Package,
+  HardDrive,
   Headphones,
   KeyRound,
   LayoutDashboard,
@@ -240,6 +241,7 @@ export const navigation: NavEntry[] = [
       children: [
         { label: 'مدیریت کاربران', icon: Users, to: '/admin/users', glyph: 'users' },
         { label: 'مجوزهای دسترسی', icon: LockKeyhole, to: '/admin/access', glyph: 'key' },
+        { label: 'ذخیره‌سازی فایل‌ها', icon: HardDrive, to: '/admin/file-storage', glyph: 'settings' },
         { label: 'واحدهای سازمانی', icon: Building2, to: '/hr/org/units', glyph: 'unit', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
         { label: 'سمت‌های سازمانی', icon: BriefcaseBusiness, to: '/hr/org/positions', glyph: 'pos', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
         { label: 'سال‌های مالی', icon: CalendarRange, to: '/company/fiscal-periods', glyph: 'settings', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
@@ -477,6 +479,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/admin/access':
         case '/admin/roles':
           return canAccess('admin.roles.view');
+        case '/admin/file-storage':
+          return isInstallationAdministrator(access);
         case '/admin/permissions':
           return canAccess('admin.permissions.view');
         case '/admin/security/audit':

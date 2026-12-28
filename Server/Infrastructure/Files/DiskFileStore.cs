@@ -16,9 +16,16 @@ public sealed class DiskFileStore : IFileStore
 	public DiskFileStore(IConfiguration configuration)
 	{
 		var configured = configuration[RootSetting];
-		_root = Path.GetFullPath(string.IsNullOrWhiteSpace(configured)
-			? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer", "Files")
-			: Environment.ExpandEnvironmentVariables(configured));
+		if (string.IsNullOrWhiteSpace(configured))
+		{
+			// Beside the installation's other data (the folder the installer protects), else the ProgramData default.
+			var data = configuration[Infrastructure.Licensing.InstallationBindingStore.DirectoryKey];
+			configured = Path.Combine(string.IsNullOrWhiteSpace(data)
+				? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer")
+				: data, "Files");
+		}
+
+		_root = Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
 	}
 
 	public async Task<string> SaveAsync(Guid tenantId, Guid companyId, Guid fileId, DateTime utcNow,

@@ -104,6 +104,7 @@ public static class ModuleEnforcementRegistry
         new(ApiPrefix + "/provisioning", "Installation provisioning/enrollment; installation level, no company module data."),
         new(ApiPrefix + "/licensing", "Licensing status/import/amendments; installation level, must work while a module is unlicensed."),
         new(ApiPrefix + "/admin/tenants", "Tenant administration (installation administrator)."),
+        new(ApiPrefix + "/admin/file-storage", "File storage of the installation (installation administrator); serves no file content."),
         new(ApiPrefix + "/admin/users", "User and session administration (identity/security)."),
         new(ApiPrefix + "/admin/security", "Security audit administration (identity/security)."),
         new(ApiPrefix + "/admin/access/catalog", "Access catalog (subsystems/menus/forms) metadata."),

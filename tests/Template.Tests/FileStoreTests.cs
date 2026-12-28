@@ -1,0 +1,111 @@
+using Infrastructure.Files;
+using Microsoft.Extensions.Configuration;
+using SkiaSharp;
+using Xunit;
+
+namespace Template.Tests;
+
+public sealed class FileStoreTests : IDisposable
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), $"faranou-store-{Guid.NewGuid():N}");
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private DiskFileStore Store(string? path = null) => new(new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { [DiskFileStore.RootSetting] = path ?? root }).Build());
+
+    public void Dispose()
+    {
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AFileIsKeptByTenantCompanyAndUtcMonth_AndNeverOverwritten()
+    {
+        var store = Store();
+        var (tenant, company, id) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var when = new DateTime(2026, 3, 31, 23, 0, 0, DateTimeKind.Utc);
+
+        var path = await store.SaveAsync(tenant, company, id, when, new byte[] { 1 }, Token);
+
+        Assert.Equal($"{tenant:N}/{company:N}/2026/03/{id:N}", path);
+        await Assert.ThrowsAsync<FileStoreUnavailableException>(() => store.SaveAsync(tenant, company, id, when, new byte[] { 2 }, Token));
+        Assert.Equal(new byte[] { 1 }, await store.ReadAsync(path, Token));
+        Assert.Equal(path, Assert.Single(store.Enumerate()).RelativePath);
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("a/../../outside")]
+    [InlineData("/etc/hostname")]
+    [InlineData("")]
+    public async Task APathOutsideTheRootIsRefused(string path)
+    {
+        var store = Store();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(path, Token));
+        Assert.Throws<InvalidOperationException>(() => store.Delete(path));
+    }
+
+    [Fact]
+    public async Task AFolderThatCannotBeUsedIsReported_AndNothingIsSaved()
+    {
+        Directory.CreateDirectory(root);
+        var blocker = Path.Combine(root, "file");
+        await File.WriteAllBytesAsync(blocker, [1], Token);
+        var store = Store(Path.Combine(blocker, "inside"));
+
+        Assert.False(store.Status().Available);
+        await Assert.ThrowsAsync<FileStoreUnavailableException>(() =>
+            store.SaveAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, new byte[] { 1 }, Token));
+    }
+
+    [Theory]
+    [InlineData("run.EXE", new byte[] { 1 })]
+    [InlineData("run.exe. ", new byte[] { 1 })]
+    [InlineData("letter.txt", new byte[] { 0x7F, 0x45, 0x4C, 0x46 })]
+    [InlineData("note", new byte[] { 0x23, 0x21, 0x2F })]
+    [InlineData("photo.jpg", new byte[] { 1, 2, 3 })]
+    [InlineData("broken.png", new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1 })]
+    public void ProgramsAndDisguisedOrBrokenFilesAreRefused(string name, byte[] content) =>
+        Assert.NotNull(FileContentRules.Reject(name, content));
+
+    [Fact]
+    public void AnEmployeePhotoIsTurnedUpright_AsItsCameraMarkedIt()
+    {
+        using var bitmap = new SKBitmap(40, 20);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        var jpeg = data.ToArray();
+        // An EXIF segment with orientation 6 (turn 90 degrees clockwise), placed right after the start of image.
+        byte[] exif =
+        [
+            0xFF, 0xE1, 0x00, 0x22, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0,
+            (byte)'M', (byte)'M', 0, 0x2A, 0, 0, 0, 8,
+            0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+        ];
+
+        var photo = EmployeePhotoCompressor.Compress([.. jpeg[..2], .. exif, .. jpeg[2..]]);
+
+        Assert.NotNull(photo);
+        using var upright = SKBitmap.Decode(photo.Value.Content);
+        Assert.Equal((20, 40), (upright.Width, upright.Height));
+    }
+
+    [Fact]
+    public void AnImageIsAcceptedUpToTheSideLimit()
+    {
+        static byte[] Png(int width)
+        {
+            using var bitmap = new SKBitmap(width, 1);
+            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            return data.ToArray();
+        }
+
+        Assert.Null(FileContentRules.Reject("a.png", Png(FileContentRules.MaxImageSide)));
+        Assert.NotNull(FileContentRules.Reject("a.png", Png(FileContentRules.MaxImageSide + 1)));
+        Assert.Null(FileContentRules.Reject("a.txt", new byte[] { 1 }));
+    }
+}
