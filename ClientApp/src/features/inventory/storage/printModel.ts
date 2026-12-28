@@ -1,3 +1,4 @@
+import { getJson, sendJson } from '@/api/client';
 import type { CenterStatus } from './api';
 import { fa, latinDigits } from './formModel';
 
@@ -15,6 +16,19 @@ export const elementTypes: Record<ElementType, { label: string; glyph: string }>
 };
 export const fieldKinds = { company: 'نام شرکت', date: 'تاریخ', user: 'نام کاربر', count: 'تعداد رکورد', period: 'دورهٔ مالی' } as const;
 export type FieldKind = keyof typeof fieldKinds;
+
+/**
+ * The picture formats the server keeps. A picker, a stored template of this browser and the server must agree on
+ * them, or a layout that the designer accepted is refused whole when it is saved.
+ */
+export const pictureTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+/** What the two picture inputs of the designer accept. */
+export const pictureAccept = pictureTypes.join(',');
+const picturePrefixes = pictureTypes.map((type) => `data:${type};base64,`);
+
+/** Empty, or a picture the server keeps; an SVG, a bitmap of another format or a remote address never is. */
+export const isStoredPicture = (value: unknown): value is string =>
+  typeof value === 'string' && (value === '' || picturePrefixes.some((prefix) => value.startsWith(prefix)));
 
 export type PrintElement = {
   id: number;
@@ -142,6 +156,55 @@ export const onlyColumns = (doc: PrintDoc, ids: readonly string[]): PrintDoc => 
 /** The profile's own standard list layout: the first one of its standard store. */
 export const standardDoc = (profile: PrintProfile): PrintDoc => structuredClone(profile.standardStore().layouts[0]!.doc);
 
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isElementType = (value: unknown): value is ElementType => typeof value === 'string' && Object.hasOwn(elementTypes, value);
+const isFieldKind = (value: unknown): value is FieldKind => typeof value === 'string' && Object.hasOwn(fieldKinds, value);
+
+/** A stored element, kept only while every field the designer draws with has the type it is read as. */
+function readElement(value: unknown, id: number): PrintElement | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const stored = value as Partial<Record<keyof PrintElement, unknown>>;
+  if (!isElementType(stored.type) || !isNumber(stored.x) || !isNumber(stored.y) || !isNumber(stored.w)) return null;
+  const element: PrintElement = {
+    id,
+    type: stored.type,
+    text: typeof stored.text === 'string' ? stored.text.slice(0, 300) : '',
+    x: stored.x,
+    y: stored.y,
+    w: stored.w,
+    fs: isNumber(stored.fs) ? stored.fs : 12,
+    align: stored.align === 'center' || stored.align === 'left' ? stored.align : 'right',
+    color: typeof stored.color === 'string' ? stored.color.slice(0, 32) : '#142f47',
+    lock: stored.lock === true,
+  };
+  if (isStoredPicture(stored.src) && stored.src !== '') element.src = stored.src;
+  if (isFieldKind(stored.field)) element.field = stored.field;
+  if (stored.bold === true) element.bold = true;
+  return element;
+}
+
+/** The columns of a stored layout that this print still has, followed by the standard ones it lost. */
+function readColumns(value: unknown, base: PrintDoc['cols'], profile: PrintProfile): PrintDoc['cols'] {
+  const kept: PrintDoc['cols'] = [];
+  for (const column of Array.isArray(value) ? value : []) {
+    if (typeof column !== 'object' || column === null) continue;
+    const stored = column as { id?: unknown; on?: unknown; w?: unknown };
+    if (typeof stored.id !== 'string' || !Object.hasOwn(profile.columns, stored.id) || kept.some((c) => c.id === stored.id)) continue;
+    kept.push({
+      id: stored.id,
+      on: stored.on !== false,
+      w: isNumber(stored.w) ? Math.min(6, Math.max(1, Math.round(stored.w))) : 2,
+    });
+  }
+  return [...kept, ...base.filter((c) => !kept.some((k) => k.id === c.id))];
+}
+
+/** The flags of a stored map, taken one by one; a value of another type never reaches the designer. */
+const readFlags = (value: unknown): Record<string, boolean> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).filter(([, flag]) => typeof flag === 'boolean'))
+    : {};
+
 /** A stored layout may predate a setting; anything missing or of another type keeps its standard value. */
 function readDoc(value: unknown, profile: PrintProfile): PrintDoc {
   const base = standardDoc(profile);
@@ -153,40 +216,133 @@ function readDoc(value: unknown, profile: PrintProfile): PrintDoc {
     if (next !== undefined && typeof next === typeof standard && Array.isArray(next) === Array.isArray(standard)) doc[key] = next;
   }
   const result = doc as PrintDoc;
-  result.statuses = { ...base.statuses, ...result.statuses };
-  result.sec = { ...base.sec, ...result.sec };
-  result.cols = result.cols.filter((c) => c && Object.hasOwn(profile.columns, c.id));
-  result.cols.push(...base.cols.filter((c) => !result.cols.some((x) => x.id === c.id)));
-  result.extras = result.extras.filter((e) => e && Object.hasOwn(elementTypes, e.type) && Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.w));
+  result.statuses = { ...base.statuses, ...readFlags(result.statuses) } as PrintDoc['statuses'];
+  result.sec = { ...base.sec, ...readFlags(result.sec) } as PrintDoc['sec'];
+  // A stored value outside what the designer can draw would break pagination or sorting, so it keeps the standard one.
+  result.margin = Math.max(0, result.margin);
+  result.font = Math.max(1, result.font);
+  result.rowH = Math.max(1, result.rowH);
+  const allowed = (value: string, options: readonly (readonly [string, string])[], fallback: string) =>
+    value === '' || options.some(([key]) => key === value) ? value : fallback;
+  result.sortBy = allowed(result.sortBy, profile.sortOptions, base.sortBy) || base.sortBy;
+  result.groupBy = allowed(result.groupBy, profile.groupOptions, base.groupBy);
+  result.cols = readColumns(result.cols, base.cols, profile);
+  // The elements are read one field at a time, so a stored one the designer cannot draw is left out, not thrown on.
+  const extras: unknown[] = Array.isArray(result.extras) ? result.extras : [];
+  result.extras = extras
+    .map((element, index) => readElement(element, index + 1))
+    .filter((element): element is PrintElement => element !== null);
   return result;
 }
 
-/** Print layouts live in this browser; they hold presentation settings and chosen pictures, no records. */
-export function loadPrintStore(key: string, profile: PrintProfile): PrintStore {
+/** A stored set of layouts, checked field by field; `null` when it holds none that can be used. */
+function readStore(value: unknown, profile: PrintProfile): PrintStore | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const stored = value as { layouts?: unknown; defaultId?: unknown; logo?: unknown };
+  if (!Array.isArray(stored.layouts)) return null;
+  const layouts: PrintLayout[] = [];
+  for (const entry of stored.layouts) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const layout = entry as { id?: unknown; name?: unknown; doc?: unknown };
+    if (typeof layout.id !== 'string' || layout.id.length === 0 || layout.id.length > 50) continue;
+    if (typeof layout.name !== 'string' || layout.name.trim() === '') continue;
+    if (layouts.some((kept) => kept.id === layout.id)) continue;
+    layouts.push({ id: layout.id, name: layout.name.slice(0, 100), doc: readDoc(layout.doc, profile) });
+  }
+  if (layouts.length === 0) return null;
+  return {
+    layouts,
+    defaultId: layouts.some((layout) => layout.id === stored.defaultId) ? String(stored.defaultId) : layouts[0]!.id,
+    logo: isStoredPicture(stored.logo) ? stored.logo : '',
+  };
+}
+
+/** How many pictures of a stored set the server refuses: an older template may hold an SVG or another bitmap. */
+function unreadablePictures(value: unknown): number {
+  if (typeof value !== 'object' || value === null) return 0;
+  const stored = value as { logo?: unknown; layouts?: unknown };
+  let count = typeof stored.logo === 'string' && stored.logo !== '' && !isStoredPicture(stored.logo) ? 1 : 0;
+  for (const layout of Array.isArray(stored.layouts) ? stored.layouts : []) {
+    const extras = (layout as { doc?: { extras?: unknown } } | null)?.doc?.extras;
+    if (!Array.isArray(extras)) continue;
+    for (const element of extras) {
+      const source = (element as { src?: unknown } | null)?.src;
+      if (typeof source === 'string' && source !== '' && !isStoredPicture(source)) count += 1;
+    }
+  }
+  return count;
+}
+
+/** Layouts that an earlier version kept in this browser only. */
+function browserStore(key: string, profile: PrintProfile): { store: PrintStore | null; pictures: number } {
   try {
-    const stored = JSON.parse(window.localStorage.getItem(`${key}:print`) ?? 'null') as Partial<PrintStore> | null;
-    if (!stored || !Array.isArray(stored.layouts) || stored.layouts.length === 0) return profile.standardStore();
-    const layouts = stored.layouts
-      .filter((l) => typeof l?.id === 'string' && typeof l.name === 'string')
-      .map((l) => ({ id: l.id, name: l.name, doc: readDoc(l.doc, profile) }));
-    if (layouts.length === 0) return profile.standardStore();
-    return {
-      layouts,
-      defaultId: layouts.some((l) => l.id === stored.defaultId) ? String(stored.defaultId) : layouts[0]!.id,
-      logo: typeof stored.logo === 'string' && stored.logo.startsWith('data:image/') ? stored.logo : '',
-    };
+    const value: unknown = JSON.parse(window.localStorage.getItem(`${key}:print`) ?? 'null');
+    return { store: readStore(value, profile), pictures: unreadablePictures(value) };
   } catch {
-    return profile.standardStore();
+    return { store: null, pictures: 0 };
   }
 }
 
-export function savePrintStore(key: string, store: PrintStore): boolean {
-  try {
-    window.localStorage.setItem(`${key}:print`, JSON.stringify(store));
-    return true;
-  } catch {
-    return false;
+const templatePaths: Record<PrintKindId, string> = {
+  centers: '/inventory/storage-centers/print-templates',
+  warehouses: '/inventory/warehouses/print-templates',
+  units: '/inventory/units/print-templates',
+};
+
+/** The layouts of a company, the version to save over, and what the browser had to leave out of them. */
+export type SharedPrintStore = {
+  store: PrintStore;
+  rowVersion: string | null;
+  /** `unshared` marks layouts found only in this browser. */
+  unshared: boolean;
+  /** Pictures of an older template that the server does not keep; the user is told to place them again. */
+  unreadablePictures: number;
+};
+
+/** The page was opened in one company and the server now answers for another: nothing may be stored from here. */
+export class PrintContextChangedError extends Error {
+  constructor() {
+    super('شرکت فعال تغییر کرده است؛ این صفحه را ببندید و از نو باز کنید.');
+    this.name = 'PrintContextChangedError';
   }
+}
+
+const readVersion = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+/**
+ * Reads the company's layouts. The answer names the company it belongs to: a work context that another browser tab
+ * changed never lets one company's layouts be drawn, and later saved, under another.
+ */
+export async function loadSharedPrintStore(
+  key: string,
+  profile: PrintProfile,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<SharedPrintStore> {
+  const body = (await getJson(templatePaths[profile.kind], signal)) as
+    | { companyId?: unknown; content?: unknown; rowVersion?: unknown }
+    | null;
+  if (body?.companyId !== companyId) throw new PrintContextChangedError();
+  const saved = readStore(body?.content, profile);
+  const local = saved ? null : browserStore(key, profile);
+  return {
+    store: saved ?? local?.store ?? profile.standardStore(),
+    rowVersion: readVersion(body?.rowVersion),
+    unshared: local?.store != null,
+    unreadablePictures: unreadablePictures(body?.content) + (local?.pictures ?? 0),
+  };
+}
+
+/** Saves the layouts of the company they were read in; returns the new version. */
+export async function saveSharedPrintStore(
+  profile: PrintProfile,
+  store: PrintStore,
+  rowVersion: string | null,
+  companyId: string,
+): Promise<string | null> {
+  const response = await sendJson('PUT', templatePaths[profile.kind], { content: store, rowVersion, companyId });
+  const body = (await response.json()) as { rowVersion?: unknown };
+  return readVersion(body.rowVersion);
 }
 
 /** What a list asked to print: its filtered rows, a layout and a picked record. In memory only. */
@@ -227,7 +383,9 @@ export type PrintCells = { id: string; statusId: CenterStatus; code: string; nam
 export type PrintLine = { group: string } | (PrintCells & { row: string });
 
 const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 2 };
-const compare = (a = '', b = '') => latinDigits(a).localeCompare(latinDigits(b), 'fa', { numeric: true });
+// A stored sort or group key that names no column yields no text, never an object that would throw here.
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+const compare = (a: unknown, b: unknown) => latinDigits(text(a)).localeCompare(latinDigits(text(b)), 'fa', { numeric: true });
 
 export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines: PrintLine[]; records: PrintCells[] } {
   const records = cells
@@ -240,7 +398,7 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
   records.forEach((record, index) => {
     const by = doc.groupBy;
     if (by && (index === 0 || records[index - 1]![by] !== record[by])) {
-      lines.push({ group: `${record[by]}  (${fa(records.filter((x) => x[by] === record[by]).length)} مورد)` });
+      lines.push({ group: `${text(record[by])}  (${fa(records.filter((x) => x[by] === record[by]).length)} مورد)` });
     }
     lines.push({ ...record, row: fa(index + 1) });
   });
@@ -248,10 +406,11 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
 }
 
 export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLine[][] {
-  const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / doc.rowH) - 1);
+  const rowH = Math.max(1, doc.rowH);
+  const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / rowH) - 1);
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
   const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
-  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / doc.rowH)) pages.push([]);
+  if (pages[pages.length - 1]!.length > perPage - Math.ceil(below / rowH)) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
 }

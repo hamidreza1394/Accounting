@@ -532,6 +532,11 @@ public static partial class StorageCenterEndpoints
 
 		// The copy of the inherited units is part of this write: it is committed with it, or rolled back with it.
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		if (unitId is null)
+		{
+			await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "unit", cancellationToken);
+		}
+
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var createId = unitId is null && request.CreateId is { } chosen && chosen != Guid.Empty ? chosen : (Guid?)null;
 		// The id of a unit is unique across the whole table, so an id another company holds cannot be created again
@@ -999,6 +1004,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "unit", cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
 		if (names.Count + sheet.Count > MaxUnits)

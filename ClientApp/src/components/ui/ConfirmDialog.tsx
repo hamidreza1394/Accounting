@@ -22,6 +22,8 @@ type ConfirmDialogProps = {
    * button — used when an action is blocked outright (a `Saving`/`Error` tab cannot close).
    */
   confirmVisible?: boolean;
+  /** A further way out, shown beside the confirmation (for example saving instead of losing changes). */
+  extraAction?: { label: string; onClick: () => void } | null;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 };
@@ -44,6 +46,7 @@ export function ConfirmDialog({
   tone = 'default',
   busy = false,
   confirmVisible = true,
+  extraAction = null,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -151,6 +154,11 @@ export function ConfirmDialog({
           <Button ref={cancelRef} type="button" variant="outline" size="lg" aria-disabled={busy || undefined} className={blockedClass} onClick={cancel}>
             {cancelLabel}
           </Button>
+          {extraAction ? (
+            <Button type="button" size="lg" aria-disabled={busy || undefined} className={blockedClass} onClick={() => !busy && extraAction.onClick()}>
+              {extraAction.label}
+            </Button>
+          ) : null}
           {confirmVisible ? (
             <Button
               ref={confirmRef}

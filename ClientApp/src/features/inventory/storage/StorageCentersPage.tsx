@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { formatDateTime } from '@/lib/format';
 import { centersPrint } from './centersPrint';
-import { centerTemplateUrl, changeStatus, deleteCenter, importCenters, loadCenter, loadCenters, loadOptions, saveCenter, storageErrors } from './api';
-import { draftOf, fa, normalizedName } from './formModel';
+import { centerTemplateUrl, changeStatus, deleteCenter, importCenters, loadCenters, storageErrors } from './api';
+import { fa } from './formModel';
 import { DetailDrawer } from './ListDrawers';
 import { columnIds, columns, inView, listRows, toCsv, views, type ColumnId, type ListRow, type ViewId } from './listModel';
 import { Icon } from './icons';
@@ -45,34 +45,6 @@ const config: RecordListConfig<ListRow> = {
   errors: storageErrors,
   changeStatus,
   remove: deleteCenter,
-  async copy(row, periodId, all) {
-    const [detail, options] = await Promise.all([loadCenter(row.id), loadOptions()]);
-    if (!options.nextCode) return 'کد خالی باقی نمانده است.';
-    const taken = new Set(all.map((other) => normalizedName(other.name)));
-    let name = `${detail.name} (رونوشت)`;
-    for (let n = 2; taken.has(normalizedName(name)); n += 1) name = `${detail.name} (رونوشت ${fa(n)})`;
-    // A warehouse belongs to one center only, and notes and messages belong to the original.
-    const draft = draftOf(detail);
-    await saveCenter(null, periodId, null, {
-      ...draft,
-      code: options.nextCode,
-      name,
-      status: 'active',
-      statusReason: '',
-      tafsiliCode: '',
-      tafsiliTitle: '',
-      tafsiliSecondTitle: '',
-      tafsiliClassification: '',
-      tafsiliParentCode: '',
-      tafsiliCurrency: '',
-      warehouseIds: [],
-      dockPairs: [],
-      docks: draft.docks.map((dock) => ({ ...dock, id: null })),
-      notes: [],
-      messages: [],
-    });
-    return `رونوشت «${name}» ساخته شد.`;
-  },
   exportRows(rows, visible) {
     const ids = visible.filter((id): id is ColumnId => (columnIds as string[]).includes(id));
     const csv = toCsv(

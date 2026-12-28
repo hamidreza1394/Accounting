@@ -3,6 +3,7 @@ import { UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useNavigate } from '@/lib/router';
+import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
 import { fa, statusChoices } from './formModel';
@@ -67,7 +68,6 @@ export type RecordListConfig<R extends RecordRow> = {
   errors: (reason: unknown, writing: boolean) => string[];
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
-  copy?: (row: R, periodId: string, all: readonly R[]) => Promise<string>;
   exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[], periodId: string) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
   headerActions?: (writes: boolean) => ReactNode;
@@ -85,6 +85,8 @@ export type RecordListProps = {
   canDelete?: boolean;
   /** Keeps the remembered layout apart for each company. */
   storageKey: string;
+  /** The company the list shows; the print chooser reads the shared layouts of this company. */
+  companyId: string;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -110,6 +112,7 @@ export function RecordList<R extends RecordRow>({
   canDeactivate = false,
   canDelete = false,
   storageKey,
+  companyId,
   onUnauthenticated,
 }: RecordListProps & { config: RecordListConfig<R> }) {
   const { columns, views, noun } = config;
@@ -147,6 +150,7 @@ export function RecordList<R extends RecordRow>({
   });
   const [size, setSize] = useState(10);
   const [dense, setDense] = useState(false);
+  const [showStats, setShowStats] = useState(false);
   const [cardMode, setCardMode] = useState(false);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -231,8 +235,9 @@ export function RecordList<R extends RecordRow>({
   const targets = checkedRows.length > 0 ? checkedRows : pickedRow ? [pickedRow] : [];
   const live = filterOn ? liveConditions(conditions) : [];
 
-  const open = (id: string) => navigate(`${config.route}/${id}`);
-  const create = () => navigate(`${config.route}/new`);
+  const openInNewTab = useOpenInNewTab();
+  const open = (id: string) => openInNewTab(`${config.route}/${id}`);
+  const create = () => openInNewTab(`${config.route}/new`);
   const toPrint = (layoutId: string | null, recordId: string | null) => {
     requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
     navigate(`${config.route}/print`);
@@ -287,11 +292,8 @@ export function RecordList<R extends RecordRow>({
       setBusy(false);
     }
   }
-  const copy = (row: R) => {
-    if (!data || !config.copy) return;
-    const run = config.copy;
-    void report(() => run(row, data.periodId, all), true);
-  };
+  // Nothing is written yet: the new form opens filled, and the user saves it.
+  const copy = (row: R) => openInNewTab(`${config.route}/new?from=${row.id}`);
   const exportRows = (rows: R[]) => {
     if (!data) return;
     void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
@@ -474,7 +476,7 @@ export function RecordList<R extends RecordRow>({
                 setPicked(row.id);
                 setDrawer('detail');
               })}
-              {writes && canCreate && config.copy ? menuItem('رونوشت', 'copy', () => copy(row)) : null}
+              {writes && canCreate ? menuItem('کپی', 'copy', () => copy(row)) : null}
               {config.rowActions?.(row, writes).map((action) => menuItem(action.label, action.icon, action.run))}
               {menuItem('خروجی Excel', 'export', () => exportRows([row]))}
               {menuItem('چاپ شناسنامه', 'print', () => toPrint('card', row.id))}
@@ -537,8 +539,9 @@ export function RecordList<R extends RecordRow>({
     edit: { ...when(one, () => one && open(one.id)), label: writes && canEdit ? 'ویرایش' : 'مشاهده' },
     // A single record is deleted on its own tab, where it is in full view; several are confirmed here.
     delete: when(writes && canDelete && targets.length > 0, () => (one ? navigate(`${config.route}/${one.id}?delete`) : setDeleting(targets))),
-    copy: when(writes && canCreate && config.copy && one, () => one && copy(one)),
+    copy: when(writes && canCreate && one, () => one && copy(one)),
     print: { run: () => toggleDrawer('print'), pressed: drawer === 'print' },
+    stats: { run: () => setShowStats(!showStats), pressed: showStats },
     reload: {
       run: () => {
         reload();
@@ -574,15 +577,84 @@ export function RecordList<R extends RecordRow>({
 
   return (
     <div className="sc ls" ref={root}>
-      <span className="crumb">{config.crumb}</span>
-      <div className="ls-head">
-        <div className="anchor">
-          <h1 tabIndex={-1}>
+      <div className="panel">
+      <div className="hd">
+        <span className="hd-badge" aria-hidden="true">{data ? fa(all.length) : '—'}</span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h1 className="page-title">{config.label}</h1>
+          <span className="crumb">{config.crumb}</span>
+        </div>
+        <div className="grow" />
+        {data ? (
+            <div className="quick">
+              <span>جستجو</span>
+              <input
+                className="in"
+                aria-label="جستجوی سریع"
+                {...keyProps('جستجوی سریع', 'search')}
+                placeholder={config.searchPlaceholder}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+        ) : null}
+        {config.headerActions?.(writes)}
+      </div>
+
+      {data && !writes ? (
+        <div role="status" className="closed-note">
+          دورهٔ مالی بسته است؛ اطلاعات فقط قابل مشاهده است.
+        </div>
+      ) : null}
+      {error ? <ErrorState message={error} onRetry={reload} /> : null}
+      {!data && !error ? <LoadingState label={config.loadingText} /> : null}
+
+      {data ? (
+        <section aria-label="فهرست">
+          <div className="tools">
+            <Toolbar
+              kind="list"
+              label="ابزار فهرست"
+              actions={toolActions}
+              extra={config.selectionActions?.(targets, writes).map((action) => (
+                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
+              ))}
+            />
+          </div>
+          {showStats ? (
+          <div className="ls-top">
+            <div role="group" aria-label="وضعیت" className="segments">
+              {(['', 'active', 'suspended', 'inactive'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="st"
+                  aria-pressed={status === value}
+                  onClick={() => {
+                    setStatus(value);
+                    setPage(1);
+                  }}
+                >
+                  <span className={value ? `sc-status-${value}` : 'muted'}>
+                    <Icon name={value ? statusOf[value].icon : 'list'} size={16} stroke={1.9} />
+                  </span>
+                  {value ? statusLabel[value] : 'همه'}
+                  <span className="n">{fa(value ? viewed.filter((row) => row.source.status === value).length : viewed.length)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          ) : null}
+        <div className="anchor repbar">
+          <h2 tabIndex={-1}>
             <button type="button" className="view-switch" aria-haspopup="menu" aria-expanded={viewOpen} onClick={() => setViewOpen(!viewOpen)}>
               {views.find(([id]) => id === view)?.[1]}
               <Icon name="chev" size={17} />
             </button>
-          </h1>
+          </h2>
           {viewOpen ? (
             <div role="menu" className="pop view-menu">
               {views.map(([id, label]) => (
@@ -607,71 +679,8 @@ export function RecordList<R extends RecordRow>({
             </div>
           ) : null}
         </div>
-        <div className="grow" />
-        {config.headerActions?.(writes)}
-      </div>
-
-      {data && !writes ? (
-        <div role="status" className="closed-note">
-          دورهٔ مالی بسته است؛ اطلاعات فقط قابل مشاهده است.
-        </div>
-      ) : null}
-      {error ? <ErrorState message={error} onRetry={reload} /> : null}
-      {!data && !error ? <LoadingState label={config.loadingText} /> : null}
-
-      {data ? (
-        <section className="panel" aria-label="فهرست">
-          <div className="ls-top">
-            <div role="group" aria-label="وضعیت" className="segments">
-              {(['', 'active', 'suspended', 'inactive'] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="st"
-                  aria-pressed={status === value}
-                  onClick={() => {
-                    setStatus(value);
-                    setPage(1);
-                  }}
-                >
-                  <span className={value ? `sc-status-${value}` : 'muted'}>
-                    <Icon name={value ? statusOf[value].icon : 'list'} size={16} stroke={1.9} />
-                  </span>
-                  {value ? statusLabel[value] : 'همه'}
-                  <span className="n">{fa(value ? viewed.filter((row) => row.source.status === value).length : viewed.length)}</span>
-                </button>
-              ))}
-            </div>
-            <div className="grow" />
-            <div className="quick">
-              <input
-                className="in"
-                aria-label="جستجوی سریع"
-                {...keyProps('جستجوی سریع', 'search')}
-                placeholder={config.searchPlaceholder}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(1);
-                }}
-              />
-              <Icon name="search" size={16} />
-            </div>
-          </div>
-
-          <div className="tools">
-            <Toolbar
-              kind="list"
-              label="ابزار فهرست"
-              actions={toolActions}
-              extra={config.selectionActions?.(targets, writes).map((action) => (
-                <ExtraTool key={action.label} label={action.label} disabled={busy || targets.length === 0} onClick={action.run} />
-              ))}
-            />
-          </div>
-          <div className="selection-line">
-            {targets.length > 0 ? (
-              <>
+          {targets.length > 0 ? (
+            <div className="selection-line">
                 <b>{fa(targets.length)} انتخاب‌شده</b>
                 <button
                   type="button"
@@ -685,11 +694,8 @@ export function RecordList<R extends RecordRow>({
                 >
                   <Icon name="x" size={15} />
                 </button>
-              </>
-            ) : (
-              <span className="hint">دوبار کلیک روی ردیف: ویرایش</span>
-            )}
-          </div>
+            </div>
+          ) : null}
 
           {chips.length > 0 ? (
             <div className="chips">
@@ -710,7 +716,7 @@ export function RecordList<R extends RecordRow>({
           {!cardMode ? (
             <>
               <div
-                className="group-bar"
+                className={group.length === 0 ? 'group-bar idle' : 'group-bar'}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
@@ -905,8 +911,9 @@ export function RecordList<R extends RecordRow>({
           </div>
         </section>
       ) : null}
+      </div>
 
-      {drawer === 'print' ? <PrintDrawer profile={config.print} storageKey={storageKey} onClose={closeDrawer} onPrint={(id) => toPrint(id, pickedRow?.id ?? null)} onDesign={() => toPrint(null, null)} /> : null}
+      {drawer === 'print' ? <PrintDrawer profile={config.print} storageKey={storageKey} companyId={companyId} onClose={closeDrawer} onPrint={(id) => toPrint(id, pickedRow?.id ?? null)} onDesign={() => toPrint(null, null)} /> : null}
       {drawer === 'filter' ? (
         <FilterDrawer
           columns={columns}

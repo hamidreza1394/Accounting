@@ -11,7 +11,7 @@ import {
   type Preferences,
   type SavedFilter,
 } from './listModel';
-import { loadPrintStore, type PrintProfile } from './printModel';
+import { loadSharedPrintStore, type PrintProfile, type PrintStore } from './printModel';
 
 export function Drawer({ label, title, lead, onClose, children }: { label: string; title: string; lead?: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -306,14 +306,32 @@ export function DetailDrawer({ row, onClose, onEdit }: { row: ListRow; onClose: 
   );
 }
 
-export function PrintDrawer({ profile, storageKey, onClose, onPrint, onDesign }: { profile: PrintProfile; storageKey: string; onClose: () => void; onPrint: (layoutId: string) => void; onDesign: () => void }) {
-  const [{ layouts, defaultId }] = useState(() => loadPrintStore(storageKey, profile));
+export function PrintDrawer({ profile, storageKey, companyId, onClose, onPrint, onDesign }: {
+  profile: PrintProfile;
+  storageKey: string;
+  /** The layouts read here must belong to this company; another company's prints are never offered. */
+  companyId: string;
+  onClose: () => void;
+  onPrint: (layoutId: string) => void;
+  onDesign: () => void;
+}) {
+  const [store, setStore] = useState<PrintStore | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadSharedPrintStore(storageKey, profile, companyId, controller.signal).then(
+      (next) => !controller.signal.aborted && setStore(next.store),
+      () => !controller.signal.aborted && setFailed(true),
+    );
+    return () => controller.abort();
+  }, [storageKey, profile, companyId]);
   return (
     <Drawer label="انتخاب چاپ" title="کدام چاپ؟" onClose={onClose}>
-      {layouts.map((layout) => (
+      {failed ? <p role="alert">فهرست چاپ‌ها دریافت نشد؛ دوباره باز کنید.</p> : !store ? <p role="status">در حال دریافت چاپ‌ها…</p> : null}
+      {store?.layouts.map((layout) => (
         <button key={layout.id} type="button" className="btn print-choice" onClick={() => onPrint(layout.id)}>
           <b>{layout.name}</b>
-          {layout.id === defaultId ? <span className="mark">★ پیش‌فرض</span> : null}
+          {layout.id === store.defaultId ? <span className="mark">★ پیش‌فرض</span> : null}
         </button>
       ))}
       <button type="button" className="btn" onClick={onDesign}>

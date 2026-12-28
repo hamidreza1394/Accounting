@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { homePath, initialTabsState, tabLabel, tabsReducer } from './workspaceTabs';
+import { copyPath, homePath, initialTabsState, tabLabel, tabsReducer } from './workspaceTabs';
 
 const start = (pathname = '/', search = '', title = 'داشبورد') => initialTabsState(pathname, search, title);
 
@@ -104,5 +104,27 @@ describe('workspaceTabs model (in-memory, no storage)', () => {
   it('ignores an activate call for an unknown tab', () => {
     const state = start();
     expect(tabsReducer(state, { type: 'activate', key: '/nope' })).toBe(state);
+  });
+});
+
+describe('workspace tab copies and bulk close', () => {
+  const open = (state: ReturnType<typeof start>, pathname: string, search = '') => tabsReducer(state, { type: 'open', pathname, search, title: 'مرکز' });
+
+  it('opens the same page again in a numbered tab of its own', () => {
+    let state = open(start(), '/inventory/units/u1');
+    expect(copyPath(state.tabs, '/inventory/units/u2')).toBe('/inventory/units/u2');
+    const next = copyPath(state.tabs, '/inventory/units/u1');
+    expect(next).toBe('/inventory/units/u1?copy=2');
+    state = open(state, '/inventory/units/u1', '?copy=2');
+    expect(state.tabs.map((tab) => tab.key)).toEqual(['/', '/inventory/units/u1', '/inventory/units/u1?copy=2']);
+    expect(tabLabel(state.tabs[2]!)).toBe('مرکز (۲)');
+    expect(copyPath(state.tabs, '/inventory/units/u1')).toBe('/inventory/units/u1?copy=3');
+  });
+
+  it('closes several tabs and keeps the active one', () => {
+    const state = open(open(start(), '/a'), '/b');
+    const closed = tabsReducer(state, { type: 'close-many', keys: ['/', '/a'] });
+    expect(closed.tabs.map((tab) => tab.key)).toEqual(['/b']);
+    expect(closed.activeKey).toBe('/b');
   });
 });

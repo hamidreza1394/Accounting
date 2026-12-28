@@ -70,7 +70,7 @@ function tabButton(name: RegExp | string): HTMLElement {
   if (matches.length !== 1) throw new Error(`expected exactly one tab button for ${String(name)}, found ${matches.length}`);
   return matches[0]!;
 }
-const tabNames = () => within(tabbar()).getAllByRole('button').filter((button) => !button.className.includes('faranou-tab-close') && !button.className.includes('faranou-tabbar-new')).map((button) => button.textContent);
+const tabNames = () => within(tabbar()).getAllByRole('button').filter((button) => !button.className.includes('faranou-tab-close') && !button.className.includes('faranou-tabbar-new') && !button.className.includes('faranou-tabbar-bulk')).map((button) => button.textContent);
 
 afterEach(() => {
   window.history.pushState(null, '', '/app/');
