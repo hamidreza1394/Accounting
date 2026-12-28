@@ -688,8 +688,18 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
             return (period.TenantId, period.CompanyId);
         });
 
+        // D-092 fills a company before its years, so the tenant the trigger compares with is the tenant of the
+        // company itself. The manifest has usually filled it already; pinning it keeps this test about the guard.
+        var owner = await factory.WithDatabaseAsync(async database =>
+        {
+            var company = await database.Companies.SingleAsync(x => x.Id == setup.Company.Id);
+            company.TenantId ??= setup.TenantId;
+            await database.SaveChangesAsync();
+            return company.TenantId.Value;
+        });
+
         // A year from before the backfill (D-092) has no tenant at all. Taking the tenant away is an ownership
-        // change as well, so it needs the lock; the manifest has usually filled it already by the time this runs.
+        // change as well, so it needs the lock.
         await WithLockAsync(setup, "UPDATE [FiscalPeriods] SET [TenantId] = NULL WHERE [Id] = {0}", setup.PeriodId);
         var empty = await StateAsync();
         Assert.Null(empty.Tenant);
@@ -697,9 +707,9 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
 
         // D-092: the operator manifest fills a year that has no tenant yet with the tenant of its own company.
         await factory.WithDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(
-            "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [setup.TenantId, setup.PeriodId], Token));
+            "UPDATE [FiscalPeriods] SET [TenantId] = {0} WHERE [Id] = {1}", [owner, setup.PeriodId], Token));
         var filled = await StateAsync();
-        Assert.Equal(setup.TenantId, filled.Tenant);
+        Assert.Equal(owner, filled.Tenant);
         Assert.Equal(setup.Company.Id, filled.Company);
 
         // Anything else is an ownership change: it needs the exclusive lock, like a status or a date change.
@@ -710,7 +720,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
             database.Database.ExecuteSqlRawAsync("UPDATE [FiscalPeriods] SET [CompanyId] = {0} WHERE [Id] = {1}",
                 [stranger.Id, setup.PeriodId], Token))));
         var unchanged = await StateAsync();
-        Assert.Equal(setup.TenantId, unchanged.Tenant);
+        Assert.Equal(owner, unchanged.Tenant);
         Assert.Equal(setup.Company.Id, unchanged.Company);
 
         // With the lock held the same change goes through: the guard orders the change, it does not forbid it.
