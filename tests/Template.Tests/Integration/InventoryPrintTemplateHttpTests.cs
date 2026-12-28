@@ -33,7 +33,7 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
 
     public InventoryPrintTemplateHttpTests(ModuleProbeApplicationFactory factory) => this.factory = factory;
 
-    private sealed record Setup(SeededUser User, SeededCompany Company, Guid PeriodId);
+    private sealed record Setup(SeededUser User, SeededCompany Company, Guid PeriodId, string Reference);
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -41,19 +41,35 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
     {
         var (user, company, period) = await TradeHttp.SeedAsync(factory, FiscalPeriodStatus.Open, permissions.Length == 0 ? Writer : permissions);
         var reference = $"print-ref-{company.Id:N}";
-        await factory.WithDatabaseAsync(async db =>
+        await ActivateAsync(company.Id, reference);
+        Grant(reference);
+        return new Setup(user, company, period, reference);
+    }
+
+    /// <summary>A second company of the same user, so a work context that moved can be reproduced for real.</summary>
+    private async Task<Setup> SeedOtherCompanyAsync(Setup first)
+    {
+        var (company, period) = await TradeHttp.SeedCompanyForUserAsync(factory, first.User, FiscalPeriodStatus.Open, Writer);
+        var reference = $"print-ref-{company.Id:N}";
+        await ActivateAsync(company.Id, reference);
+        Grant(first.Reference, reference);
+        return new Setup(first.User, company, period, reference);
+    }
+
+    private Task ActivateAsync(Guid companyId, string reference) =>
+        factory.WithDatabaseAsync(async db =>
         {
             var now = DateTime.UtcNow;
             db.CompanySetupRecords.Add(new CompanySetupRecord
             {
-                CompanyId = company.Id,
+                CompanyId = companyId,
                 CompanyReference = reference,
                 InstallationId = ModuleProbeApplicationFactory.InstallationId,
                 CreatedAtUtc = now,
             });
             db.CompanyModuleActivations.Add(new CompanyModuleActivation
             {
-                CompanyId = company.Id,
+                CompanyId = companyId,
                 TenantId = TradeHttp.DeploymentTenantId,
                 SubsystemCode = CompanyModuleSubsystems.Inventory,
                 IsEnabled = true,
@@ -62,16 +78,16 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
             });
             await db.SaveChangesAsync();
         });
+
+    private void Grant(params string[] references) =>
         factory.License.Result = CustomerLicenseRuntimeResult.Usable(
             LicenseStatus.Valid,
             new LicensePayload(
                 LicensePayload.CurrentFormatVersion, "lic-print-templates-1", ModuleProbeApplicationFactory.InstallationId,
                 "FARANOU", LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, null, null, 0, 1, LicenseLimits.Empty)
             {
-                CompanyEntitlements = [new CompanyLicenseEntitlement(reference, [CompanyModuleSubsystems.Inventory], 10, [])],
+                CompanyEntitlements = [.. references.Select(reference => new CompanyLicenseEntitlement(reference, [CompanyModuleSubsystems.Inventory], 10, []))],
             });
-        return new Setup(user, company, period);
-    }
 
     private async Task<HttpClient> SignInAsync(Setup setup, WebApplicationFactory<Program>? host = null)
     {
@@ -223,7 +239,7 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
     public async Task TheLayoutsOfAnotherCompanyAreNeverStored()
     {
         var mine = await SeedAsync();
-        var other = await SeedAsync();
+        var other = await SeedOtherCompanyAsync(mine);
         using var client = await SignInAsync(mine);
 
         // The layouts were read in the other company, so this context must not receive them.
@@ -241,6 +257,14 @@ public sealed class InventoryPrintTemplateHttpTests : IClassFixture<ModuleProbeA
         // The company that owns them stores its own set, and that set is what the read answers with.
         await ReadAsync(await SaveAsync(client, mine, Content("چاپ شرکت من")));
         Assert.Equal("چاپ شرکت من", NameOf(await ReadAsync(await client.GetAsync(Templates, Token))));
+
+        // Read in the company the save was refused for, the same request matches and nothing of the other company shows.
+        using var theirs = await SignInAsync(other);
+        var readThere = await ReadAsync(await theirs.GetAsync(Templates, Token));
+        Assert.Equal(other.Company.Id, readThere.GetProperty("companyId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, readThere.GetProperty("content").ValueKind);
+        await ReadAsync(await SaveAsync(theirs, other, Content("چاپ شرکت دیگر")));
+        Assert.Equal("چاپ شرکت دیگر", NameOf(await ReadAsync(await theirs.GetAsync(Templates, Token))));
     }
 
     [Fact]
