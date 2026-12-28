@@ -9,6 +9,7 @@ import { useStorageChanges } from '../inventory/storage/changes';
 import { fa } from '../inventory/storage/formModel';
 import { Icon, type IconName } from '../inventory/storage/icons';
 import {
+  placed,
   elementTypes,
   fieldKinds,
   inks,
@@ -288,7 +289,9 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
       const node = event.currentTarget;
       node.setPointerCapture?.(event.pointerId);
       const scale = node.getBoundingClientRect().width / node.offsetWidth || 1;
-      drag.current = { id: target.id, cx: event.clientX, cy: event.clientY, x: target.x, y: target.y, scale, before: doc, moved: false };
+      // Moves start where the element is drawn, which on a smaller sheet is not where it is stored.
+      const at = placed(target, doc);
+      drag.current = { id: target.id, cx: event.clientX, cy: event.clientY, x: at.x, y: at.y, scale, before: doc, moved: false };
     },
     onMove: (event: PointerEvent<HTMLDivElement>, target: PrintElement) => {
       const from = drag.current;
@@ -311,7 +314,8 @@ function Designer({ profile, shared, companyName, periodTitle, userName, onUnaut
       if (!step || target.lock) return;
       event.preventDefault();
       setSelected(target.id);
-      patchElement(target.id, clampAt(target, target.x + step[0]!, target.y + step[1]!));
+      const at = placed(target, doc);
+      patchElement(target.id, clampAt(target, at.x + step[0]!, at.y + step[1]!));
     },
   };
 

@@ -525,7 +525,13 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     setBulk({ mode, products });
   };
 
-  const print = () => setPrinting(true);
+  const print = () => {
+    if (!warehouseId) {
+      setMessage('اول انبار را ذخیره کنید، سپس چاپ بگیرید.');
+      return;
+    }
+    setPrinting(true);
+  };
 
   const canSave = !readOnly && !busy;
   const section = tab === 'items' || tab === 'notes' || tab === 'files' ? tab : null;

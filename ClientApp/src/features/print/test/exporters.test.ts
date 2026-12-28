@@ -41,14 +41,21 @@ describe('print exports', () => {
 });
 
 describe('signature position', () => {
+  it('adds no sheet when the rows already end above the signatures', () => {
+    const doc = { ...standardDoc(centersPrint), rowH: 31, total: false, summary: false };
+    const pages = printPages(printLines(Array.from({ length: 16 }, (_, i) => row(i + 1)), doc).lines, doc);
+    expect(pages.map((p) => p.length)).toEqual([16]);
+  });
+
   it('stays on a landscape A5 sheet and no row runs under it', () => {
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
     const at = placed(doc.extras[0]!, doc);
     expect(at.x + at.w).toBeLessThanOrEqual(595);
     expect(at.y + 64).toBeLessThanOrEqual(420);
     const pages = printPages(printLines(Array.from({ length: 9 }, (_, i) => row(i + 1)), doc).lines, doc);
-    const last = pages[pages.length - 1]!;
-    const tableEnd = Math.round(doc.margin * 2.83) + 80 + (last.length + 1) * doc.rowH;
-    expect(tableEnd).toBeLessThanOrEqual(at.y + 64);
+    expect(pages.flat()).toHaveLength(9);
+    for (const sheet of pages) {
+      expect(Math.round(doc.margin * 2.83) + 80 + (sheet.length + 1) * doc.rowH).toBeLessThanOrEqual(at.y);
+    }
   });
 });

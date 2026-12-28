@@ -31,6 +31,18 @@ describe('PrintDialog', () => {
     expect(within(out).getByRole('button', { name: '✕ بستن و خروج' })).toBeInTheDocument();
   });
 
+  it('keeps Tab inside the dialog', async () => {
+    open();
+    const dialog = screen.getByRole('dialog', { name: 'چاپ' });
+    await within(dialog).findByRole('button', { name: /قالب شرکت/ });
+    const stops = within(dialog).getAllByRole('button').filter((b) => !(b as HTMLButtonElement).disabled);
+    dialog.focus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(stops[stops.length - 1]);
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(stops[0]);
+  });
+
   it('closes with Escape', () => {
     const onClose = open();
     fireEvent.keyDown(window, { key: 'Escape' });

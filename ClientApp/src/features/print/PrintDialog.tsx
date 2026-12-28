@@ -36,6 +36,8 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   const [records, setRecords] = useState<PrintCells[] | null>(null);
   const [card, setCard] = useState<{ id: string; data: CardData } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A card that did not load says nothing about the list layouts, so it is kept apart.
+  const [cardError, setCardError] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [mode, setMode] = useState<'pick' | 'out'>('pick');
   const [scopeId, setScopeId] = useState(scopes[0]!.id);
@@ -47,9 +49,9 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   const dialog = useRef<HTMLDivElement>(null);
   const storageKey = given ?? `${browserKeys[profile.kind]}:${session?.context.company.id ?? ''}`;
 
-  const fail = (reason: unknown) => {
+  const fail = (reason: unknown, show = setError) => {
     if (reason instanceof UnauthenticatedError && session?.onUnauthenticated(reason)) return;
-    setError(profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.');
+    show(profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.');
   };
 
   useEffect(() => {
@@ -78,9 +80,10 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   useEffect(() => {
     if (!isCard || !recordId || !records) return;
     const controller = new AbortController();
+    setCardError(null);
     profile.loadCard(recordId, controller.signal).then(
       (data) => !controller.signal.aborted && setCard({ id: recordId, data }),
-      (reason: unknown) => !controller.signal.aborted && fail(reason),
+      (reason: unknown) => !controller.signal.aborted && fail(reason, setCardError),
     );
     return () => controller.abort();
   }, [isCard, recordId, records, profile]);
@@ -92,6 +95,16 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      // Tab stays inside the modal.
+      if (event.key === 'Tab' && dialog.current) {
+        const stops = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), [href]')];
+        const at = stops.indexOf(document.activeElement as HTMLElement);
+        const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : -1) : at === stops.length - 1 ? 0 : -1;
+        if (next < 0 || stops.length === 0) return;
+        event.preventDefault();
+        stops[next]!.focus();
+        return;
+      }
       if (event.key !== 'Escape') return;
       event.stopPropagation();
       onClose();
@@ -178,8 +191,9 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
       ))}
     </select>
   );
-  const status = error ? (
-    <p role="alert">{error}</p>
+  const problem = error ?? (isCard ? cardError : null);
+  const status = problem ? (
+    <p role="alert">{problem}</p>
   ) : !ready ? (
     <p role="status">در حال آماده‌سازی چاپ…</p>
   ) : empty ? (

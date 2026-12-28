@@ -278,14 +278,20 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
 }
 
 export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLine[][] {
-  const perPage = Math.max(1, Math.floor((pageSize(doc).height - Math.round(doc.margin * 2.83) * 2 - 150) / doc.rowH) - 1);
+  const { height } = pageSize(doc);
+  const margin = Math.round(doc.margin * 2.83);
+  const whole = Math.floor((height - margin * 2 - 150) / doc.rowH) - 1;
+  // Signatures and stamps near the bottom are drawn on every sheet, so on every sheet the rows end above them.
+  const marks = doc.extras
+    .filter((e) => e.type === 'sign' || e.type === 'stamp')
+    .map((e) => placed(e, doc).y)
+    .filter((y) => y > height / 2);
+  const above = marks.length ? Math.floor((Math.min(...marks) - margin - 80) / doc.rowH) - 1 : whole;
+  const perPage = Math.max(1, Math.min(whole, above));
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
   const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
-  // Signatures and stamps keep their own place, so the rows of the last sheet have to end above them.
-  const marks = doc.extras.filter((e) => e.type === 'sign' || e.type === 'stamp').map((e) => placed(e, doc).y);
-  const reserved = marks.length ? pageSize(doc).height - Math.round(doc.margin * 2.83) - Math.min(...marks) : 0;
-  const free = Math.max(0, perPage - Math.ceil(Math.max(below, reserved) / doc.rowH));
+  const free = Math.max(0, perPage - Math.ceil(below / doc.rowH));
   if (pages[pages.length - 1]!.length > free) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
 }
