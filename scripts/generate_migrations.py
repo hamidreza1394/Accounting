@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261228060313"
-DELTA_MIGRATION_NAME = "ReuseRemovedUnitCodes"
+DELTA_MIGRATION_ID = "20261228104536"
+DELTA_MIGRATION_NAME = "AddStoredFiles"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261228104536"
-CURRENT_MIGRATION_NAME = "AddStoredFiles"
-CURRENT_MIGRATION_CLASS = "AddStoredFiles"
+CURRENT_MIGRATION_ID = "20261229041926"
+CURRENT_MIGRATION_NAME = "AddStorageCenterPeriodSettings"
+CURRENT_MIGRATION_CLASS = "AddStorageCenterPeriodSettings"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,16 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    # AddStorageCenterPeriodSettings: the closed-period and ownership guard of the two new period tables.
+    "20261229041926": (
+        [
+            "EXEC(N'CREATE TRIGGER [TR_StorageCenterPeriodSettings_Guard] ON [StorageCenterPeriodSettings] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF UPDATE([Id]) AND EXISTS (SELECT 1 FROM deleted) THROW 51414, ''A row cannot move to another fiscal period.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [StorageCenters] AS c ON c.[Id] = i.[StorageCenterId] WHERE c.[TenantId] <> i.[TenantId] OR c.[CompanyId] <> i.[CompanyId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; END');",
+            "EXEC(N'CREATE TRIGGER [TR_StorageCenterDockPeriodSettings_Guard] ON [StorageCenterDockPeriodSettings] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF UPDATE([Id]) AND EXISTS (SELECT 1 FROM deleted) THROW 51414, ''A row cannot move to another fiscal period.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [StorageCenterDocks] AS d ON d.[Id] = i.[DockId] WHERE d.[TenantId] <> i.[TenantId] OR d.[CompanyId] <> i.[CompanyId] OR d.[CenterId] <> i.[StorageCenterId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; END');",
+            "INSERT INTO [StorageCenterPeriodSettings] ([Id], [TenantId], [CompanyId], [FiscalPeriodId], [StorageCenterId], [Code], [Name], [NormalizedName], [Status], [StatusReason], [RegionId], [RegionTitle], [KeeperName], [Phone], [PostalCode], [Address], [TafsiliCode], [TafsiliTitle], [TafsiliSecondTitle], [TafsiliClassification], [TafsiliParentCode], [TafsiliCurrency], [IsRemoved], [CreatedAtUtc], [CreatedByUserId], [UpdatedAtUtc], [UpdatedByUserId], [Ordering], [InsertDateTime]) SELECT NEWID(), c.[TenantId], c.[CompanyId], p.[Id], c.[Id], c.[Code], c.[Name], c.[NormalizedName], c.[Status], c.[StatusReason], c.[RegionId], COALESCE(r.[Name], ''), c.[KeeperName], c.[Phone], c.[PostalCode], c.[Address], c.[TafsiliCode], c.[TafsiliTitle], c.[TafsiliSecondTitle], c.[TafsiliClassification], c.[TafsiliParentCode], c.[TafsiliCurrency], 0, c.[CreatedAtUtc], c.[CreatedByUserId], c.[UpdatedAtUtc], c.[UpdatedByUserId], c.[Ordering], SYSDATETIME() FROM [StorageCenters] AS c CROSS APPLY (SELECT TOP (1) f.[Id] FROM [FiscalPeriods] AS f WHERE f.[CompanyId] = c.[CompanyId] AND f.[Status] = 1 ORDER BY f.[StartDate] DESC, f.[EndDate] DESC, f.[Id] DESC) AS p LEFT JOIN [InventoryRegions] AS r ON r.[Id] = c.[RegionId] AND r.[CompanyId] = c.[CompanyId] WHERE NOT EXISTS (SELECT 1 FROM [StorageCenterPeriodSettings] AS s WHERE s.[StorageCenterId] = c.[Id]);",
+            "INSERT INTO [StorageCenterDockPeriodSettings] ([Id], [TenantId], [CompanyId], [FiscalPeriodId], [StorageCenterId], [DockId], [Name], [IsActive], [IsDefault], [IsRemoved], [CreatedAtUtc], [CreatedByUserId], [UpdatedAtUtc], [UpdatedByUserId], [Ordering], [InsertDateTime]) SELECT NEWID(), d.[TenantId], d.[CompanyId], s.[FiscalPeriodId], d.[CenterId], d.[Id], d.[Name], d.[IsActive], d.[IsDefault], 0, s.[CreatedAtUtc], s.[CreatedByUserId], s.[UpdatedAtUtc], s.[UpdatedByUserId], d.[Ordering], SYSDATETIME() FROM [StorageCenterDocks] AS d INNER JOIN [StorageCenterPeriodSettings] AS s ON s.[StorageCenterId] = d.[CenterId] AND s.[CompanyId] = d.[CompanyId] INNER JOIN [FiscalPeriods] AS f ON f.[Id] = s.[FiscalPeriodId] AND f.[Status] = 1 WHERE NOT EXISTS (SELECT 1 FROM [StorageCenterDockPeriodSettings] AS x WHERE x.[DockId] = d.[Id]) AND (SELECT COUNT(*) FROM [StorageCenterPeriodSettings] AS n WHERE n.[StorageCenterId] = d.[CenterId]) = 1;",
+        ],
+        [],
+    ),
     "20261227190518": (
         [
             "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'fiscal.periods.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1227-4d00-8000-000000000001', 'fiscal.periods.view', N'مشاهده سال\u200cهای مالی', N'اجازه مشاهده فهرست سال\u200cهای مالی شرکت.', 30019, SYSDATETIME());",

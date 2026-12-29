@@ -19,7 +19,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>Storage centers, regions and warehouses over the real host, module gate and database provider.</summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+public sealed partial class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 {
     private const string Url = "/api/v1/inventory/storage-centers";
     private const string Warehouses = "/api/v1/inventory/warehouses";

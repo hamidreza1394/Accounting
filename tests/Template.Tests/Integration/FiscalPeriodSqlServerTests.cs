@@ -17,11 +17,20 @@ using Xunit;
 namespace Template.Tests.Integration;
 
 /// <summary>
+/// The database is shared by the whole collection, so other classes can leave a second active tenant in it.
+/// The deployment tenant is therefore configured, as for the other sign-in tests of this collection.
+/// </summary>
+public sealed class FiscalPeriodFactory : FaranouApplicationFactory
+{
+    protected override IDictionary<string, string?> Settings => TradeHttp.WithDeploymentTenant(base.Settings);
+}
+
+/// <summary>
 /// The fiscal period locks, the database triggers and creating/closing a year, against real SQL Server only:
 /// none of this exists on the in-memory provider.
 /// </summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodSqlServerTests.DeploymentTenantFactory>
+public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodFactory>
 {
     private const string PreviousMigration = "20261225124524_AddUnitsOfMeasure";
 
@@ -32,16 +41,9 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodSqlSe
         FiscalPeriodAdministrationEndpoints.ClosePermission,
     ];
 
-    private readonly FaranouApplicationFactory factory;
+    private readonly FiscalPeriodFactory factory;
 
-    public FiscalPeriodSqlServerTests(DeploymentTenantFactory factory) => this.factory = factory;
-
-    // The collection shares one database, where other classes leave further tenants behind. Tenant users then sign
-    // in only through a resolved tenant (D-118), so this host runs as the deployment of the seeded users' tenant.
-    public sealed class DeploymentTenantFactory : FaranouApplicationFactory
-    {
-        protected override IDictionary<string, string?> Settings => TradeHttp.WithDeploymentTenant(base.Settings);
-    }
+    public FiscalPeriodSqlServerTests(FiscalPeriodFactory factory) => this.factory = factory;
 
     private sealed record Setup(SeededUser User, SeededCompany Company, Guid TenantId, Guid PeriodId);
 
@@ -814,11 +816,11 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodSqlSe
                 .SingleAsync(Token);
 
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(11, await TriggersAsync());
+            Assert.Equal(13, await TriggersAsync());
             await migrator.MigrateAsync(PreviousMigration, Token);
             Assert.Equal(0, await TriggersAsync());
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(11, await TriggersAsync());
+            Assert.Equal(13, await TriggersAsync());
         }
         finally
         {

@@ -57,6 +57,12 @@ public static partial class StorageCenterEndpoints
 		var existing = await Centers(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);
 		var codes = existing.Select(x => x.Code).ToHashSet();
 		var names = existing.Select(x => x.NormalizedName).ToHashSet();
+		// A title of this year can differ from the identity's, which follows the latest open year.
+		foreach (var other in await OtherValuesAsync(database, scope, except: null, includeLaterYears: true, cancellationToken))
+		{
+			codes.Add(other.Code);
+			names.Add(other.NormalizedName);
+		}
 		var regions = await Regions(database, scope).AsNoTracking()
 			.Select(x => new { x.Id, x.Name, x.Code }).ToListAsync(cancellationToken);
 		// Explicit codes are reserved first, so an automatic code never takes one that a later row asks for.
@@ -150,6 +156,9 @@ public static partial class StorageCenterEndpoints
 				UpdatedByUserId = scope.UserId,
 			};
 			database.StorageCenters.Add(center);
+			var values = FromIdentity(center, scope.PeriodId);
+			values.RegionTitle = found[0].Name;
+			database.StorageCenterPeriodSettings.Add(values);
 			AddHistory(database, httpContext, scope, center.Id, "StorageCenterImported", now,
 				[new FieldChange("مرکز", string.Empty, $"{code} - {name}")]);
 		}
