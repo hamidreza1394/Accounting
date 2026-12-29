@@ -95,6 +95,7 @@
 | [`LICENSING_WORKFLOWS.md`](LICENSING_WORKFLOWS.md) | گردش‌کارها |
 | [`LICENSING_THREAT_MODEL.md`](LICENSING_THREAT_MODEL.md) | تهدیدها |
 | [`DATABASE.md`](DATABASE.md), [`database-migrations.md`](database-migrations.md) | دیتابیس و Migration |
+| [`FILE_STORAGE.md`](FILE_STORAGE.md) | ذخیرهٔ فایل‌ها روی هارد سرور: تنظیم پوشه، انتقال فایل‌های قدیمی، پشتیبان، بازیابی و بازگشت (D-177) |
 | [`DATABASE_SETUP.md`](DATABASE_SETUP.md) | راه‌اندازی اولیه دیتابیس، محل و رمزنگاری تنظیمات اتصال، مهاجرت TarazAva ← Farano، فرمان `--settings` (D-036) |
 | [`SECURITY.md`](SECURITY.md) | امنیت؛ شامل الزامات تغییر زمینه و جداسازی چندشرکتی (D-076، Proposed) |
 | [`ERROR_HANDLING.md`](ERROR_HANDLING.md) |

@@ -604,6 +604,9 @@ if (!setupRequired)
 {
     builder.Services.TryAddSingleton(TimeProvider.System);
     builder.Services.AddSingleton<Infrastructure.Hosting.CustomerSchemaGate>();
+    Infrastructure.Files.FileStorageServices.AddFaranouFileStorage(builder.Services);
+    // Not during an operator command: the host never starts then.
+    builder.Services.AddHostedService<Infrastructure.Files.FileMaintenanceService>();
     if (!applyMigrationsOnStartup)
     {
         builder.Services.AddHostedService<PendingDatabaseMigrationCheckService>();
@@ -615,6 +618,20 @@ RecordStartupDiagnostic("before-host-build");
 var app = builder.Build();
 startupStage = "host-built";
 RecordStartupDiagnostic("host-built");
+
+// Operator command (instead of the web host): --files migrate | check | restore-content
+if (Infrastructure.Files.FilesCommand.IsCommand(args))
+{
+    if (setupRequired)
+    {
+        Console.Error.WriteLine("The database is not configured yet, so there are no files to work on.");
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    Environment.ExitCode = await Infrastructure.Files.FilesCommand.RunAsync(args, app.Services, Console.Out, Console.Error);
+    return;
+}
 
 if (settingsLoad is not null)
 {

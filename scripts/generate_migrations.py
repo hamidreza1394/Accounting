@@ -50,8 +50,8 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261228060313"
-DELTA_MIGRATION_NAME = "ReuseRemovedUnitCodes"
+DELTA_MIGRATION_ID = "20261228104536"
+DELTA_MIGRATION_NAME = "AddStoredFiles"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code

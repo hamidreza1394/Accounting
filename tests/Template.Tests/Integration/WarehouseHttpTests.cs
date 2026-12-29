@@ -22,7 +22,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>The warehouse list, form, item assignment and Excel files over the real host, module gate and database provider.</summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+public sealed partial class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 {
     private const string Url = "/api/v1/inventory/warehouses";
     private static readonly string ProductView = TradePermissionCodes.FormView("product");

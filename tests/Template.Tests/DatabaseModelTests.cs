@@ -92,6 +92,7 @@ public sealed class DatabaseModelTests
 				"StorageCenterNotes",
 				"StorageCenterPeriodSettings",
 				"StorageCenters",
+				"StoredFiles",
 				"Tenants",
 				"UnitOfMeasureAttachments",
 				"UnitOfMeasureMessages",
