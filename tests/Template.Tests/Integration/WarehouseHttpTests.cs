@@ -287,6 +287,16 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
                 ProductId = product,
                 Location = "قفسه",
             });
+            // The items of a year are their own rows; the warehouse was created in this one.
+            db.WarehouseItemPeriodSettings.Add(new WarehouseItemPeriodSettings
+            {
+                TenantId = TradeHttp.DeploymentTenantId,
+                CompanyId = setup.Company.Id,
+                FiscalPeriodId = setup.PeriodId,
+                WarehouseId = Guid.Parse(Id(warehouse)),
+                ProductId = product,
+                Location = "قفسه",
+            });
             await db.SaveChangesAsync();
         });
 

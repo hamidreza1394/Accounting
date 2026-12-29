@@ -123,6 +123,18 @@ public static partial class StorageCenterEndpoints
 					Own: false);
 		}
 
+		/// <summary>Tells what a write has just given a year, so that copies of it are made from the new rows.</summary>
+		public void Record(StorageCenterPeriodSettings values, IReadOnlyCollection<StorageCenterDockPeriodSettings> yearDocks)
+		{
+			if (!rows.Contains(values))
+			{
+				rows.Add(values);
+			}
+
+			docks.RemoveAll(x => x.StorageCenterId == values.StorageCenterId && x.FiscalPeriodId == values.FiscalPeriodId);
+			docks.AddRange(yearDocks);
+		}
+
 		/// <summary>Whether a dock still has values in some year.</summary>
 		public bool DockUsedByOtherPeriods(Guid dockId, Guid periodId) =>
 			docks.Any(x => x.DockId == dockId && x.FiscalPeriodId != periodId);

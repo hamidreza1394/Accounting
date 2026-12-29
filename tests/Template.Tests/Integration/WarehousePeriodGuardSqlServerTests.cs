@@ -161,7 +161,7 @@ public sealed class WarehousePeriodGuardSqlServerTests : IClassFixture<FaranouAp
 		await RefusedAsync(547, () => SaveAsync(Link(setup, warehouse, setup.DockId)));
 		await SaveAsync(Assignment(setup, warehouse));
 		// A dock that has no row in this year.
-		await RefusedAsync(51415, () => SaveAsync(Link(setup, warehouse, setup.DockId)));
+		await RefusedAsync(547, () => SaveAsync(Link(setup, warehouse, setup.DockId)));
 		await SaveAsync(Dock(setup, setup.PeriodId, setup.CenterId, setup.DockId));
 		await SaveAsync(Link(setup, warehouse, setup.DockId), Item(setup, warehouse));
 	}

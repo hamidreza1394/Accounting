@@ -92,25 +92,85 @@ public static partial class StorageCenterEndpoints
 		[FromServices] Data.DatabaseContext database,
 		CancellationToken cancellationToken) =>
 		Verified(httpContext) is { } scope
-			? TypedResults.Ok(new WarehouseListResponse(scope.PeriodId, scope.AllowsWrites,
-				await WarehouseRowsAsync(database, scope, cancellationToken)))
+			? await ListResponseAsync(database, scope, cancellationToken)
 			: ContextRequired();
 
-	private static async Task<List<WarehouseListRow>> WarehouseRowsAsync(
+	private static async Task<IResult> ListResponseAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		var (rows, unrecorded) = await WarehouseRowsAsync(database, scope, cancellationToken);
+		return TypedResults.Ok(new WarehouseListResponse(scope.PeriodId, scope.AllowsWrites, rows, unrecorded));
+	}
+
+	/// <summary>The warehouses as the selected year shows them, and those it has no values for.</summary>
+	private static async Task<(List<WarehouseListRow> Rows, List<UnrecordedRow> Unrecorded)> WarehouseRowsAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
 	{
 		var warehouses = await Warehouses(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
-		var centers = await Centers(database, scope).AsNoTracking()
-			.Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+		var centers = await CenterNamesAsync(database, scope, cancellationToken);
 		var types = await WarehouseTypes(database, scope).AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
-		var counts = await WarehouseItems(database, scope).GroupBy(x => x.WarehouseId)
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: false, itemsOf: [], cancellationToken);
+		var identityCounts = await WarehouseItems(database, scope).GroupBy(x => x.WarehouseId)
 			.Select(x => new { x.Key, Count = x.Count() })
 			.ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
-		return warehouses.Select(x => new WarehouseListRow(
-			x.Id, x.Code, x.Name, StatusName(x.Status), x.StatusReason, TypeKey(x), TypeTitle(x, types), x.StorageCenterId,
-			x.StorageCenterId is { } centerId ? centers.GetValueOrDefault(centerId, string.Empty) : string.Empty,
-			counts.GetValueOrDefault(x.Id), x.ExternalCode, x.Gln, x.StartDate, x.UpdatedAtUtc,
-			Convert.ToBase64String(x.RowVersion))).ToList();
+		var yearCounts = (await database.WarehouseItemPeriodSettings
+				.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
+				.GroupBy(x => new { x.WarehouseId, x.FiscalPeriodId })
+				.Select(x => new { x.Key.WarehouseId, x.Key.FiscalPeriodId, Count = x.Count() })
+				.ToListAsync(cancellationToken))
+			.ToDictionary(x => (x.WarehouseId, x.FiscalPeriodId), x => x.Count);
+		var shown = warehouses.Select(x => (Warehouse: x, State: years.Resolve(x, scope.PeriodId))).ToList();
+		var rows = shown.Where(x => x.State is not null)
+			.Select(x => (x.Warehouse, x.State!.Values, x.State.CenterId))
+			.OrderBy(x => x.Values.Code, StringComparer.Ordinal)
+			.Select(x => new WarehouseListRow(
+				x.Warehouse.Id, x.Values.Code, x.Values.Name, StatusName(x.Values.Status), x.Values.StatusReason,
+				TypeKeyOf(x.Values), TypeTitleOf(x.Values, types), x.CenterId,
+				x.CenterId is { } centerId ? centers.GetValueOrDefault(centerId, string.Empty) : string.Empty,
+				years.HasRows(x.Warehouse.Id)
+					? yearCounts.GetValueOrDefault((x.Warehouse.Id, x.Values.FiscalPeriodId))
+					: identityCounts.GetValueOrDefault(x.Warehouse.Id),
+				x.Warehouse.ExternalCode, x.Warehouse.Gln, x.Warehouse.StartDate, x.Warehouse.UpdatedAtUtc,
+				Convert.ToBase64String(x.Warehouse.RowVersion)))
+			.ToList();
+		return (rows, shown.Where(x => x.State is null)
+			.Select(x => new UnrecordedRow(x.Warehouse.Id, x.Warehouse.Code, x.Warehouse.Name,
+				Convert.ToBase64String(x.Warehouse.RowVersion)))
+			.ToList());
+	}
+
+	/// <summary>The center titles as the selected year shows them.</summary>
+	private static async Task<Dictionary<Guid, string>> CenterNamesAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		var identities = await CenterIdentitiesAsync(database, scope, cancellationToken);
+		var years = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken);
+		return identities.Values.ToDictionary(x => x.Id, x => years.Resolve(x, scope.PeriodId)?.Values.Name ?? x.Name);
+	}
+
+	/// <summary>
+	/// Every other warehouse as the selected year shows it; for a new one also as the later open years show it,
+	/// because they will show the new one too.
+	/// </summary>
+	private static async Task<List<WarehousePeriodSettings>> OtherWarehouseValuesAsync(
+		Data.DatabaseContext database, Scope scope, Guid? except, bool includeLaterYears, CancellationToken cancellationToken)
+	{
+		var warehouses = await Warehouses(database, scope).AsNoTracking().Where(x => x.Id != except).ToListAsync(cancellationToken);
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: false, itemsOf: [], cancellationToken);
+		List<Guid> shown = includeLaterYears ? [scope.PeriodId, .. years.LaterOpen(scope.PeriodId)] : [scope.PeriodId];
+		return shown.SelectMany(period => warehouses.Select(x => years.Resolve(x, period)?.Values))
+			.OfType<WarehousePeriodSettings>().ToList();
+	}
+
+	/// <summary>The center of every warehouse that the selected year records.</summary>
+	private static async Task<Dictionary<Guid, Guid?>> CentersOfWarehousesAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		var warehouses = await Warehouses(database, scope).AsNoTracking().ToListAsync(cancellationToken);
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: false, itemsOf: [], cancellationToken);
+		return warehouses.Select(x => (x.Id, State: years.Resolve(x, scope.PeriodId)))
+			.Where(x => x.State is not null)
+			.ToDictionary(x => x.Id, x => x.State!.CenterId);
 	}
 
 	private static async Task<IResult> WarehouseOptionsAsync(
@@ -126,14 +186,17 @@ public static partial class StorageCenterEndpoints
 
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var used = await Warehouses(database, scope).Select(x => x.Code).ToListAsync(cancellationToken);
-		var centers = await Centers(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
+		var centerIdentities = await CenterIdentitiesAsync(database, scope, cancellationToken);
+		var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken);
+		var centers = centerIdentities.Values.Select(x => centerYears.Resolve(x, scope.PeriodId)?.Values)
+			.OfType<StorageCenterPeriodSettings>().OrderBy(x => x.Code, StringComparer.Ordinal).ToList();
 		var types = await WarehouseTypes(database, scope).AsNoTracking().OrderBy(x => x.Name).ToListAsync(cancellationToken);
 		return TypedResults.Ok(new WarehouseOptionsResponse(
 			scope.PeriodId,
 			scope.AllowsWrites,
 			length,
 			StorageCenterRules.NextCode(used.ToHashSet(), length),
-			centers.Select(x => new WarehouseCenterOption(x.Id, x.Code, x.Name, StatusName(x.Status))).ToList(),
+			centers.Select(x => new WarehouseCenterOption(x.StorageCenterId, x.Code, x.Name, StatusName(x.Status))).ToList(),
 			TypeKeys.Select((key, index) => new WarehouseTypeOption(key, TypeTitles[index]))
 				.Concat(types.Select(x => new WarehouseTypeOption(CustomTypePrefix + x.Id, x.Name))).ToList(),
 			await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, TradePermissionCodes.FormView("product"), cancellationToken)));
@@ -163,8 +226,14 @@ public static partial class StorageCenterEndpoints
 			return NotFound();
 		}
 
-		var items = await WarehouseItems(database, scope).AsNoTracking()
-			.Where(x => x.WarehouseId == warehouseId).ToListAsync(cancellationToken);
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: false, itemsOf: [warehouseId], cancellationToken);
+		if (years.Resolve(warehouse, scope.PeriodId) is not { } state)
+		{
+			return PeriodNotRecorded();
+		}
+
+		var values = state.Values;
+		var items = state.Items;
 		var productIds = items.Select(x => x.ProductId).ToList();
 		// Without the product view permission the ids and places still go out, so saving the form keeps every item.
 		var showProducts = productIds.Count > 0
@@ -177,12 +246,7 @@ public static partial class StorageCenterEndpoints
 					.ToListAsync(cancellationToken)
 				: [])
 			.ToDictionary(x => x.Id);
-		var others = await (
-				from item in WarehouseItems(database, scope)
-				join other in Warehouses(database, scope) on item.WarehouseId equals other.Id
-				where item.WarehouseId != warehouseId && productIds.Contains(item.ProductId)
-				select new { item.ProductId, other.Name })
-			.ToListAsync(cancellationToken);
+		var others = await OtherHoldersAsync(database, scope, years, warehouseId, productIds, cancellationToken);
 		var otherNames = others.ToLookup(x => x.ProductId, x => x.Name);
 		var notes = await database.WarehouseNotes.AsNoTracking()
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.WarehouseId == warehouseId)
@@ -200,20 +264,20 @@ public static partial class StorageCenterEndpoints
 			scope.AllowsWrites,
 			warehouse.Id,
 			Convert.ToBase64String(warehouse.RowVersion),
-			warehouse.Code,
-			warehouse.Name,
-			StatusName(warehouse.Status),
-			warehouse.StatusReason,
-			TypeKey(warehouse),
-			warehouse.StorageCenterId,
+			values.Code,
+			values.Name,
+			StatusName(values.Status),
+			values.StatusReason,
+			TypeKeyOf(values),
+			state.CenterId,
 			warehouse.Gln,
 			warehouse.ExternalCode,
 			warehouse.StartDate,
-			StockControlKeys[(int)warehouse.StockControl],
-			NegativeStockKeys[(int)warehouse.NegativeStock],
-			!warehouse.BlocksSales,
-			warehouse.TafsiliCode,
-			warehouse.TafsiliTitle,
+			StockControlKeys[(int)values.StockControl],
+			NegativeStockKeys[(int)values.NegativeStock],
+			!values.BlocksSales,
+			values.TafsiliCode,
+			values.TafsiliTitle,
 			used.Count > 0,
 			items.Select(x => new WarehouseItemRow(
 					x.ProductId,
@@ -228,7 +292,41 @@ public static partial class StorageCenterEndpoints
 				names.GetValueOrDefault(x.CreatedByUserId, string.Empty), x.CreatedAtUtc)).ToList(),
 			files,
 			warehouse.CreatedAtUtc,
-			warehouse.UpdatedAtUtc));
+			warehouse.UpdatedAtUtc,
+			CodeLocked: years.UsedByOtherPeriods(warehouseId, scope.PeriodId)));
+	}
+
+	/// <summary>Which other warehouses hold the same products in the selected year.</summary>
+	private static async Task<List<(Guid ProductId, string Name)>> OtherHoldersAsync(
+		Data.DatabaseContext database, Scope scope, WarehouseYears years, Guid warehouseId, List<Guid> productIds,
+		CancellationToken cancellationToken)
+	{
+		var warehouses = await Warehouses(database, scope).AsNoTracking().Where(x => x.Id != warehouseId)
+			.ToListAsync(cancellationToken);
+		var recorded = await database.WarehouseItemPeriodSettings.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.WarehouseId != warehouseId
+				&& productIds.Contains(x.ProductId))
+			.Select(x => new { x.WarehouseId, x.FiscalPeriodId, x.ProductId })
+			.ToListAsync(cancellationToken);
+		var identity = await WarehouseItems(database, scope).AsNoTracking()
+			.Where(x => x.WarehouseId != warehouseId && productIds.Contains(x.ProductId))
+			.Select(x => new { x.WarehouseId, x.ProductId })
+			.ToListAsync(cancellationToken);
+		var result = new List<(Guid, string)>();
+		foreach (var warehouse in warehouses)
+		{
+			if (years.Resolve(warehouse, scope.PeriodId) is not { Values: var values })
+			{
+				continue;
+			}
+
+			var held = years.HasRows(warehouse.Id)
+				? recorded.Where(x => x.WarehouseId == warehouse.Id && x.FiscalPeriodId == values.FiscalPeriodId).Select(x => x.ProductId)
+				: identity.Where(x => x.WarehouseId == warehouse.Id).Select(x => x.ProductId);
+			result.AddRange(held.Select(x => (x, values.Name)));
+		}
+
+		return result;
 	}
 
 	private static async Task<IResult> WarehouseHistoryAsync(
@@ -302,10 +400,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
-		if (warehouseId is null)
-		{
-			await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "warehouse", cancellationToken);
-		}
+		await LockStorageAsync(database, scope, cancellationToken);
 
 		Warehouse? warehouse = null;
 		if (warehouseId is not null)
@@ -322,9 +417,18 @@ public static partial class StorageCenterEndpoints
 			}
 		}
 
-		var items = warehouse is null
-			? []
-			: await WarehouseItems(database, scope).Where(x => x.WarehouseId == warehouse.Id).ToListAsync(cancellationToken);
+		var years = await WarehouseYears.LoadAsync(
+			database, scope, tracked: true, itemsOf: [warehouseId ?? Guid.Empty], cancellationToken);
+		var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
+		var centerIdentities = await CenterIdentitiesAsync(database, scope, cancellationToken);
+		var current = warehouse is null ? null : years.Resolve(warehouse, scope.PeriodId);
+		if (warehouse is not null && current is null)
+		{
+			return PeriodNotRecorded();
+		}
+
+		var stored = current?.Values;
+		var items = current?.Items ?? [];
 		var types = await WarehouseTypes(database, scope).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var errors = new List<string>();
@@ -337,9 +441,13 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var code = InventoryCodingRules.NormalizeCode(request.Code);
+		var writesIdentity = warehouse is null || years.IsLatestOpen(scope.PeriodId);
+		var others = await OtherWarehouseValuesAsync(
+			database, scope, warehouseId, includeLaterYears: warehouse is null, cancellationToken);
 		if (code.Length == 0 && warehouse is null)
 		{
 			var codes = await Warehouses(database, scope).Select(x => x.Code).ToListAsync(cancellationToken);
+			codes.AddRange(others.Select(x => x.Code));
 			code = StorageCenterRules.NextCode(codes.ToHashSet(), length) ?? string.Empty;
 		}
 
@@ -348,10 +456,10 @@ public static partial class StorageCenterEndpoints
 			errors.Add($"کد انبار باید دقیقاً {Fa(length)} رقم و غیر صفر باشد.");
 		}
 
-		var currentStatus = warehouse?.Status ?? WarehouseStatus.Active;
+		var currentStatus = stored?.Status ?? WarehouseStatus.Active;
 		var status = request.Status is null ? currentStatus : ParseWarehouseStatus(request.Status);
 		var reason = request.Status is null
-			? warehouse?.StatusReason ?? string.Empty
+			? stored?.StatusReason ?? string.Empty
 			: StorageCenterRules.Clean(request.StatusReason);
 		if (status is null)
 		{
@@ -366,18 +474,18 @@ public static partial class StorageCenterEndpoints
 			errors.Add("دلیل تغییر وضعیت را بنویسید (حداکثر ۵۰۰ نویسه).");
 		}
 
-		var type = warehouse?.Type ?? WarehouseType.Product;
-		var customTypeId = warehouse?.CustomTypeId;
+		var type = stored?.Type ?? WarehouseType.Product;
+		var customTypeId = stored?.CustomTypeId;
 		if (request.Type is not null && !TryParseType(request.Type, types, out type, out customTypeId))
 		{
 			errors.Add("نوع انبار معتبر نیست.");
 		}
 
 		var stockControl = request.StockControl is null
-			? warehouse?.StockControl ?? WarehouseStockControl.FollowSettings
+			? stored?.StockControl ?? WarehouseStockControl.FollowSettings
 			: (WarehouseStockControl)Array.IndexOf(StockControlKeys, request.StockControl);
 		var negative = request.NegativeStock is null
-			? warehouse?.NegativeStock ?? WarehouseNegativeStockPolicy.FollowSettings
+			? stored?.NegativeStock ?? WarehouseNegativeStockPolicy.FollowSettings
 			: (WarehouseNegativeStockPolicy)Array.IndexOf(NegativeStockKeys, request.NegativeStock);
 		if (!Enum.IsDefined(stockControl) || !Enum.IsDefined(negative))
 		{
@@ -396,19 +504,21 @@ public static partial class StorageCenterEndpoints
 			errors.Add("کد در سیستم بیرونی حداکثر ۵۰ نویسه است.");
 		}
 
-		var tafsiliCode = request.TafsiliCode is null ? warehouse?.TafsiliCode ?? string.Empty : StorageCenterRules.Digits(request.TafsiliCode);
-		var tafsiliTitle = request.TafsiliTitle is null ? warehouse?.TafsiliTitle ?? string.Empty : StorageCenterRules.Clean(request.TafsiliTitle);
+		var tafsiliCode = request.TafsiliCode is null ? stored?.TafsiliCode ?? string.Empty : StorageCenterRules.Digits(request.TafsiliCode);
+		var tafsiliTitle = request.TafsiliTitle is null ? stored?.TafsiliTitle ?? string.Empty : StorageCenterRules.Clean(request.TafsiliTitle);
 		if (tafsiliCode.Length > 20 || !tafsiliCode.All(char.IsAsciiDigit) || tafsiliTitle.Length > StorageCenterRules.MaxName)
 		{
 			errors.Add("کد تفصیلی باید حداکثر ۲۰ رقم و عنوان آن حداکثر ۲۰۰ نویسه باشد.");
 		}
 
-		var currentCenter = warehouse?.StorageCenterId;
+		var currentCenter = current?.CenterId;
 		var centerId = request.CenterSet ? request.StorageCenterId : currentCenter;
 		var centerIds = new[] { currentCenter, centerId }.Where(x => x != null).Select(x => x!.Value).Distinct().ToList();
 		var centers = await Centers(database, scope).Where(x => centerIds.Contains(x.Id)).ToListAsync(cancellationToken);
+		var centerNames = await CenterNamesAsync(database, scope, cancellationToken);
 		if (centerId is not null && centerId != currentCenter
-			&& centers.SingleOrDefault(x => x.Id == centerId) is not { Status: StorageCenterStatus.Active })
+			&& !(centerIdentities.TryGetValue(centerId.Value, out var chosen)
+				&& centerYears.Resolve(chosen, scope.PeriodId)?.Values.Status == StorageCenterStatus.Active))
 		{
 			errors.Add("مرکز نگهداری انتخاب‌شده پیدا نشد یا فعال نیست.");
 		}
@@ -456,7 +566,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid(errors);
 		}
 
-		if ((status != currentStatus || reason != (warehouse?.StatusReason ?? string.Empty))
+		if ((status != currentStatus || reason != (stored?.StatusReason ?? string.Empty))
 			&& !await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, WarehouseDeactivatePermission, cancellationToken))
 		{
 			return Problem(StatusCodes.Status403Forbidden, "warehouse_deactivate_forbidden", "شما مجوز تغییر وضعیت انبار را ندارید.");
@@ -494,14 +604,32 @@ public static partial class StorageCenterEndpoints
 				"انباری که موجودی یا سند دارد غیرفعال یا از مرکز جدا نمی‌شود.");
 		}
 
-		if (await Warehouses(database, scope).AnyAsync(x => x.Id != warehouseId && (x.Code == code || x.NormalizedName == nameKey), cancellationToken))
+		if (stored is not null && stored.Code != code && years.UsedByOtherPeriods(warehouse!.Id, scope.PeriodId))
+		{
+			return Problem(StatusCodes.Status409Conflict, "storage_code_locked",
+				"انبار در سال مالی دیگری هم ثبت است و کد آن قابل تغییر نیست.");
+		}
+
+		if (others.Any(x => x.Code == code || x.NormalizedName == nameKey)
+			|| (writesIdentity && await Warehouses(database, scope)
+				.AnyAsync(x => x.Id != warehouseId && (x.Code == code || x.NormalizedName == nameKey), cancellationToken)))
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_duplicate_warehouse", "انبار دیگری همین کد یا عنوان را دارد.");
 		}
 
+		// The centre form sends its whole list back, so a centre over the limit could no longer be saved.
+		if (centerId is { } target && centerId != currentCenter
+			&& (await CentersOfWarehousesAsync(database, scope, cancellationToken)).Count(x => x.Value == target)
+				>= StorageCenterRules.MaxWarehouses)
+		{
+			return Invalid(["تعداد انبارهای این مرکز به سقف مجاز رسیده است."]);
+		}
+
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var create = warehouse is null;
-		var before = warehouse is null ? [] : Snapshot(warehouse, types, centers, items.Count, notes.Count);
+		var before = current is null
+			? []
+			: Snapshot(current.Values, warehouse!, types, centerNames, currentCenter, items.Count, notes.Count);
 		if (warehouse is null)
 		{
 			warehouse = new Warehouse
@@ -514,38 +642,57 @@ public static partial class StorageCenterEndpoints
 			database.Warehouses.Add(warehouse);
 		}
 
-		warehouse.Code = code;
-		warehouse.Name = name;
-		warehouse.NormalizedName = nameKey;
-		warehouse.Status = status!.Value;
-		warehouse.StatusReason = reason;
-		warehouse.Type = type;
-		warehouse.CustomTypeId = customTypeId;
-		warehouse.StockControl = stockControl;
-		warehouse.NegativeStock = negative;
-		warehouse.BlocksSales = request.Sellable is { } sellable ? !sellable : warehouse.BlocksSales;
+		var year = create
+			? years.Create(database, warehouse, scope.PeriodId)
+			: years.PrepareWrite(database, centerYears, centerIdentities, warehouse, scope.PeriodId)!;
+		var values = year.Values;
+		values.Code = code;
+		values.Name = name;
+		values.NormalizedName = nameKey;
+		values.Status = status!.Value;
+		values.StatusReason = reason;
+		if (values.CustomTypeId != customTypeId || values.CustomTypeTitle.Length == 0)
+		{
+			values.CustomTypeTitle = customTypeId is { } custom ? types.GetValueOrDefault(custom, string.Empty) : string.Empty;
+		}
+
+		values.Type = type;
+		values.CustomTypeId = customTypeId;
+		values.StockControl = stockControl;
+		values.NegativeStock = negative;
+		values.BlocksSales = request.Sellable is { } sellable ? !sellable : values.BlocksSales;
+		values.TafsiliCode = tafsiliCode;
+		values.TafsiliTitle = tafsiliTitle;
+		values.UpdatedAtUtc = now;
+		values.UpdatedByUserId = scope.UserId;
+		if (create)
+		{
+			values.CreatedAtUtc = now;
+			values.CreatedByUserId = scope.UserId;
+		}
+
+		// Not yearly: one value for the warehouse, whatever year it is edited from.
 		warehouse.Gln = gln;
 		warehouse.ExternalCode = external;
 		warehouse.StartDate = request.StartDateSet ? request.StartDate : warehouse.StartDate;
-		warehouse.TafsiliCode = tafsiliCode;
-		warehouse.TafsiliTitle = tafsiliTitle;
 		warehouse.UpdatedAtUtc = now;
 		warehouse.UpdatedByUserId = scope.UserId;
+		if (!create)
+		{
+			// Always write the root row, so its rowversion is checked even when only the year changed.
+			database.Entry(warehouse).Property(x => x.UpdatedAtUtc).IsModified = true;
+		}
 
 		if (centerId != currentCenter)
 		{
-			// The centre form sends its whole list back, so a centre over the limit could no longer be saved.
-			if (centerId is { } target
-				&& await Warehouses(database, scope).CountAsync(x => x.StorageCenterId == target, cancellationToken) >= StorageCenterRules.MaxWarehouses)
+			if (centerId is { } joined)
 			{
-				return Invalid(["تعداد انبارهای این مرکز به سقف مجاز رسیده است."]);
+				centerYears.Own(database, centerIdentities[joined], scope.PeriodId);
 			}
 
-			warehouse.StorageCenterId = centerId;
 			// The dock links belong to the old center. Both centers are stamped, so a center form opened before this
 			// change is refused instead of undoing it.
-			database.StorageCenterDockWarehouses.RemoveRange(await database.StorageCenterDockWarehouses
-				.Where(x => x.CompanyId == scope.CompanyId && x.WarehouseId == warehouse.Id).ToListAsync(cancellationToken));
+			year = years.Assign(database, warehouse, year, centerId, []);
 			foreach (var center in centers)
 			{
 				center.UpdatedAtUtc = now;
@@ -553,36 +700,19 @@ public static partial class StorageCenterEndpoints
 			}
 		}
 
-		var itemCount = items.Count;
 		if (wanted is not null)
 		{
-			foreach (var item in items.Where(x => wanted.All(w => w.ProductId != x.ProductId)))
-			{
-				database.WarehouseItems.Remove(item);
-			}
-
-			foreach (var input in wanted)
-			{
-				var item = items.SingleOrDefault(x => x.ProductId == input.ProductId);
-				if (item is null)
-				{
-					item = new WarehouseItem
-					{
-						TenantId = scope.TenantId,
-						CompanyId = scope.CompanyId,
-						WarehouseId = warehouse.Id,
-						ProductId = input.ProductId,
-					};
-					database.WarehouseItems.Add(item);
-				}
-
-				item.Location = StorageCenterRules.Clean(input.Location);
-				item.MinQuantity = input.MinQuantity;
-				item.MaxQuantity = input.MaxQuantity;
-			}
-
-			itemCount = wanted.Count;
+			year = years.SetItems(database, warehouse, year, wanted
+				.Select(x => new ItemValues(x.ProductId, StorageCenterRules.Clean(x.Location), x.MinQuantity, x.MaxQuantity))
+				.ToList());
 		}
+
+		if (writesIdentity)
+		{
+			await SyncIdentityAsync(database, warehouse, year, cancellationToken);
+		}
+
+		var itemCount = year.Items.Count;
 
 		var noteCount = notes.Count;
 		if (request.Notes is { } updatedNotes)
@@ -629,7 +759,7 @@ public static partial class StorageCenterEndpoints
 			});
 		}
 
-		var after = Snapshot(warehouse, types, centers, itemCount, noteCount);
+		var after = Snapshot(values, warehouse, types, centerNames, year.CenterId, itemCount, noteCount);
 		var changes = after
 			.Where(x => before.GetValueOrDefault(x.Key, string.Empty) != x.Value)
 			.Select(x => new FieldChange(x.Key, before.GetValueOrDefault(x.Key, string.Empty), x.Value))
@@ -650,21 +780,23 @@ public static partial class StorageCenterEndpoints
 			await transaction.CommitAsync(cancellationToken);
 		}
 
+		database.ChangeTracker.Clear();
 		return await WarehouseDetailAsync(database, trade, usage, companyAccess, scope, warehouse.Id, cancellationToken);
 	}
 
 	private static Dictionary<string, string> Snapshot(
-		Warehouse x, IReadOnlyDictionary<Guid, string> types, List<StorageCenter> centers, int items, int notes) => new()
+		WarehousePeriodSettings x, Warehouse identity, IReadOnlyDictionary<Guid, string> types,
+		IReadOnlyDictionary<Guid, string> centers, Guid? centerId, int items, int notes) => new()
 		{
 			["کد"] = x.Code,
 			["عنوان"] = x.Name,
 			["وضعیت"] = StatusTitle(x.Status),
 			["دلیل وضعیت"] = x.StatusReason,
-			["نوع"] = TypeTitle(x, types),
-			["مرکز نگهداری"] = centers.SingleOrDefault(center => center.Id == x.StorageCenterId)?.Name ?? string.Empty,
-			["GLN"] = x.Gln,
-			["کد بیرونی"] = x.ExternalCode,
-			["تاریخ شروع"] = x.StartDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+			["نوع"] = TypeTitleOf(x, types),
+			["مرکز نگهداری"] = centerId is { } id ? centers.GetValueOrDefault(id, string.Empty) : string.Empty,
+			["GLN"] = identity.Gln,
+			["کد بیرونی"] = identity.ExternalCode,
+			["تاریخ شروع"] = identity.StartDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
 			["کنترل موجودی"] = StockControlKeys[(int)x.StockControl],
 			["موجودی منفی"] = NegativeStockKeys[(int)x.NegativeStock],
 			["قابل فروش"] = x.BlocksSales ? "خیر" : "بله",
@@ -697,6 +829,8 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		await LockStorageAsync(database, scope, cancellationToken);
 		var warehouse = await Warehouses(database, scope).SingleOrDefaultAsync(x => x.Id == warehouseId, cancellationToken);
 		if (warehouse is null)
 		{
@@ -706,6 +840,12 @@ public static partial class StorageCenterEndpoints
 		if (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(warehouse.RowVersion))
 		{
 			return Conflict();
+		}
+
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: [warehouseId], cancellationToken);
+		if (years.Resolve(warehouse, scope.PeriodId) is not { } current)
+		{
+			return PeriodNotRecorded();
 		}
 
 		var status = ParseWarehouseStatus(request.Status);
@@ -733,14 +873,36 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseStatusChanged", now,
 		[
-			new FieldChange("وضعیت", StatusTitle(warehouse.Status), StatusTitle(status.Value)),
-			new FieldChange("دلیل وضعیت", warehouse.StatusReason, reason),
+			new FieldChange("وضعیت", StatusTitle(current.Values.Status), StatusTitle(status.Value)),
+			new FieldChange("دلیل وضعیت", current.Values.StatusReason, reason),
 		]);
-		warehouse.Status = status.Value;
-		warehouse.StatusReason = reason;
+		var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
+		var year = years.PrepareWrite(
+			database, centerYears, await CenterIdentitiesAsync(database, scope, cancellationToken), warehouse, scope.PeriodId)!;
+		year.Values.Status = status.Value;
+		year.Values.StatusReason = reason;
+		year.Values.UpdatedAtUtc = now;
+		year.Values.UpdatedByUserId = scope.UserId;
 		warehouse.UpdatedAtUtc = now;
 		warehouse.UpdatedByUserId = scope.UserId;
-		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();
+		database.Entry(warehouse).Property(x => x.UpdatedAtUtc).IsModified = true;
+		if (years.IsLatestOpen(scope.PeriodId))
+		{
+			warehouse.Status = status.Value;
+			warehouse.StatusReason = reason;
+		}
+
+		if (await TrySaveAsync(database, cancellationToken) is { } failure)
+		{
+			return failure;
+		}
+
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
+		return TypedResults.NoContent();
 	}
 
 	private static async Task<IResult> DeleteWarehouseAsync(
@@ -779,23 +941,37 @@ public static partial class StorageCenterEndpoints
 			return Conflict();
 		}
 
+		await LockStorageAsync(database, scope, cancellationToken);
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: [warehouseId], cancellationToken);
+		if (years.Resolve(warehouse, scope.PeriodId) is not { } current)
+		{
+			return PeriodNotRecorded();
+		}
+
+		// Deleting the identity would also erase what the other years show.
+		if (years.UsedByOtherPeriods(warehouseId, scope.PeriodId))
+		{
+			return Problem(StatusCodes.Status409Conflict, "storage_warehouse_in_other_period",
+				"انبار در سال مالی دیگری هم ثبت است و حذف نمی‌شود؛ می‌توانید آن را غیرفعال کنید.");
+		}
+
 		var blockers = new List<string>();
 		if ((await usage.GetUsedWarehousesAsync(scope.TenantId, scope.CompanyId, [warehouseId], cancellationToken)).Count > 0)
 		{
 			blockers.Add("موجودی یا سند");
 		}
 
-		if (await WarehouseItems(database, scope).AnyAsync(x => x.WarehouseId == warehouseId, cancellationToken))
+		if (current.Items.Count > 0)
 		{
 			blockers.Add("کالا");
 		}
 
-		if (await database.StorageCenterDockWarehouses.AnyAsync(x => x.CompanyId == scope.CompanyId && x.WarehouseId == warehouseId, cancellationToken))
+		if (current.Links.Count > 0)
 		{
 			blockers.Add("اتصال به جایگاه");
 		}
 
-		if (warehouse.TafsiliCode.Length > 0 || warehouse.TafsiliTitle.Length > 0)
+		if (current.Values.TafsiliCode.Length > 0 || current.Values.TafsiliTitle.Length > 0)
 		{
 			blockers.Add("تفصیلی");
 		}
@@ -815,14 +991,15 @@ public static partial class StorageCenterEndpoints
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseDeleted", now,
-			[new FieldChange("انبار", $"{warehouse.Code} - {warehouse.Name}", string.Empty)]);
-		if (warehouse.StorageCenterId is { } centerId
+			[new FieldChange("انبار", $"{current.Values.Code} - {current.Values.Name}", string.Empty)]);
+		if (current.CenterId is { } centerId
 			&& await Centers(database, scope).SingleOrDefaultAsync(x => x.Id == centerId, cancellationToken) is { } center)
 		{
 			center.UpdatedAtUtc = now;
 			center.UpdatedByUserId = scope.UserId;
 		}
 
+		years.Remove(database, current);
 		database.Warehouses.Remove(warehouse);
 		if (await TrySaveAsync(database, cancellationToken) is { } failure)
 		{
@@ -969,8 +1146,12 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		await LockStorageAsync(database, scope, cancellationToken);
 		var targets = await Warehouses(database, scope).Where(x => warehouseIds.Contains(x.Id)).ToListAsync(cancellationToken);
-		if (targets.Count != warehouseIds.Count || targets.Any(x => x.Status == WarehouseStatus.Inactive))
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: warehouseIds, cancellationToken);
+		var states = targets.ToDictionary(x => x.Id, x => years.Resolve(x, scope.PeriodId));
+		if (targets.Count != warehouseIds.Count
+			|| states.Values.Any(x => x is null || x.Values.Status == WarehouseStatus.Inactive))
 		{
 			return Invalid(["انبار انتخاب‌شده پیدا نشد یا غیرفعال است."]);
 		}
@@ -1003,22 +1184,17 @@ public static partial class StorageCenterEndpoints
 			}
 		}
 
-		var chosenIds = chosen.Keys.ToList();
-		var existing = (await WarehouseItems(database, scope)
-				.Where(x => warehouseIds.Contains(x.WarehouseId) && chosenIds.Contains(x.ProductId))
-				.Select(x => new { x.WarehouseId, x.ProductId })
-				.ToListAsync(cancellationToken))
-			.Select(x => (x.WarehouseId, x.ProductId)).ToHashSet();
-		var counts = await WarehouseItems(database, scope).Where(x => warehouseIds.Contains(x.WarehouseId))
-			.GroupBy(x => x.WarehouseId).Select(x => new { x.Key, Count = x.Count() })
-			.ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+		var existing = states.SelectMany(x => x.Value!.Items.Select(item => (x.Key, item.ProductId))).ToHashSet();
+		var counts = states.ToDictionary(x => x.Key, x => x.Value!.Items.Count);
+		var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
+		var centerIdentities = await CenterIdentitiesAsync(database, scope, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var added = 0;
 		var skipped = 0;
 		foreach (var warehouse in targets)
 		{
 			var before = counts.GetValueOrDefault(warehouse.Id);
-			var here = 0;
+			var here = new List<ItemValues>();
 			foreach (var (productId, location) in chosen)
 			{
 				if (existing.Contains((warehouse.Id, productId)))
@@ -1027,33 +1203,33 @@ public static partial class StorageCenterEndpoints
 					continue;
 				}
 
-				here++;
-				if (!request.Preview)
+				here.Add(new ItemValues(productId, location, null, null));
+			}
+
+			added += here.Count;
+			if (before + here.Count > MaxWarehouseItems)
+			{
+				return Invalid([$"تعداد کالاهای انبار «{states[warehouse.Id]!.Values.Name}» از حد مجاز بیشتر می‌شود."]);
+			}
+
+			if (here.Count > 0 && !request.Preview)
+			{
+				var year = years.PrepareWrite(database, centerYears, centerIdentities, warehouse, scope.PeriodId)!;
+				year = years.SetItems(database, warehouse, year,
+				[
+					.. year.Items.Select(x => new ItemValues(x.ProductId, x.Location, x.MinQuantity, x.MaxQuantity)),
+					.. here,
+				]);
+				if (years.IsLatestOpen(scope.PeriodId))
 				{
-					database.WarehouseItems.Add(new WarehouseItem
-					{
-						TenantId = scope.TenantId,
-						CompanyId = scope.CompanyId,
-						WarehouseId = warehouse.Id,
-						ProductId = productId,
-						Location = location,
-					});
+					await SyncIdentityAsync(database, warehouse, year, cancellationToken);
 				}
-			}
 
-			added += here;
-			if (before + here > MaxWarehouseItems)
-			{
-				return Invalid([$"تعداد کالاهای انبار «{warehouse.Name}» از حد مجاز بیشتر می‌شود."]);
-			}
-
-			if (here > 0 && !request.Preview)
-			{
 				// Stamping the warehouse makes a form opened before this change reload instead of removing the new items.
 				warehouse.UpdatedAtUtc = now;
 				warehouse.UpdatedByUserId = scope.UserId;
 				AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseItemsAdded", now,
-					[new FieldChange("تعداد کالا", Fa(before), Fa(before + here))]);
+					[new FieldChange("تعداد کالا", Fa(before), Fa(before + here.Count))]);
 			}
 		}
 
@@ -1085,7 +1261,7 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		var rows = await WarehouseRowsAsync(database, scope, cancellationToken);
+		var (rows, _) = await WarehouseRowsAsync(database, scope, cancellationToken);
 		if (id is { Length: > 0 })
 		{
 			var chosen = id.ToHashSet();
@@ -1161,12 +1337,21 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
-		await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "warehouse", cancellationToken);
+		await LockStorageAsync(database, scope, cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var existing = await Warehouses(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);
 		var codes = existing.Select(x => x.Code).ToHashSet();
 		var names = existing.Select(x => x.NormalizedName).ToHashSet();
-		var centers = await Centers(database, scope).Where(x => x.Status == StorageCenterStatus.Active).ToListAsync(cancellationToken);
+		var shownValues = await OtherWarehouseValuesAsync(database, scope, except: null, includeLaterYears: true, cancellationToken);
+		codes.UnionWith(shownValues.Select(x => x.Code));
+		names.UnionWith(shownValues.Select(x => x.NormalizedName));
+		var years = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: [], cancellationToken);
+		var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
+		var centerIdentities = await CenterIdentitiesAsync(database, scope, cancellationToken);
+		var centers = (await Centers(database, scope).ToListAsync(cancellationToken))
+			.Select(x => (Center: x, Values: centerYears.Resolve(centerIdentities[x.Id], scope.PeriodId)?.Values))
+			.Where(x => x.Values?.Status == StorageCenterStatus.Active)
+			.ToList();
 		var types = await WarehouseTypes(database, scope).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
 		var typeKeys = TypeTitles.Select((title, index) => (Key: StorageCenterRules.NameKey(title), Type: (WarehouseType)index, Custom: (Guid?)null))
 			.Concat(types.Select(x => (Key: StorageCenterRules.NameKey(x.Value), Type: WarehouseType.Product, Custom: (Guid?)x.Key)))
@@ -1174,10 +1359,8 @@ public static partial class StorageCenterEndpoints
 		// Explicit codes are reserved first, so an automatic code never takes one that a later row asks for.
 		var explicitCodes = sheet.Select(x => PaddedCode(x.Cells[0], length)).Where(x => x.Length > 0).ToHashSet();
 
-		var linked = await Warehouses(database, scope).Where(x => x.StorageCenterId != null)
-			.GroupBy(x => x.StorageCenterId!.Value)
-			.Select(x => new { x.Key, Count = x.Count() })
-			.ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+		var linked = (await CentersOfWarehousesAsync(database, scope, cancellationToken)).Values.OfType<Guid>()
+			.GroupBy(x => x).ToDictionary(x => x.Key, x => x.Count());
 
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -1218,8 +1401,13 @@ public static partial class StorageCenterEndpoints
 
 			var centerCode = InventoryCodingRules.NormalizeCode(cells[3]);
 			// Excel drops leading zeros of a typed number, so the codes are compared without them as well.
-			var center = centers.FirstOrDefault(x => x.Code == centerCode)
-				?? centers.FirstOrDefault(x => x.Code.TrimStart('0') == centerCode.TrimStart('0'));
+			var match = centers.FirstOrDefault(x => x.Values!.Code == centerCode);
+			if (match.Center is null)
+			{
+				match = centers.FirstOrDefault(x => x.Values!.Code.TrimStart('0') == centerCode.TrimStart('0'));
+			}
+
+			var center = centerCode.Length > 0 ? match.Center : null;
 			if (centerCode.Length > 0 && center is null)
 			{
 				problems.Add("مرکز نگهداری فعالی با این کد نیست");
@@ -1263,8 +1451,12 @@ public static partial class StorageCenterEndpoints
 				UpdatedByUserId = scope.UserId,
 			};
 			database.Warehouses.Add(warehouse);
+			var year = years.Create(database, warehouse, scope.PeriodId);
+			year.Values.CustomTypeTitle = warehouse.CustomTypeId is { } custom ? types.GetValueOrDefault(custom, string.Empty) : string.Empty;
 			if (center is not null)
 			{
+				centerYears.Own(database, centerIdentities[center.Id], scope.PeriodId);
+				years.Assign(database, warehouse, year, center.Id, []);
 				center.UpdatedAtUtc = now;
 				center.UpdatedByUserId = scope.UserId;
 			}
@@ -1458,11 +1650,22 @@ public static partial class StorageCenterEndpoints
 		return index >= 0;
 	}
 
-	private static string TypeKey(Warehouse x) =>
+	private static string TypeKeyOf(WarehousePeriodSettings x) =>
 		x.CustomTypeId is { } id ? CustomTypePrefix + id : TypeKeys[(int)x.Type];
 
-	private static string TypeTitle(Warehouse x, IReadOnlyDictionary<Guid, string> custom) =>
-		x.CustomTypeId is { } id ? custom.GetValueOrDefault(id, string.Empty) : TypeTitles[(int)x.Type];
+	/// <summary>The custom type title of that year; rows read from the identity carry none and take the current one.</summary>
+	private static string TypeTitleOf(WarehousePeriodSettings x, IReadOnlyDictionary<Guid, string> custom) =>
+		x.CustomTypeId is not { } id ? TypeTitles[(int)x.Type]
+		: x.CustomTypeTitle.Length > 0 ? x.CustomTypeTitle : custom.GetValueOrDefault(id, string.Empty);
+
+	/// <summary>
+	/// Warehouse writes change what a center shows, so both kinds of record take their turn, always in this order.
+	/// </summary>
+	private static async Task LockStorageAsync(Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
+		await LockNewCodeAsync(database, scope.CompanyId, "warehouse", cancellationToken);
+	}
 
 	private static WarehouseStatus? ParseWarehouseStatus(string? value) => value switch
 	{
@@ -1542,7 +1745,8 @@ public sealed record WarehouseListRow(
 	Guid Id, string Code, string Name, string Status, string StatusReason, string Type, string TypeTitle, Guid? StorageCenterId,
 	string CenterName, int ItemCount, string ExternalCode, string Gln, DateOnly? StartDate, DateTime UpdatedAtUtc, string RowVersion);
 
-public sealed record WarehouseListResponse(Guid PeriodId, bool AllowsWrites, List<WarehouseListRow> Items);
+public sealed record WarehouseListResponse(
+	Guid PeriodId, bool AllowsWrites, List<WarehouseListRow> Items, List<UnrecordedRow> Unrecorded);
 
 public sealed record WarehouseCenterOption(Guid Id, string Code, string Name, string Status);
 
@@ -1560,4 +1764,5 @@ public sealed record WarehouseDetail(
 	Guid PeriodId, bool AllowsWrites, Guid Id, string RowVersion, string Code, string Name, string Status, string StatusReason,
 	string Type, Guid? StorageCenterId, string Gln, string ExternalCode, DateOnly? StartDate, string StockControl,
 	string NegativeStock, bool Sellable, string TafsiliCode, string TafsiliTitle, bool InUse, List<WarehouseItemRow> Items,
-	List<NoteRow> Notes, List<MessageRow> Messages, List<AttachmentRow> Attachments, DateTime CreatedAtUtc, DateTime UpdatedAtUtc);
+	List<NoteRow> Notes, List<MessageRow> Messages, List<AttachmentRow> Attachments, DateTime CreatedAtUtc, DateTime UpdatedAtUtc,
+	bool CodeLocked);
