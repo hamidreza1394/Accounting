@@ -6189,3 +6189,12 @@ origin/main
 - ساخت مرکز از سال قدیمی‌تر دیگر رکورد اصلی انبار را تغییر نمی‌دهد (فقط آخرین سال باز)، با تست.
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
+
+## 2026-12-29 — سند مادر دستیار هوشمند جامع فرانو (UNNUMBERED)
+- **دامنه:** مستندسازی معماری دستیار سراسری و صفحه اختصاصی با تعامل متن/صدا، راهنمایی و تکمیل فرم، فهم فایل، گزارش و تحلیل، بررسی حسابداری، مغایرت بانکی، جست‌وجوی وب، هشدار پیش‌دستانه و اجرای عملیات مجاز.
+- **ممیزی مبنا:** مخزن `main@aaad40093874f43a38a838526ad252cb6cff83be`؛ معماری Modular Monolith، میزبان ASP.NET Core، `ClientApp` مبتنی بر React/TypeScript، API هم‌مبدأ `/api/v1`، `WorkContextService`، `CompanyAccessService`، کاتالوگ مجوزها و زیرساخت `StoredFiles`.
+- **سند:** `docs/AI_ASSISTANT_ARCHITECTURE.md`؛ شامل Tool Registry، orchestration چندمرحله‌ای، قرارداد context و metadata فرم، طبقه‌بندی ریسک، تأیید مقید به عملیات، امنیت AI، دانش نسخه‌دار، گزارش معنایی، تحلیل حسابداری، مغایرت بانکی، جست‌وجوی وب، Audit و نقشه راه.
+- **تصمیم:** سند `Proposed` باقی ماند؛ هیچ ADR جدیدی به‌عنوان Accepted ثبت نشد و هیچ کد، Migration، مجوز، package یا provider اضافه نشد.
+- **تحویل:** `docs/handoffs/ISSUE-UNNUMBERED-universal-ai-agent-architecture.md`.
+- **اعتبارسنجی:** بررسی مستندات و جست‌وجوی کد انجام شد؛ Build/Test و بررسی محلی `git diff --check` اجرا نشدند (تغییرات فقط مستنداتی و از GitHub Contents API ثبت شدند).
+- **Git:** Branch `docs/universal-ai-agent-architecture`; commit سند مادر `7564a39d9b2787659cec319bea7e447abff3d903`; PR ساخته نشده است.
