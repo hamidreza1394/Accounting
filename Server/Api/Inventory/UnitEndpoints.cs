@@ -36,6 +36,7 @@ public static partial class StorageCenterEndpoints
 		var units = api.MapGroup("/inventory/units");
 		// A refused attempt restarts whole (a new transaction from the copy lock onwards) when SQL Server
 		// made one attempt a deadlock victim; bounded, so a persistent deadlock still ends in its own answer.
+		units.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		units.AddEndpointFilter(new DeadlockRestartFilter());
 		Read(units.MapGet("", UnitListAsync));
 		// The form needs the next code and the dimensions before it can create anything, so creating is enough here.
@@ -123,6 +124,9 @@ public static partial class StorageCenterEndpoints
 		Data.DatabaseContext database, HttpContext httpContext, Scope scope, DateTime now,
 		Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, CancellationToken cancellationToken)
 	{
+		// First: every write of units passes here, at the start of its transaction and before any row is read.
+		await Infrastructure.FiscalPeriods.FiscalPeriodLock.EnterWriteAsync(database, scope.CompanyId, scope.PeriodId, cancellationToken);
+
 		var resource = $"faranou:uom-carry:{scope.PeriodId:D}";
 		var sqlServer = transaction is not null && database.Database.IsSqlServer();
 		if (sqlServer)
@@ -151,6 +155,28 @@ public static partial class StorageCenterEndpoints
 			return;
 		}
 
+		await CopyUnitsAsync(database, httpContext, scope, source, now, cancellationToken);
+	}
+
+	/// <summary>
+	/// Gives a period without units its own copy of the units it inherits. Used when a period is created or closed,
+	/// by a caller that holds the exclusive fiscal period locks; does nothing when the period already has units.
+	/// </summary>
+	internal static async Task SnapshotUnitsAsync(
+		Data.DatabaseContext database, HttpContext httpContext, Guid tenantId, Guid companyId, Guid periodId, Guid userId,
+		DateTime now, CancellationToken cancellationToken)
+	{
+		var scope = new Scope(tenantId, companyId, periodId, userId, AllowsWrites: true);
+		if (await InheritedFromAsync(database, scope, cancellationToken) is { } source)
+		{
+			await CopyUnitsAsync(database, httpContext, scope, source, now, cancellationToken);
+		}
+	}
+
+	private static async Task CopyUnitsAsync(
+		Data.DatabaseContext database, HttpContext httpContext, Scope scope, Guid source, DateTime now,
+		CancellationToken cancellationToken)
+	{
 		// The whole definition set of the source, removed versions included: a source that only holds removed units still
 		// leaves the period with rows of its own, which is what marks it as initialized from that source for good.
 		var carried = await database.UnitOfMeasureVersions.AsNoTracking()
@@ -239,7 +265,7 @@ public static partial class StorageCenterEndpoints
 		{
 			for (var current = exception; current is not null; current = current.InnerException)
 			{
-				if (current is Microsoft.Data.SqlClient.SqlException { Number: 1205 or 51401 or 51402 })
+				if (current is Microsoft.Data.SqlClient.SqlException { Number: 1205 or 51401 or 51402 or Infrastructure.FiscalPeriods.FiscalPeriodLock.LostError })
 				{
 					return true;
 				}
@@ -429,11 +455,31 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var rows = await RowsScopeAsync(database, scope, cancellationToken);
-		// The whole definition set of the period counted here, removed rows included: they are carried in as well, so
-		// their codes stay taken and the number offered is the one the create will really use.
-		var last = await UnitVersions(database, rows).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
-		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, last + 1,
+		var taken = await TakenUnitCodesAsync(database, rows, cancellationToken);
+		return TypedResults.Ok(new UnitOptionsResponse(scope.PeriodId, scope.AllowsWrites, FirstFreeCode(taken),
 			DimensionKeys.Select((key, index) => new UnitDimensionOption(key, DimensionTitles[index])).ToList()));
+	}
+
+	/// <summary>The codes in use in a period. A removed unit gives its code back (owner decision, 2026-12-28).</summary>
+	private static async Task<HashSet<int>> TakenUnitCodesAsync(Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		(await UnitVersions(database, scope).Where(x => !x.IsRemoved).Select(x => x.Code).ToListAsync(cancellationToken)).ToHashSet();
+
+	private static int FirstFreeCode(HashSet<int> taken)
+	{
+		var code = 1;
+		while (taken.Contains(code))
+		{
+			code++;
+		}
+
+		return code;
+	}
+
+	private static int TakeFirstFreeCode(HashSet<int> taken)
+	{
+		var code = FirstFreeCode(taken);
+		taken.Add(code);
+		return code;
 	}
 
 	private static async Task<IResult> UnitGetAsync(
@@ -531,7 +577,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// The copy of the inherited units is part of this write: it is committed with it, or rolled back with it.
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		if (unitId is null)
 		{
 			await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "unit", cancellationToken);
@@ -665,7 +711,7 @@ public static partial class StorageCenterEndpoints
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
 				UnitOfMeasureId = identity.Id,
-				Code = (await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0) + 1,
+				Code = FirstFreeCode(await TakenUnitCodesAsync(database, scope, cancellationToken)),
 				CreatedAtUtc = now,
 				CreatedByUserId = scope.UserId,
 			};
@@ -774,7 +820,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
@@ -847,7 +893,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var unit = await Units(database, scope).SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (unit is null)
@@ -1003,7 +1049,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await StorageCenterEndpoints.LockNewCodeAsync(database, scope.CompanyId, "unit", cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var names = (await Units(database, scope).Select(x => x.NormalizedName).ToListAsync(cancellationToken)).ToHashSet();
@@ -1012,7 +1058,7 @@ public static partial class StorageCenterEndpoints
 			return UnitInvalid(["تعداد واحدهای سنجش از سقف مجاز بیشتر می‌شود."]);
 		}
 
-		var code = await UnitVersions(database, scope).MaxAsync(x => (int?)x.Code, cancellationToken) ?? 0;
+		var taken = await TakenUnitCodesAsync(database, scope, cancellationToken);
 		var dimensions = DimensionTitles.Select(StorageCenterRules.NameKey).ToList();
 		var errors = new List<string>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -1062,7 +1108,7 @@ public static partial class StorageCenterEndpoints
 				CompanyId = scope.CompanyId,
 				FiscalPeriodId = scope.PeriodId,
 				UnitOfMeasureId = identity.Id,
-				Code = ++code,
+				Code = TakeFirstFreeCode(taken),
 				Name = name,
 				NormalizedName = nameKey,
 				ShortName = shortName,
@@ -1152,7 +1198,7 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)
@@ -1239,7 +1285,7 @@ public static partial class StorageCenterEndpoints
 			return ContextChanged();
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
 		if (version is null)

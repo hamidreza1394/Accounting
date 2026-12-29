@@ -8,7 +8,7 @@ import { fa } from '../inventory/storage/formModel';
 import { buildFile, download, outFileName, outFormats, outTable, type OutFormat } from './exporters';
 import { PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import { PrintSheets } from './PrintSheets';
-import { loadSharedPrintStore, pageSize, printLines, printPages, requestPrint, type PrintCells, type PrintProfile, type PrintStore } from './printModel';
+import { loadSharedPrintStore, PrintContextChangedError, pageSize, printLines, printPages, requestPrint, type PrintCells, type PrintProfile, type PrintStore } from './printModel';
 import '../inventory/storage/storage.css';
 import './print.css';
 
@@ -19,6 +19,8 @@ type Props = {
   profile: PrintProfile;
   /** Where an earlier version kept layouts in this browser; a form leaves it to the company default. */
   storageKey?: string;
+  /** The company the layouts must belong to; a form leaves it to the work context. */
+  companyId?: string;
   /** The first one is used until another is chosen. */
   scopes: readonly PrintChoice[];
   /** Opens with this layout instead of the company's default one. */
@@ -29,7 +31,7 @@ type Props = {
 const browserKeys = { centers: 'farano.storageCenters', warehouses: 'farano.warehouses', units: 'farano.units' } as const;
 
 /** «چاپ» of every form and list: the overview of the approved design, then «چاپ و خروجی». */
-export function PrintDialog({ profile, storageKey: given, scopes, layoutId = null, onClose }: Props) {
+export function PrintDialog({ profile, storageKey: given, companyId: givenCompany, scopes, layoutId = null, onClose }: Props) {
   const session = useContext(AppRouteDataContext);
   const navigate = useNavigate();
   const [store, setStore] = useState<PrintStore | null>(null);
@@ -47,16 +49,17 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
   const [busy, setBusy] = useState<OutFormat | null>(null);
   const [notice, setNotice] = useState('');
   const dialog = useRef<HTMLDivElement>(null);
-  const storageKey = given ?? `${browserKeys[profile.kind]}:${session?.context.company.id ?? ''}`;
+  const companyId = givenCompany ?? session?.context.company.id ?? '';
+  const storageKey = given ?? `${browserKeys[profile.kind]}:${companyId}`;
 
   const fail = (reason: unknown, show = setError) => {
     if (reason instanceof UnauthenticatedError && session?.onUnauthenticated(reason)) return;
-    show(profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.');
+    show(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.'));
   };
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([loadSharedPrintStore(storageKey, profile, controller.signal), profile.loadRecords(controller.signal)]).then(
+    Promise.all([loadSharedPrintStore(storageKey, profile, companyId, controller.signal), profile.loadRecords(controller.signal)]).then(
       ([shared, loaded]) => {
         if (controller.signal.aborted) return;
         setStore(shared.store);
@@ -66,7 +69,7 @@ export function PrintDialog({ profile, storageKey: given, scopes, layoutId = nul
     );
     return () => controller.abort();
     // Loaded once per opening; the callbacks of a render must not reload it.
-  }, [storageKey, profile]);
+  }, [storageKey, profile, companyId]);
 
   const layout = store ? (store.layouts.find((l) => l.id === (current ?? layoutId ?? store.defaultId)) ?? store.layouts[0]!) : null;
   const scope = scopes.find((s) => s.id === scopeId) ?? scopes[0]!;

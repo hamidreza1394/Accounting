@@ -213,6 +213,11 @@ def check_calls(calls: str, allowed: frozenset[str], what: str) -> None:
             )
 
 
+TRIGGER_CALLBACK = re.compile(
+    r'(b\.ToTable\("[^"]*"), null, (\w+) =>\s*\{(?:\s*\2\.HasTrigger\("\w+"\);)+\s*\}\)'
+)
+
+
 def parse_generated_model(source: str) -> dict[str, Any]:
     """Reads the entity types, the keys, the indexes and the relationships.
 
@@ -220,6 +225,9 @@ def parse_generated_model(source: str) -> dict[str, Any]:
     the model of the code base can be compared directly.
     """
     entities: dict[str, dict[str, Any]] = {}
+    # A table with triggers is written as ToTable("X", null, t => { t.HasTrigger("T"); }). Triggers are
+    # no migration operation, and the braces of the callback would end the entity block early.
+    source = TRIGGER_CALLBACK.sub(r"\1)", source)
 
     for match in re.finditer(
         r'modelBuilder\.Entity\("(?P<name>[^"]+)", b =>\s*\{(?P<body>.*?)\n\s*\}\);',

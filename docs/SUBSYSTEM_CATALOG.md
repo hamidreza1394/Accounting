@@ -37,7 +37,7 @@
 | `access-admin` | گروه‌های دسترسی و کاتالوگ مجوز | `/admin/roles`، `/admin/permissions`؛ `CompanyRoleAdministrationEndpoints`؛ `PermissionDefinitions` (۷۳ کد)؛ D-071 | Implemented (سقف تفویض + دوحالته) | «گروه‌های دسترسی»، «کاتالوگ و جزئیات مجوزها» | `roles.*`، `corporate-groups.directory.view` |
 | `hr` | ساختار سازمانی و منابع انسانی | `Domain/Hr/*`؛ `/companies/{id}/org/*` (۲۴ endpoint)؛ `features/hr` (۱۰ Route)؛ D-072 | Implemented (پایه؛ گردش‌کارهای تکمیلی فاز بعد) | گروه «منابع انسانی» | `hr.*` (۱۲ کد) |
 | `security-audit` | امنیت حساب، نشست و گزارش امنیتی | `/admin/security/audit` + `SecurityAuditAdministrationEndpoints`؛ `/me/sessions*`؛ `/admin/users/{id}/sessions`؛ `UserSession`، `SecurityAuditEvent`؛ D-069/D-073 | Implemented (retention طبق D-070 `NotImplemented`) | «گزارش امنیت و سوابق»؛ «سیاست‌های امنیتی» به‌زودی | `admin.security.*` (hint نصب) |
-| `fiscal` | دوره/سال مالی و تخصیص | `Domain/FiscalPeriod`؛ انتخاب زمینه؛ D-065 §1، D-066 (`Proposed`) | Partial (grant سال/دوره `NotImplemented`) | هدر (چیپ فقط-مشاهده) | — |
+| `fiscal` | دوره/سال مالی و تخصیص | `Domain/FiscalPeriod`؛ انتخاب زمینه؛ D-065 §1، D-066 (`Proposed`) | Partial (ایجاد و بستن سال `Implemented`؛ grant سال/دوره و بازگشایی `NotImplemented`) | هدر (چیپ فقط-مشاهده)؛ `/company/fiscal-periods` | — |
 
 ### 2.2 زیرسیستم‌های عملیاتی مجوزدار (entitlement-دار)
 

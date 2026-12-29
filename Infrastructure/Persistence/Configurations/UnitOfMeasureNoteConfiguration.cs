@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureNoteConfiguration : IEntityTypeConfiguration<
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureNote> builder)
 	{
-		builder.ToTable("UnitOfMeasureNotes");
+		builder.ToTable("UnitOfMeasureNotes", table => table.HasTrigger("TR_UnitOfMeasureNotes_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.Property(x => x.Title).HasMaxLength(200).IsRequired();

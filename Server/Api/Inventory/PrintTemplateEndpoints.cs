@@ -9,6 +9,12 @@ namespace Server.Api.Inventory;
 /// Shared print layouts of the inventory forms (D-175). Company and tenant come only from the server-verified work
 /// context; reading takes the view permission of the form and saving takes its edit permission.
 /// </summary>
+/// <remarks>
+/// A save names the company whose layouts were read. A work context that another browser tab changed between the
+/// read and the write answers with <c>inventory_print_template_other_company</c> instead of storing one company's
+/// layouts under another, and only a real version clash or a duplicate first save is reported as
+/// <c>inventory_print_template_changed</c>; every other database failure keeps the shared error handling and logging.
+/// </remarks>
 public static class PrintTemplateEndpoints
 {
 	public const int MaxTemplateBytes = 2 * 1024 * 1024;
@@ -48,7 +54,8 @@ public static class PrintTemplateEndpoints
 		var saved = await database.InventoryPrintTemplates.AsNoTracking()
 			.SingleOrDefaultAsync(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId && x.Kind == kind, cancellationToken);
 		return Results.Ok(new PrintTemplatesResponse(
-			saved is null ? null : JsonSerializer.Deserialize<JsonElement>(saved.Content),
+			scope.CompanyId,
+			saved is null ? null : ReadContent(saved.Content, kind, scope.CompanyId, httpContext),
 			saved is null ? null : Convert.ToBase64String(saved.RowVersion)));
 	}
 
@@ -65,6 +72,12 @@ public static class PrintTemplateEndpoints
 		if (request is null)
 		{
 			return bodyError!;
+		}
+
+		// The layouts were read in one company; a context that moved since then must not receive them.
+		if (request.CompanyId is not { } companyId || companyId != scope.CompanyId)
+		{
+			return OtherCompany();
 		}
 
 		if (!PrintTemplateRules.IsValid(request.Content))
@@ -119,13 +132,50 @@ public static class PrintTemplateEndpoints
 		{
 			await database.SaveChangesAsync(cancellationToken);
 		}
-		catch (DbUpdateException)
+		catch (DbUpdateConcurrencyException)
 		{
-			// A stale version, or two first saves of the same form at once (unique index).
+			// The version that was read is no longer the stored one: somebody saved in between.
+			return Changed();
+		}
+		catch (DbUpdateException exception) when (IsDuplicateKey(exception))
+		{
+			// Two first saves of the same form at once: the unique index lets only one of them in.
 			return Changed();
 		}
 
-		return Results.Ok(new PrintTemplatesResponse(request.Content, Convert.ToBase64String(saved.RowVersion)));
+		return Results.Ok(new PrintTemplatesResponse(scope.CompanyId, request.Content, Convert.ToBase64String(saved.RowVersion)));
+	}
+
+	/// <summary>Only a duplicate key is a clash to report; a timeout or a broken write keeps the shared handler.</summary>
+	private static bool IsDuplicateKey(DbUpdateException exception) =>
+		exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 };
+
+	/// <summary>
+	/// Stored content that cannot be read back is not handed to the browser as a broken layout: it is logged and
+	/// reported as an empty set, so the form stays usable and the next save replaces it with valid content.
+	/// </summary>
+	private static JsonElement? ReadContent(string content, string kind, Guid companyId, HttpContext httpContext)
+	{
+		try
+		{
+			using var document = JsonDocument.Parse(content);
+			var root = document.RootElement;
+			return PrintTemplateRules.IsValid(root) ? root.Clone() : Unreadable(content, kind, companyId, httpContext);
+		}
+		catch (JsonException)
+		{
+			return Unreadable(content, kind, companyId, httpContext);
+		}
+	}
+
+	private static JsonElement? Unreadable(string content, string kind, Guid companyId, HttpContext httpContext)
+	{
+		var factory = httpContext.RequestServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>();
+		factory?.CreateLogger(typeof(PrintTemplateEndpoints).FullName!).LogWarning(
+			"The stored print templates of kind {Kind} in company {CompanyId} are not readable ({Length} characters); " +
+			"the standard layouts are offered instead.",
+			kind, companyId, content.Length);
+		return null;
 	}
 
 	private static IResult ContextRequired() => TypedResults.Problem(
@@ -134,8 +184,16 @@ public static class PrintTemplateEndpoints
 	private static IResult Changed() => TypedResults.Problem(
 		title: "کاربر دیگری قالب‌های چاپ را تغییر داده است؛ صفحه را تازه کنید.", detail: "inventory_print_template_changed",
 		statusCode: StatusCodes.Status409Conflict);
+
+	private static IResult OtherCompany() => TypedResults.Problem(
+		title: "شرکت فعال عوض شده است؛ قالب‌های چاپ این شرکت برای شرکت دیگری ذخیره نمی‌شوند.",
+		detail: "inventory_print_template_other_company", statusCode: StatusCodes.Status409Conflict);
 }
 
-public sealed record SavePrintTemplatesRequest(JsonElement Content, string? RowVersion);
+/// <summary>
+/// The layouts to store, the version they were read at, and the company they were read in. The company is required:
+/// a request that cannot say which company it read the layouts of is refused rather than guessed.
+/// </summary>
+public sealed record SavePrintTemplatesRequest(JsonElement Content, string? RowVersion, Guid? CompanyId);
 
-public sealed record PrintTemplatesResponse(JsonElement? Content, string? RowVersion);
+public sealed record PrintTemplatesResponse(Guid CompanyId, JsonElement? Content, string? RowVersion);

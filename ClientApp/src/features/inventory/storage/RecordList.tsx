@@ -86,6 +86,8 @@ export type RecordListProps = {
   canDelete?: boolean;
   /** Keeps the remembered layout apart for each company. */
   storageKey: string;
+  /** The company the list shows; the print chooser reads the shared layouts of this company. */
+  companyId: string;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -111,6 +113,7 @@ export function RecordList<R extends RecordRow>({
   canDeactivate = false,
   canDelete = false,
   storageKey,
+  companyId,
   onUnauthenticated,
 }: RecordListProps & { config: RecordListConfig<R> }) {
   const { columns, views, noun } = config;
@@ -920,7 +923,7 @@ export function RecordList<R extends RecordRow>({
       ) : null}
       </div>
 
-      {printing ? <PrintDialog profile={config.print} storageKey={storageKey} scopes={printScopes} layoutId={printing.layoutId} onClose={() => setPrinting(null)} /> : null}
+      {printing ? <PrintDialog profile={config.print} storageKey={storageKey} scopes={printScopes} companyId={companyId} layoutId={printing.layoutId} onClose={() => setPrinting(null)} /> : null}
       {drawer === 'filter' ? (
         <FilterDrawer
           columns={columns}

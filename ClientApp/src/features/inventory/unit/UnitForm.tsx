@@ -12,7 +12,7 @@ import { DiscardDialog } from '../storage/DiscardDialog';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel } from '../storage/api';
 import { storageChanged } from '../storage/changes';
-import { fa, statusChoices } from '../storage/formModel';
+import { copiedName, fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { PrintDialog } from '../../print/PrintDialog';
@@ -263,7 +263,11 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         if (controller.signal.aborted) return;
         if (openedPeriod.current !== null && next.periodId !== openedPeriod.current) {
           setErrors([contextChangedMessage]);
-          if (copyFrom !== null && !copied.current) setLoadError(contextChangedMessage);
+          if (copyFrom !== null && !copied.current) {
+            // The gate above shows the error only once the loading state is behind it.
+            setCopying(false);
+            setLoadError(contextChangedMessage);
+          }
           return;
         }
         openedPeriod.current = next.periodId;
@@ -272,13 +276,19 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         setOptions(next);
         if (!record) {
           if (!copyFrom) return;
-          const source = draftOf(await loadUnit(copyFrom, controller.signal));
+          // Until the source arrives the form stays shut, so a retry cannot be edited over and then replaced.
+          setCopying(true);
+          const source = await loadUnit(copyFrom, controller.signal);
           if (controller.signal.aborted) return;
-          // The original title gives way to the suffix, within the server's length limit.
-          const suffix = ' (کپی)';
-          const name = `${source.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
-          // Notes and messages belong to the original.
-          setDraft({ ...source, name, status: 'active', statusReason: '', notes: [], messages: [] });
+          if (source.periodId !== openedPeriod.current) {
+            // The source was read in another period; its values would be saved into this period's unit.
+            setErrors([contextChangedMessage]);
+            setCopying(false);
+            setLoadError(contextChangedMessage);
+            return;
+          }
+          // Notes and messages belong to the original; the title gives way to the suffix, within the server's limit.
+          setDraft({ ...draftOf(source), name: copiedName(source.name, maxNameLength), status: 'active', statusReason: '', notes: [], messages: [] });
           copied.current = true;
           setCopying(false);
           return;
@@ -294,6 +304,8 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || failed(error)) return;
+        // A copy that never loaded must show why, not keep the loading state forever.
+        setCopying(false);
         setLoadError(unitErrors(error, false)[0] ?? null);
         setErrors(unitErrors(error, false));
       });

@@ -29,6 +29,7 @@ export function RegionCombo(props: {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const nodes = regionTree(regions);
   const selected = nodes.find((node) => node.id === value);
@@ -55,9 +56,11 @@ export function RegionCombo(props: {
     setActive(Math.max(0, nodes.findIndex((node) => node.id === value)));
     setOpen(true);
   };
+  // The input is the only tab stop of the combobox; choosing keeps the keyboard's place in the form.
   const choose = (id: string | null) => {
     onChange(id);
     setOpen(false);
+    input.current?.focus();
   };
 
   return (
@@ -69,6 +72,7 @@ export function RegionCombo(props: {
       }}
     >
       <input
+        ref={input}
         className="in"
         role="combobox"
         aria-labelledby={labelId}
@@ -121,19 +125,21 @@ export function RegionCombo(props: {
         <div className="pop rc-pop">
           <div role="listbox" id={listId} aria-labelledby={labelId} className="rc-list">
             {hits.map((node, index) => (
-              <button
+              // Not a button on purpose: the options must not be tab stops, and pointer selection must keep the
+              // focus in the input (aria-activedescendant names the highlighted one for a screen reader).
+              <div
                 key={node.id}
                 id={`${listId}-${node.id}`}
-                type="button"
                 role="option"
                 aria-selected={node.id === value}
                 className="mi"
                 data-active={index === active || undefined}
                 style={wanted ? undefined : { paddingInlineStart: 10 + node.depth * 16 }}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(node.id)}
               >
                 {wanted ? pathText(node.path) : node.name}
-              </button>
+              </div>
             ))}
             {hits.length === 0 ? <div className="empty">بخشی پیدا نشد.</div> : null}
           </div>

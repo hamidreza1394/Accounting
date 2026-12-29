@@ -256,6 +256,9 @@ export function copyOfWarehouse(draft: WarehouseDraft, code: string): WarehouseD
     tafsiliTitle: '',
     notes: [],
     messages: [],
+    // The server leaves the source warehouse out of its own «other warehouses» list, but the copy is a new
+    // warehouse, so the source is one of the warehouses that hold these products.
+    items: draft.items.map((item) => ({ ...item, otherWarehouses: [...item.otherWarehouses, draft.name] })),
   };
 }
 

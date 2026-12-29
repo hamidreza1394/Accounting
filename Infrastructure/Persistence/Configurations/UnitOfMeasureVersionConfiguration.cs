@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureVersionConfiguration : IEntityTypeConfigurati
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureVersion> builder)
 	{
-		builder.ToTable("UnitOfMeasureVersions");
+		builder.ToTable("UnitOfMeasureVersions", table => table.HasTrigger("TR_UnitOfMeasureVersions_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.HasAlternateKey(x => new { x.Id, x.CompanyId, x.TenantId });
 		builder.Property(x => x.Name).HasMaxLength(100).IsRequired();
@@ -16,7 +16,7 @@ internal sealed class UnitOfMeasureVersionConfiguration : IEntityTypeConfigurati
 		builder.Property(x => x.StatusReason).HasMaxLength(500).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
 		builder.HasIndex(x => new { x.CompanyId, x.FiscalPeriodId, x.UnitOfMeasureId }).IsUnique();
-		builder.HasIndex(x => new { x.CompanyId, x.FiscalPeriodId, x.Code }).IsUnique();
+		builder.HasIndex(x => new { x.CompanyId, x.FiscalPeriodId, x.Code }).IsUnique().HasFilter("[IsRemoved] = 0");
 		builder.HasIndex(x => new { x.CompanyId, x.FiscalPeriodId, x.NormalizedName }).IsUnique();
 		builder.HasOne<Domain.UnitOfMeasure>().WithMany()
 			.HasForeignKey(x => new { x.UnitOfMeasureId, x.CompanyId, x.TenantId })

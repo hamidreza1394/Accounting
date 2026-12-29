@@ -40,7 +40,7 @@ async function unlock() {
 describe('UnitsPage', () => {
   it('lists the units with the shared toolbar', async () => {
     stubApi({ ...antiforgeryRoute, 'GET /api/v1/inventory/units': { status: 200, body: list } });
-    inRouter(<UnitsPage {...rights} />);
+    inRouter(<UnitsPage companyId="c1" {...rights} />);
 
     expect(await screen.findByRole('button', { name: 'کیلوگرم' })).toBeTruthy();
     expect(screen.getByRole('toolbar', { name: 'ابزار فهرست' })).toBeTruthy();
@@ -164,6 +164,28 @@ describe('UnitForm', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('دوره');
     expect(screen.getByLabelText(/^عنوان$/)).toHaveValue('کیلوگرم');
     expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('UnitForm copy', () => {
+  it('shows why a copy did not load instead of staying on the loading state', async () => {
+    const address = window.location.href;
+    window.history.pushState(null, '', '/app/inventory/units/new?from=u2');
+    try {
+      stubApi({
+        ...antiforgeryRoute,
+        'GET /api/v1/inventory/units/options': { status: 200, body: options },
+        'GET /api/v1/inventory/units/u2': { status: 500, body: { status: 500, detail: 'inventory_unit_failed' } },
+      });
+      inRouter(<UnitForm unitId={null} {...rights} />);
+
+      expect(await screen.findByRole('button', { name: 'تلاش دوباره' })).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).not.toBe('');
+      expect(screen.queryByText(unitText.loading)).toBeNull();
+    } finally {
+      // The next test renders a form at the address it expects.
+      window.history.pushState(null, '', address);
+    }
   });
 });
 

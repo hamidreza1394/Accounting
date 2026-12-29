@@ -11,9 +11,9 @@ const profile: PrintProfile = {
 };
 const layouts = [{ id: 't1', name: 'قالب شرکت', doc: standardDoc(centersPrint) }];
 
-function open(onClose = vi.fn()) {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ content: { layouts, defaultId: 't1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
-  render(<RouterProvider routes={[]}><PrintDialog profile={profile} scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={onClose} /></RouterProvider>);
+function open(onClose = vi.fn(), answeredFor = 'company-1') {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ companyId: answeredFor, content: { layouts, defaultId: 't1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+  render(<RouterProvider routes={[]}><PrintDialog profile={profile} companyId="company-1" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={onClose} /></RouterProvider>);
   return onClose;
 }
 
@@ -31,6 +31,13 @@ describe('PrintDialog', () => {
     expect(within(out).getByRole('button', { name: '✕ بستن و خروج' })).toBeInTheDocument();
   });
 
+  it('offers no layout of another company', async () => {
+    open(vi.fn(), 'company-2');
+    const dialog = screen.getByRole('dialog', { name: 'چاپ' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
+    expect(within(dialog).queryByRole('button', { name: /قالب شرکت/ })).not.toBeInTheDocument();
+  });
+
   it('keeps Tab inside the dialog', async () => {
     open();
     const dialog = screen.getByRole('dialog', { name: 'چاپ' });
@@ -45,8 +52,8 @@ describe('PrintDialog', () => {
 
   it('says there is nothing to print for a card of an empty list', async () => {
     const card = [{ id: 'c1', name: 'کارت', doc: { ...standardDoc(centersPrint), kind: 'card' as const } }];
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ content: { layouts: card, defaultId: 'c1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
-    render(<RouterProvider routes={[]}><PrintDialog profile={{ ...profile, loadRecords: async () => [] }} scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ companyId: 'company-1', content: { layouts: card, defaultId: 'c1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    render(<RouterProvider routes={[]}><PrintDialog profile={{ ...profile, loadRecords: async () => [] }} companyId="company-1" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
     expect(await screen.findByText('موردی برای چاپ وجود ندارد.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'چاپ و خروجی' })).toBeDisabled();
   });

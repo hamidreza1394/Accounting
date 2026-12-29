@@ -135,14 +135,19 @@ export function Toolbar({
 }) {
   const [statusOpen, setStatusOpen] = useState(false);
   const statusMenu = useRef<HTMLDivElement>(null);
+  const statusTrigger = useRef<HTMLButtonElement>(null);
+  const statusList = useId();
   const tipId = useId();
+  /** Focus must not stay on a button of the menu that has just been hidden. */
+  const returnFocus = () => {
+    if (statusMenu.current?.contains(document.activeElement)) statusTrigger.current?.focus();
+  };
   useEffect(() => {
     if (!statusOpen) return undefined;
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent) {
         if (event.key !== 'Escape') return;
-        // Focus must not stay on a button of the menu that has just been hidden.
-        if (statusMenu.current?.contains(document.activeElement)) statusMenu.current.querySelector<HTMLButtonElement>('.sbtn')?.focus();
+        returnFocus();
         setStatusOpen(false);
       } else if (!statusMenu.current?.contains(event.target as Node)) setStatusOpen(false);
     };
@@ -175,6 +180,8 @@ export function Toolbar({
         aria-disabled={off || undefined}
         aria-describedby={why ? `${tipId}-${id}` : undefined}
         onClick={off ? undefined : () => {
+          // A command of the status menu hides its own button, so focus goes back to the trigger first.
+          if (inMenu) returnFocus();
           setStatusOpen(false);
           action.run();
         }}
@@ -196,7 +203,17 @@ export function Toolbar({
   const noStatus = statusTools.every((id) => !actions[id] || (actions[id].disabled && !actions[id].pressed));
   const status = (
     <div key="status" className="tgroup smenu" ref={statusMenu}>
-      <button type="button" className="sbtn" data-state={current} aria-haspopup="true" aria-expanded={statusOpen} aria-disabled={noStatus || undefined} onClick={() => setStatusOpen(!noStatus && !statusOpen)}>
+      <button
+        ref={statusTrigger}
+        type="button"
+        className="sbtn"
+        data-state={current}
+        aria-haspopup="true"
+        aria-expanded={statusOpen}
+        aria-controls={statusList}
+        aria-disabled={noStatus || undefined}
+        onClick={() => setStatusOpen(!noStatus && !statusOpen)}
+      >
         <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
           <use href={`${sprite}#${current ? tools[current].icon : 'active'}`} />
         </svg>
@@ -206,7 +223,7 @@ export function Toolbar({
         <Icon name="chev" size={15} />
       </button>
       {/* Always in the page, so the keys of the three states work while the menu is shut. */}
-      <div className="slist" role="group" aria-label="منوی وضعیت" data-open={statusOpen || undefined}>
+      <div className="slist" id={statusList} role="group" aria-label="منوی وضعیت" data-open={statusOpen || undefined}>
         {statusTools.map((id) => button(id, true))}
       </div>
     </div>

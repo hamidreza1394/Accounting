@@ -73,6 +73,7 @@ public static class ApiEndpoints
                 api.MapSecurityAuditAdministrationEndpoints();
                 api.MapCompanyRoleAdministrationEndpoints();
                 api.MapCompanyModuleAdministrationEndpoints();
+                api.MapFiscalPeriodAdministrationEndpoints();
                 api.MapAccessCatalogEndpoints();
                 api.MapCompanyUserDirectoryEndpoints();
                 api.MapCompanyUserProvisioningEndpoints();

@@ -111,6 +111,7 @@ public static class ModuleEnforcementRegistry
         new(ApiPrefix + "/admin/permission-templates", "Permission template metadata."),
         new(ApiPrefix + "/admin/companies", "Administrative company list.", Exact: true),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/modules", "Module activation administration; must stay reachable while a module is unlicensed so an administrator can recover."),
+        new(ApiPrefix + "/admin/companies/{companyId:guid}/fiscal-periods", "Core fiscal year administration; not owned by a licensed module."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/roles", "Company role administration (RBAC)."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/effective-permissions", "Effective permission inspection (RBAC)."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/membership-requests", "Membership request approval (RBAC)."),

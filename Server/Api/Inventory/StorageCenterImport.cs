@@ -51,7 +51,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
 		var (length, _) = await CodeLengthAsync(database, scope, warehouse: false, cancellationToken);
 		var existing = await Centers(database, scope).Select(x => new { x.Code, x.NormalizedName }).ToListAsync(cancellationToken);

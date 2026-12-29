@@ -44,6 +44,7 @@ public static partial class StorageCenterEndpoints
 	public static RouteGroupBuilder MapStorageCenterEndpoints(this RouteGroupBuilder api)
 	{
 		var centers = api.MapGroup("/inventory/storage-centers");
+		centers.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Read(centers.MapGet("", ListAsync));
 		Read(centers.MapGet("/options", OptionsAsync));
 		Read(centers.MapGet("/{centerId:guid}", GetAsync));
@@ -56,11 +57,14 @@ public static partial class StorageCenterEndpoints
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
 
 		Read(centers.MapGet("/{centerId:guid}/attachments/{attachmentId:guid}", DownloadAttachmentAsync));
+		// The attachment belongs to the center, not to a period, and repeating an upload writes nothing: the handler
+		// answers a repeated upload id itself and refuses a new one while the period is closed.
 		Write(centers.MapPost("/{centerId:guid}/attachments", UploadAttachmentAsync)
-			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission, Sensitive);
+			.WithMetadata(new RequestSizeLimitAttribute(MaxAttachmentRequestBytes)), EditPermission, Sensitive, periodIndependent: true);
 		Write(centers.MapPost("/{centerId:guid}/attachments/{attachmentId:guid}/delete", DeleteAttachmentAsync), EditPermission);
 
 		var regions = api.MapGroup("/inventory/regions");
+		regions.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Write(regions.MapPost("", CreateRegionAsync), CreatePermission);
 		Write(regions.MapPut("/{regionId:guid}", UpdateRegionAsync), EditPermission);
 		Write(regions.MapPost("/{regionId:guid}/delete", DeleteRegionAsync), DeletePermission);
@@ -75,8 +79,8 @@ public static partial class StorageCenterEndpoints
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 
 		// Bulk status changes and multi-file saves are ordinary work; only deleting and uploading stay on the narrow budget.
-		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy) => route
-			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, permission, CompanyModuleAccessIntent.Write)
+		static void Write(RouteHandlerBuilder route, string permission, string policy = Infrastructure.Security.RateLimitingPolicies.ApiPolicy, bool periodIndependent = false) => route
+			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, permission, CompanyModuleAccessIntent.Write, periodIndependent: periodIndependent)
 			.RequireRateLimiting(policy);
 	}
 
@@ -367,7 +371,7 @@ public static partial class StorageCenterEndpoints
 			? []
 			: await Warehouses(database, scope).Where(x => x.StorageCenterId == center.Id).ToListAsync(cancellationToken);
 		// A new code must not be written with a length that the settings are changing at the same moment.
-		await using var transaction = create ? await SerializableAsync(database, cancellationToken) : null;
+		await using var transaction = create ? await SerializableAsync(database, scope, cancellationToken) : null;
 		if (create)
 		{
 			await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
@@ -822,7 +826,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// A file, note or warehouse added between the checks below and the delete would be erased with the center.
-		await using var transaction = await SerializableAsync(database, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var center = await Centers(database, scope).Include(x => x.Docks).SingleOrDefaultAsync(x => x.Id == centerId, cancellationToken);
 		if (center is null)
 		{
@@ -910,7 +914,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// Serializable: two users must not add the same sibling name at the same time.
-		await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var regions = await Regions(database, scope).ToListAsync(cancellationToken);
 		var depth = 0;
 		for (var parent = request.ParentId; parent is not null; depth++)
@@ -947,7 +951,11 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
-		await transaction.CommitAsync(cancellationToken);
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
 		return TypedResults.Ok(RegionRowOf(region));
 	}
 
@@ -980,7 +988,7 @@ public static partial class StorageCenterEndpoints
 			return Invalid(["عنوان بخش را وارد کنید (حداکثر ۱۰۰ نویسه)."]);
 		}
 
-		await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var regions = await Regions(database, scope).ToListAsync(cancellationToken);
 		var region = regions.SingleOrDefault(x => x.Id == regionId);
 		if (region is null)
@@ -1010,7 +1018,11 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
-		await transaction.CommitAsync(cancellationToken);
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync(cancellationToken);
+		}
+
 		return TypedResults.Ok(RegionRowOf(region));
 	}
 
@@ -1322,9 +1334,27 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		// Two uploads at once must not both take the last free slot.
-		await using var transaction = await SerializableAsync(database, cancellationToken);
 		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
+		// A client that lost the answer repeats the same upload id. Nothing is written then, so the answer stays the
+		// same even when the period was closed in between; a genuinely new upload still needs the open period, which
+		// the write lock below checks before anything is read.
+		if (uploadId is { } earlier
+			&& await Attachments(database, scope).AnyAsync(x => x.Id == earlier && x.CenterId == centerId, cancellationToken))
+		{
+			return TypedResults.NoContent();
+		}
+
+		// Nothing was written above, so the endpoint may read the request before the gate's period answer: a new
+		// upload is still a write and needs an open period, which the lock below checks again.
+		if (!scope.AllowsWrites)
+		{
+			return Problem(StatusCodes.Status409Conflict, "module_period_read_only",
+				"دوره مالی بسته است و تغییر داده‌های آن مجاز نیست.");
+		}
+
+		// Two uploads at once must not both take the last free slot.
+		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		// The same upload id may have been committed by a request that raced this one.
 		if (uploadId is { } repeated
 			&& await Attachments(database, scope).AnyAsync(x => x.Id == repeated && x.CenterId == centerId, cancellationToken))
 		{
@@ -1464,11 +1494,31 @@ public static partial class StorageCenterEndpoints
 			DetailsJson = details,
 		};
 
+	/// <summary>
+	/// A serializable write of the working context. The fiscal period locks come first, before any row is read, so
+	/// the transaction cannot form a cycle with closing the year (D-175).
+	/// </summary>
 	private static async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> SerializableAsync(
-		Data.DatabaseContext database, CancellationToken cancellationToken) =>
-		database.Database.IsRelational()
-			? await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
-			: null;
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		if (!database.Database.IsRelational())
+		{
+			return null;
+		}
+
+		var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+		try
+		{
+			await Infrastructure.FiscalPeriods.FiscalPeriodLock.EnterWriteAsync(
+				database, scope.CompanyId, scope.PeriodId, cancellationToken);
+			return transaction;
+		}
+		catch
+		{
+			await transaction.DisposeAsync();
+			throw;
+		}
+	}
 
 	/// <summary>
 	/// New codes of one company are handed out one request at a time, until that request commits. Two users who were

@@ -7,7 +7,7 @@ internal sealed class InventoryAttributeValueConfiguration : IEntityTypeConfigur
 {
 	public void Configure(EntityTypeBuilder<Domain.InventoryAttributeValue> builder)
 	{
-		builder.ToTable("InventoryAttributeValues");
+		builder.ToTable("InventoryAttributeValues", table => table.HasTrigger("TR_InventoryAttributeValues_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
 		builder.Property(x => x.Id).ValueGeneratedNever();
