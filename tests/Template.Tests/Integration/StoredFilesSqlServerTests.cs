@@ -29,7 +29,8 @@ public sealed class StoredFilesSqlServerTests
             .Options);
         try
         {
-            await database.Database.MigrateAsync(cancellationToken);
+            // The script reverses this one migration, so the database stops at it; later ones are reversed first.
+            await database.GetService<IMigrator>().MigrateAsync("20261228104536_AddStoredFiles", cancellationToken);
             var tenant = new Domain.Tenant(Guid.NewGuid()) { Name = "مشتری" };
             var company = new Domain.Company { Name = "شرکت", IsActive = true, TenantId = tenant.Id };
             var employee = new Domain.CompanyEmployee

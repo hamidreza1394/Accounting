@@ -608,7 +608,7 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null
 			? []
-			: await SnapshotAsync(database, scope, center, current!.Values, current.Docks, linked, cancellationToken);
+			: Snapshot(center, current!.Values, current.Docks, linked);
 		// Read before the form is applied: unlinking while renaming records the old name.
 		var previousLabel = center is null ? string.Empty : $"{current!.Values.Code} - {current.Values.Name}";
 		if (center is null)
@@ -737,7 +737,7 @@ public static partial class StorageCenterEndpoints
 				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
-		var after = await SnapshotAsync(database, scope, center, values, yearDocks, selected, cancellationToken);
+		var after = Snapshot(center, values, yearDocks, selected);
 		AddHistory(database, httpContext, scope, center.Id, create ? "StorageCenterCreated" : "StorageCenterUpdated", now,
 			Differences(before, after));
 
@@ -1320,18 +1320,15 @@ public static partial class StorageCenterEndpoints
 		.ToList();
 
 	/// <summary>The fields the change history compares, as the user sees them.</summary>
-	private static async Task<Dictionary<string, string>> SnapshotAsync(
-		Data.DatabaseContext database, Scope scope, StorageCenter center, StorageCenterPeriodSettings values,
-		List<StorageCenterDockPeriodSettings> docks, List<Warehouse> warehouses, CancellationToken cancellationToken)
+	private static Dictionary<string, string> Snapshot(
+		StorageCenter center, StorageCenterPeriodSettings values,
+		List<StorageCenterDockPeriodSettings> docks, List<Warehouse> warehouses)
 	{
-		var region = values.RegionId is { } regionId
-			? await Regions(database, scope).Where(x => x.Id == regionId).Select(x => x.Name).SingleOrDefaultAsync(cancellationToken)
-			: null;
 		return new Dictionary<string, string>
 		{
 			["کد"] = values.Code,
 			["عنوان"] = values.Name,
-			["بخش"] = region ?? string.Empty,
+			["بخش"] = values.RegionTitle,
 			["انباردار"] = values.KeeperName,
 			["تلفن"] = values.Phone,
 			["کد پستی"] = values.PostalCode,
