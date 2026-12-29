@@ -197,6 +197,14 @@ public static partial class StorageCenterEndpoints
 			return new WarehouseState(values, null, [], [], Own: true);
 		}
 
+		/// <summary>Starts a year from prepared values.</summary>
+		public WarehouseState Add(Data.DatabaseContext database, WarehousePeriodSettings values)
+		{
+			database.WarehousePeriodSettings.Add(values);
+			rows.Add(values);
+			return new WarehouseState(values, null, [], [], Own: true);
+		}
+
 		/// <summary>Sets the center of an own year and the docks serving the warehouse there.</summary>
 		public WarehouseState Assign(
 			Data.DatabaseContext database, Warehouse warehouse, WarehouseState state, Guid? centerId,

@@ -56,6 +56,9 @@ public static partial class StorageCenterEndpoints
 		Write(warehouses.MapPut("/{warehouseId:guid}", UpdateWarehouseAsync), WarehouseEditPermission);
 		Write(warehouses.MapPost("/{warehouseId:guid}/status", ChangeWarehouseStatusAsync), WarehouseDeactivatePermission);
 		Write(warehouses.MapPost("/{warehouseId:guid}/delete", DeleteWarehouseAsync), WarehouseDeletePermission, Sensitive);
+		Read(warehouses.MapGet("/{warehouseId:guid}/years", WarehouseYearsAsync));
+		Write(warehouses.MapPost("/{warehouseId:guid}/add-to-period", AddWarehouseToPeriodAsync), WarehouseEditPermission);
+		Write(warehouses.MapPost("/{warehouseId:guid}/apply-to-next-year", ApplyWarehouseToNextYearAsync), WarehouseEditPermission);
 		Write(warehouses.MapPost("/types", CreateWarehouseTypeAsync), WarehouseCreatePermission);
 		Write(warehouses.MapPost("/import", ImportAsync), WarehouseCreatePermission, Sensitive);
 		Write(warehouses.MapPost("/items", AssignItemsAsync), WarehouseEditPermission);
