@@ -50,6 +50,28 @@ public sealed class FileStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ARefusedFolderInsideTheInstallationIsNeverSweptOrDeletedFrom()
+    {
+        var inside = Path.Combine(AppContext.BaseDirectory, "kept-files-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(inside);
+        var kept = Path.Combine(inside, "application-file");
+        await File.WriteAllBytesAsync(kept, [1], Token);
+        try
+        {
+            var store = Store(inside);
+
+            Assert.Empty(store.Enumerate());
+            store.Delete("application-file");
+
+            Assert.True(File.Exists(kept));
+        }
+        finally
+        {
+            Directory.Delete(inside, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ALinkThatLeadsIntoTheInstallationIsRefused()
     {
         Assert.SkipUnless(!OperatingSystem.IsWindows(), "Creating a link needs extra rights on Windows.");

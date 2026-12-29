@@ -93,7 +93,8 @@ public sealed class DiskFileStore : IFileStore
 	{
 		var path = Resolve(relativePath);
 		// What a link leads to is not a file of this store, so it is left alone.
-		if (!IsLinked(path))
+		// Nothing under a refused root is removed: the files there may be the application's own.
+		if (!_insideApplication && !IsLinked(path))
 		{
 			TryDelete(path);
 		}
@@ -101,7 +102,7 @@ public sealed class DiskFileStore : IFileStore
 
 	public IEnumerable<(string RelativePath, DateTime WrittenUtc)> Enumerate()
 	{
-		if (!Directory.Exists(_root))
+		if (_insideApplication || !Directory.Exists(_root))
 		{
 			yield break;
 		}
