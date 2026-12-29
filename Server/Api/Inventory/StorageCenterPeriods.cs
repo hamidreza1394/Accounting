@@ -108,6 +108,21 @@ public static partial class StorageCenterEndpoints
 					Own: row.FiscalPeriodId == periodId);
 		}
 
+		/// <summary>The values of the first later year that records the center, with its docks. Null when none does.</summary>
+		public YearState? EarliestLater(Guid centerId, Guid periodId)
+		{
+			var row = rows.Where(x => x.StorageCenterId == centerId && !x.IsRemoved && starts[x.FiscalPeriodId] > starts[periodId])
+				.OrderBy(x => starts[x.FiscalPeriodId]).ThenBy(x => x.FiscalPeriodId)
+				.FirstOrDefault();
+			return row is null
+				? null
+				: new YearState(
+					row,
+					docks.Where(x => x.StorageCenterId == centerId && x.FiscalPeriodId == row.FiscalPeriodId && !x.IsRemoved)
+						.OrderBy(x => x.Ordering).ThenBy(x => x.Name).ToList(),
+					Own: false);
+		}
+
 		/// <summary>Whether a dock still has values in some year.</summary>
 		public bool DockUsedByOtherPeriods(Guid dockId, Guid periodId) =>
 			docks.Any(x => x.DockId == dockId && x.FiscalPeriodId != periodId);

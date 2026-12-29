@@ -55,6 +55,9 @@ public static partial class StorageCenterEndpoints
 		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
+		Read(centers.MapGet("/{centerId:guid}/years", YearsAsync));
+		Write(centers.MapPost("/{centerId:guid}/add-to-period", AddToPeriodAsync), EditPermission);
+		Write(centers.MapPost("/{centerId:guid}/apply-to-next-year", ApplyToNextYearAsync), EditPermission);
 
 		Read(centers.MapGet("/{centerId:guid}/attachments/{attachmentId:guid}", DownloadAttachmentAsync));
 		// The attachment belongs to the center, not to a period, and repeating an upload writes nothing: the handler
@@ -176,7 +179,10 @@ public static partial class StorageCenterEndpoints
 					Convert.ToBase64String(x.Center.RowVersion), x.Values.Address))
 				.ToList(),
 			await RegionRowsAsync(database, scope, cancellationToken),
-			shown.Count(x => x.State is null)));
+			shown.Count(x => x.State is null),
+			shown.Where(x => x.State is null)
+				.Select(x => new UnrecordedRow(x.Center.Id, x.Center.Code, x.Center.Name, Convert.ToBase64String(x.Center.RowVersion)))
+				.ToList()));
 	}
 
 	private static async Task<IResult> OptionsAsync(
@@ -1883,7 +1889,11 @@ public sealed record StorageCenterRow(
 
 /// <param name="UnrecordedCount">Centers that exist but have no recorded values in this year.</param>
 public sealed record StorageCenterListResponse(
-	Guid PeriodId, bool AllowsWrites, List<StorageCenterRow> Items, List<RegionRow> Regions, int UnrecordedCount);
+	Guid PeriodId, bool AllowsWrites, List<StorageCenterRow> Items, List<RegionRow> Regions, int UnrecordedCount,
+	List<UnrecordedRow> Unrecorded);
+
+/// <summary>A center that only later years record, so the user can add it to the selected one.</summary>
+public sealed record UnrecordedRow(Guid Id, string Code, string Name, string RowVersion);
 
 public sealed record StorageCenterOptionsResponse(
 	Guid PeriodId, bool AllowsWrites, int CodeLength, bool CodeLengthLocked, string? NextCode, int WarehouseCodeLength,
