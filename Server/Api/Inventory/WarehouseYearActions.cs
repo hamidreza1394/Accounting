@@ -112,10 +112,14 @@ public static partial class StorageCenterEndpoints
 				if (source.CenterId is { } centerId && identities.TryGetValue(centerId, out var center)
 					&& centerYears.Resolve(center, scope.PeriodId)?.Values.Status == StorageCenterStatus.Active)
 				{
-					if ((await CentersOfWarehousesAsync(database, scope, cancellationToken)).Count(x => x.Value == centerId)
-						>= StorageCenterRules.MaxWarehouses)
+					// Every year that will read the new row has to have room for it.
+					foreach (var period in shownIn)
 					{
-						return Invalid(["تعداد انبارهای این مرکز به سقف مجاز رسیده است."]);
+						if ((await CentersOfWarehousesAsync(database, scope with { PeriodId = period }, cancellationToken))
+							.Count(x => x.Value == centerId) >= StorageCenterRules.MaxWarehouses)
+						{
+							return Invalid(["تعداد انبارهای این مرکز به سقف مجاز رسیده است."]);
+						}
 					}
 
 					var ofCenter = centerYears.Own(database, center, scope.PeriodId)!;

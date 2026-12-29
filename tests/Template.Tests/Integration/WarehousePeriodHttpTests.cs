@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Domain;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Template.Tests.Integration;
@@ -62,6 +63,42 @@ public sealed partial class WarehouseHttpTests
         Assert.Equal("آغاز", (await GetAsync(one, Id(created))).GetProperty("name").GetString());
         Assert.Equal("سال دوم", (await GetAsync(two, Id(created))).GetProperty("name").GetString());
         Assert.Equal(["آغاز", "سال دوم"], YearNames(await GetAsync(one, Id(created) + "/years")));
+    }
+
+    [Fact]
+    public async Task ACenterCreatedInAnEarlierYearLeavesTheLatestLinkOfTheWarehouseAlone()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var one = await SignInAsync(first);
+        var created = await CreateAsync(one, first, "انبار");
+        var second = await AddYearAsync(first, 1);
+        using var two = await SignInAsync(second);
+        await ReadAsync(await UpdateAsync(two, second, await GetAsync(two, Id(created)), "سال دوم"));
+        var region = await factory.WithDatabaseAsync(db => db.InventoryRegions
+            .Where(x => x.CompanyId == first.Company.Id).Select(x => x.Id).SingleAsync());
+
+        await ReadAsync(await PostAsync(one, "/api/v1/inventory/storage-centers", new
+        {
+            periodId = first.PeriodId,
+            name = "مرکز سال اول",
+            regionId = region,
+            keeperName = "",
+            phone = "021-88123456",
+            postalCode = "",
+            address = "نشانی آزمون",
+            tafsiliCode = "",
+            tafsiliTitle = "",
+            tafsiliCurrency = "",
+            warehouseIds = new[] { Guid.Parse(Id(created)) },
+            docks = Array.Empty<object>(),
+            notes = Array.Empty<object>(),
+            messages = Array.Empty<object>(),
+            dockPairs = Array.Empty<object>(),
+        }));
+
+        Assert.Null(await factory.WithDatabaseAsync(db => db.Warehouses
+            .Where(x => x.Id == Guid.Parse(Id(created))).Select(x => x.StorageCenterId).SingleAsync()));
     }
 
     [Fact]

@@ -718,7 +718,8 @@ public static partial class StorageCenterEndpoints
 			var own = warehouseYears.PrepareWrite(database, years, centerIdentities, warehouse, scope.PeriodId)!;
 			own = warehouseYears.Assign(database, warehouse, own, center.Id,
 				own.Links.Select(x => x.DockId).Where(x => !droppedDocks.Contains(x)).ToList());
-			if (writesIdentity)
+			// A new center writes its identity from any year; a warehouse's identity follows only the latest open one.
+			if (warehouseYears.IsLatestOpen(scope.PeriodId))
 			{
 				await SyncIdentityAsync(database, warehouse, own, cancellationToken);
 			}
@@ -762,7 +763,8 @@ public static partial class StorageCenterEndpoints
 			var own = warehouseYears.PrepareWrite(database, years, centerIdentities, warehouse, scope.PeriodId)!;
 			var previous = own.CenterId;
 			own = warehouseYears.Assign(database, warehouse, own, wantedCenter, wantedDocks);
-			if (writesIdentity)
+			// A new center writes its identity from any year; a warehouse's identity follows only the latest open one.
+			if (warehouseYears.IsLatestOpen(scope.PeriodId))
 			{
 				await SyncIdentityAsync(database, warehouse, own, cancellationToken);
 			}
