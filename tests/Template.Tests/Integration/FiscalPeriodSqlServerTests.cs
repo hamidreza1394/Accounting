@@ -21,7 +21,7 @@ namespace Template.Tests.Integration;
 /// none of this exists on the in-memory provider.
 /// </summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicationFactory>
+public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodSqlServerTests.DeploymentTenantFactory>
 {
     private const string PreviousMigration = "20261225124524_AddUnitsOfMeasure";
 
@@ -34,7 +34,14 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FaranouApplicatio
 
     private readonly FaranouApplicationFactory factory;
 
-    public FiscalPeriodSqlServerTests(FaranouApplicationFactory factory) => this.factory = factory;
+    public FiscalPeriodSqlServerTests(DeploymentTenantFactory factory) => this.factory = factory;
+
+    // The collection shares one database, where other classes leave further tenants behind. Tenant users then sign
+    // in only through a resolved tenant (D-118), so this host runs as the deployment of the seeded users' tenant.
+    public sealed class DeploymentTenantFactory : FaranouApplicationFactory
+    {
+        protected override IDictionary<string, string?> Settings => TradeHttp.WithDeploymentTenant(base.Settings);
+    }
 
     private sealed record Setup(SeededUser User, SeededCompany Company, Guid TenantId, Guid PeriodId);
 

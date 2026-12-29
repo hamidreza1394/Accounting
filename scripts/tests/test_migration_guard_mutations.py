@@ -123,6 +123,27 @@ class MutationBase(unittest.TestCase):
         self.assertIn(reason, output, f"{guard} rejected the change for another reason:\n{output}")
 
 
+class NewTableWithForeignKeysOfExistingTablesTests(MutationBase):
+    """A migration that adds a table and points existing tables at it (AddStoredFiles)."""
+
+    FILE = "20261228104536_AddStoredFiles.cs"
+    UP = "The operations of the migration on the existing tables differ"
+    DOWN = "The Down method does not reverse the operations on the existing tables"
+
+    def test_removed_foreign_key_of_an_existing_table(self):
+        self.mutate(self.FILE, lambda t: remove_operation(t, "AddForeignKey"), "verify", self.UP)
+
+    def test_cascading_foreign_key_of_an_existing_table(self):
+        def cascade(text):
+            low, _ = method_span(text, "Up")
+            at = text.index("migrationBuilder.AddForeignKey", low)
+            return text[:at] + replace_once(text[at:], "ReferentialAction.Restrict", "ReferentialAction.Cascade")
+        self.mutate(self.FILE, cascade, "verify", self.UP)
+
+    def test_down_keeps_a_foreign_key_of_an_existing_table(self):
+        self.mutate(self.FILE, lambda t: remove_operation(t, "DropForeignKey", "Down"), "verify", self.DOWN)
+
+
 class BaselineTests(MutationBase):
     def test_unmodified_copy_passes_both_guards(self):
         for guard in ("generate", "verify"):

@@ -104,6 +104,7 @@ public static class ModuleEnforcementRegistry
         new(ApiPrefix + "/provisioning", "Installation provisioning/enrollment; installation level, no company module data."),
         new(ApiPrefix + "/licensing", "Licensing status/import/amendments; installation level, must work while a module is unlicensed."),
         new(ApiPrefix + "/admin/tenants", "Tenant administration (installation administrator)."),
+        new(ApiPrefix + "/admin/file-storage", "File storage of the installation (installation administrator); serves no file content."),
         new(ApiPrefix + "/admin/users", "User and session administration (identity/security)."),
         new(ApiPrefix + "/admin/security", "Security audit administration (identity/security)."),
         new(ApiPrefix + "/admin/access/catalog", "Access catalog (subsystems/menus/forms) metadata."),
@@ -139,6 +140,8 @@ public static class ModuleEnforcementRegistry
             "Writes the secret-free key-protection selection report only; reads no module-owned data."),
         new(typeof(Infrastructure.Licensing.InstallationIdentityRecoveryService),
             "Restores a lost installation ID from the installed license; reads no module-owned data."),
+        new(typeof(Infrastructure.Files.FileMaintenanceService),
+            "Retention of stored files by reference only; never reads or changes a module record."),
     ];
 
     private static ModuleDirectOperation Trade(Type serviceType) =>

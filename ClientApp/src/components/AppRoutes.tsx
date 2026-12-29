@@ -55,6 +55,9 @@ const LazyPermissionCatalogPage = lazy(() =>
 const LazyAccessPermissionsPage = lazy(() =>
   import('./admin/access/AccessPermissionsPage').then((module) => ({ default: module.AccessPermissionsPage })),
 );
+const LazyFileStoragePage = lazy(() =>
+  import('./admin/files/FileStoragePage').then((module) => ({ default: module.FileStoragePage })),
+);
 const LazyRolesListPage = lazy(() => import('./admin/roles/RolesListPage').then((module) => ({ default: module.RolesListPage })));
 const LazyRoleCreatePage = lazy(() => import('./admin/roles/RoleCreatePage').then((module) => ({ default: module.RoleCreatePage })));
 const LazyRoleDetailPage = lazy(() => import('./admin/roles/RoleDetailPage').then((module) => ({ default: module.RoleDetailPage })));
@@ -128,6 +131,11 @@ function UserEditRoute() {
 
 function PermissionCatalogRoute() {
   return <LazyPermissionCatalogPage onUnauthenticated={useAppRouteData().onUnauthenticated} />;
+}
+
+function FileStorageRoute() {
+  const { onUnauthenticated } = useAppRouteData();
+  return <LazyFileStoragePage onUnauthenticated={onUnauthenticated} />;
 }
 
 function AccessPermissionsRoute() {
@@ -243,6 +251,8 @@ const baseRoutes: readonly Route[] = [
   { path: '/admin/users/:id/edit', element: UserEditRoute, title: 'ویرایش کاربر', permission: 'admin.users.update' },
   // The standalone access page (subsystem and form permissions of a role); `admin.roles.view` is a hint, the server decides.
   { path: '/admin/access', element: AccessPermissionsRoute, title: 'مجوزهای دسترسی', permission: 'admin.roles.view' },
+  // No UI permission hint: installation administrators only, and the server decides (403).
+  { path: '/admin/file-storage', element: FileStorageRoute, title: 'ذخیره‌سازی فایل‌ها' },
   { path: '/admin/permissions', element: PermissionCatalogRoute, title: 'کاتالوگ مجوزها', permission: 'admin.permissions.view' },
   { path: '/admin/roles', element: RolesListRoute, title: 'گروه‌های دسترسی', permission: 'admin.roles.view' },
   // `/new` must stay before `/:roleId`, otherwise "new" would be read as a role id.

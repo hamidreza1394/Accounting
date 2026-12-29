@@ -25,6 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import itertools
 import copy
 import os
 import re
@@ -939,7 +940,7 @@ def verify_migration_with_added_tables(
         for signature in parse_operations(migration_source, "down", allow_table_operations=True)
         if not (signature[0] == "drop_index" and signature[1] in added_tables)
     ]
-    if actual_down != expected_down:
+    if _foreign_key_drops_sorted(actual_down) != _foreign_key_drops_sorted(expected_down):
         problems.append(
             "The Down method does not reverse the operations on the existing tables.\n"
             f"  applied:   {actual_down}\n  expected:  {expected_down}"
@@ -1158,6 +1159,16 @@ def verify_rename_step(
                 f"{signatures_of(remaining)}"
             )
     return problems
+
+
+def _foreign_key_drops_sorted(signatures: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """Adjacent 'DropForeignKey' calls are independent of each other; EF does not order them
+    as the reverse of Up. Only the order within such a run is ignored: a run that moved behind
+    a dropped index or column still differs."""
+    result: list[tuple[Any, ...]] = []
+    for is_drop, run in itertools.groupby(signatures, key=lambda item: item[0] == "drop_foreign_key"):
+        result.extend(sorted(run) if is_drop else run)
+    return result
 
 
 def verify_step(

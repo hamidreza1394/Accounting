@@ -699,7 +699,11 @@ public sealed class TenantManifestBackfillService(
             }
         }
 
-        var photos = await database.CompanyEmployeePhotos.ToListAsync(cancellationToken);
+        // Only the columns needed here, never whole rows: this runs on a database that is not fully upgraded yet, and the
+        // photo bytes are not needed.
+        var photos = await database.CompanyEmployeePhotos.AsNoTracking()
+            .Select(x => new { x.Id, x.CompanyId, x.TenantId })
+            .ToListAsync(cancellationToken);
         foreach (var photo in photos)
         {
             var tid = companyToTenant[photo.CompanyId];
@@ -716,7 +720,14 @@ public sealed class TenantManifestBackfillService(
 
                 childRowsBackfilled++;
                 if (apply)
-                    photo.TenantId = tid;
+                {
+                    // A stand-in with the stored key, so that only TenantId is written.
+                    var row = new Domain.CompanyEmployeePhoto { CompanyId = photo.CompanyId };
+                    var entry = database.Entry(row);
+                    entry.Property(x => x.Id).CurrentValue = photo.Id;
+                    entry.State = EntityState.Unchanged;
+                    row.TenantId = tid;
+                }
             }
         }
 
