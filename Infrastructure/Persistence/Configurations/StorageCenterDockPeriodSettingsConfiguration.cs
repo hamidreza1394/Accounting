@@ -11,7 +11,8 @@ internal sealed class StorageCenterDockPeriodSettingsConfiguration : IEntityType
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Name).HasMaxLength(100).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
-		builder.HasIndex(x => new { x.FiscalPeriodId, x.DockId }).IsUnique();
+		// A key, so that the warehouse links of a year can hang on the dock of that year.
+		builder.HasAlternateKey(x => new { x.FiscalPeriodId, x.DockId });
 		builder.HasIndex(x => new { x.FiscalPeriodId, x.StorageCenterId }).IsUnique().HasFilter("[IsDefault] = 1 AND [IsRemoved] = 0");
 		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<Domain.FiscalPeriod>().WithMany()

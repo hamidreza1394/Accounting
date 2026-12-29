@@ -10,7 +10,10 @@ internal sealed class StorageCenterDockWarehousePeriodLinkConfiguration : IEntit
 		builder.ToTable("StorageCenterDockWarehousePeriodLinks", table => table.HasTrigger("TR_StorageCenterDockWarehousePeriodLinks_Guard"));
 		builder.HasKey(x => x.Id);
 		builder.HasIndex(x => new { x.FiscalPeriodId, x.DockId, x.WarehouseId }).IsUnique();
-		builder.HasOne<Domain.StorageCenterDock>().WithMany().HasForeignKey(x => x.DockId).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<Domain.StorageCenterDockPeriodSettings>().WithMany()
+			.HasForeignKey(x => new { x.FiscalPeriodId, x.DockId })
+			.HasPrincipalKey(x => new { x.FiscalPeriodId, x.DockId })
+			.OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<Domain.WarehouseCenterPeriodAssignment>().WithMany()
 			.HasForeignKey(x => new { x.FiscalPeriodId, x.StorageCenterId, x.WarehouseId })
 			.HasPrincipalKey(x => new { x.FiscalPeriodId, x.StorageCenterId, x.WarehouseId })

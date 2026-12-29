@@ -11,6 +11,15 @@ namespace Data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropIndex(
+                name: "IX_StorageCenterDockPeriodSettings_FiscalPeriodId_DockId",
+                table: "StorageCenterDockPeriodSettings");
+
+            migrationBuilder.AddUniqueConstraint(
+                name: "AK_StorageCenterDockPeriodSettings_FiscalPeriodId_DockId",
+                table: "StorageCenterDockPeriodSettings",
+                columns: new[] { "FiscalPeriodId", "DockId" });
+
             migrationBuilder.CreateTable(
                 name: "WarehousePeriodSettings",
                 columns: table => new
@@ -178,10 +187,10 @@ namespace Data.Migrations
                         principalColumns: new[] { "Id", "CompanyId" },
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_StorageCenterDockWarehousePeriodLinks_StorageCenterDocks_DockId",
-                        column: x => x.DockId,
-                        principalTable: "StorageCenterDocks",
-                        principalColumn: "Id",
+                        name: "FK_StorageCenterDockWarehousePeriodLinks_StorageCenterDockPeriodSettings_FiscalPeriodId_DockId",
+                        columns: x => new { x.FiscalPeriodId, x.DockId },
+                        principalTable: "StorageCenterDockPeriodSettings",
+                        principalColumns: new[] { "FiscalPeriodId", "DockId" },
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
                         name: "FK_StorageCenterDockWarehousePeriodLinks_Tenants_TenantId",
@@ -196,11 +205,6 @@ namespace Data.Migrations
                         principalColumns: new[] { "FiscalPeriodId", "StorageCenterId", "WarehouseId" },
                         onDelete: ReferentialAction.Restrict);
                 });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_StorageCenterDockWarehousePeriodLinks_DockId",
-                table: "StorageCenterDockWarehousePeriodLinks",
-                column: "DockId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_StorageCenterDockWarehousePeriodLinks_FiscalPeriodId_CompanyId",
@@ -295,7 +299,7 @@ namespace Data.Migrations
 
             migrationBuilder.Sql("EXEC(N'CREATE TRIGGER [TR_WarehouseItemPeriodSettings_Guard] ON [WarehouseItemPeriodSettings] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [Warehouses] AS w ON w.[Id] = i.[WarehouseId] WHERE w.[TenantId] <> i.[TenantId] OR w.[CompanyId] <> i.[CompanyId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; END');");
 
-            migrationBuilder.Sql("EXEC(N'CREATE TRIGGER [TR_StorageCenterDockWarehousePeriodLinks_Guard] ON [StorageCenterDockWarehousePeriodLinks] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [Warehouses] AS w ON w.[Id] = i.[WarehouseId] WHERE w.[TenantId] <> i.[TenantId] OR w.[CompanyId] <> i.[CompanyId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [StorageCenterDocks] AS d ON d.[Id] = i.[DockId] WHERE d.[TenantId] <> i.[TenantId] OR d.[CompanyId] <> i.[CompanyId] OR d.[CenterId] <> i.[StorageCenterId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i WHERE NOT EXISTS (SELECT 1 FROM [StorageCenterDockPeriodSettings] AS s WHERE s.[FiscalPeriodId] = i.[FiscalPeriodId] AND s.[DockId] = i.[DockId])) THROW 51415, ''The row does not belong to the owner of its record.'', 1; END');");
+            migrationBuilder.Sql("EXEC(N'CREATE TRIGGER [TR_StorageCenterDockWarehousePeriodLinks_Guard] ON [StorageCenterDockWarehousePeriodLinks] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [Warehouses] AS w ON w.[Id] = i.[WarehouseId] WHERE w.[TenantId] <> i.[TenantId] OR w.[CompanyId] <> i.[CompanyId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN [StorageCenterDocks] AS d ON d.[Id] = i.[DockId] WHERE d.[TenantId] <> i.[TenantId] OR d.[CompanyId] <> i.[CompanyId] OR d.[CenterId] <> i.[StorageCenterId]) THROW 51415, ''The row does not belong to the owner of its record.'', 1; END');");
 
             migrationBuilder.Sql("INSERT INTO [WarehousePeriodSettings] ([Id], [TenantId], [CompanyId], [FiscalPeriodId], [WarehouseId], [Code], [Name], [NormalizedName], [Status], [StatusReason], [Type], [CustomTypeId], [CustomTypeTitle], [StockControl], [NegativeStock], [BlocksSales], [TafsiliCode], [TafsiliTitle], [IsRemoved], [CreatedAtUtc], [CreatedByUserId], [UpdatedAtUtc], [UpdatedByUserId], [Ordering], [InsertDateTime]) SELECT NEWID(), w.[TenantId], w.[CompanyId], p.[Id], w.[Id], w.[Code], w.[Name], w.[NormalizedName], w.[Status], w.[StatusReason], w.[Type], w.[CustomTypeId], COALESCE(t.[Name], ''), w.[StockControl], w.[NegativeStock], w.[BlocksSales], w.[TafsiliCode], w.[TafsiliTitle], 0, w.[CreatedAtUtc], w.[CreatedByUserId], w.[UpdatedAtUtc], w.[UpdatedByUserId], w.[Ordering], SYSDATETIME() FROM [Warehouses] AS w CROSS APPLY (SELECT TOP (1) f.[Id] FROM [FiscalPeriods] AS f WHERE f.[CompanyId] = w.[CompanyId] AND f.[Status] = 1 ORDER BY f.[StartDate] DESC, f.[EndDate] DESC, f.[Id] DESC) AS p LEFT JOIN [InventoryWarehouseTypes] AS t ON t.[Id] = w.[CustomTypeId] AND t.[CompanyId] = w.[CompanyId] WHERE NOT EXISTS (SELECT 1 FROM [WarehousePeriodSettings] AS s WHERE s.[WarehouseId] = w.[Id]);");
 
@@ -320,6 +324,16 @@ namespace Data.Migrations
 
             migrationBuilder.DropTable(
                 name: "WarehousePeriodSettings");
+
+            migrationBuilder.DropUniqueConstraint(
+                name: "AK_StorageCenterDockPeriodSettings_FiscalPeriodId_DockId",
+                table: "StorageCenterDockPeriodSettings");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StorageCenterDockPeriodSettings_FiscalPeriodId_DockId",
+                table: "StorageCenterDockPeriodSettings",
+                columns: new[] { "FiscalPeriodId", "DockId" },
+                unique: true);
         }
     }
 }

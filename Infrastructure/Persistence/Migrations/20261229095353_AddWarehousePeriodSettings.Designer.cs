@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Data.Migrations
 {
     [DbContext(typeof(DatabaseContext))]
-    [Migration("20261229094842_AddWarehousePeriodSettings")]
+    [Migration("20261229095353_AddWarehousePeriodSettings")]
     partial class AddWarehousePeriodSettings
     {
         /// <inheritdoc />
@@ -2623,9 +2623,6 @@ namespace Data.Migrations
 
                     b.HasIndex("FiscalPeriodId", "CompanyId");
 
-                    b.HasIndex("FiscalPeriodId", "DockId")
-                        .IsUnique();
-
                     b.HasIndex("FiscalPeriodId", "StorageCenterId")
                         .IsUnique()
                         .HasFilter("[IsDefault] = 1 AND [IsRemoved] = 0");
@@ -2703,8 +2700,6 @@ namespace Data.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("DockId");
 
                     b.HasIndex("TenantId");
 
@@ -4959,12 +4954,6 @@ namespace Data.Migrations
 
             modelBuilder.Entity("Domain.StorageCenterDockWarehousePeriodLink", b =>
                 {
-                    b.HasOne("Domain.StorageCenterDock", null)
-                        .WithMany()
-                        .HasForeignKey("DockId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("Domain.Tenant", null)
                         .WithMany()
                         .HasForeignKey("TenantId")
@@ -4975,6 +4964,13 @@ namespace Data.Migrations
                         .WithMany()
                         .HasForeignKey("FiscalPeriodId", "CompanyId")
                         .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.StorageCenterDockPeriodSettings", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "DockId")
+                        .HasPrincipalKey("FiscalPeriodId", "DockId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
