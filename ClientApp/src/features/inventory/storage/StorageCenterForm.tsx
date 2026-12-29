@@ -29,7 +29,7 @@ import {
   type CenterOptions,
 } from './api';
 import { storageChanged, useStorageChanges } from './changes';
-import { blankDraft, draftOf, fa, incompleteLists, missingFields, reassignedCode, statusChoices } from './formModel';
+import { blankDraft, copiedName, draftOf, fa, incompleteLists, missingFields, reassignedCode, statusChoices } from './formModel';
 import { TabList } from './formParts';
 import { statusActions, Toolbar } from './Toolbar';
 import { LockBar, useSectionLock } from './sectionLock';
@@ -123,6 +123,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   /** The period this form was opened in; queued writes never follow another browser tab to a different one. */
   const openedPeriod = useRef<string | null>(shellPeriodId ?? null);
   const hasOptions = useRef(false);
+  /** Set once the copied source is in the draft; until then a refused copy has to replace the loading state. */
+  const copied = useRef(false);
   /** The record a «new» form has already stored, so reloading it does not blank the form. */
   const stored = useRef<string | null>(null);
   stored.current = detail?.id ?? null;
@@ -192,8 +194,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
       .then((nextOptions) => {
         if (controller.signal.aborted) return undefined;
         if (!adopt(nextOptions)) {
-          // Nothing to keep on screen yet, so the reason replaces the loading state.
-          if (!hasOptions.current) setLoadError(contextChangedMessage);
+          // Nothing to keep on screen yet, or a copy that never arrived, so the reason replaces the loading state.
+          if (!hasOptions.current || (copyFrom !== null && !copied.current)) setLoadError(contextChangedMessage);
           return undefined;
         }
         return detailRequest.then((nextDetail) => {
@@ -207,12 +209,17 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
             if (!copyFrom) return undefined;
             return loadCenter(copyFrom, controller.signal).then((source) => {
               if (controller.signal.aborted) return;
+              if (source.periodId !== nextOptions.periodId) {
+                // The source was read in another period; its values would be saved into this period's record.
+                setLoadError(contextChangedMessage);
+                return;
+              }
               const original = draftOf(source);
               // A warehouse belongs to one center only; notes and messages belong to the original.
               setDraft({
                 ...original,
                 code: value.code,
-                name: `${original.name} (کپی)`,
+                name: copiedName(original.name, 200),
                 status: 'active',
                 statusReason: '',
                 tafsiliCode: '',
@@ -227,6 +234,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
                 notes: [],
                 messages: [],
               });
+              copied.current = true;
               setCopying(false);
             });
           }
@@ -293,12 +301,15 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
-  const readOnly = !allowsWrites || !(centerId ? canEdit : canCreate) || stale !== null;
+  // After the first save the record exists, so what is written from now on needs the edit permission, not create.
+  const storedId = centerId ?? detail?.id ?? null;
+  const readOnly = !allowsWrites || !(storedId ? canEdit : canCreate) || stale !== null;
   const codeLocked = detail?.codeLocked ?? false;
   const usedWarehouseIds = detail?.usedWarehouseIds ?? [];
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
   const change = (patch: Partial<CenterDraft>) => {
-    if (patch.code !== undefined) autoCode.current = patch.code === options.nextCode;
+    // A code the user typed (or picked) is theirs: a refreshed suggestion must not turn it back into «automatic».
+    if (patch.code !== undefined) autoCode.current = false;
     setSaved(false);
     setMessage('');
     setDraft((current) => ({ ...current, ...patch }));
@@ -388,7 +399,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
           await syncAttachments(result.id, periodId, deleted);
         } catch (error) {
           if (failed(error)) return;
-          const problems = ['مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)];
+          // The code that was stored instead is still news, even though the files did not all arrive.
+          const problems = [reassigned, 'مرکز ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...storageErrors(error, true)].filter(Boolean);
           // Some changes may have reached the server, so the attachment list is read again.
           await loadCenter(result.id).then(
             (fresh) => {
@@ -511,8 +523,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   // Why writing is off, said on the buttons it turns off.
   const noWrite = !allowsWrites
     ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
-    : !(centerId ? canEdit : canCreate)
-      ? `دسترسی ${centerId ? 'ویرایش' : 'ایجاد'} ندارید.`
+    : !(storedId ? canEdit : canCreate)
+      ? `دسترسی ${storedId ? 'ویرایش' : 'ایجاد'} ندارید.`
       : stale !== null
         ? 'این رکورد در جای دیگری تغییر کرده است.'
         : undefined;
@@ -520,6 +532,8 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   const discardAndReload = () => {
     setConfirmReload(false);
     setDraft(baseline);
+    // The toggle belongs to the fields that are restored, not to what was typed.
+    setTafsiliOn(baseline.tafsiliCode !== '' || baseline.tafsiliTitle !== '');
     setPending([]);
     setRemoved([]);
     setUnsentChat(false);
@@ -593,8 +607,13 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               ['address', 'نشانی'],
               ['tafsiliCode', 'کد تفصیلی'],
               ['tafsiliTitle', 'عنوان تفصیلی'],
+              ['tafsiliSecondTitle', 'عنوان تفصیلی دوم'],
+              ['tafsiliClassification', 'طبقه‌بندی تفصیلی'],
+              ['tafsiliParentCode', 'کد تفصیلی بالاتر'],
+              ['tafsiliCurrency', 'ارز تفصیلی'],
               ['warehouseIds', 'انبارهای مرکز'],
               ['docks', 'بارانداز‌ها'],
+              ['dockPairs', 'اتصال بارانداز به انبار'],
               ['notes', 'یادداشت‌ها'],
               ['messages', 'پیام‌ها'],
             ]}

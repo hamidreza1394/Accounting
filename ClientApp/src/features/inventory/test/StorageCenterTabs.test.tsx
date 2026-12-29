@@ -128,7 +128,7 @@ describe('storage center tabs', () => {
     const user = userEvent.setup();
     await screen.findByRole('button', { name: 'ویرایش این بخش' });
     await unlock();
-    await user.click(await screen.findByRole('button', { name: 'افزودن جایگاه' }));
+    await user.click(await screen.findByRole('button', { name: /^افزودن جایگاه/ }));
     const close = () => user.click(tabbar().querySelector<HTMLElement>('.faranou-tab-close')!);
     await close();
 
@@ -172,9 +172,9 @@ describe('a grid in a form that cannot be changed', () => {
     // Even the selected row keeps its text: no editor opens at all.
     await user.click(screen.getAllByRole('row')[1]!);
     expect(screen.queryByLabelText('نام a')).toBeNull();
-    expect(screen.getByRole('button', { name: 'افزودن ردیف' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /^افزودن ردیف/ })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'حذف ردیف انتخاب‌شده' })).toHaveAttribute('aria-disabled', 'true');
-    await user.click(screen.getByRole('button', { name: 'افزودن ردیف' }));
+    await user.click(screen.getByRole('button', { name: /^افزودن ردیف/ }));
     expect(add).not.toHaveBeenCalled();
   });
 

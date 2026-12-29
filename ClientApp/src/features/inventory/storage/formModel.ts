@@ -54,6 +54,18 @@ export const statusChoices: { value: CenterStatus; label: string; icon: 'check' 
 export const reassignedCode = (suggested: string, stored: string) =>
   `ذخیره شد. کد ${fa(suggested)} را هم‌زمان کاربر دیگری گرفته بود؛ کد ${fa(stored)} ثبت شد.`;
 
+/** The suffix a copied record's title takes. */
+export const copySuffix = ' (کپی)';
+
+/**
+ * «کپی» must not push a valid title over the server's limit, so the source is shortened first; a pair of surrogates
+ * (an emoji, say) is never split in half.
+ */
+export function copiedName(name: string, maxLength: number): string {
+  const kept = name.slice(0, Math.max(0, maxLength - copySuffix.length)).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return `${kept}${copySuffix}`;
+}
+
 /** The next free code of the configured length, or null when none is left. */
 export function nextCode(taken: readonly string[], length: number): string | null {
   const used = new Set(taken.map(Number));

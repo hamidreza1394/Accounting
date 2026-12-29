@@ -18,7 +18,14 @@ type Props = {
   /** The active work-context company: the page always manages its years. */
   companyId: string;
   companyName?: string;
+  /** The year the work context is sitting in: closing it changes what the shell may offer. */
+  selectedPeriodId?: string;
+  /** Reloads the work context after the selected year was closed, so the read-only mode is shown; false = it could not be read. */
+  onContextRefresh?: () => Promise<boolean>;
 };
+
+/** The last date the API accepts: the day after it does not exist, so no year can start there. */
+const TerminalDate = '9999-12-31';
 
 const statusLabel: Record<Period['status'], string> = { open: 'باز', closed: 'بسته', archived: 'بایگانی' };
 
@@ -28,7 +35,13 @@ const messageOf = (cause: unknown, fallback: string) => (cause instanceof ApiErr
  * The fiscal years of the active company: list, create, close. The server decides every permission; the
  * flags only hide buttons. Closing cannot be undone here, so it asks first and names the year.
  */
-export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }: Props) {
+export function FiscalPeriodsPage({
+  onUnauthenticated,
+  companyId,
+  companyName,
+  selectedPeriodId,
+  onContextRefresh,
+}: Props) {
   const path = `/admin/companies/${encodeURIComponent(companyId)}/fiscal-periods`;
   const [data, setData] = useState<PeriodList | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -113,9 +126,27 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
   }
 
   async function close(period: Period) {
-    await run(() => sendJson('POST', `${path}/${encodeURIComponent(period.id)}/close`), `سال مالی «${period.title}» بسته شد.`);
+    const closed = await run(
+      () => sendJson('POST', `${path}/${encodeURIComponent(period.id)}/close`),
+      `سال مالی «${period.title}» بسته شد.`,
+    );
     setClosing(null);
+    // Closing the year the workspace sits in makes it read-only: the shell has to hear about it. A failed
+    // refresh must not look like a failed close, and it must not take the workspace down.
+    if (closed && period.id === selectedPeriodId && (await onContextRefresh?.()) === false) {
+      setError('سال مالی بسته شد، اما وضعیت دسترسی تازه نشد. صفحه را دوباره بارگذاری کنید.');
+    }
   }
+
+  // The server keeps the calendar unbroken, so the next year starts the day after the last one ends; the field only
+  // offers dates from there, so the refusal is not the first time the user hears about it.
+  const lastEnd = data?.periods.map((period) => period.endDate).sort().at(-1);
+  // A year may end on the last date the API accepts. The day after it has a five digit year, which neither the
+  // date field nor the Persian formatter accepts, so the calendar simply has no next year instead.
+  const calendarEnded = lastEnd === TerminalDate;
+  const nextStart = lastEnd && !calendarEnded
+    ? new Date(Date.parse(`${lastEnd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+    : null;
 
   const columns: readonly DataTableColumn<Period>[] = [
     { key: 'title', header: 'عنوان', cell: (period) => period.title },
@@ -155,14 +186,21 @@ export function FiscalPeriodsPage({ onUnauthenticated, companyId, companyName }:
             <Input value={title} maxLength={100} autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
           </FormField>
           <FormField label="تاریخ شروع" required>
-            <JalaliDateField value={startDate} onChange={setStartDate} />
+            <JalaliDateField value={startDate} onChange={setStartDate} {...(nextStart ? { min: nextStart } : {})} />
           </FormField>
           <FormField label="تاریخ پایان" required>
             <JalaliDateField value={endDate} onChange={setEndDate} {...(startDate ? { min: startDate } : {})} />
           </FormField>
-          <Button type="submit" size="lg" disabled={busy}>
+          <Button type="submit" size="lg" disabled={busy || calendarEnded}>
             ایجاد سال مالی
           </Button>
+          {calendarEnded ? (
+            <p className="text-xs text-sub sm:col-span-4">سال مالی تا {formatPersianDate(TerminalDate)} پر شده است؛ سال تازه‌ای پس از آن ممکن نیست.</p>
+          ) : nextStart ? (
+            <p className="text-xs text-sub sm:col-span-4">
+              سال مالی تازه باید از {formatPersianDate(nextStart)} شروع شود؛ فاصلهٔ خالی بعداً پر نمی‌شود.
+            </p>
+          ) : null}
         </form>
       ) : null}
 

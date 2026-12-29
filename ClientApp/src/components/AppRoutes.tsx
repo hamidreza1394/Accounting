@@ -17,6 +17,12 @@ export type AppRouteData = {
   access: AccessSnapshot;
   /** Reloads the hints, e.g. after the server answered 403 to something the hints allowed. */
   refreshAccess: () => void;
+  /**
+   * Reloads the work context itself, e.g. after the year that was selected got closed: the shell derives the
+   * read-only mode from it. The reload keeps the workspace and its open tabs mounted; it answers false when the
+   * context could not be read, so the caller can say so instead of losing the workspace.
+   */
+  refreshContext: () => Promise<boolean>;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -219,13 +225,15 @@ function CompanyUsersRoute() {
 }
 
 function FiscalPeriodsRoute() {
-  const { context, onUnauthenticated } = useAppRouteData();
+  const { context, onUnauthenticated, refreshContext } = useAppRouteData();
   return (
     <LazyFiscalPeriodsPage
       key={context.company.id}
       onUnauthenticated={onUnauthenticated}
       companyId={context.company.id}
       companyName={context.company.name}
+      selectedPeriodId={context.fiscalPeriod.id}
+      onContextRefresh={refreshContext}
     />
   );
 }

@@ -9,11 +9,11 @@ import { useFormGuard } from '@/lib/formGuard';
 import { StaleChanges } from '../storage/StaleChanges';
 import type { CenterStatus } from '../storage/api';
 import { DiscardDialog } from '../storage/DiscardDialog';
-import { formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime } from '@/lib/format';
 import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
-import { fa, reassignedCode, statusChoices } from '../storage/formModel';
+import { copiedName, fa, reassignedCode, statusChoices } from '../storage/formModel';
 import { GridTable, TabList } from '../storage/formParts';
 import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
@@ -34,12 +34,15 @@ import {
   warehouseAttachmentUrl,
   warehouseErrors,
   warehousesRoute,
+  type NegativeStock,
+  type StockControl,
   type WarehouseDetail,
   type WarehouseDraft,
   type WarehouseItem,
   type WarehouseOptions,
 } from './api';
 import { BulkAddDialog } from './BulkAddDialog';
+import { negativeStockLabel, stockControlLabel } from './print';
 import { useFormTab, type WarehouseTabId } from './formTab';
 import { ItemsTab } from './ItemsTab';
 import { MainTab } from './MainTab';
@@ -90,6 +93,10 @@ function draftOf(detail: WarehouseDetail): WarehouseDraft {
   const draft = blankWarehouse('');
   return Object.fromEntries(Object.keys(draft).map((key) => [key, detail[key as keyof WarehouseDraft]])) as WarehouseDraft;
 }
+
+/** The two inventory policies as the form shows them, so a conflict reads like the field it came from. */
+const stockControlName = (value: unknown): string => stockControlLabel[value as StockControl] ?? '—';
+const negativeStockName = (value: unknown): string => negativeStockLabel[value as NegativeStock] ?? '—';
 
 const statusRows = (entries: HistoryEntry[]) =>
   entries.flatMap((entry, index) => {
@@ -238,7 +245,12 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
             if (!copyFrom) return undefined;
             return loadWarehouse(copyFrom, controller.signal).then((source) => {
               if (controller.signal.aborted) return;
-              setDraft(copyOfWarehouse(draftOf(source), value.code));
+              if (source.periodId !== nextOptions.periodId) {
+                // The source was read in another period; its values would be saved into this period's record.
+                setLoadError(contextChangedMessage);
+                return;
+              }
+              setDraft({ ...copyOfWarehouse(draftOf(source), value.code), name: copiedName(source.name, 200) });
               copied.current = true;
               setCopying(false);
             });
@@ -306,10 +318,13 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
 
   const allowsWrites = detail?.allowsWrites ?? options.allowsWrites;
   const periodId = options.periodId;
-  const readOnly = !allowsWrites || !(warehouseId ? canEdit : canCreate) || stale !== null;
+  // After the first save the record exists, so what is written from now on needs the edit permission, not create.
+  const storedId = warehouseId ?? detail?.id ?? null;
+  const readOnly = !allowsWrites || !(storedId ? canEdit : canCreate) || stale !== null;
   const savedAttachments = (detail?.attachments ?? []).filter((item) => !removed.includes(item.id));
   const change = (patch: Partial<WarehouseDraft>) => {
-    if (patch.code !== undefined) autoCode.current = patch.code === options.nextCode;
+    // A code the user typed (or picked) is theirs: a refreshed suggestion must not turn it back into «automatic».
+    if (patch.code !== undefined) autoCode.current = false;
     setSaved(false);
     setMessage('');
     setDraft((current) => ({ ...current, ...patch }));
@@ -404,7 +419,12 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           rebase(stored);
         } catch (error) {
           if (failed(error)) return;
-          const problems = [synced ? 'انبار و پیوست‌ها ذخیره شدند، ولی بارگذاری دوبارهٔ رکورد ناموفق بود.' : 'انبار ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.', ...warehouseErrors(error, true)];
+          // The code that was stored instead is still news, even though the files did not all arrive.
+          const problems = [
+            reassigned,
+            synced ? 'انبار و پیوست‌ها ذخیره شدند، ولی بارگذاری دوبارهٔ رکورد ناموفق بود.' : 'انبار ذخیره شد، ولی پیوست‌ها کامل ذخیره نشدند.',
+            ...warehouseErrors(error, true),
+          ].filter(Boolean);
           // Some changes may have reached the server, so the attachment list is read again.
           await loadWarehouse(result.id).then(
             (fresh) => {
@@ -533,8 +553,8 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
   // Why writing is off, said on the buttons it turns off.
   const noWrite = !allowsWrites
     ? 'دورهٔ مالی بسته است و فقط خواندنی است.'
-    : !(warehouseId ? canEdit : canCreate)
-      ? `دسترسی ${warehouseId ? 'ویرایش' : 'ایجاد'} ندارید.`
+    : !(storedId ? canEdit : canCreate)
+      ? `دسترسی ${storedId ? 'ویرایش' : 'ایجاد'} ندارید.`
       : stale !== null
         ? 'این رکورد در جای دیگری تغییر کرده است.'
         : undefined;
@@ -598,8 +618,10 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
               ['storageCenterId', 'مرکز نگهداری', (value) => options.centers.find((item) => item.id === value)?.name ?? '—'],
               ['gln', 'GLN'],
               ['externalCode', 'کد خارجی'],
-              ['startDate', 'تاریخ شروع'],
+              ['startDate', 'تاریخ شروع', (value) => formatDate(typeof value === 'string' ? value : null, '—')],
               ['sellable', 'قابل فروش'],
+              ['stockControl', 'کنترل موجودی', (value) => stockControlName(value)],
+              ['negativeStock', 'موجودی منفی', (value) => negativeStockName(value)],
               ['tafsiliCode', 'کد تفصیلی'],
               ['tafsiliTitle', 'عنوان تفصیلی'],
               ['items', 'کالاها'],

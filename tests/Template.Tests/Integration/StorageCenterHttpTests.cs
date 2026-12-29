@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Server.Api;
 using Server.Api.Inventory;
 using Xunit;
 
@@ -603,6 +604,43 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
         var other = await SeedAsync();
         using var stranger = await SignInAsync(other);
         await RefusedAsync(await stranger.GetAsync($"{path}/{Id(file)}", Token), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task ARetriedUploadAfterThePeriodIsClosed_IsNotANewUpload()
+    {
+        var setup = await SeedAsync(FiscalPeriodStatus.Open,
+            [.. All, FiscalPeriodAdministrationEndpoints.ClosePermission]);
+        using var client = await SignInAsync(setup);
+        var center = await CreateAsync(client, Center(setup, "مرکز"));
+        var path = $"{Url}/{Id(center)}/attachments";
+
+        var saved = new
+        {
+            periodId = setup.PeriodId,
+            uploadId = Guid.NewGuid(),
+            name = "نامه.txt",
+            content = Convert.ToBase64String([4, 5]),
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await TradeHttp.SendAsync(client, HttpMethod.Post, path, saved)).StatusCode);
+
+        Assert.True((await TradeHttp.SendAsync(client, HttpMethod.Post,
+            $"/api/v1/admin/companies/{setup.Company.Id}/fiscal-periods/{setup.PeriodId}/close")).IsSuccessStatusCode);
+
+        // The same upload id writes nothing, so its answer does not change when the period is closed in between.
+        Assert.Equal(HttpStatusCode.NoContent, (await TradeHttp.SendAsync(client, HttpMethod.Post, path, saved)).StatusCode);
+
+        // A new upload is a write and the closed period refuses it.
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, path, new
+        {
+            periodId = setup.PeriodId,
+            uploadId = Guid.NewGuid(),
+            name = "تازه.txt",
+            content = Convert.ToBase64String([6]),
+        }), HttpStatusCode.Conflict, "module_period_read_only");
+
+        Assert.Single((await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token)))
+            .GetProperty("attachments").EnumerateArray());
     }
 
     [Fact]

@@ -306,17 +306,25 @@ export function DetailDrawer({ row, onClose, onEdit }: { row: ListRow; onClose: 
   );
 }
 
-export function PrintDrawer({ profile, storageKey, onClose, onPrint, onDesign }: { profile: PrintProfile; storageKey: string; onClose: () => void; onPrint: (layoutId: string) => void; onDesign: () => void }) {
+export function PrintDrawer({ profile, storageKey, companyId, onClose, onPrint, onDesign }: {
+  profile: PrintProfile;
+  storageKey: string;
+  /** The layouts read here must belong to this company; another company's prints are never offered. */
+  companyId: string;
+  onClose: () => void;
+  onPrint: (layoutId: string) => void;
+  onDesign: () => void;
+}) {
   const [store, setStore] = useState<PrintStore | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    loadSharedPrintStore(storageKey, profile, controller.signal).then(
+    loadSharedPrintStore(storageKey, profile, companyId, controller.signal).then(
       (next) => !controller.signal.aborted && setStore(next.store),
       () => !controller.signal.aborted && setFailed(true),
     );
     return () => controller.abort();
-  }, [storageKey, profile]);
+  }, [storageKey, profile, companyId]);
   return (
     <Drawer label="انتخاب چاپ" title="کدام چاپ؟" onClose={onClose}>
       {failed ? <p role="alert">فهرست چاپ‌ها دریافت نشد؛ دوباره باز کنید.</p> : !store ? <p role="status">در حال دریافت چاپ‌ها…</p> : null}

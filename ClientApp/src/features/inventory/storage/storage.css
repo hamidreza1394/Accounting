@@ -209,7 +209,7 @@
 .sc .cell { padding: 0 10px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #46596c; }
 .sc .row-name { border: 0; background: none; padding: 0; font-weight: 600; color: var(--sc-head); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .sc .code-cell { color: #5b6b7b; }
-.sc .line.off .cell, .sc .line.off .row-name, .sc .line.off .code-cell { color: #8693a0; }
+.sc .line.off .cell, .sc .line.off .row-name, .sc .line.off .code-cell { color: #5b6773; }
 .sc .status-cell { display: flex; align-items: center; gap: 8px; }
 .sc .status-cell > span:last-child { display: flex; flex-direction: column; line-height: 1.45; min-width: 0; }
 .sc .status-cell .why { font-size: 11px; color: #5f7080; overflow: hidden; text-overflow: ellipsis; }
@@ -272,7 +272,7 @@
 .sc .open-pop { top: calc(100% - 4px); inset-inline-start: 12px; width: min(500px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; }
 .sc .open-list { max-height: 320px; overflow: auto; }
 .sc .mi.open-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 80px; border-radius: 0; border-bottom: 1px solid var(--sc-soft); }
-.sc .mi.open-row.off { color: #8693a0; }
+.sc .mi.open-row.off { color: #5b6773; }
 /* Sub tabs of the form as pills. */
 .sc [role="tablist"]:has(> .tab.small) { display: inline-flex; align-self: flex-start; gap: 4px; padding: 4px; border: 0; border-radius: 12px; background: #e9f2f4; max-width: 100%; }
 .sc .tab.small { border: 0; border-radius: 9px; padding: 0 16px; font-weight: 600; }
@@ -366,4 +366,6 @@
   .sc .stale th,
   .sc .stale td { border: 1px solid var(--color-line); padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
   .sc .stale thead th { background: var(--sc-soft); }
+  /* The rows whose content differs, under the stored value. */
+  .sc .stale .stale-rows { margin: 4px 0 0; padding-inline-start: 16px; font-size: 12px; color: var(--sc-ink); }
 }

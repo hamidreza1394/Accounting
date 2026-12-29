@@ -57,7 +57,8 @@ export function OpenPicker(props: {
   }, [onClose]);
 
   return (
-    <div ref={root} className="pop open-pop" role="dialog" aria-label={label}>
+    // An anchored, non-modal popover: Escape and a click outside close it, and the page behind stays reachable.
+    <div ref={root} className="pop open-pop" role="group" aria-label={label}>
       <input className="in" aria-label={`جستجو در ${label}`} placeholder="جستجو در عنوان یا شماره…" value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="open-list">
         {hits.map((item) => (

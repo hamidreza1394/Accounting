@@ -169,7 +169,8 @@ export function EditGrid<T>({ label, noun, columns, rows, empty, onAdd, onRemove
         <button
           type="button"
           className="tb tbx-sm eg-add eg-new"
-          aria-label={`افزودن ${noun}`}
+          // The visible words come first in the name too, so «ردیف جدید» can be spoken to activate it.
+          aria-label={`افزودن ${noun} — ردیف جدید`}
           aria-describedby={addTip}
           // Not `disabled`: the button stays reachable by keyboard and touch, so the reason can be read.
           aria-disabled={pending || addRefusal !== null || readOnly || undefined}
