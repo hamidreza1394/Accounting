@@ -81,6 +81,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterAttachment> StorageCenterAttachments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterPeriodSettings> StorageCenterPeriodSettings { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockPeriodSettings> StorageCenterDockPeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehousePeriodSettings> WarehousePeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseCenterPeriodAssignment> WarehouseCenterPeriodAssignments { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseItemPeriodSettings> WarehouseItemPeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockWarehousePeriodLink> StorageCenterDockWarehousePeriodLinks { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryWarehouseType> InventoryWarehouseTypes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseItem> WarehouseItems { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseNote> WarehouseNotes { get; set; }

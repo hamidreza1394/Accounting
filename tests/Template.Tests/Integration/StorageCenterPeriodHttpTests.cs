@@ -206,7 +206,7 @@ public sealed partial class StorageCenterHttpTests
     }
 
     [Fact]
-    public async Task UnlinkingAWarehouseAlsoLeavesDocksThatOnlyAnotherYearHas()
+    public async Task UnlinkingAWarehouseInOneYearKeepsTheLinksOfAnEarlierYear()
     {
         var first = await SeedAsync();
         var second = await AddYearAsync(first, 1);
@@ -222,7 +222,11 @@ public sealed partial class StorageCenterHttpTests
             warehouses: [warehouse]));
         await CreateOrUpdateAsync(two, id, Center(second, "مرکز", Text(later, "code"), Version(later)));
 
-        Assert.Equal(0, (await DetailOfAsync(one, id)).GetProperty("dockPairs").GetArrayLength());
+        // Membership is yearly (D-178): only the year that was edited lets the warehouse go.
+        Assert.Equal(0, (await DetailOfAsync(two, id)).GetProperty("dockPairs").GetArrayLength());
+        var earlier = await DetailOfAsync(one, id);
+        Assert.Equal(warehouse, Assert.Single(earlier.GetProperty("dockPairs").EnumerateArray()).GetProperty("warehouseId").GetGuid());
+        Assert.Equal(warehouse, Assert.Single(earlier.GetProperty("warehouseIds").EnumerateArray()).GetGuid());
     }
 
     [Fact]

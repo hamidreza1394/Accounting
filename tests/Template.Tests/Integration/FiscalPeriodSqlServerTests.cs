@@ -816,11 +816,11 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodFacto
                 .SingleAsync(Token);
 
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(13, await TriggersAsync());
+            Assert.Equal(17, await TriggersAsync());
             await migrator.MigrateAsync(PreviousMigration, Token);
             Assert.Equal(0, await TriggersAsync());
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(13, await TriggersAsync());
+            Assert.Equal(17, await TriggersAsync());
         }
         finally
         {

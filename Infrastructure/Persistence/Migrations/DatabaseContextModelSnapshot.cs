@@ -2630,9 +2630,6 @@ namespace Data.Migrations
 
                     b.HasIndex("FiscalPeriodId", "CompanyId");
 
-                    b.HasIndex("FiscalPeriodId", "DockId")
-                        .IsUnique();
-
                     b.HasIndex("FiscalPeriodId", "StorageCenterId")
                         .IsUnique()
                         .HasFilter("[IsDefault] = 1 AND [IsRemoved] = 0");
@@ -2678,6 +2675,54 @@ namespace Data.Migrations
                         .IsUnique();
 
                     b.ToTable("StorageCenterDockWarehouses", (string)null);
+                });
+
+            modelBuilder.Entity("Domain.StorageCenterDockWarehousePeriodLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DockId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FiscalPeriodId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("StorageCenterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("FiscalPeriodId", "CompanyId");
+
+                    b.HasIndex("FiscalPeriodId", "DockId", "WarehouseId")
+                        .IsUnique();
+
+                    b.HasIndex("FiscalPeriodId", "StorageCenterId", "WarehouseId");
+
+                    b.ToTable("StorageCenterDockWarehousePeriodLinks", null, t =>
+                        {
+                            t.HasTrigger("TR_StorageCenterDockWarehousePeriodLinks_Guard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.StorageCenterMessage", b =>
@@ -3906,6 +3951,49 @@ namespace Data.Migrations
                     b.ToTable("WarehouseAttachments", (string)null);
                 });
 
+            modelBuilder.Entity("Domain.WarehouseCenterPeriodAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FiscalPeriodId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("StorageCenterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("FiscalPeriodId", "CompanyId");
+
+                    b.HasIndex("FiscalPeriodId", "WarehouseId")
+                        .IsUnique();
+
+                    b.ToTable("WarehouseCenterPeriodAssignments", null, t =>
+                        {
+                            t.HasTrigger("TR_WarehouseCenterPeriodAssignments_Guard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("Domain.WarehouseItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3950,6 +4038,60 @@ namespace Data.Migrations
                         .IsUnique();
 
                     b.ToTable("WarehouseItems", (string)null);
+                });
+
+            modelBuilder.Entity("Domain.WarehouseItemPeriodSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FiscalPeriodId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal?>("MaxQuantity")
+                        .HasColumnType("decimal(18,3)");
+
+                    b.Property<decimal?>("MinQuantity")
+                        .HasColumnType("decimal(18,3)");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("FiscalPeriodId", "CompanyId");
+
+                    b.HasIndex("FiscalPeriodId", "WarehouseId", "ProductId")
+                        .IsUnique();
+
+                    b.ToTable("WarehouseItemPeriodSettings", null, t =>
+                        {
+                            t.HasTrigger("TR_WarehouseItemPeriodSettings_Guard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.WarehouseMessage", b =>
@@ -4038,6 +4180,131 @@ namespace Data.Migrations
                     b.HasIndex("WarehouseId");
 
                     b.ToTable("WarehouseNotes", (string)null);
+                });
+
+            modelBuilder.Entity("Domain.WarehousePeriodSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("BlocksSales")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(6)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(6)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("CustomTypeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CustomTypeTitle")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("FiscalPeriodId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsRemoved")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("NegativeStock")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StatusReason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("StockControl")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TafsiliCode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("TafsiliTitle")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("UpdatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomTypeId");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("WarehouseId");
+
+                    b.HasIndex("FiscalPeriodId", "Code")
+                        .IsUnique()
+                        .HasFilter("[IsRemoved] = 0");
+
+                    b.HasIndex("FiscalPeriodId", "CompanyId");
+
+                    b.HasIndex("FiscalPeriodId", "NormalizedName")
+                        .IsUnique()
+                        .HasFilter("[IsRemoved] = 0");
+
+                    b.ToTable("WarehousePeriodSettings", null, t =>
+                        {
+                            t.HasTrigger("TR_WarehousePeriodSettings_Guard");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Domain.AccountingScope", b =>
@@ -4774,6 +5041,36 @@ namespace Data.Migrations
                     b.Navigation("Dock");
                 });
 
+            modelBuilder.Entity("Domain.StorageCenterDockWarehousePeriodLink", b =>
+                {
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.FiscalPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.StorageCenterDockPeriodSettings", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "DockId")
+                        .HasPrincipalKey("FiscalPeriodId", "DockId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.WarehouseCenterPeriodAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "StorageCenterId", "WarehouseId")
+                        .HasPrincipalKey("FiscalPeriodId", "StorageCenterId", "WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Domain.StorageCenterMessage", b =>
                 {
                     b.HasOne("Domain.Tenant", null)
@@ -5070,6 +5367,36 @@ namespace Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Domain.WarehouseCenterPeriodAssignment", b =>
+                {
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.FiscalPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.StorageCenterPeriodSettings", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "StorageCenterId")
+                        .HasPrincipalKey("FiscalPeriodId", "StorageCenterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.WarehousePeriodSettings", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "WarehouseId")
+                        .HasPrincipalKey("FiscalPeriodId", "WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Domain.WarehouseItem", b =>
                 {
                     b.HasOne("Domain.Tenant", null)
@@ -5082,6 +5409,29 @@ namespace Data.Migrations
                         .WithMany()
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Domain.WarehouseItemPeriodSettings", b =>
+                {
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.FiscalPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.WarehousePeriodSettings", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "WarehouseId")
+                        .HasPrincipalKey("FiscalPeriodId", "WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
@@ -5112,6 +5462,33 @@ namespace Data.Migrations
                         .WithMany()
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Domain.WarehousePeriodSettings", b =>
+                {
+                    b.HasOne("Domain.InventoryWarehouseType", null)
+                        .WithMany()
+                        .HasForeignKey("CustomTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.FiscalPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("FiscalPeriodId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

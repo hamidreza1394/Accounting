@@ -55,6 +55,9 @@ public static partial class StorageCenterEndpoints
 		Write(centers.MapPost("/{centerId:guid}/status", ChangeStatusAsync), DeactivatePermission);
 		Write(centers.MapPut("/{centerId:guid}", UpdateAsync), EditPermission);
 		Write(centers.MapPost("/{centerId:guid}/delete", DeleteAsync), DeletePermission, Sensitive);
+		Read(centers.MapGet("/{centerId:guid}/years", YearsAsync));
+		Write(centers.MapPost("/{centerId:guid}/add-to-period", AddToPeriodAsync), EditPermission);
+		Write(centers.MapPost("/{centerId:guid}/apply-to-next-year", ApplyToNextYearAsync), EditPermission);
 
 		Read(centers.MapGet("/{centerId:guid}/attachments/{attachmentId:guid}", DownloadAttachmentAsync));
 		// The attachment belongs to the center, not to a period, and repeating an upload writes nothing: the handler
@@ -144,11 +147,8 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var centers = await Centers(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
-		var linked = await Warehouses(database, scope).AsNoTracking()
-			.Where(x => x.StorageCenterId != null)
-			.GroupBy(x => x.StorageCenterId!.Value)
-			.Select(x => new { CenterId = x.Key, Count = x.Count() })
-			.ToDictionaryAsync(x => x.CenterId, x => x.Count, cancellationToken);
+		var linked = (await CentersOfWarehousesAsync(database, scope, cancellationToken)).Values.OfType<Guid>()
+			.GroupBy(x => x).ToDictionary(x => x.Key, x => x.Count());
 		var defaultDocks = await database.StorageCenterDocks.AsNoTracking()
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
 			.ToListAsync(cancellationToken);
@@ -176,7 +176,10 @@ public static partial class StorageCenterEndpoints
 					Convert.ToBase64String(x.Center.RowVersion), x.Values.Address))
 				.ToList(),
 			await RegionRowsAsync(database, scope, cancellationToken),
-			shown.Count(x => x.State is null)));
+			shown.Count(x => x.State is null),
+			shown.Where(x => x.State is null)
+				.Select(x => new UnrecordedRow(x.Center.Id, x.Center.Code, x.Center.Name, Convert.ToBase64String(x.Center.RowVersion)))
+				.ToList()));
 	}
 
 	private static async Task<IResult> OptionsAsync(
@@ -193,12 +196,19 @@ public static partial class StorageCenterEndpoints
 		var (warehouseLength, _) = await CodeLengthAsync(database, scope, warehouse: true, cancellationToken);
 		var identities = await Centers(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
 		var years = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken);
-		// Warehouse links are not period aware yet, so a center without values in this year is still offered.
+		// A center without values in this year is still listed, under its current title.
 		var centers = identities
 			.Select(x => (Center: x, Values: years.Resolve(x, scope.PeriodId)?.Values ?? FromIdentity(x, scope.PeriodId)))
 			.Select(x => new CenterRef(x.Center.Id, x.Values.Code, x.Values.Name, x.Values.TafsiliCode, x.Values.TafsiliTitle))
 			.ToList();
 		var warehouses = await Warehouses(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
+		var warehouseYears = await WarehouseYears.LoadAsync(database, scope, tracked: false, itemsOf: [], cancellationToken);
+		var offered = warehouses.Select(x => (Warehouse: x, State: warehouseYears.Resolve(x, scope.PeriodId)))
+			.Where(x => x.State is not null)
+			.OrderBy(x => x.State!.Values.Code, StringComparer.Ordinal)
+			.Select(x => new WarehouseRow(x.Warehouse.Id, x.State!.Values.Code, x.State.Values.Name, x.State.CenterId,
+				Convert.ToBase64String(x.Warehouse.RowVersion)))
+			.ToList();
 		return TypedResults.Ok(new StorageCenterOptionsResponse(
 			scope.PeriodId,
 			scope.AllowsWrites,
@@ -208,7 +218,7 @@ public static partial class StorageCenterEndpoints
 			warehouseLength,
 			StorageCenterRules.NextCode(warehouses.Select(x => x.Code).ToHashSet(), warehouseLength),
 			await RegionRowsAsync(database, scope, cancellationToken),
-			warehouses.Select(x => new WarehouseRow(x.Id, x.Code, x.Name, x.StorageCenterId, Convert.ToBase64String(x.RowVersion))).ToList(),
+			offered,
 			centers));
 	}
 
@@ -243,8 +253,8 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var values = state.Values;
-		var warehouseIds = await Warehouses(database, scope).Where(x => x.StorageCenterId == centerId)
-			.OrderBy(x => x.Code).Select(x => x.Id).ToListAsync(cancellationToken);
+		var (linkedStates, _) = await WarehousesOfCenterAsync(database, scope, centerId, cancellationToken);
+		var warehouseIds = linkedStates.Select(x => x.Id).ToList();
 		var used = await usage.GetUsedWarehousesAsync(scope.TenantId, scope.CompanyId, warehouseIds, cancellationToken);
 		// The file bytes are never loaded with the record.
 		var attachments = await Attachments(database, scope).AsNoTracking().Where(x => x.CenterId == centerId)
@@ -275,9 +285,9 @@ public static partial class StorageCenterEndpoints
 			warehouseIds,
 			used.ToList(),
 			state.Docks.Select(x => new DockRow(x.DockId, x.Name, x.IsActive, x.IsDefault)).ToList(),
-			state.Docks.SelectMany(dock => center.Docks.Where(x => x.Id == dock.DockId)
-				.SelectMany(x => x.Warehouses)
-				.Select(x => new DockPairRow(x.WarehouseId, dock.Name))).ToList(),
+			state.Docks.SelectMany(dock => linkedStates
+				.Where(x => x.DockIds.Contains(dock.DockId))
+				.Select(x => new DockPairRow(x.Id, dock.Name))).ToList(),
 			center.Notes.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Ordering)
 				.Select(x => new NoteRow(x.Id, x.Title, x.Text, x.IsPinned, names.GetValueOrDefault(x.CreatedByUserId, string.Empty), x.CreatedAtUtc))
 				.ToList(),
@@ -379,7 +389,7 @@ public static partial class StorageCenterEndpoints
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		// Center writes of a company take turns: titles are unique across rows of several years, and a new code must not
 		// be written with a length that the settings are changing at the same moment.
-		await LockNewCodeAsync(database, scope.CompanyId, "center", cancellationToken);
+		await LockStorageAsync(database, scope, cancellationToken);
 		StorageCenter? center = null;
 		if (!create)
 		{
@@ -400,10 +410,12 @@ public static partial class StorageCenterEndpoints
 			}
 		}
 
-		var linked = center is null
+		var linkedStates = center is null
 			? []
-			: await Warehouses(database, scope).Where(x => x.StorageCenterId == center.Id).ToListAsync(cancellationToken);
-		var years = await CenterYears.LoadAsync(database, scope, centerId ?? Guid.Empty, cancellationToken);
+			: (await WarehousesOfCenterAsync(database, scope, center.Id, cancellationToken)).Linked;
+		var linkedIds = linkedStates.Select(x => x.Id).ToList();
+		var linked = await Warehouses(database, scope).Where(x => linkedIds.Contains(x.Id)).ToListAsync(cancellationToken);
+		var years = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
 		var current = center is null ? null : years.Resolve(center, scope.PeriodId);
 		if (center is not null && current is null)
 		{
@@ -556,8 +568,16 @@ public static partial class StorageCenterEndpoints
 			return Invalid(["انبار انتخاب‌شده پیدا نشد."]);
 		}
 
+		var affected = linkedIds.Union(warehouseIds).ToList();
+		var warehouseYears = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: affected, cancellationToken);
+		var chosenStates = selected.ToDictionary(x => x.Id, x => warehouseYears.Resolve(x, scope.PeriodId));
+		if (chosenStates.Values.Any(x => x is null))
+		{
+			return Invalid(["اطلاعات یکی از انبارهای انتخاب‌شده در این دوره ثبت نشده است."]);
+		}
+
 		// One warehouse belongs to at most one center.
-		if (selected.Any(x => x.StorageCenterId is { } other && other != center?.Id))
+		if (chosenStates.Values.Any(x => x!.CenterId is { } other && other != center?.Id))
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_warehouse_taken",
 				"یکی از انبارهای انتخاب‌شده به مرکز دیگری متصل است.");
@@ -608,7 +628,9 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null
 			? []
-			: Snapshot(center, current!.Values, current.Docks, linked);
+			: Snapshot(center, current!.Values, current.Docks,
+				linked.Select(x => warehouseYears.Resolve(x, scope.PeriodId)!.Values).ToList(),
+				linkedStates.SelectMany(x => x.DockIds.Select(dock => (dock, x.Id))).ToList());
 		// Read before the form is applied: unlinking while renaming records the old name.
 		var previousLabel = center is null ? string.Empty : $"{current!.Values.Code} - {current.Values.Name}";
 		if (center is null)
@@ -686,8 +708,24 @@ public static partial class StorageCenterEndpoints
 			database.Entry(center).Property(x => x.UpdatedAtUtc).IsModified = true;
 		}
 
+		// A dock that leaves this year lets its warehouses go first: their links of the year hang on the dock's row.
+		var centerIdentities = await CenterIdentitiesAsync(database, scope, cancellationToken);
+		var keptDocks = docks.Where(x => x.Id is not null).Select(x => x.Id!.Value).ToHashSet();
+		var droppedDocks = year.Docks.Select(x => x.DockId).Where(x => !keptDocks.Contains(x)).ToHashSet();
+		foreach (var warehouse in linked.Where(x =>
+			warehouseYears.Resolve(x, scope.PeriodId)!.Links.Any(link => droppedDocks.Contains(link.DockId))))
+		{
+			var own = warehouseYears.PrepareWrite(database, years, centerIdentities, warehouse, scope.PeriodId)!;
+			own = warehouseYears.Assign(database, warehouse, own, center.Id,
+				own.Links.Select(x => x.DockId).Where(x => !droppedDocks.Contains(x)).ToList());
+			// A new center writes its identity from any year; a warehouse's identity follows only the latest open one.
+			if (warehouseYears.IsLatestOpen(scope.PeriodId))
+			{
+				await SyncIdentityAsync(database, warehouse, own, cancellationToken);
+			}
+		}
+
 		var yearDocks = ApplyDocks(database, scope, years, center, year, docks, writesIdentity, now);
-		ApplyDockPairs(database, center, yearDocks, pairs);
 		ApplyNotes(database, center, notes, scope.UserId, now);
 		var messageOrder = center.Messages.Count;
 		foreach (var message in messages)
@@ -705,27 +743,38 @@ public static partial class StorageCenterEndpoints
 			database.StorageCenterMessages.Add(row);
 		}
 
-		// Membership is not yearly, so a dock that only another year has lets the warehouse go too.
-		var leaving = removed.Select(x => x.Id).ToHashSet();
-		foreach (var dock in center.Docks.Where(x => yearDocks.All(row => row.DockId != x.Id)))
+		years.Record(values, yearDocks);
+		var yearPairs = new List<(Guid DockId, Guid WarehouseId)>();
+		foreach (var warehouse in removed.Concat(selected).DistinctBy(x => x.Id))
 		{
-			foreach (var pair in dock.Warehouses.Where(x => leaving.Contains(x.WarehouseId)).ToList())
+			var isSelected = chosenStates.ContainsKey(warehouse.Id);
+			Guid? wantedCenter = isSelected ? center.Id : null;
+			var wantedDocks = isSelected
+				? yearDocks.Where(dock => pairs.Any(x => x.WarehouseId == warehouse.Id && x.DockName == dock.Name))
+					.Select(dock => dock.DockId).ToList()
+				: [];
+			yearPairs.AddRange(wantedDocks.Select(dock => (dock, warehouse.Id)));
+			var shownNow = warehouseYears.Resolve(warehouse, scope.PeriodId)!;
+			if (shownNow.CenterId == wantedCenter && shownNow.Links.Select(x => x.DockId).ToHashSet().SetEquals(wantedDocks))
 			{
-				dock.Warehouses.Remove(pair);
-				database.StorageCenterDockWarehouses.Remove(pair);
+				continue;
 			}
-		}
 
-		foreach (var warehouse in removed)
-		{
-			warehouse.StorageCenterId = null;
-			RecordLink(warehouse, previousLabel, string.Empty);
-		}
+			var own = warehouseYears.PrepareWrite(database, years, centerIdentities, warehouse, scope.PeriodId)!;
+			var previous = own.CenterId;
+			own = warehouseYears.Assign(database, warehouse, own, wantedCenter, wantedDocks);
+			// A new center writes its identity from any year; a warehouse's identity follows only the latest open one.
+			if (warehouseYears.IsLatestOpen(scope.PeriodId))
+			{
+				await SyncIdentityAsync(database, warehouse, own, cancellationToken);
+			}
 
-		foreach (var warehouse in selected.Where(x => x.StorageCenterId != center.Id))
-		{
-			warehouse.StorageCenterId = center.Id;
-			RecordLink(warehouse, string.Empty, $"{values.Code} - {values.Name}");
+			if (previous != wantedCenter)
+			{
+				RecordLink(
+					warehouse, wantedCenter is null ? previousLabel : string.Empty,
+					wantedCenter is null ? string.Empty : $"{values.Code} - {values.Name}");
+			}
 		}
 
 		// A link made from the centre side is part of the warehouse's own history too.
@@ -737,7 +786,7 @@ public static partial class StorageCenterEndpoints
 				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
-		var after = Snapshot(center, values, yearDocks, selected);
+		var after = Snapshot(center, values, yearDocks, chosenStates.Values.Select(x => x!.Values).ToList(), yearPairs);
 		AddHistory(database, httpContext, scope, center.Id, create ? "StorageCenterCreated" : "StorageCenterUpdated", now,
 			Differences(before, after));
 
@@ -921,8 +970,8 @@ public static partial class StorageCenterEndpoints
 
 		if (target == StorageCenterStatus.Inactive)
 		{
-			var warehouseIds = await Warehouses(database, scope).Where(x => x.StorageCenterId == centerId)
-				.Select(x => x.Id).ToListAsync(cancellationToken);
+			var warehouseIds = (await WarehousesOfCenterAsync(database, scope, centerId, cancellationToken)).Linked
+				.Select(x => x.Id).ToList();
 			if ((await usage.GetUsedWarehousesAsync(scope.TenantId, scope.CompanyId, warehouseIds, cancellationToken)).Count > 0)
 			{
 				return Problem(StatusCodes.Status409Conflict, "storage_center_has_stock",
@@ -1018,7 +1067,8 @@ public static partial class StorageCenterEndpoints
 
 		// Stock and documents belong to warehouses, so a center without a warehouse has neither.
 		var blockers = new List<string>();
-		if (await Warehouses(database, scope).AnyAsync(x => x.StorageCenterId == centerId, cancellationToken))
+		if ((await WarehousesOfCenterAsync(database, scope, centerId, cancellationToken)).Linked.Count > 0
+			|| await Warehouses(database, scope).AnyAsync(x => x.StorageCenterId == centerId, cancellationToken))
 		{
 			blockers.Add("انبار متصل");
 		}
@@ -1322,7 +1372,8 @@ public static partial class StorageCenterEndpoints
 	/// <summary>The fields the change history compares, as the user sees them.</summary>
 	private static Dictionary<string, string> Snapshot(
 		StorageCenter center, StorageCenterPeriodSettings values,
-		List<StorageCenterDockPeriodSettings> docks, List<Warehouse> warehouses)
+		List<StorageCenterDockPeriodSettings> docks, List<WarehousePeriodSettings> warehouses,
+		List<(Guid DockId, Guid WarehouseId)> pairs)
 	{
 		return new Dictionary<string, string>
 		{
@@ -1341,9 +1392,9 @@ public static partial class StorageCenterEndpoints
 			["ارز پیش‌فرض"] = values.TafsiliCurrency,
 			["وضعیت"] = values.Name.Length == 0 ? string.Empty : StatusTitle(values.Status),
 			["دلیل وضعیت"] = values.StatusReason,
-			["جایگاه–انبار"] = string.Join("، ", docks.OrderBy(x => x.Ordering).SelectMany(dock => center.Docks
-				.Where(x => x.Id == dock.DockId).SelectMany(x => x.Warehouses)
-				.Select(pair => dock.Name + " ← " + warehouses.FirstOrDefault(x => x.Id == pair.WarehouseId)?.Name))),
+			["جایگاه–انبار"] = string.Join("، ", docks.OrderBy(x => x.Ordering).SelectMany(dock => pairs
+				.Where(x => x.DockId == dock.DockId)
+				.Select(pair => dock.Name + " ← " + warehouses.FirstOrDefault(x => x.WarehouseId == pair.WarehouseId)?.Name))),
 			["یادداشت‌ها"] = string.Join("، ", center.Notes.OrderBy(x => x.Ordering).Select(x => x.Title + (x.IsPinned ? " ★" : string.Empty))),
 			["انبارها"] = string.Join("، ", warehouses.OrderBy(x => x.Code).Select(x => x.Name)),
 			["جایگاه‌ها"] = string.Join("، ", docks.OrderBy(x => x.Ordering)
@@ -1429,39 +1480,6 @@ public static partial class StorageCenterEndpoints
 			note.Text = input.Text!;
 			note.IsPinned = input.IsPinned;
 			note.Ordering = ++order;
-		}
-	}
-
-	/// <summary>Links of the docks this year has; a dock that only another year has keeps its links.</summary>
-	private static void ApplyDockPairs(
-		Data.DatabaseContext database, StorageCenter center, List<StorageCenterDockPeriodSettings> yearDocks,
-		List<DockPairInput> pairs)
-	{
-		foreach (var row in yearDocks)
-		{
-			var dock = center.Docks.Single(x => x.Id == row.DockId);
-			var wanted = pairs.Where(x => x.DockName == row.Name).Select(x => x.WarehouseId).ToHashSet();
-			foreach (var pair in dock.Warehouses.Where(x => !wanted.Contains(x.WarehouseId)).ToList())
-			{
-				dock.Warehouses.Remove(pair);
-				database.StorageCenterDockWarehouses.Remove(pair);
-			}
-
-			foreach (var warehouseId in wanted.Where(id => dock.Warehouses.All(x => x.WarehouseId != id)).ToList())
-			{
-				var pair = new StorageCenterDockWarehouse
-				{
-					TenantId = center.TenantId,
-					CompanyId = center.CompanyId,
-					DockId = dock.Id,
-					WarehouseId = warehouseId,
-				};
-				database.StorageCenterDockWarehouses.Add(pair);
-				if (!dock.Warehouses.Contains(pair))
-				{
-					dock.Warehouses.Add(pair);
-				}
-			}
 		}
 	}
 
@@ -1914,7 +1932,11 @@ public sealed record StorageCenterRow(
 
 /// <param name="UnrecordedCount">Centers that exist but have no recorded values in this year.</param>
 public sealed record StorageCenterListResponse(
-	Guid PeriodId, bool AllowsWrites, List<StorageCenterRow> Items, List<RegionRow> Regions, int UnrecordedCount);
+	Guid PeriodId, bool AllowsWrites, List<StorageCenterRow> Items, List<RegionRow> Regions, int UnrecordedCount,
+	List<UnrecordedRow> Unrecorded);
+
+/// <summary>A center that only later years record, so the user can add it to the selected one.</summary>
+public sealed record UnrecordedRow(Guid Id, string Code, string Name, string RowVersion);
 
 public sealed record StorageCenterOptionsResponse(
 	Guid PeriodId, bool AllowsWrites, int CodeLength, bool CodeLengthLocked, string? NextCode, int WarehouseCodeLength,
