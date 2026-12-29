@@ -70,6 +70,45 @@ public sealed class FileStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ALinkedFolderInsideTheRootIsNeverReadWrittenOrDeletedThrough()
+    {
+        Assert.SkipUnless(!OperatingSystem.IsWindows(), "Creating a link needs extra rights on Windows.");
+        var outside = root + "-outside";
+        Directory.CreateDirectory(outside);
+        Directory.CreateDirectory(root);
+        var victim = Path.Combine(outside, "victim");
+        await File.WriteAllBytesAsync(victim, [7], Token);
+        Guid tenant = Guid.NewGuid(), company = Guid.NewGuid();
+        var links = new[] { Path.Combine(root, tenant.ToString("N")), Path.Combine(root, ".tmp") };
+        try
+        {
+            Directory.CreateSymbolicLink(links[0], outside);
+            var store = Store();
+            var linked = $"{tenant:N}/victim";
+
+            await Assert.ThrowsAsync<FileStoreUnavailableException>(() => store.ReadAsync(linked, Token));
+            store.Delete(linked);
+            Assert.True(File.Exists(victim));
+            await Assert.ThrowsAsync<FileStoreUnavailableException>(() =>
+                store.SaveAsync(tenant, company, Guid.NewGuid(), DateTime.UtcNow, new byte[] { 1 }, Token));
+
+            Directory.CreateSymbolicLink(links[1], outside);
+            await Assert.ThrowsAsync<FileStoreUnavailableException>(() =>
+                store.SaveAsync(Guid.NewGuid(), company, Guid.NewGuid(), DateTime.UtcNow, new byte[] { 1 }, Token));
+            Assert.Equal([victim], Directory.GetFiles(outside, "*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            foreach (var link in links.Where(x => new FileInfo(x).LinkTarget is not null))
+            {
+                Directory.Delete(link);
+            }
+
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("../outside")]
     [InlineData("a/../../outside")]

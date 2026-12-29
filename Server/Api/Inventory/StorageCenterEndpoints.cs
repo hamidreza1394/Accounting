@@ -1344,11 +1344,6 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
-		{
-			return Invalid([refused]);
-		}
-
 		var uploadId = request.UploadId is { } given && given != Guid.Empty ? given : (Guid?)null;
 		// A client that lost the answer repeats the same upload id. Nothing is written then, so the answer stays the
 		// same even when the period was closed in between; a genuinely new upload still needs the open period, which
@@ -1374,6 +1369,12 @@ public static partial class StorageCenterEndpoints
 			&& await Attachments(database, scope).AnyAsync(x => x.Id == repeated && x.CenterId == centerId, cancellationToken))
 		{
 			return TypedResults.NoContent();
+		}
+
+		// After the retry is recognised: a file accepted by an earlier version must still be acknowledged.
+		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
+		{
+			return Invalid([refused]);
 		}
 
 		if (await Attachments(database, scope).CountAsync(x => x.CenterId == centerId, cancellationToken) >= MaxAttachments)

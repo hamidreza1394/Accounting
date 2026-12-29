@@ -1213,11 +1213,6 @@ public static partial class StorageCenterEndpoints
 			return AttachmentTooLarge();
 		}
 
-		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
-		{
-			return Invalid([refused]);
-		}
-
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		await CarryUnitsForwardAsync(database, httpContext, scope, timeProvider.GetUtcNow().UtcDateTime, transaction, cancellationToken);
 		var version = await Units(database, scope).AsNoTracking().SingleOrDefaultAsync(x => x.UnitOfMeasureId == unitId, cancellationToken);
@@ -1240,6 +1235,12 @@ public static partial class StorageCenterEndpoints
 			|| await database.UnitOfMeasureAttachments.AnyAsync(x => x.Id == uploadId, cancellationToken))
 		{
 			return UploadIdTaken();
+		}
+
+		// After the retry is recognised: a file accepted by an earlier version must still be acknowledged.
+		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
+		{
+			return Invalid([refused]);
 		}
 
 		if (await UnitFiles(database, scope).CountAsync(x => x.UnitOfMeasureVersionId == version.Id, cancellationToken) >= MaxAttachments)

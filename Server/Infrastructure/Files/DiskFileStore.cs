@@ -47,6 +47,8 @@ public sealed class DiskFileStore : IFileStore
 		var temporary = Path.Combine(_root, TemporaryFolder, $"{fileId:N}.{Guid.NewGuid():N}");
 		try
 		{
+			ThrowIfLinked(temporary);
+			ThrowIfLinked(target);
 			Directory.CreateDirectory(Path.GetDirectoryName(temporary)!);
 			Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 			await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -74,6 +76,7 @@ public sealed class DiskFileStore : IFileStore
 		var path = Resolve(relativePath);
 		try
 		{
+			ThrowIfLinked(path);
 			return await File.ReadAllBytesAsync(path, cancellationToken);
 		}
 		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
@@ -86,7 +89,15 @@ public sealed class DiskFileStore : IFileStore
 		}
 	}
 
-	public void Delete(string relativePath) => TryDelete(Resolve(relativePath));
+	public void Delete(string relativePath)
+	{
+		var path = Resolve(relativePath);
+		// What a link leads to is not a file of this store, so it is left alone.
+		if (!IsLinked(path))
+		{
+			TryDelete(path);
+		}
+	}
 
 	public IEnumerable<(string RelativePath, DateTime WrittenUtc)> Enumerate()
 	{
@@ -135,6 +146,7 @@ public sealed class DiskFileStore : IFileStore
 	public async Task<string> WriteReportAsync(string name, string content, CancellationToken cancellationToken)
 	{
 		var path = Resolve($"{ReportsFolder}/{name}");
+		ThrowIfLinked(path);
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 		await File.WriteAllTextAsync(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), cancellationToken);
 		return path;
@@ -164,6 +176,33 @@ public sealed class DiskFileStore : IFileStore
 		return full.StartsWith(prefix, StringComparison.Ordinal)
 			? full
 			: throw new InvalidOperationException("A stored file path leaves the storage folder.");
+	}
+
+	/// <summary>
+	/// Whether a part of the path below the root is a symbolic link or junction, which could lead outside the folder.
+	/// The root itself may be one: the operator chose it.
+	/// </summary>
+	private bool IsLinked(string path)
+	{
+		var part = _root;
+		foreach (var name in Path.GetRelativePath(_root, path).Split(Path.DirectorySeparatorChar))
+		{
+			part = Path.Combine(part, name);
+			if (new FileInfo(part).LinkTarget is not null)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private void ThrowIfLinked(string path)
+	{
+		if (IsLinked(path))
+		{
+			throw new IOException("A folder or file inside the storage folder is a link.");
+		}
 	}
 
 	private static void TryDelete(string path)
