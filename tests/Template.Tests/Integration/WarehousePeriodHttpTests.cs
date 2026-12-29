@@ -113,6 +113,28 @@ public sealed partial class WarehouseHttpTests
     }
 
     [Fact]
+    public async Task AddingToAnEarlierYearCannotRepeatATitleOfAYearBetween()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var third = await SeedAsync();
+        var second = await AddYearAsync(third, -1);
+        var first = await AddYearAsync(third, -2);
+        using var three = await SignInAsync(third);
+        using var two = await SignInAsync(second);
+        using var one = await SignInAsync(first);
+        var id = Id(await CreateAsync(three, third, "تکراری"));
+        var other = await CreateAsync(two, second, "دیگر");
+        await ReadAsync(await UpdateAsync(two, second, other, "تکراری"));
+        var unrecorded = Assert.Single(
+            (await ReadAsync(await one.GetAsync(Url, Token))).GetProperty("unrecorded").EnumerateArray(),
+            x => Id(x) == id);
+
+        await RefusedAsync(
+            await YearActionAsync(one, first, id, "add-to-period", Version(unrecorded)),
+            HttpStatusCode.Conflict, "storage_duplicate_warehouse");
+    }
+
+    [Fact]
     public async Task AWarehouseKnownInAnotherYearKeepsItsCodeAndCannotBeDeleted()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");

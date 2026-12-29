@@ -933,6 +933,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
+		await LockStorageAsync(database, scope, cancellationToken);
 		var warehouse = await Warehouses(database, scope).SingleOrDefaultAsync(x => x.Id == warehouseId, cancellationToken);
 		if (warehouse is null)
 		{
@@ -944,7 +945,6 @@ public static partial class StorageCenterEndpoints
 			return Conflict();
 		}
 
-		await LockStorageAsync(database, scope, cancellationToken);
 		var years = await WarehouseYears.LoadAsync(database, scope, tracked: true, itemsOf: [warehouseId], cancellationToken);
 		if (years.Resolve(warehouse, scope.PeriodId) is not { } current)
 		{

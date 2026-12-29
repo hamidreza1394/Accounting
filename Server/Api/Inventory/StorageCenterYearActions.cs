@@ -66,9 +66,18 @@ public static partial class StorageCenterEndpoints
 					"این مرکز در این دوره ثبت است."), scope.PeriodId);
 			}
 
-			if (await ClashAsync(database, scope, years, center.Id, scope.PeriodId, source.Values, cancellationToken) is { } clash)
+			// Later open years without a row of their own will read the new one too.
+			List<Guid> shownIn =
+			[
+				scope.PeriodId,
+				.. years.LaterOpen(scope.PeriodId).TakeWhile(x => years.Resolve(center, x) is null),
+			];
+			foreach (var period in shownIn)
 			{
-				return (clash, scope.PeriodId);
+				if (await ClashAsync(database, scope, years, center.Id, period, source.Values, cancellationToken) is { } clash)
+				{
+					return (clash, scope.PeriodId);
+				}
 			}
 
 			var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -121,8 +130,9 @@ public static partial class StorageCenterEndpoints
 
 			if (statusChanges && from.Status == StorageCenterStatus.Inactive)
 			{
-				var warehouseIds = await Warehouses(database, scope).Where(x => x.StorageCenterId == center.Id)
-					.Select(x => x.Id).ToListAsync(cancellationToken);
+				// The warehouses the target year has in this center, not those of the latest open year.
+				var warehouseIds = (await WarehousesOfCenterAsync(database, scope with { PeriodId = next }, center.Id, cancellationToken))
+					.Linked.Select(x => x.Id).ToList();
 				if ((await usage.GetUsedWarehousesAsync(scope.TenantId, scope.CompanyId, warehouseIds, cancellationToken)).Count > 0)
 				{
 					return (Problem(StatusCodes.Status409Conflict, "storage_center_has_stock",

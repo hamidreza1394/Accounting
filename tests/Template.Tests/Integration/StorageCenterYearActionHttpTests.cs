@@ -1,3 +1,8 @@
+using Server.Api.Inventory;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.TestHost;
+using Infrastructure.Inventory;
 using System.Net;
 using System.Text.Json;
 using Domain;
@@ -109,5 +114,78 @@ public sealed partial class StorageCenterHttpTests
         var docks = await factory.WithDatabaseAsync(db => db.StorageCenterDockPeriodSettings.AsNoTracking()
             .Where(x => x.FiscalPeriodId == newId).CountAsync(Token));
         Assert.Equal((1, 1), (rows, docks));
+    }
+
+    [Fact]
+    public async Task AddingToAnEarlierYearCannotRepeatATitleOfAYearBetween()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var third = await SeedAsync();
+        var second = await AddYearAsync(third, -1);
+        var first = await AddYearAsync(third, -2);
+        using var three = await SignInAsync(third);
+        using var two = await SignInAsync(second);
+        using var one = await SignInAsync(first);
+        var id = Id(await CreateAsync(three, Center(third, "تکراری")));
+        var other = await CreateAsync(two, Center(second, "دیگر"));
+        await CreateOrUpdateAsync(two, Id(other), Center(second, "تکراری", Text(other, "code"), Version(other)));
+        var unrecorded = Assert.Single(
+            (await ListOfAsync(one)).GetProperty("unrecorded").EnumerateArray(), x => Id(x) == id);
+
+        await RefusedAsync(
+            await YearActionAsync(one, first, id, "add-to-period", Version(unrecorded)),
+            HttpStatusCode.Conflict, "storage_duplicate_name");
+    }
+
+    [Fact]
+    public async Task ApplyingInactiveChecksTheStockOfTheTargetYearsWarehouses()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var first = await SeedAsync();
+        using var one = await SignInAsync(first);
+        var warehouse = await WarehouseAsync(one, first, "انبار");
+        var id = Id(await CreateAsync(one, Center(first, "مرکز")));
+        var second = await AddYearAsync(first, 1);
+        await AddYearAsync(first, 2);
+        using var two = await SignInAsync(second);
+        var later = await DetailOfAsync(two, id);
+        await CreateOrUpdateAsync(two, id, Center(second, "مرکز", Text(later, "code"), Version(later), warehouses: [warehouse]));
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IStorageUsageRegistry>();
+            services.AddScoped<IStorageUsageRegistry, WarehousesInUse>();
+        }));
+        using var stocked = await SignInAsync(first, host);
+        var now = await DetailOfAsync(stocked, id);
+        await ReadAsync(await TradeHttp.SendAsync(stocked, HttpMethod.Post, $"{Url}/{id}/status",
+            new { periodId = first.PeriodId, status = "inactive", reason = "تعطیل", rowVersion = Version(now) }));
+
+        await RefusedAsync(
+            await YearActionAsync(stocked, first, id, "apply-to-next-year", Version(await DetailOfAsync(stocked, id))),
+            HttpStatusCode.Conflict, "storage_center_has_stock");
+    }
+
+    [Fact]
+    public async Task AddingAWarehouseToAYearMakesAnOpenCenterFormStale()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var second = await SeedAsync(FiscalPeriodStatus.Open, [.. All, StorageCenterEndpoints.WarehouseEditPermission]);
+        using var two = await SignInAsync(second);
+        var warehouse = await WarehouseAsync(two, second, "انبار");
+        var id = Id(await CreateAsync(two, Center(second, "مرکز", warehouses: [warehouse])));
+        var first = await AddYearAsync(second, -1);
+        using var one = await SignInAsync(first);
+        var center = Assert.Single((await ListOfAsync(one)).GetProperty("unrecorded").EnumerateArray());
+        var opened = await ReadAsync(await YearActionAsync(one, first, id, "add-to-period", Version(center)));
+        var list = await ReadAsync(await one.GetAsync(Warehouses, Token));
+        var unrecorded = Assert.Single(list.GetProperty("unrecorded").EnumerateArray());
+        await ReadAsync(await TradeHttp.SendAsync(one, HttpMethod.Post, $"{Warehouses}/{warehouse}/add-to-period",
+            new { periodId = first.PeriodId, rowVersion = Version(unrecorded) }));
+
+        Assert.Equal(warehouse, Assert.Single((await DetailOfAsync(one, id)).GetProperty("warehouseIds").EnumerateArray()).GetGuid());
+        await RefusedAsync(
+            await TradeHttp.SendAsync(one, HttpMethod.Put, $"{Url}/{id}",
+                Center(first, "مرکز", Text(opened, "code"), Version(opened))),
+            HttpStatusCode.Conflict);
     }
 }

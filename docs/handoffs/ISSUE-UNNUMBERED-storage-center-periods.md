@@ -31,6 +31,9 @@ WHERE NOT EXISTS (SELECT 1 FROM FiscalPeriods f WHERE f.CompanyId = c.CompanyId 
 2. رابط کاربری (انتخاب سال، حالت «ثبت نشده»، مقایسه و اعمال) پس از تأیید پیش‌نمایش.
 3. تنظیمات دوره‌ای کالا.
 
+## رفتار نیازمند تصمیم مالک
+«افزودن به این دوره» روی سال‌های باز بعدیِ بدون مقدار (تا نخستین سالی که مقدار خود را دارد) هم دیده می‌شود، چون سال بدون ردیف از نزدیک‌ترین سال قبل می‌خواند. تکراری نبودن کد و عنوان در همهٔ آن سال‌ها کنترل می‌شود.
+
 ## گام سوم (انبار) — نتایج تست (۲۰۲۶-۱۲-۲۹)
 - `dotnet test Template.sln -c Release` روی SQL Server یک‌بارمصرف: کل ۳۸۷۲، موفق ۳۸۴۲، ناموفق ۰، اجرانشده ۳۰ (TPM/swtpm، ویندوز و موارد محیطی).
 - `generate_migrations.py --check`، `verify_migration_model.py` (۳۸ Migration)، `test_migration_tooling.py` (۳۹)، `test_migration_guard_mutations.py` (۳۶) و `has-pending-model-changes`: موفق.

@@ -16,6 +16,74 @@ public sealed class WarehousePeriodMoveSqlServerTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task ACenterRecordedOnlyInAnEarlierYearKeepsItsWarehouseInTheLatestOne()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var builder = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString)
+        {
+            InitialCatalog = "FaranoTests_WarehouseCarry_" + Guid.NewGuid().ToString("N")[..12],
+        };
+        var options = new DbContextOptionsBuilder<Data.DatabaseContext>()
+            .UseSqlServer(builder.ConnectionString, sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName))
+            .Options;
+        await using var database = new Data.DatabaseContext(options);
+        try
+        {
+            // The center years exist already; the center was then created in the earlier of two open years.
+            await database.GetService<IMigrator>().MigrateAsync("20261229041926_AddStorageCenterPeriodSettings", Token);
+            var tenant = new Domain.Tenant { Name = TestData.Unique("tenant-"), CustomerReference = TestData.Unique("ref-") };
+            database.Tenants.Add(tenant);
+            var company = await TestData.AddCompanyAsync(database, TestData.Unique("carry-"));
+            FiscalPeriod Year(int year) => new()
+            {
+                TenantId = tenant.Id,
+                CompanyId = company.Id,
+                Title = $"سال {year}",
+                StartDate = new DateOnly(year, 1, 1),
+                EndDate = new DateOnly(year, 12, 31),
+                Status = FiscalPeriodStatus.Open,
+            };
+            var older = Year(2024);
+            var latest = Year(2025);
+            var center = new StorageCenter { TenantId = tenant.Id, CompanyId = company.Id, Code = "01", Name = "مرکز", NormalizedName = "مرکز" };
+            var dock = new StorageCenterDock { TenantId = tenant.Id, CompanyId = company.Id, CenterId = center.Id, Name = "جایگاه" };
+            var warehouse = new Warehouse
+            {
+                TenantId = tenant.Id, CompanyId = company.Id, Code = "01", Name = "انبار", NormalizedName = "انبار",
+                StorageCenterId = center.Id,
+            };
+            database.AddRange(older, latest, center, dock, warehouse);
+            database.Add(new StorageCenterDockWarehouse
+            {
+                TenantId = tenant.Id, CompanyId = company.Id, DockId = dock.Id, WarehouseId = warehouse.Id,
+            });
+            database.Add(new StorageCenterPeriodSettings
+            {
+                TenantId = tenant.Id, CompanyId = company.Id, FiscalPeriodId = older.Id, StorageCenterId = center.Id,
+                Code = "01", Name = "مرکز", NormalizedName = "مرکز",
+            });
+            database.Add(new StorageCenterDockPeriodSettings
+            {
+                TenantId = tenant.Id, CompanyId = company.Id, FiscalPeriodId = older.Id, StorageCenterId = center.Id,
+                DockId = dock.Id, Name = "جایگاه",
+            });
+            await database.SaveChangesAsync(Token);
+
+            await database.Database.MigrateAsync(Token);
+
+            var assignment = await database.WarehouseCenterPeriodAssignments.AsNoTracking().SingleAsync(Token);
+            Assert.Equal((latest.Id, center.Id), (assignment.FiscalPeriodId, assignment.StorageCenterId));
+            var link = await database.StorageCenterDockWarehousePeriodLinks.AsNoTracking().SingleAsync(Token);
+            Assert.Equal((latest.Id, dock.Id), (link.FiscalPeriodId, link.DockId));
+            Assert.Equal(2, await database.StorageCenterPeriodSettings.CountAsync(Token));
+        }
+        finally
+        {
+            await database.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task MovesWarehousesItemsAndLinksIntoTheLatestOpenYearOnce()
     {
         if (!IntegrationDatabase.UsesSqlServer
@@ -109,8 +177,9 @@ public sealed class WarehousePeriodMoveSqlServerTests
             Assert.Equal(1, await database.WarehouseItems.CountAsync(Token));
 
             var statements = new Data.Migrations.AddWarehousePeriodSettings().UpOperations.OfType<SqlOperation>()
-                .Select(x => x.Sql).Where(x => x.StartsWith("INSERT INTO", StringComparison.Ordinal)).ToList();
-            Assert.Equal(4, statements.Count);
+                .Select(x => x.Sql).Where(x => x.StartsWith("INSERT INTO", StringComparison.Ordinal)
+                    || x.StartsWith("DECLARE @Copied", StringComparison.Ordinal)).ToList();
+            Assert.Equal(7, statements.Count);
             foreach (var statement in statements)
             {
                 Assert.Equal(0, await database.Database.ExecuteSqlRawAsync(statement, Token));

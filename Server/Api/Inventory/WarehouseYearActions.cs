@@ -82,10 +82,19 @@ public static partial class StorageCenterEndpoints
 					return Problem(StatusCodes.Status409Conflict, "storage_already_recorded", "این انبار در این دوره ثبت است.");
 				}
 
-				if (await WarehouseClashAsync(database, scope, years, warehouse.Id, scope.PeriodId, source.Values,
-					cancellationToken) is { } clash)
+				// Later open years without a row of their own will read the new one too.
+				List<Guid> shownIn =
+				[
+					scope.PeriodId,
+					.. years.LaterOpen(scope.PeriodId).TakeWhile(x => years.Resolve(warehouse, x) is null),
+				];
+				foreach (var period in shownIn)
 				{
-					return clash;
+					if (await WarehouseClashAsync(database, scope, years, warehouse.Id, period, source.Values,
+						cancellationToken) is { } clash)
+					{
+						return clash;
+					}
 				}
 
 				var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -99,8 +108,9 @@ public static partial class StorageCenterEndpoints
 
 				var identities = await CenterIdentitiesAsync(database, scope, cancellationToken);
 				var centerYears = await CenterYears.LoadAsync(database, scope, trackedCenterId: null, cancellationToken, trackAll: true);
+				// Only an active center takes a warehouse, as on the warehouse form.
 				if (source.CenterId is { } centerId && identities.TryGetValue(centerId, out var center)
-					&& centerYears.Resolve(center, scope.PeriodId) is not null)
+					&& centerYears.Resolve(center, scope.PeriodId)?.Values.Status == StorageCenterStatus.Active)
 				{
 					if ((await CentersOfWarehousesAsync(database, scope, cancellationToken)).Count(x => x.Value == centerId)
 						>= StorageCenterRules.MaxWarehouses)
@@ -111,6 +121,11 @@ public static partial class StorageCenterEndpoints
 					var ofCenter = centerYears.Own(database, center, scope.PeriodId)!;
 					years.Assign(database, warehouse, year, centerId, source.Links.Select(x => x.DockId)
 						.Where(dock => ofCenter.Docks.Any(x => x.DockId == dock)).ToList());
+
+					// Stamped, so a center form opened before this is refused instead of detaching the warehouse.
+					var root = await Centers(database, scope).SingleAsync(x => x.Id == centerId, cancellationToken);
+					root.UpdatedAtUtc = now;
+					root.UpdatedByUserId = scope.UserId;
 				}
 
 				AddHistory(database, httpContext, scope, WarehouseEntity, warehouse.Id, "WarehouseAddedToPeriod", now,

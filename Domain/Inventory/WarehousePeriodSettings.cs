@@ -1,7 +1,7 @@
 namespace Domain;
 
 /// <summary>
-/// What a warehouse was in one fiscal year (D-179). The warehouse itself is the company-wide identity; each year keeps
+/// What a warehouse was in one fiscal year (D-178). The warehouse itself is the company-wide identity; each year keeps
 /// its own values, and the values of a closed year never change (the database trigger refuses it).
 /// </summary>
 public sealed class WarehousePeriodSettings : Seedwork.Entity
