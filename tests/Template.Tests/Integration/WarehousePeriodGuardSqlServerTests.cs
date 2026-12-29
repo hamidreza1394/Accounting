@@ -201,6 +201,25 @@ public sealed class WarehousePeriodGuardSqlServerTests : IClassFixture<FaranouAp
 	}
 
 	[Fact]
+	public async Task ARowCannotChangeItsKey()
+	{
+		var setup = await SeedAsync();
+		var warehouse = await AddWarehouseAsync(setup, "01");
+		await SaveAsync(Center(setup, setup.PeriodId, setup.CenterId, "01"));
+		await SaveAsync(Settings(setup, setup.PeriodId, warehouse, "01"));
+		await SaveAsync(Assignment(setup, warehouse));
+		await SaveAsync(Dock(setup, setup.PeriodId, setup.CenterId, setup.DockId));
+		await SaveAsync(Link(setup, warehouse, setup.DockId), Item(setup, warehouse));
+
+		// With a new key the old and new rows no longer match each other, so the year check alone would miss a move.
+		foreach (var table in new[] { "WarehousePeriodSettings", "WarehouseCenterPeriodAssignments", "WarehouseItemPeriodSettings", "StorageCenterDockWarehousePeriodLinks" })
+		{
+			var update = "UPDATE [" + table + "] SET [Id] = NEWID()";
+			await RefusedAsync(51414, () => InDatabaseAsync(database => database.Database.ExecuteSqlRawAsync(update, Token)));
+		}
+	}
+
+	[Fact]
 	public async Task RowsStayInsideTheirOwner()
 	{
 		var setup = await SeedAsync();

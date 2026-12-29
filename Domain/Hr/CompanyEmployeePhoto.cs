@@ -15,7 +15,9 @@ public sealed class CompanyEmployeePhoto : Seedwork.Entity
     /// <summary>One of image/jpeg, image/png, image/webp (detected from the content).</summary>
     public string ContentType { get; set; } = string.Empty;
     public int ContentLength { get; set; }
+    /// <summary>Empty when the bytes are in the file store (<see cref="StoredFileId"/>).</summary>
     public byte[] Content { get; set; } = [];
+    public Guid? StoredFileId { get; set; }
 
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     public Guid UpdatedByUserId { get; set; }

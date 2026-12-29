@@ -628,8 +628,8 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null
 			? []
-			: await SnapshotAsync(database, scope, center, current!.Values, current.Docks, linked,
-				linkedStates.SelectMany(x => x.DockIds.Select(dock => (dock, x.Id))).ToList(), cancellationToken);
+			: Snapshot(center, current!.Values, current.Docks, linked,
+				linkedStates.SelectMany(x => x.DockIds.Select(dock => (dock, x.Id))).ToList());
 		// Read before the form is applied: unlinking while renaming records the old name.
 		var previousLabel = center is null ? string.Empty : $"{current!.Values.Code} - {current.Values.Name}";
 		if (center is null)
@@ -783,7 +783,7 @@ public static partial class StorageCenterEndpoints
 				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
-		var after = await SnapshotAsync(database, scope, center, values, yearDocks, selected, yearPairs, cancellationToken);
+		var after = Snapshot(center, values, yearDocks, selected, yearPairs);
 		AddHistory(database, httpContext, scope, center.Id, create ? "StorageCenterCreated" : "StorageCenterUpdated", now,
 			Differences(before, after));
 
@@ -1367,19 +1367,16 @@ public static partial class StorageCenterEndpoints
 		.ToList();
 
 	/// <summary>The fields the change history compares, as the user sees them.</summary>
-	private static async Task<Dictionary<string, string>> SnapshotAsync(
-		Data.DatabaseContext database, Scope scope, StorageCenter center, StorageCenterPeriodSettings values,
+	private static Dictionary<string, string> Snapshot(
+		StorageCenter center, StorageCenterPeriodSettings values,
 		List<StorageCenterDockPeriodSettings> docks, List<Warehouse> warehouses,
-		List<(Guid DockId, Guid WarehouseId)> pairs, CancellationToken cancellationToken)
+		List<(Guid DockId, Guid WarehouseId)> pairs)
 	{
-		var region = values.RegionId is { } regionId
-			? await Regions(database, scope).Where(x => x.Id == regionId).Select(x => x.Name).SingleOrDefaultAsync(cancellationToken)
-			: null;
 		return new Dictionary<string, string>
 		{
 			["کد"] = values.Code,
 			["عنوان"] = values.Name,
-			["بخش"] = region ?? string.Empty,
+			["بخش"] = values.RegionTitle,
 			["انباردار"] = values.KeeperName,
 			["تلفن"] = values.Phone,
 			["کد پستی"] = values.PostalCode,
@@ -1488,6 +1485,7 @@ public static partial class StorageCenterEndpoints
 		Guid attachmentId,
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
+		[FromServices] Infrastructure.Files.FileService files,
 		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -1502,15 +1500,24 @@ public static partial class StorageCenterEndpoints
 			return NotFound();
 		}
 
+		var content = file.StoredFileId is { } storedId
+			? await files.ReadAsync(database, scope.TenantId, scope.CompanyId, storedId, cancellationToken)
+			: file.Content;
+		if (content is null)
+		{
+			return Problem(StatusCodes.Status503ServiceUnavailable, "file_unavailable", "فایل در دسترس نیست. به مدیر سیستم اطلاع دهید.");
+		}
+
 		// Always a download of opaque bytes, so an uploaded page can never run in the application's origin.
 		httpContext.Response.Headers.XContentTypeOptions = "nosniff";
-		return TypedResults.File(file.Content, "application/octet-stream", file.FileName);
+		return TypedResults.File(content, "application/octet-stream", file.FileName);
 	}
 
 	private static async Task<IResult> UploadAttachmentAsync(
 		Guid centerId,
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
+		[FromServices] Infrastructure.Files.FileService files,
 		[FromServices] TimeProvider timeProvider,
 		CancellationToken cancellationToken)
 	{
@@ -1580,12 +1587,31 @@ public static partial class StorageCenterEndpoints
 			return TypedResults.NoContent();
 		}
 
+		// After the retry is recognised: a file accepted by an earlier version must still be acknowledged.
+		if (Infrastructure.Files.FileContentRules.Reject(fileName, content) is { } refused)
+		{
+			return Invalid([refused]);
+		}
+
 		if (await Attachments(database, scope).CountAsync(x => x.CenterId == centerId, cancellationToken) >= MaxAttachments)
 		{
 			return Problem(StatusCodes.Status409Conflict, "storage_attachment_limit", "تعداد پیوست‌های این مرکز به حد مجاز رسیده است.");
 		}
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
+		Infrastructure.Files.StagedFile staged;
+		try
+		{
+			staged = await files.StageAsync(database, scope.TenantId, scope.CompanyId, scope.UserId, fileName,
+				Infrastructure.Files.FileContentRules.Detect(content), content, now, cancellationToken);
+		}
+		catch (Infrastructure.Files.FileStoreUnavailableException)
+		{
+			return Problem(StatusCodes.Status503ServiceUnavailable, "file_store_unavailable", "پوشهٔ فایل‌ها در دسترس نیست و چیزی ثبت نشد.");
+		}
+
+		// Unless the row is saved, leaving this method removes the written file again.
+		using var stagedFile = staged;
 		var attachment = new StorageCenterAttachment
 		{
 			TenantId = scope.TenantId,
@@ -1593,7 +1619,7 @@ public static partial class StorageCenterEndpoints
 			CenterId = centerId,
 			FileName = fileName,
 			Size = content.Length,
-			Content = content,
+			StoredFileId = staged.File.Id,
 			CreatedAtUtc = now,
 			CreatedByUserId = scope.UserId,
 		};
@@ -1610,6 +1636,8 @@ public static partial class StorageCenterEndpoints
 			return failure;
 		}
 
+		// From here only the commit is left; an unclear commit must never cost the file.
+		staged.Keep();
 		if (transaction is not null)
 		{
 			await transaction.CommitAsync(cancellationToken);
@@ -1626,6 +1654,7 @@ public static partial class StorageCenterEndpoints
 		Guid attachmentId,
 		HttpContext httpContext,
 		[FromServices] Data.DatabaseContext database,
+		[FromServices] Infrastructure.Files.FileService files,
 		[FromServices] TimeProvider timeProvider,
 		CancellationToken cancellationToken)
 	{
@@ -1654,8 +1683,10 @@ public static partial class StorageCenterEndpoints
 			return NotFound();
 		}
 
-		database.StorageCenterAttachments.Remove(
-			await Attachments(database, scope).SingleAsync(x => x.Id == attachmentId, cancellationToken));
+		var removed = await Attachments(database, scope).SingleAsync(x => x.Id == attachmentId, cancellationToken);
+		await Infrastructure.Files.FileService.ReleaseAsync(database, scope.TenantId, scope.CompanyId, removed.StoredFileId,
+			timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+		database.StorageCenterAttachments.Remove(removed);
 		AddHistory(database, httpContext, scope, centerId, "StorageCenterAttachmentRemoved",
 			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیوست‌ها", file.FileName, string.Empty)]);
 		return await TrySaveAsync(database, cancellationToken) ?? TypedResults.NoContent();

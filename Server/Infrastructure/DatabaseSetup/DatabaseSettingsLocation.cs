@@ -70,7 +70,7 @@ public sealed record DatabaseSettingsLocation(string Root, string Source, string
             legacyRoot);
     }
 
-    private static bool IsInside(string candidate, string container)
+    internal static bool IsInside(string candidate, string container)
     {
         // Compare real locations: a symbolic link or junction must not smuggle the folder into the app folder.
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

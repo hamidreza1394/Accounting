@@ -352,6 +352,9 @@ namespace Data.Migrations
                     b.Property<int>("Ordering")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoredFileId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -369,6 +372,8 @@ namespace Data.Migrations
 
                     b.HasIndex("EmployeeId", "CompanyId")
                         .IsUnique();
+
+                    b.HasIndex("TenantId", "CompanyId", "StoredFileId");
 
                     b.ToTable("CompanyEmployeePhotos", (string)null);
                 });
@@ -2505,6 +2510,9 @@ namespace Data.Migrations
                     b.Property<int>("Size")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoredFileId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -2513,6 +2521,8 @@ namespace Data.Migrations
                     b.HasIndex("TenantId");
 
                     b.HasIndex("CenterId", "CompanyId");
+
+                    b.HasIndex("TenantId", "CompanyId", "StoredFileId");
 
                     b.ToTable("StorageCenterAttachments", (string)null);
                 });
@@ -2963,6 +2973,66 @@ namespace Data.Migrations
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("Domain.StoredFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<string>("OriginalName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("PurgeAfterUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("Size")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PurgeAfterUtc");
+
+                    b.ToTable("StoredFiles", (string)null);
+                });
+
             modelBuilder.Entity("Domain.Tenant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3080,6 +3150,9 @@ namespace Data.Migrations
                     b.Property<int>("Size")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoredFileId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -3089,6 +3162,8 @@ namespace Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "CompanyId", "StoredFileId");
 
                     b.HasIndex("UnitOfMeasureVersionId", "CompanyId", "TenantId");
 
@@ -3859,6 +3934,9 @@ namespace Data.Migrations
                     b.Property<int>("Size")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoredFileId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -3870,6 +3948,8 @@ namespace Data.Migrations
                     b.HasIndex("TenantId");
 
                     b.HasIndex("WarehouseId");
+
+                    b.HasIndex("TenantId", "CompanyId", "StoredFileId");
 
                     b.ToTable("WarehouseAttachments", (string)null);
                 });
@@ -4343,6 +4423,12 @@ namespace Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_CompanyEmployeePhotos_CompanyEmployees_EmployeeId_TenantId");
+
+                    b.HasOne("Domain.StoredFile", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CompanyId", "StoredFileId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Domain.CompanyMembershipRequest", b =>
@@ -4879,6 +4965,12 @@ namespace Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Domain.StoredFile", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CompanyId", "StoredFileId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Center");
                 });
 
@@ -5047,6 +5139,15 @@ namespace Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Domain.StoredFile", b =>
+                {
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Domain.UnitOfMeasure", b =>
                 {
                     b.HasOne("Domain.Company", null)
@@ -5069,6 +5170,12 @@ namespace Data.Migrations
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Domain.StoredFile", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CompanyId", "StoredFileId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Domain.UnitOfMeasureVersion", null)
                         .WithMany()
@@ -5255,6 +5362,12 @@ namespace Data.Migrations
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Domain.StoredFile", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CompanyId", "StoredFileId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Domain.WarehouseCenterPeriodAssignment", b =>

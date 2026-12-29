@@ -153,6 +153,9 @@ public sealed class StorageCenterPeriodGuardSqlServerTests : IClassFixture<Faran
 		await RefusedAsync(51414, () => InDatabaseAsync(database =>
 			database.StorageCenterPeriodSettings.Where(x => x.FiscalPeriodId == setup.PeriodId)
 				.ExecuteUpdateAsync(x => x.SetProperty(row => row.FiscalPeriodId, next), Token)));
+		// Changing the key in the same statement must not slip past the guard.
+		await RefusedAsync(51414, () => InDatabaseAsync(database => database.Database.ExecuteSqlAsync(
+			$"UPDATE [StorageCenterPeriodSettings] SET [Id] = NEWID(), [FiscalPeriodId] = {next} WHERE [FiscalPeriodId] = {setup.PeriodId}", Token)));
 	}
 
 	[Fact]
