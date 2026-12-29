@@ -35,7 +35,7 @@ WHERE NOT EXISTS (SELECT 1 FROM FiscalPeriods f WHERE f.CompanyId = c.CompanyId 
 «افزودن به این دوره» روی سال‌های باز بعدیِ بدون مقدار (تا نخستین سالی که مقدار خود را دارد) هم دیده می‌شود، چون سال بدون ردیف از نزدیک‌ترین سال قبل می‌خواند. تکراری نبودن کد و عنوان در همهٔ آن سال‌ها کنترل می‌شود.
 
 ## گام سوم (انبار) — نتایج تست (۲۰۲۶-۱۲-۲۹)
-- `dotnet test Template.sln -c Release` روی SQL Server یک‌بارمصرف: کل ۳۸۷۲، موفق ۳۸۴۲، ناموفق ۰، اجرانشده ۳۰ (TPM/swtpm، ویندوز و موارد محیطی).
+- `dotnet test Template.sln -c Release` روی SQL Server یک‌بارمصرف: کل ۳۸۷۷، موفق ۳۸۴۷، ناموفق ۰، اجرانشده ۳۰ (TPM/swtpm، ویندوز و موارد محیطی).
 - `generate_migrations.py --check`، `verify_migration_model.py` (۳۸ Migration)، `test_migration_tooling.py` (۳۹)، `test_migration_guard_mutations.py` (۳۶) و `has-pending-model-changes`: موفق.
 - اجرا نشده: تست‌های کلاینت (تغییری در `ClientApp` نیست)، CI، اجرای Migration روی پایگاه واقعی.
 - تغییر رفتار در تست: برداشتن پیوند انبار در یک سال دیگر سال قبل را تغییر نمی‌دهد (قبلاً عضویت دوره‌ای نبود).
