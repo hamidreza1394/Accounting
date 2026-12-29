@@ -15,8 +15,10 @@ public sealed class WarehousePeriodMoveSqlServerTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task ACenterRecordedOnlyInAnEarlierYearKeepsItsWarehouseInTheLatestOne()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // The center has its latest year already; only the linked dock is recorded earlier.
+    public async Task ACenterRecordedOnlyInAnEarlierYearKeepsItsWarehouseInTheLatestOne(bool centerInLatest)
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         var builder = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString)
@@ -67,6 +69,15 @@ public sealed class WarehousePeriodMoveSqlServerTests
                 TenantId = tenant.Id, CompanyId = company.Id, FiscalPeriodId = older.Id, StorageCenterId = center.Id,
                 DockId = dock.Id, Name = "جایگاه",
             });
+            if (centerInLatest)
+            {
+                database.Add(new StorageCenterPeriodSettings
+                {
+                    TenantId = tenant.Id, CompanyId = company.Id, FiscalPeriodId = latest.Id, StorageCenterId = center.Id,
+                    Code = "01", Name = "مرکز", NormalizedName = "مرکز",
+                });
+            }
+
             await database.SaveChangesAsync(Token);
 
             await database.Database.MigrateAsync(Token);
@@ -179,7 +190,7 @@ public sealed class WarehousePeriodMoveSqlServerTests
             var statements = new Data.Migrations.AddWarehousePeriodSettings().UpOperations.OfType<SqlOperation>()
                 .Select(x => x.Sql).Where(x => x.StartsWith("INSERT INTO", StringComparison.Ordinal)
                     || x.StartsWith("DECLARE @Copied", StringComparison.Ordinal)).ToList();
-            Assert.Equal(7, statements.Count);
+            Assert.Equal(8, statements.Count);
             foreach (var statement in statements)
             {
                 Assert.Equal(0, await database.Database.ExecuteSqlRawAsync(statement, Token));

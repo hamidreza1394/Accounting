@@ -628,7 +628,8 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var before = center is null
 			? []
-			: Snapshot(center, current!.Values, current.Docks, linked,
+			: Snapshot(center, current!.Values, current.Docks,
+				linked.Select(x => warehouseYears.Resolve(x, scope.PeriodId)!.Values).ToList(),
 				linkedStates.SelectMany(x => x.DockIds.Select(dock => (dock, x.Id))).ToList());
 		// Read before the form is applied: unlinking while renaming records the old name.
 		var previousLabel = center is null ? string.Empty : $"{current!.Values.Code} - {current.Values.Name}";
@@ -783,7 +784,7 @@ public static partial class StorageCenterEndpoints
 				[new FieldChange("مرکز نگهداری", oldCenter, newCenter)]);
 		}
 
-		var after = Snapshot(center, values, yearDocks, selected, yearPairs);
+		var after = Snapshot(center, values, yearDocks, chosenStates.Values.Select(x => x!.Values).ToList(), yearPairs);
 		AddHistory(database, httpContext, scope, center.Id, create ? "StorageCenterCreated" : "StorageCenterUpdated", now,
 			Differences(before, after));
 
@@ -1369,7 +1370,7 @@ public static partial class StorageCenterEndpoints
 	/// <summary>The fields the change history compares, as the user sees them.</summary>
 	private static Dictionary<string, string> Snapshot(
 		StorageCenter center, StorageCenterPeriodSettings values,
-		List<StorageCenterDockPeriodSettings> docks, List<Warehouse> warehouses,
+		List<StorageCenterDockPeriodSettings> docks, List<WarehousePeriodSettings> warehouses,
 		List<(Guid DockId, Guid WarehouseId)> pairs)
 	{
 		return new Dictionary<string, string>
@@ -1391,7 +1392,7 @@ public static partial class StorageCenterEndpoints
 			["دلیل وضعیت"] = values.StatusReason,
 			["جایگاه–انبار"] = string.Join("، ", docks.OrderBy(x => x.Ordering).SelectMany(dock => pairs
 				.Where(x => x.DockId == dock.DockId)
-				.Select(pair => dock.Name + " ← " + warehouses.FirstOrDefault(x => x.Id == pair.WarehouseId)?.Name))),
+				.Select(pair => dock.Name + " ← " + warehouses.FirstOrDefault(x => x.WarehouseId == pair.WarehouseId)?.Name))),
 			["یادداشت‌ها"] = string.Join("، ", center.Notes.OrderBy(x => x.Ordering).Select(x => x.Title + (x.IsPinned ? " ★" : string.Empty))),
 			["انبارها"] = string.Join("، ", warehouses.OrderBy(x => x.Code).Select(x => x.Name)),
 			["جایگاه‌ها"] = string.Join("، ", docks.OrderBy(x => x.Ordering)

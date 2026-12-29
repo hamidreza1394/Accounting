@@ -172,6 +172,7 @@ public static partial class StorageCenterEndpoints
 			if (years.IsLatestOpen(next))
 			{
 				CopyToIdentity(values, center);
+				center.UpdatedAtUtc = now;
 			}
 
 			var changes = Differences(before, after);
@@ -281,6 +282,10 @@ public static partial class StorageCenterEndpoints
 		["نشانی"] = values.Address,
 		["کد تفصیلی"] = values.TafsiliCode,
 		["عنوان تفصیلی"] = values.TafsiliTitle,
+		["عنوان دوم تفصیلی"] = values.TafsiliSecondTitle,
+		["طبقه‌بندی تفصیلی"] = values.TafsiliClassification,
+		["تفصیلی پدر"] = values.TafsiliParentCode,
+		["ارز پیش‌فرض"] = values.TafsiliCurrency,
 	};
 }
 

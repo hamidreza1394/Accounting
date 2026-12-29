@@ -266,6 +266,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		warehouse.UpdatedByUserId = scope.UserId;
+		warehouse.UpdatedAtUtc = httpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
 		// Always write the root row, so two actions on the same version cannot both pass.
 		database.Entry(warehouse).Property(x => x.UpdatedByUserId).IsModified = true;
 		if (await TrySaveAsync(database, cancellationToken) is { } saveFailure)
