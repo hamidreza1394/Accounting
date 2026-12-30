@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
@@ -14,7 +14,8 @@ import { PrintDesigner } from '../storage/PrintDesigner';
 import { code128, qrCode } from '../storage/codes';
 import { contextChangedMessage } from '../storage/api';
 import { copiedName } from '../storage/formModel';
-import { emptyRequest, requestPrint } from '../storage/printModel';
+import { centersPrint } from '../storage/centersPrint';
+import { emptyRequest, printLines, requestPrint } from '../storage/printModel';
 
 const region = (id: string, parentId: string | null, name: string, type: string) => ({
   id, parentId, name, type, code: '', secondName: '', abbreviation: '', phonePrefix: '', assetCode: '', rowVersion: 'v1',
@@ -119,6 +120,18 @@ describe('codes', () => {
   });
 });
 
+describe('printLines from a grouped list', () => {
+  it('keeps the order of the list, heads each group with its count and honours the status filter', () => {
+    const cell = (id: string, statusId: 'active' | 'inactive') => ({ id, statusId, code: id, name: id, status: statusId });
+    const doc = { ...centersPrint.standardStore().layouts[0]!.doc, statuses: { active: true, suspended: true, inactive: false } };
+    const { lines } = printLines([cell('a', 'active'), cell('b', 'active'), cell('c', 'inactive'), cell('d', 'active')], doc, {
+      ids: ['d', 'c', 'a', 'b'],
+      groups: { d: 'الف', c: 'الف', a: 'ب', b: 'ب' },
+    });
+    expect(lines.map((line) => ('group' in line ? line.group : line.id))).toEqual(['الف  (۱ مورد)', 'd', 'ب  (۲ مورد)', 'a', 'b']);
+  });
+});
+
 describe('copiedName', () => {
   it('keeps «کپی» inside the server limit and never splits a surrogate pair', () => {
     const long = 'م'.repeat(200);
@@ -170,6 +183,88 @@ describe('StorageCentersPage', () => {
     await userEvent.click(screen.getByLabelText('جایگاه پیش‌فرض', { selector: 'input[type="checkbox"]' }));
     expect(JSON.parse(window.localStorage.getItem('test:list') ?? '{}').hidden).toEqual(['phone']);
     expect(screen.getByText('درب اصلی')).toBeTruthy();
+  });
+
+  const layoutRoute = '/api/v1/inventory/storage-centers/list-layout';
+  const headers = () => screen.getAllByRole('columnheader').map((header) => header.textContent ?? '');
+
+  it('applies the column layout the server kept for this user and sends a later change back', async () => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      [`GET ${layoutRoute}`]: { status: 200, body: { companyId: 'c1', layout: { order: ['code', 'name', 'gone'], hidden: ['phone'] } } },
+      [`PUT ${layoutRoute}`]: { status: 200, body: {} },
+    });
+    inRouter(<StorageCentersPage companyId="c1" storageKey="test:list" canCreate onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    await waitFor(() => expect(headers()[1]).toContain('شماره'));
+    expect(headers().some((text) => text.includes('تلفن'))).toBe(false);
+    expect(sent(api, 'PUT')).toEqual([]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await userEvent.click(screen.getByLabelText('تلفن', { selector: 'input[type="checkbox"]' }));
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(1), { timeout: 3000 });
+    const [body] = sent(api, 'PUT');
+    expect(body.companyId).toBe('c1');
+    expect(body.order.slice(0, 2)).toEqual(['code', 'name']);
+    expect(body.order).not.toContain('gone');
+    expect(body.hidden).toEqual([]);
+  });
+
+  it('sends a change still waiting when the list closes and says when the server did not keep it', async () => {
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      [`GET ${layoutRoute}`]: { status: 200, body: { companyId: 'c1', layout: null } },
+      [`PUT ${layoutRoute}`]: { status: 500, body: {} },
+    });
+    inRouter(<StorageCentersPage companyId="c1" storageKey="test:list" canCreate onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'ستون‌ها' }));
+    await userEvent.click(screen.getByLabelText('تلفن', { selector: 'input[type="checkbox"]' }));
+    await screen.findByText(/در سرور ذخیره نشد/, undefined, { timeout: 3000 });
+
+    await userEvent.click(screen.getByLabelText('تلفن', { selector: 'input[type="checkbox"]' }));
+    cleanup();
+    await waitFor(() => expect(sent(api, 'PUT')).toHaveLength(2));
+  });
+
+  it('exports and prints a grouped list under its headings', async () => {
+    await page();
+    let saved: Blob | undefined;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      saved = blob as Blob;
+      return 'blob:test';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const header = screen.getAllByRole('columnheader').find((node) => node.textContent?.includes('وضعیت'))!;
+    fireEvent.dragStart(header);
+    fireEvent.drop(screen.getByText('برای گروه‌بندی، سرستون را به اینجا بکشید').parentElement!);
+    await userEvent.click(screen.getByRole('button', { name: 'خروجی Excel' }));
+    await screen.findByText(/با گروه‌بندی/);
+    const text = await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.readAsText(saved!);
+    });
+    expect(text).toContain('وضعیت: غیرفعال (۱ مورد)');
+    expect(text).toContain('وضعیت: فعال (۱ مورد)');
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a change the server refused and sends it again instead of taking the older stored one', async () => {
+    window.localStorage.setItem('test:list.unsent:', JSON.stringify({ order: ['code', 'name'], hidden: ['phone'] }));
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      [`GET ${layoutRoute}`]: { status: 200, body: { companyId: 'c1', layout: { order: ['name', 'code'], hidden: [] } } },
+      [`PUT ${layoutRoute}`]: { status: 200, body: {} },
+    });
+    inRouter(<StorageCentersPage companyId="c1" storageKey="test:list" canCreate onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    await waitFor(() => expect(sent(api, 'PUT')).toEqual([{ order: ['code', 'name'], hidden: ['phone'], companyId: 'c1' }]));
+    await waitFor(() => expect(window.localStorage.getItem('test:list.unsent:')).toBeNull());
   });
 
   it('asks a reason before suspending from the list and sends it with the row version', async () => {
@@ -298,6 +393,14 @@ describe('PrintDesigner', () => {
     expect(screen.queryByRole('button', { name: 'ذخیرهٔ قالب' })).toBeNull();
     expect(screen.getByText('ذخیرهٔ قالب مجوز ویرایش می‌خواهد.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'چاپ' })).toBeTruthy();
+  });
+
+  it('prints the headings of a grouped list on the paper, not only in the preview', async () => {
+    requestPrint({ kind: 'centers', ids: ['c1'], layoutId: null, recordId: null, groups: { c1: 'بخش: تهران' } });
+    await designer();
+    await userEvent.click(screen.getByRole('button', { name: 'خروجی PDF' }));
+    await waitFor(() => expect(document.querySelector('.print-root')?.textContent).toContain('بخش: تهران  (۱ مورد)'));
+    requestPrint(emptyRequest('centers'));
   });
 
   it('refuses layouts that answer for another company instead of drawing them', async () => {

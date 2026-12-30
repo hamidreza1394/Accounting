@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { ApiError, getJson, sendJson, UnauthenticatedError } from '@/api/client';
+
+/** The lists whose column layout the server keeps for each user. */
+export type LayoutForm = 'storage-centers' | 'warehouses' | 'units';
+export type ColumnLayout = { order: string[]; hidden: string[] };
+
+const path = (form: LayoutForm) => `/inventory/${form}/list-layout`;
+const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
+export const saveDelayMs = 600;
+
+function readUnsent(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeUnsent(key: string, value: string | null): void {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // A blocked storage only loses the resend after a reload.
+  }
+}
+
+function parseLayout(text: string | null): ColumnLayout | null {
+  try {
+    const layout = JSON.parse(text ?? 'null') as { order?: unknown; hidden?: unknown } | null;
+    return layout && isIds(layout.order) && isIds(layout.hidden) ? { order: layout.order, hidden: layout.hidden } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The stored layout of this user in this company, or null when there is none. */
+export async function loadColumnLayout(form: LayoutForm, companyId: string, signal: AbortSignal): Promise<ColumnLayout | null> {
+  const body = (await getJson(path(form), signal)) as { companyId?: unknown; layout?: { order?: unknown; hidden?: unknown } | null } | null;
+  const layout = body?.layout;
+  if (body?.companyId !== companyId || !layout || !isIds(layout.order) || !isIds(layout.hidden)) return null;
+  return { order: layout.order, hidden: layout.hidden };
+}
+
+/** Applies a stored layout to the columns the list has now: gone ones are dropped, new ones go to the end. */
+export function fitLayout(layout: ColumnLayout, ids: readonly string[]): ColumnLayout {
+  const known = (list: readonly string[]) => list.filter((id) => ids.includes(id));
+  return { order: [...new Set([...known(layout.order), ...ids])], hidden: known(layout.hidden) };
+}
+
+/**
+ * Reads the layout once and writes the user's later changes. Writes wait for a pause, go one at a time in the order
+ * they were made, and a pending one is sent when the list is closed.
+ */
+export function useServerLayout(
+  form: LayoutForm,
+  companyId: string,
+  /** Where this browser keeps a change the server has not confirmed; apart for each company and user. */
+  unsentKey: string,
+  onLoaded: (layout: ColumnLayout) => void,
+  onFailed: () => void,
+  onUnauthenticated: (error: unknown) => boolean,
+) {
+  const changed = useRef(false);
+  const pending = useRef<ColumnLayout | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const handlers = useRef({ onLoaded, onFailed, onUnauthenticated });
+  handlers.current = { onLoaded, onFailed, onUnauthenticated };
+
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    const layout = pending.current;
+    pending.current = null;
+    if (!layout) return;
+    queue.current = queue.current.then(async () => {
+      const send = () => sendJson('PUT', path(form), { ...layout, companyId });
+      try {
+        // Two first saves at once answer 409; the same layout then updates the row that won.
+        await send().catch((failure: unknown) => {
+          if (failure instanceof ApiError && failure.problemCode === 'inventory_list_layout_changed') return send();
+          throw failure;
+        });
+        // A newer change made while this one was on its way keeps its mark.
+        if (readUnsent(unsentKey) === JSON.stringify(layout)) writeUnsent(unsentKey, null);
+      } catch (failure) {
+        if (failure instanceof UnauthenticatedError && handlers.current.onUnauthenticated(failure)) return;
+        handlers.current.onFailed();
+      }
+    });
+  }, [form, companyId, unsentKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    changed.current = false;
+    const unsent = parseLayout(readUnsent(unsentKey));
+    if (unsent) {
+      // The browser holds a newer layout than the server: send it instead of taking the older one.
+      pending.current = unsent;
+      flush();
+      return flush;
+    }
+    loadColumnLayout(form, companyId, controller.signal).then(
+      (layout) => {
+        // A column the user moved while this was on its way wins over the stored layout.
+        if (layout && !controller.signal.aborted && !changed.current) handlers.current.onLoaded(layout);
+      },
+      (failure: unknown) => {
+        // Without an answer the list keeps the layout this browser remembers.
+        if (!controller.signal.aborted && failure instanceof UnauthenticatedError) handlers.current.onUnauthenticated(failure);
+      },
+    );
+    return () => {
+      controller.abort();
+      flush();
+    };
+  }, [form, companyId, unsentKey, flush]);
+
+  return useCallback(
+    (layout: ColumnLayout) => {
+      changed.current = true;
+      pending.current = layout;
+      writeUnsent(unsentKey, JSON.stringify(layout));
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, saveDelayMs);
+    },
+    [flush, unsentKey],
+  );
+}

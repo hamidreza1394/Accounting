@@ -6,12 +6,14 @@ import { useNavigate } from '@/lib/router';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
+import { fitLayout, useServerLayout, type LayoutForm } from './layoutSync';
 import { fa, statusChoices } from './formModel';
 import { Icon, type IconName } from './icons';
 import { ColumnsDrawer, FilterDrawer, PrintDrawer } from './ListDrawers';
 import {
   applyFilters,
   columnDefaultOp,
+  downloadCsv,
   defaultPreferences,
   fold,
   liveConditions,
@@ -20,6 +22,7 @@ import {
   operators,
   savePreferences,
   sortRows,
+  toCsv,
   type ColumnFilter,
   type ColumnSpec,
   type Condition,
@@ -63,6 +66,8 @@ export type RecordListConfig<R extends RecordRow> = {
   searchKeys: readonly string[];
   searchPlaceholder: string;
   print: PrintProfile;
+  /** Names this list on the server, where each user's column order and hidden columns are kept. */
+  layoutForm: LayoutForm;
   quickReasons: Record<CenterStatus, string[]>;
   load: (signal: AbortSignal) => Promise<RecordData<R>>;
   errors: (reason: unknown, writing: boolean) => string[];
@@ -87,6 +92,8 @@ export type RecordListProps = {
   storageKey: string;
   /** The company the list shows; the print chooser reads the shared layouts of this company. */
   companyId: string;
+  /** Keeps an unsent column change of one user of this browser away from another. */
+  userName?: string;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -113,6 +120,7 @@ export function RecordList<R extends RecordRow>({
   canDelete = false,
   storageKey,
   companyId,
+  userName = '',
   onUnauthenticated,
 }: RecordListProps & { config: RecordListConfig<R> }) {
   const { columns, views, noun } = config;
@@ -167,10 +175,24 @@ export function RecordList<R extends RecordRow>({
   useStorageChanges(reload);
   const closeDrawer = useCallback(() => setDrawer(null), []);
 
+  const saveLayout = useServerLayout(
+    config.layoutForm,
+    companyId,
+    `${storageKey}.unsent:${userName}`,
+    (layout) =>
+      setPreferences((current) => {
+        const next = { ...current, ...fitLayout(layout, columnIds) };
+        savePreferences(storageKey, next);
+        return next;
+      }),
+    () => setToast('چیدمان ستون‌ها در سرور ذخیره نشد؛ فقط در این مرورگر ماند.'),
+    onUnauthenticated,
+  );
   const remember = (patch: Partial<Preferences>) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
     savePreferences(storageKey, next);
+    if (patch.order || patch.hidden) saveLayout({ order: next.order, hidden: next.hidden });
   };
 
   useEffect(() => {
@@ -239,7 +261,8 @@ export function RecordList<R extends RecordRow>({
   const open = (id: string) => openInNewTab(`${config.route}/${id}`);
   const create = () => openInNewTab(`${config.route}/new`);
   const toPrint = (layoutId: string | null, recordId: string | null) => {
-    requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
+    const groups = group.length > 0 ? Object.fromEntries(shown.map((row) => [row.id, groupKey(row)])) : undefined;
+    requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId, ...(groups ? { groups } : {}) });
     navigate(`${config.route}/print`);
   };
 
@@ -296,7 +319,23 @@ export function RecordList<R extends RecordRow>({
   const copy = (row: R) => openInNewTab(`${config.route}/new?from=${row.id}`);
   const exportRows = (rows: R[]) => {
     if (!data) return;
+    if (group.length > 0 && rows.length > 0) return void report(async () => exportGrouped(rows), false);
     void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
+  };
+  /** A report of the visible columns under the list's headings; it is not the import file of the form. */
+  const exportGrouped = (rows: R[]) => {
+    const lines: string[][] = [];
+    let heading: string | null = null;
+    for (const row of rows) {
+      const key = groupKey(row);
+      if (key !== heading) {
+        heading = key;
+        lines.push([`${key} (${fa(rows.filter((other) => groupKey(other) === key).length)} مورد)`]);
+      }
+      lines.push(visible.map((id) => cellText(row, id)));
+    }
+    downloadCsv(`${config.layoutForm}-grouped.csv`, toCsv(visible.map((id) => columns[id]!.label), lines));
+    return `${fa(rows.length)} مورد با گروه‌بندی در فایل CSV (قابل بازکردن در Excel) ذخیره شد.`;
   };
   const receiveChanges = () => {
     compareWith.current = new Map(all.map((row) => [row.id, row.source.rowVersion]));

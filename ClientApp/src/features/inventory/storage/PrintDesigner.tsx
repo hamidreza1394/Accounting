@@ -20,6 +20,7 @@ import {
   pictureTypes,
   PrintContextChangedError,
   pageSize,
+  listGrouping,
   printLines,
   printPages,
   printScope,
@@ -192,6 +193,9 @@ function Designer({
   }, [shared, store, kept, profile.kind]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
+  // The list's grouping leads until the user chooses another one here; a new print from the list brings it back.
+  const [dropped, setDropped] = useState<typeof request | null>(null);
+  const fromList = request.ids && request.groups && dropped !== request ? { ids: request.ids, groups: request.groups } : undefined;
   useEffect(() => {
     if (handled.current === request) return;
     handled.current = request;
@@ -328,7 +332,7 @@ function Designer({
   };
 
   const { width, height } = pageSize(doc);
-  const { lines, records } = printLines(cells, doc);
+  const { lines, records } = printLines(cells, doc, fromList);
   const sheets = printPages(lines, doc);
   const shownPage = Math.min(page, sheets.length);
 
@@ -664,7 +668,16 @@ function Designer({
                     </label>
                     <label className="l">
                       گروه‌بندی
-                      <select className="in" value={doc.groupBy} onChange={(event) => commit({ groupBy: event.target.value })}>
+                      <select
+                        className="in"
+                        value={fromList ? listGrouping : doc.groupBy}
+                        onChange={(event) => {
+                          if (event.target.value === listGrouping) return setDropped(null);
+                          setDropped(request);
+                          commit({ groupBy: event.target.value });
+                        }}
+                      >
+                        {request.groups ? <option value={listGrouping}>طبق گروه‌بندی فهرست</option> : null}
                         <option value="">بدون گروه</option>
                         {profile.groupOptions.map(([value, label]) => (
                           <option key={value} value={value}>
@@ -998,7 +1011,7 @@ function Designer({
             <div className="print-root">
               {Array.from({ length: job.copies }, (_, copy) =>
                 job.layouts.map((l) => {
-                  const printed = printLines(cells, l.doc);
+                  const printed = printLines(cells, l.doc, fromList);
                   const all = printPages(printed.lines, l.doc);
                   return all.map((rows, i) => (
                     <PrintPaper profile={profile} key={`${copy}:${l.id}:${i}`} doc={l.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />

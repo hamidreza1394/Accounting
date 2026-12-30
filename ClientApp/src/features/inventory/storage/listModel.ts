@@ -177,3 +177,12 @@ export function toCsv(header: readonly string[], rows: readonly (readonly string
   const cell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
   return `\uFEFF${[header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')}`;
 }
+
+export function downloadCsv(name: string, csv: string): void {
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
