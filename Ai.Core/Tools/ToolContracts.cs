@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Faranou.AI.Host;
+using HostExecutionContext = Faranou.AI.Host.HostExecutionContext;
 
 namespace Faranou.AI.Tools;
 
