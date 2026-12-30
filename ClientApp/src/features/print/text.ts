@@ -2,6 +2,8 @@ import { fa } from '../inventory/storage/formModel';
 
 /** The wording of the shared print dialog, in one place until the app has a translation layer (UI-02). */
 export const printText = {
+  followList: 'طبق گروه‌بندی فهرست',
+  orderFromList: 'تا وقتی گروه‌بندی فهرست برقرار است، ترتیب هم از فهرست می‌آید.',
   pickTitle: 'چاپ',
   outTitle: 'چاپ و خروجی',
   close: 'بستن',

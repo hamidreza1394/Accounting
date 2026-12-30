@@ -761,6 +761,16 @@ describe('print requests', () => {
     scopePrintRequests('b:1');
     expect(printScope('warehouses').ids).toBeNull();
   });
+
+  it('forgets the tax-ids request when the company or period changes, and keeps it otherwise', () => {
+    scopePrintRequests('a:1');
+    requestPrint({ kind: 'tax-ids', ids: ['t1'], layoutId: 'card', recordId: 't1' });
+    scopePrintRequests('a:1');
+    expect(printScope('tax-ids').ids).toEqual(['t1']);
+
+    scopePrintRequests('b:1');
+    expect(printScope('tax-ids').ids).toBeNull();
+  });
 });
 
 describe('exporting a long filtered list', () => {
