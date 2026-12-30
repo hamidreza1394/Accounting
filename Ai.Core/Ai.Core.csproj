@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Faranou.AI</RootNamespace>
+    <AssemblyName>Faranou.AI.Core</AssemblyName>
+    <Description>Provider-neutral AI orchestration contracts and core primitives. No Host, EF Core, or provider SDK dependencies.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>
