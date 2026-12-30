@@ -8,7 +8,7 @@ import { GoodsImportPage } from '../goods/GoodsImportPage';
 import { componentNeed } from '../goods/bom';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
-import { GoodsPage } from '../goods/GoodsPage';
+import { GoodsPage, inGoodsView } from '../goods/GoodsPage';
 import { GoodsTreePage } from '../goods/GoodsTreePage';
 
 const group = {
@@ -432,5 +432,13 @@ describe('goods Excel import', () => {
     expect(await screen.findByText('۱ کالا وارد شد.')).toBeTruthy();
     expect(sent.map((request) => request.preview)).toEqual([true, false]);
     expect(sent[1]!.skip).toEqual([3, 4]);
+  });
+});
+
+describe('goods list reports', () => {
+  it('picks the items each report asks for', () => {
+    const item = { ...blankGoods(), status: 'suspended', stock: blankGoods().stock } as unknown as Parameters<typeof inGoodsView>[0];
+    expect(['off', 'nobar', 'notax'].every((view) => inGoodsView(item, view))).toBe(true);
+    expect(['active', 'factor', 'service', 'fx'].some((view) => inGoodsView(item, view))).toBe(false);
   });
 });

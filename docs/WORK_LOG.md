@@ -6277,3 +6277,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: زبانهٔ ارتباط‌های کالا (D-194)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-relations.md`.
+
+## 2026-12-30 — طرح کالا: گزارش‌های آمادهٔ فهرست کالا (D-195)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-list-views.md`.

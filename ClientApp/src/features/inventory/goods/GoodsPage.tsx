@@ -39,6 +39,21 @@ const columns: ColumnSpec = {
   mod: { label: 'آخرین تغییر', width: 1.1 },
 };
 
+/** The ready reports of the list; an unknown one shows everything. */
+export function inGoodsView(item: Goods, view: string): boolean {
+  switch (view) {
+    case 'active': return item.status === 'active';
+    case 'both': return item.status !== 'inactive';
+    case 'off': return item.status !== 'active';
+    case 'factor': return item.stock.factors.length > 0;
+    case 'nobar': return item.stock.barcodes.length === 0;
+    case 'notax': return !item.taxId;
+    case 'service': return item.kind === 'service';
+    case 'fx': return item.stock.currency?.enabled === true;
+    default: return true;
+  }
+}
+
 const config: RecordListConfig<ListRow> = {
   route: goodsRoute,
   crumb: 'انبار ‹ اطلاعات پایه ‹ فهرست‌ها',
@@ -56,8 +71,14 @@ const config: RecordListConfig<ListRow> = {
     ['all', 'همهٔ کالاها'],
     ['active', 'کالاهای فعال'],
     ['both', 'کالاهای فعال و معلق'],
+    ['off', 'کالاهای غیرفعال و معلق'],
+    ['factor', 'کالاهای عامل‌دار'],
+    ['nobar', 'کالاهای بدون بارکد'],
+    ['notax', 'کالاهای بدون شناسه مالیاتی'],
+    ['service', 'خدمات'],
+    ['fx', 'کالاهای ارزی'],
   ],
-  inView: (row, view) => (view === 'active' ? row.source.status === 'active' : view === 'both' ? row.source.status !== 'inactive' : true),
+  inView: (row, view) => inGoodsView(row.source, view),
   searchKeys: ['name', 'code', 'latin', 'external', 'technical', 'group'],
   searchPlaceholder: 'جستجو در کد، عنوان، گروه یا شماره فنی',
   print: goodsPrint,
