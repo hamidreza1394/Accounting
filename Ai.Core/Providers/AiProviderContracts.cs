@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Faranou.AI.Providers;
 
 /// <summary>Capabilities an AI provider may advertise and an operation may require.</summary>
@@ -94,13 +96,13 @@ public interface IAiProvider
 /// <summary>Resolves only providers registered by trusted application composition.</summary>
 public sealed class AiProviderRegistry
 {
-    private readonly IReadOnlyDictionary<string, IAiProvider> _providers;
+    private readonly IReadOnlyDictionary<string, RegisteredProvider> _providers;
 
     public AiProviderRegistry(IEnumerable<IAiProvider> providers)
     {
         ArgumentNullException.ThrowIfNull(providers);
 
-        var registered = new Dictionary<string, IAiProvider>(StringComparer.OrdinalIgnoreCase);
+        var registered = new Dictionary<string, RegisteredProvider>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in providers)
         {
             ArgumentNullException.ThrowIfNull(provider);
@@ -116,8 +118,19 @@ public sealed class AiProviderRegistry
             if (descriptor.Capabilities is null)
                 throw new ArgumentException("Provider capabilities are required.", nameof(providers));
 
-            if (!registered.TryAdd(descriptor.ProviderId, provider))
-                throw new ArgumentException($"Duplicate AI provider ID: {descriptor.ProviderId}.", nameof(providers));
+            var descriptorSnapshot = descriptor with
+            {
+                Capabilities = descriptor.Capabilities.ToFrozenSet()
+            };
+
+            if (!registered.TryAdd(
+                    descriptorSnapshot.ProviderId,
+                    new RegisteredProvider(provider, descriptorSnapshot)))
+            {
+                throw new ArgumentException(
+                    $"Duplicate AI provider ID: {descriptorSnapshot.ProviderId}.",
+                    nameof(providers));
+            }
         }
 
         _providers = registered;
@@ -138,10 +151,14 @@ public sealed class AiProviderRegistry
             !requiredCapabilities.IsSubsetOf(candidate.Descriptor.Capabilities))
             return false;
 
-        provider = candidate;
+        provider = candidate.Provider;
         return true;
     }
 
     public IReadOnlyCollection<AiProviderDescriptor> GetRegisteredProviders() =>
         _providers.Values.Select(provider => provider.Descriptor).ToArray();
+
+    private sealed record RegisteredProvider(
+        IAiProvider Provider,
+        AiProviderDescriptor Descriptor);
 }
