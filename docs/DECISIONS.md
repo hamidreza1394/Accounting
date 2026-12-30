@@ -5731,7 +5731,8 @@ C# build/tests & SQL Server tests are Not Verified locally
 
 ## D-179 — چیدمان ستون فهرست‌ها برای هر کاربر در سرور، و چاپ و خروجی مطابق گروه‌بندی (2026-12-30)
 
-- **وضعیت:** Implemented (Migration روی دیتابیس واقعی اجرا نشده).
+- **وضعیت تصمیم:** `Accepted` (درخواست مالک).
+- **وضعیت پیاده‌سازی:** `Implemented`؛ Migration روی دیتابیس واقعی اجرا نشده است.
 - **تصمیم مالک:** ترتیب ستون‌ها و ستون‌های انتخابی هر کاربر در سرور بماند؛ چاپ و خروجی Excel مطابق گروه‌بندی فهرست باشد.
 - **داده:** جدول `InventoryListLayouts` با یکتایی `(CompanyId, TenantId, UserId, FormKey)` (Migration `AddInventoryListLayouts`، فقط افزایشی). هیچ دادهٔ کسب‌وکاری ندارد و دوره‌ای نیست.
 - **API:** `GET/PUT /api/v1/inventory/{storage-centers|warehouses|units}/list-layout`. کاربر، شرکت و Tenant فقط از context سمت سرور. چون فقط صفحهٔ خود کاربر را تغییر می‌دهد، ذخیره مجوز «مشاهده» می‌خواهد و در دورهٔ بسته هم مجاز است. آخرین ذخیره برنده است (بدون rowversion).
