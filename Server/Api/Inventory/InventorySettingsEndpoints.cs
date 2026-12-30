@@ -305,6 +305,21 @@ public static class InventorySettingsEndpoints
 			}
 		}
 
+		// A value chosen on an item stays; flat values are edited by this form, so it could drop one.
+		if (baseline is not null)
+		{
+			var chosen = await items.GetUsedAttributeValueKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
+			foreach (var attribute in baseline.Attributes.Where(x => !x.IsTree))
+			{
+				var sent = draft.Attributes!.FirstOrDefault(x => x.Id == attribute.Id)?.Values?.Select(x => x.Id).ToHashSet() ?? [];
+				if (attribute.Values.FirstOrDefault(x => chosen.Contains(x.StableKey) && !sent.Contains(x.Id)) is { } missing)
+				{
+					return Problem(StatusCodes.Status409Conflict, "inventory_attribute_locked",
+						$"مقدار «{missing.Title}» در کالا استفاده شده و حذف نمی‌شود.");
+				}
+			}
+		}
+
 		// Codes of tree values are built from the level lengths, so those are fixed once a value exists.
 		if (baseline is not null)
 		{

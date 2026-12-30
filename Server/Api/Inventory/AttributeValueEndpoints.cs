@@ -117,7 +117,8 @@ public static partial class StorageCenterEndpoints
 	/// <summary>One write under the period lock, on settings whose row version the caller has seen.</summary>
 	private static async Task<IResult> WriteAttributesAsync(
 		HttpContext httpContext, Data.DatabaseContext database, Scope scope, Guid periodId, string? rowVersion,
-		Func<InventoryCodingSettings, IResult?> change, CancellationToken cancellationToken)
+		Func<InventoryCodingSettings, IResult?> change, CancellationToken cancellationToken,
+		Func<InventoryCodingSettings, Task<IResult?>>? check = null)
 	{
 		if (periodId != scope.PeriodId)
 		{
@@ -136,6 +137,12 @@ public static partial class StorageCenterEndpoints
 			if (!TryDecode(rowVersion, out var version) || !version.SequenceEqual(settings.RowVersion))
 			{
 				return Conflict();
+			}
+
+			// What needs other data is read here, under the same lock as the change.
+			if (check is not null && await check(settings) is { } blocked)
+			{
+				return blocked;
 			}
 
 			if (change(settings) is { } refusal)
@@ -417,7 +424,8 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> DeleteAttributeValueAsync(
 		Guid valueId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+		[FromServices] TimeProvider timeProvider, [FromServices] Infrastructure.Inventory.IInventoryItemRegistry items,
+		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -431,7 +439,6 @@ public static partial class StorageCenterEndpoints
 		}
 
 		var now = timeProvider.GetUtcNow().UtcDateTime;
-		// Goods will refer to values once they exist; that form must refuse the removal of a used one.
 		return await WriteAttributesAsync(httpContext, database, scope, request.PeriodId, request.RowVersion, settings =>
 		{
 			var (attribute, row) = FindValue(settings, valueId);
@@ -457,7 +464,13 @@ public static partial class StorageCenterEndpoints
 			}
 
 			return null;
-		}, cancellationToken);
+		}, cancellationToken, async settings =>
+			FindValue(settings, valueId).Value is { } chosen
+			&& (await items.GetUsedAttributeValueKeysAsync(scope.TenantId, scope.CompanyId, scope.PeriodId, cancellationToken))
+				.Contains(chosen.StableKey)
+				? Problem(StatusCodes.Status409Conflict, "inventory_attribute_value_used",
+					"این مقدار در کالا استفاده شده و حذف نمی‌شود؛ می‌توانید آن را غیرفعال کنید.")
+				: null);
 	}
 
 	private const char PathSeparator = '‹';

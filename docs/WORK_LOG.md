@@ -6224,3 +6224,8 @@ origin/main
 
 - فرم کالا با تعریف لایه داخل فرم، فهرست با طرح مشترک، درخت و مدیریت گروه، چاپ، چیدمان ستون و منو. ظاهر همهٔ بخش‌های طرح هنوز عیناً پیاده نشده است.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-screens.md`.
+
+## 2026-12-30 — طرح کالا: ویژگی و ترکیب‌ها (مرحلهٔ ۶، D-184)
+
+- ستون `Variants` و Migration `AddInventoryGoodsVariants`، اعتبارسنجی سرور، منع حذف مقدار به‌کاررفته، زبانهٔ «ویژگی کالا» در فرم.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-variants.md`.
