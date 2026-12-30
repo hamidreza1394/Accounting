@@ -436,3 +436,10 @@
 .sc .thumbs button[aria-pressed="true"] { border-color: var(--sc-ink); }
 .sc .thumbs img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
 .photo-big { display: block; max-width: 100%; max-height: 70vh; margin-inline: auto; }
+
+/* Filled section tabs of the approved goods form. */
+.sc [role="tablist"][data-pill] { gap: 4px; padding-block: 6px; }
+.sc [role="tablist"][data-pill] .tab { border: 0; border-radius: 11px; padding: 0 13px; min-height: 40px; font-weight: 600; color: #27465f; }
+.sc [role="tablist"][data-pill] .tab:hover { background: #eef5f8; }
+.sc [role="tablist"][data-pill] .tab[aria-selected="true"] { background: linear-gradient(90deg, #1d6a70, #1c4f6e); color: #fff; box-shadow: 0 4px 10px -3px rgb(29 106 112 / .5); }
+.sc .tabdot { width: 7px; height: 7px; border-radius: 99px; background: #2e9e5b; }

@@ -6297,3 +6297,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: گروه‌بندی‌ها، تاریخچه وضعیت، مکالمات و فرآیندهای مرتبط کالا (D-199)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-talk.md`.
+
+## 2026-12-30 — طرح کالا: طرح و رفتار تب‌های «فرم‌های باز» و تب‌های فرم کالا (D-200)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-workspace-tabs-design.md`.

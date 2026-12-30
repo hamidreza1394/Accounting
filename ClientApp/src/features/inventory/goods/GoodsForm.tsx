@@ -640,7 +640,18 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'subsidiary', label: 'اطلاعات تفصیلی' }, { id: 'groupings', label: 'گروه‌بندی‌ها' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'relations' as const, label: 'ارتباط‌ها' }, { id: 'audit' as const, label: 'سوابق تغییرات' }, { id: 'status' as const, label: 'تاریخچه وضعیت' }, { id: 'chat' as const, label: 'مکالمات' }, { id: 'processes' as const, label: 'فرآیندهای مرتبط' }] : [])]}
+          pill
+          items={([
+            ['main', 'اطلاعات اصلی', 'info', false],
+            ['stock', 'انبار', 'warehouse', draft.stock.warehouses.length + draft.stock.units.length > 0],
+            ['tax', 'اطلاعات مالیاتی', 'ledger', Boolean(draft.taxId)],
+            ['currency', 'اطلاعات ارزی', 'tag', Boolean(draft.stock.currency)],
+            ['subsidiary', 'اطلاعات تفصیلی', 'note', Boolean(draft.stock.subsidiary?.code || draft.stock.subsidiary?.title)],
+            ['groupings', 'گروه‌بندی‌ها', 'tags', draft.stock.groupings.length > 0],
+            ['photos', 'تصاویر', 'eye', false],
+            ['files', 'پیوست‌ها', 'clip', false],
+            ...(stored ? [['relations', 'ارتباط‌ها', 'link', false], ['audit', 'سوابق تغییرات', 'clock', false], ['status', 'تاریخچه وضعیت', 'check', false], ['chat', 'مکالمات', 'chat', false], ['processes', 'فرآیندهای مرتبط', 'flow', false]] as const : []),
+          ] as const).map(([id, label, icon, dot]) => ({ id, label, icon, dot }))}
           value={tab}
           onSelect={setTab}
         />

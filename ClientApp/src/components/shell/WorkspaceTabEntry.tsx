@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { formStatusLabel, tabStatus, useFormRegistryVersion, type FormStatus } from '@/lib/formGuard';
 import { routeIconOf } from '@/lib/routeIcons';
-import { tabLabel, type WorkspaceTab } from '@/lib/workspaceTabs';
+import { tabFullName, tabMeta, tabModeLabels } from '@/lib/tabMeta';
+import type { WorkspaceTab } from '@/lib/workspaceTabs';
 
 /**
  * One tab entry of the strip: route icon + Persian label + a lifecycle status marker that is
@@ -34,10 +35,12 @@ export function tabStatusText(status: FormStatus): string {
 
 export function WorkspaceTabEntry({
   tab,
+  number = 0,
   isActive,
   onActivate,
 }: {
   tab: WorkspaceTab;
+  number?: number;
   isActive: boolean;
   onActivate: () => void;
 }) {
@@ -52,11 +55,14 @@ export function WorkspaceTabEntry({
   useEffect(() => {
     if (!isActive) return;
     // jsdom (tests) does not implement scrollIntoView; real browsers always do.
-    if (typeof buttonRef.current?.scrollIntoView !== 'function') return;
-    buttonRef.current.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    // The whole card, so that its close button is in view too.
+    const card = buttonRef.current?.parentElement;
+    if (typeof card?.scrollIntoView !== 'function') return;
+    card.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }, [isActive]);
 
-  const tooltip = statusText ? `${tabLabel(tab)} — ${statusText}` : tabLabel(tab);
+  const meta = tabMeta(tab);
+  const tooltip = statusText ? `${tabFullName(tab)} — ${statusText}` : tabFullName(tab);
   return (
     <button
       ref={buttonRef}
@@ -64,6 +70,7 @@ export function WorkspaceTabEntry({
       aria-current={isActive ? 'page' : undefined}
       title={tooltip}
       className="faranou-tab-button"
+      {...(meta.mode ? { 'data-mode': meta.mode, 'data-mode-label': tabModeLabels[meta.mode], 'aria-label': statusText ? `${tooltip}` : tabFullName(tab) } : {})}
       style={{
         backgroundColor: isActive ? 'var(--color-navy)' : 'var(--color-period)',
         color: isActive ? 'var(--color-primary-foreground)' : 'var(--color-sub)',
@@ -72,7 +79,7 @@ export function WorkspaceTabEntry({
       onClick={onActivate}
     >
       <Icon size={14} aria-hidden="true" className="faranou-tab-icon" />
-      <span className="faranou-tab-label">{tabLabel(tab)}</span>
+      <span className="faranou-tab-label">{meta.form}{number ? <sup>{number.toLocaleString('fa-IR', { useGrouping: false })}</sup> : null}</span>
       {statusText ? <span className="sr-only">{`، ${statusText}`}</span> : null}
       <TabStatusMarker status={status} />
     </button>

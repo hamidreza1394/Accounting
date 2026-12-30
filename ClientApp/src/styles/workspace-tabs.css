@@ -1,0 +1,36 @@
+/* The "open forms" strip of the approved design: cards with a mode badge. Loaded after the older tab rules. */
+.faranou-tabbar { align-items: center; gap: .5rem; margin-inline: clamp(.5rem, 1vw, 1rem); padding: .45rem .65rem; border: 1px solid #b3c6d9; border-radius: 16px; background: linear-gradient(180deg, #d3e0ec, #c3d3e3); box-shadow: inset 0 2px 5px rgb(20 47 71 / .12); }
+.faranou-tabbar-caption { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-inline-end: .65rem; border-inline-end: 1px solid #a9bed3; font-size: .66rem; font-weight: 700; color: #35546f; white-space: nowrap; }
+.faranou-tabbar-caption em, .faranou-tabbar-list em { font-style: normal; font-size: .7rem; border-radius: 999px; padding: 0 .5rem; background: #17476d; color: #fff; }
+.faranou-tabbar-list em { background: #d9a24b; color: #12314f; font-weight: 800; }
+.faranou-tabbar .faranou-tabbar-tabs { flex: 1; align-items: center; gap: .45rem; padding: 2px 2px 7px; margin-bottom: -5px; scrollbar-width: none; }
+.faranou-tabbar .faranou-tab { min-height: 48px; max-width: 16rem; border: 1px solid #fff; border-radius: 13px; overflow: visible; background: linear-gradient(#fff, #eef4fa); box-shadow: 0 2px 5px rgb(20 47 71 / .16); }
+.faranou-tabbar .faranou-tab:hover { border-color: #e3c583; box-shadow: 0 5px 12px rgb(20 47 71 / .22); }
+.faranou-tabbar .faranou-tab--active, .faranou-tabbar .faranou-tab--active:hover { border-color: #123a5c; background: linear-gradient(150deg, #2b6d9c, #123a5c); box-shadow: 0 6px 14px -3px rgb(18 58 92 / .55); }
+.faranou-tabbar .faranou-tab--active::after { content: ""; position: absolute; inset-inline: 18px; top: auto; bottom: -6px; height: 3px; border-radius: 3px; background: #d9a24b; }
+.faranou-tabbar .faranou-tab .faranou-tab-button { display: grid; grid-template-columns: auto auto auto; grid-template-rows: auto auto; align-items: center; justify-content: start; column-gap: .55rem; text-align: start; line-height: 1.5; padding: .2rem .55rem; border-radius: 12px !important; background: transparent !important; color: #27465f !important; }
+.faranou-tabbar .faranou-tab--active .faranou-tab-button { color: #fff !important; }
+.faranou-tabbar .faranou-tab-button .faranou-tab-icon { grid-row: 1 / span 2; box-sizing: content-box; width: 20px; height: 20px; padding: 4px; border-radius: 8px; background: #e6eef7; color: #9a6200; }
+.faranou-tabbar .faranou-tab--active .faranou-tab-icon { background: #fff; }
+.faranou-tabbar .faranou-tab-label { grid-column: 2; font-size: .82rem; font-weight: 700; white-space: nowrap; }
+.faranou-tabbar .faranou-tab-label sup { font-size: .62rem; margin-inline-start: 3px; opacity: .75; }
+.faranou-tabbar .faranou-tab-button[data-mode]::after { content: attr(data-mode-label); grid-column: 2; grid-row: 2; justify-self: start; border-radius: 999px; padding: 0 .5rem; font-size: .62rem; font-weight: 700; line-height: 1.7; }
+.faranou-tabbar .faranou-tab-button[data-mode="new"]::after { background: #d9f2e1; color: #126035; }
+.faranou-tabbar .faranou-tab-button[data-mode="edit"]::after { background: #fde9bd; color: #704a00; }
+.faranou-tabbar .faranou-tab-button[data-mode="view"]::after { background: #dbe9f8; color: #1b528a; }
+.faranou-tabbar .faranou-tab-close { align-self: center; border-radius: 6px; }
+.faranou-tabbar .faranou-tab--active .faranou-tab-close { color: #d6e9f8; }
+.faranou-tabbar .faranou-tab-close:hover { background: #fbe4e2; color: #9a2b23; }
+.faranou-tabbar-scroll, .faranou-tabbar-list, .faranou-tabbar .faranou-tabbar-bulk { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; height: 32px; padding: 0 .4rem; border: 1px solid #c6d6e2; border-radius: 9px; background: #fff; color: #174a6e; }
+.faranou-tabbar-scroll:disabled { opacity: .35; }
+.faranou-tabbar-scroll:focus-visible, .faranou-tabbar-list:focus-visible { outline: 2px solid #f0b84a; outline-offset: 2px; }
+.faranou-tabbar-listbox { position: relative; flex: none; }
+.faranou-tabbar-menu { position: absolute; inset-inline-end: 0; top: calc(100% + 6px); z-index: 70; width: min(20rem, 80vw); max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid #d5dee8; border-radius: 14px; background: #fff; box-shadow: 0 12px 30px rgb(20 47 71 / .25); }
+.faranou-tabbar-menu li { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
+.faranou-tabbar-menu li.on { background: #1f4a75; color: #fff; }
+.faranou-tabbar-menu li > button { min-height: 36px; padding: 0 .5rem; border-radius: 8px; font-size: .8rem; }
+.faranou-tabbar-menu li > button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+@media (max-width: 640px) { .faranou-tabbar-caption { display: none; } }
+.faranou-tabbar .faranou-tabbar-new { flex: none; width: 32px; height: 32px; border: 1px solid #c6d6e2; border-radius: 9px; background: #fff; }
+.faranou-tabbar .faranou-tab .faranou-tab-close { background: transparent; border: 0; }
+.faranou-tabbar .faranou-tab .faranou-tab-close:hover { background: #fbe4e2; }
