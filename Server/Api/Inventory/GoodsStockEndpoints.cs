@@ -27,7 +27,7 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static async Task<IResult?> ApplyStockAsync(
 		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock? sent,
-		CancellationToken cancellationToken)
+		bool canStop, DateOnly today, CancellationToken cancellationToken)
 	{
 		var before = InventoryGoodsStock.Parse(item.Stock);
 		// A sender that says nothing about one of the lists added later keeps the stored one.
@@ -42,6 +42,8 @@ public static partial class StorageCenterEndpoints
 				Notes = sent.Notes ?? before.Notes,
 				Formulas = sent.Formulas ?? before.Formulas,
 				Currency = sent.Currency ?? before.Currency,
+				// Sent switched off, the stop is lifted and nothing of it is kept.
+				SaleStop = sent.SaleStop is null ? before.SaleStop : sent.SaleStop.On ? sent.SaleStop : null,
 			};
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
@@ -51,6 +53,21 @@ public static partial class StorageCenterEndpoints
 		if (sent is null)
 		{
 			return null;
+		}
+
+		if (StopText(stock.SaleStop) != StopText(before.SaleStop))
+		{
+			// Stopping and resuming sales is a change of status, not an ordinary edit.
+			if (!canStop)
+			{
+				return Problem(StatusCodes.Status403Forbidden, "inventory_goods_stop_forbidden",
+					"توقف یا ازسرگیری فروش مجوز تغییر وضعیت کالا می‌خواهد.");
+			}
+
+			if (stock.SaleStop?.Until < today)
+			{
+				return GoodsInvalid("«تا تاریخ» توقف فروش نباید پیش از امروز باشد.");
+			}
 		}
 
 		var units = stock.Units.Select(x => x.UnitId).Except(before.Units.Select(x => x.UnitId)).ToList();
@@ -195,6 +212,13 @@ public static partial class StorageCenterEndpoints
 			+ $"قابل سفارش {Number(x.Orderable)}، پیشرو {x.LeadDays?.ToString(CultureInfo.InvariantCulture) ?? "-"}، "
 			+ $"مصرف {Number(x.MonthlyUse)}، برنامه‌ریزی {x.PlanCode}، پرمصرف {x.PeakFrom} تا {x.PeakTo}، "
 			+ $"کد قبلی {x.PreviousCode}، {x.Note}"));
+
+	private static string StopText(InventoryGoodsSaleStop? stop) => stop is null
+		? string.Empty
+		: $"{stop.Reason}{(stop.Until is { } until ? $" تا {until:yyyy-MM-dd}" : string.Empty)}"
+			+ (stop.Combinations is { Count: > 0 } chosen
+				? $" (ترکیب‌ها: {string.Join("|", chosen.Select(x => string.Join(",", x.Order())).Order())})"
+				: string.Empty);
 
 	private static string NotesText(InventoryGoodsStock stock) =>
 		string.Join("؛ ", (stock.Notes ?? []).Select(x =>

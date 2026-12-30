@@ -168,7 +168,7 @@ public static partial class StorageCenterEndpoints
 					unit[0], nature, ValuationNames[0], null, ReserveNames[0], tax, null, null, buy.Value, sell.Value,
 					make.Value, false, false, false, false, false, false, null, null, null, null, null, null, null, null,
 					null, cells[11], null, stock);
-				if (await ApplyGoodsAsync(database, scope, settings, item, row, isNew: true, today, cancellationToken) is { } refusal)
+				if (await ApplyGoodsAsync(database, scope, settings, item, row, isNew: true, today, canStop: false, cancellationToken) is { } refusal)
 				{
 					return RefusalText(refusal);
 				}

@@ -534,6 +534,39 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task ASaleStopNeedsAReasonAndIsLiftedWhenSwitchedOff()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var current = await CreateAsync(client, Item(data, "کالای متوقف", id));
+
+        JsonObject Body(bool on, string reason, string? until)
+        {
+            var body = Item(data, "کالای متوقف", id);
+            body["rowVersion"] = One(current, id).GetProperty("rowVersion").GetString();
+            body["stock"] = JsonSerializer.SerializeToNode(new
+            {
+                units = Array.Empty<object>(),
+                warehouses = Array.Empty<object>(),
+                factors = Array.Empty<object>(),
+                saleStop = new { on, reason, until },
+            });
+            return body;
+        }
+
+        Task<HttpResponseMessage> PutAsync(JsonObject body) => TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body);
+
+        await RefusedAsync(await PutAsync(Body(true, "", null)), HttpStatusCode.BadRequest);
+        await RefusedAsync(await PutAsync(Body(true, "مشکل کیفی", "2000-01-01")), HttpStatusCode.BadRequest);
+        current = await ReadAsync(await PutAsync(Body(true, "مشکل کیفی", null)));
+        Assert.Equal("مشکل کیفی", One(current, id).GetProperty("stock").GetProperty("saleStop").GetProperty("reason").GetString());
+        current = await ReadAsync(await PutAsync(Body(false, "", null)));
+        Assert.Equal(JsonValueKind.Null, One(current, id).GetProperty("stock").GetProperty("saleStop").ValueKind);
+    }
+
+    [Fact]
     public async Task AnExcelFileCreatesAllItsItemsOrNone()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

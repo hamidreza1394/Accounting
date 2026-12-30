@@ -60,8 +60,10 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null;
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null;
 };
+/** An empty date lasts until it is lifted by hand; no combinations means the whole item. */
+export type SaleStop = { on: boolean; reason: string; until: string; combinations: string[][] };
 export type CurrencyRow = { currencyId: string; isDefault: boolean; isActive: boolean; warehouse: boolean; sale: boolean };
 /** Null rows follow the item's own currencies. */
 export type CombinationCurrency = { combination: string[]; isActive: boolean; rows: CurrencyRow[] | null };
@@ -290,6 +292,7 @@ function parseStock(value: unknown): Stock {
       return row;
     }),
     currency: body['currency'] ? parseCurrencies(record(body['currency'])) : null,
+    saleStop: body['saleStop'] ? parseSaleStop(record(body['saleStop'])) : null,
     formulas: list(body['formulas'] ?? []).map((entry) => {
       const row = record(entry);
       return {
@@ -447,9 +450,10 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop }: Stock) {
   return {
     currency,
+    saleStop: saleStop ? { ...saleStop, until: saleStop.until || null } : null,
     formulas: formulas.map((formula) => ({
       ...formula,
       base: numberOrNull(formula.base) ?? 0,
@@ -472,7 +476,8 @@ function stockBody({ units, warehouses, factors, policy, barcodes, patterns, sub
 }
 
 /** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
-export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes, formulas }: Stock): string | null {
+export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes, formulas, saleStop }: Stock): string | null {
+  if (saleStop?.on && !saleStop.reason.trim()) return 'دلیل توقف فروش را بنویسید.';
   if (formulas.some((formula) => !formula.code.trim() || !formula.title.trim())) return 'کد و عنوان هر فرمول اجزا را وارد کنید.';
   const positive = (value: string) => Number(latinNumber(value)) > 0;
   if (formulas.some((formula) => !positive(formula.base) || formula.items.some((row) => !row.goodsId || !positive(row.quantity)
@@ -618,3 +623,15 @@ function parseCurrencies(body: Record<string, unknown>): Currencies {
     }),
   };
 }
+
+function parseSaleStop(body: Record<string, unknown>): SaleStop {
+  return {
+    on: flag(body['on']),
+    reason: text(body['reason']),
+    until: link(body['until'] ?? null),
+    combinations: list(body['combinations'] ?? []).map((entry) => list(entry).map(text)),
+  };
+}
+
+/** A stop whose last day has passed no longer applies. `today` is an ISO date. */
+export const saleStopped = (stop: SaleStop | null, today: string) => Boolean(stop?.on && (!stop.until || stop.until >= today));

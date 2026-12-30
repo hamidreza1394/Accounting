@@ -17,7 +17,8 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsReorder>? Reorders = null,
 	IReadOnlyList<InventoryGoodsNote>? Notes = null,
 	IReadOnlyList<InventoryGoodsFormula>? Formulas = null,
-	InventoryGoodsCurrencies? Currency = null)
+	InventoryGoodsCurrencies? Currency = null,
+	InventoryGoodsSaleStop? SaleStop = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -39,7 +40,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -108,6 +109,13 @@ public sealed record InventoryGoodsStock(
 		if (SupplyInvalid() is { } supplyError)
 		{
 			return supplyError;
+		}
+
+		if (SaleStop is { On: true } stop && (string.IsNullOrWhiteSpace(stop.Reason) || stop.Reason.Length > InventoryGoodsSaleStop.MaxReason
+			|| stop.Combinations is { Count: > InventoryGoodsVariants.MaxCombinations }
+			|| (stop.Combinations ?? []).Any(x => x is null || x.Count is 0 or > 10)))
+		{
+			return "دلیل توقف فروش را بنویسید (حداکثر ۸۰ نویسه) و ترکیب‌ها را درست انتخاب کنید.";
 		}
 
 		if (Currency?.Invalid() is { } currencyError)
@@ -286,6 +294,13 @@ public enum InventoryPolicyLevel
 
 /// <summary>Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds.</summary>
 public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse);
+
+/// <summary>New sales are stopped; stock and purchase go on. No combinations means the whole item.</summary>
+public sealed record InventoryGoodsSaleStop(
+	bool On, string Reason, DateOnly? Until, IReadOnlyList<IReadOnlyList<Guid>>? Combinations)
+{
+	public const int MaxReason = 80;
+}
 
 /// <summary>One currency of the item or of one combination of it.</summary>
 public sealed record InventoryGoodsCurrency(Guid CurrencyId, bool IsDefault, bool IsActive, bool Warehouse, bool Sale);

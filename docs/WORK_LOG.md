@@ -6281,3 +6281,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: گزارش‌های آمادهٔ فهرست کالا (D-195)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-list-views.md`.
+
+## 2026-12-30 — طرح کالا: توقف فروش کالا (D-196)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-sale-stop.md`.

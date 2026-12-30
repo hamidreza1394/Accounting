@@ -48,6 +48,7 @@ import { Notes, Reorders, Substitutes } from './supply';
 import { Formulas } from './bom';
 import { GoodsCurrencies } from './currency';
 import { Relations } from './relations';
+import { SaleStopCard } from './saleStop';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -81,7 +82,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -495,6 +496,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             : null}
         </div>
       </section>
+      {draft.canSell || draft.stock.saleStop?.on ? (
+        <SaleStopCard value={draft.stock.saleStop} onChange={(saleStop) => changeStock({ saleStop })} disabled={readOnly || !canDeactivate}
+          attributes={data.attributes} variants={draft.variants} />
+      ) : null}
       <section className="panel" aria-label="نوع کالا">
         <div className="fgrid">
           {field('نوع کالا', switches(goodsTypes), true)}

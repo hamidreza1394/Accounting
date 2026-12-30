@@ -304,7 +304,7 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static async Task<IResult?> ApplyGoodsAsync(
 		Data.DatabaseContext database, Scope scope, InventoryCodingSettings settings, InventoryGoodsItem item,
-		SaveGoodsRequest request, bool isNew, DateOnly today, CancellationToken cancellationToken)
+		SaveGoodsRequest request, bool isNew, DateOnly today, bool canStop, CancellationToken cancellationToken)
 	{
 		var kind = Array.IndexOf(GoodsKinds, request.Kind);
 		var valuation = Array.IndexOf(ValuationNames, request.Valuation);
@@ -466,7 +466,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// The main unit may have changed, so what is already stored is checked against it too.
-		if (await ApplyStockAsync(database, scope, item, request.Stock, cancellationToken) is { } unfit)
+		if (await ApplyStockAsync(database, scope, item, request.Stock, canStop, today, cancellationToken) is { } unfit)
 		{
 			return unfit;
 		}
@@ -605,6 +605,7 @@ public static partial class StorageCenterEndpoints
 			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.
@@ -613,7 +614,7 @@ public static partial class StorageCenterEndpoints
 	}
 
 	private static async Task<IResult> CreateGoodsAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider, [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
 		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -632,6 +633,7 @@ public static partial class StorageCenterEndpoints
 			return GoodsInvalid("شناسهٔ کالای تازه ارسال نشده است.");
 		}
 
+		var canStop = await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, GoodsDeactivatePermission, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async settings =>
@@ -659,7 +661,7 @@ public static partial class StorageCenterEndpoints
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
-			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: true, today, cancellationToken) is { } refusal)
+			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: true, today, canStop, cancellationToken) is { } refusal)
 			{
 				return refusal;
 			}
@@ -673,7 +675,7 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> UpdateGoodsAsync(
 		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+		[FromServices] TimeProvider timeProvider, [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -686,6 +688,7 @@ public static partial class StorageCenterEndpoints
 			return bodyError!;
 		}
 
+		var canStop = await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, GoodsDeactivatePermission, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async settings =>
@@ -703,7 +706,7 @@ public static partial class StorageCenterEndpoints
 			}
 
 			var before = (InventoryGoodsItem)database.Entry(item).CurrentValues.ToObject();
-			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: false, today, cancellationToken) is { } refusal)
+			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: false, today, canStop, cancellationToken) is { } refusal)
 			{
 				return refusal;
 			}

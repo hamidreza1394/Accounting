@@ -14,6 +14,7 @@ import {
   loadGoods,
   loadGroups,
   loadLookups,
+  saleStopped,
   type Goods,
 } from './api';
 import { goodsPrint } from './print';
@@ -37,6 +38,7 @@ const columns: ColumnSpec = {
   external: { label: 'کد مرجع', width: 1 },
   latin: { label: 'عنوان انگلیسی', width: 1.4 },
   mod: { label: 'آخرین تغییر', width: 1.1 },
+  stop: { label: 'توقف فروش', width: 0.9 },
 };
 
 /** The ready reports of the list; an unknown one shows everything. */
@@ -50,6 +52,7 @@ export function inGoodsView(item: Goods, view: string): boolean {
     case 'notax': return !item.taxId;
     case 'service': return item.kind === 'service';
     case 'fx': return item.stock.currency?.enabled === true;
+    case 'stopped': return saleStopped(item.stock.saleStop, new Date().toLocaleDateString('en-CA'));
     default: return true;
   }
 }
@@ -64,7 +67,7 @@ const config: RecordListConfig<ListRow> = {
   emptyText: 'هنوز کالایی ثبت نشده است. با «جدید» شروع کنید.',
   deleteNote: 'این کار برگشت ندارد.',
   columns,
-  defaultHidden: ['nature', 'valuation', 'reserve', 'tax', 'technical', 'external', 'latin', 'mod'],
+  defaultHidden: ['nature', 'valuation', 'reserve', 'tax', 'technical', 'external', 'latin', 'mod', 'stop'],
   defaultSort: { id: 'code', dir: 1 },
   filterFields: ['name', 'code', 'status', 'group', 'unit', 'kind', 'types', 'nature', 'external'],
   views: [
@@ -77,6 +80,7 @@ const config: RecordListConfig<ListRow> = {
     ['notax', 'کالاهای بدون شناسه مالیاتی'],
     ['service', 'خدمات'],
     ['fx', 'کالاهای ارزی'],
+    ['stopped', 'کالاهای دارای توقف فروش'],
   ],
   inView: (row, view) => inGoodsView(row.source, view),
   searchKeys: ['name', 'code', 'latin', 'external', 'technical', 'group'],
