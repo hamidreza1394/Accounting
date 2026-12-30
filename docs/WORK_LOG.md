@@ -6198,3 +6198,4 @@ origin/main
 - **تحویل:** `docs/handoffs/ISSUE-UNNUMBERED-universal-ai-agent-architecture.md`.
 - **اعتبارسنجی:** بررسی مستندات و جست‌وجوی کد انجام شد؛ Build/Test و بررسی محلی `git diff --check` اجرا نشدند (تغییرات فقط مستنداتی و از GitHub Contents API ثبت شدند).
 - **Git:** Branch `docs/universal-ai-agent-architecture`; commit سند مادر `7564a39d9b2787659cec319bea7e447abff3d903`; PR ساخته نشده است.
+- **تکمیل نیازمندی محصول (2026-12-30):** بخش‌های 26 تا 29 در `docs/AI_ASSISTANT_ARCHITECTURE.md` اضافه شد: عامل مکالمه‌ای ورود اطلاعات و اجرای فرمان در همه ماژول‌ها، گزارش‌ساز on-demand با Semantic Reporting Model و خروجی Excel/PDF/Print، تحلیل‌گر مدیریتی چندگزارشی و گفت‌وگومحور، و پشتیبانی/اصلاح کنترل‌شده داده. قرارداد Speech/Text-to-Action و مرزبندی User-level / Privileged Support / Prohibited operations نیز ثبت شد. اصلاح مستقیم دیتابیس برای عبور از محدودیت فرم ممنوع است.
