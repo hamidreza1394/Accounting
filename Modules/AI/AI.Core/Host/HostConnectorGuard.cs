@@ -17,7 +17,7 @@ public static class HostConnectorGuard
 			context = await hostConnector.GetContextAsync(cancellationToken).ConfigureAwait(false);
 			cancellationToken.ThrowIfCancellationRequested();
 		}
-		catch (OperationCanceledException)
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
 			throw;
 		}
@@ -68,7 +68,7 @@ public static class HostConnectorGuard
 			context = await hostConnector.GetFormContextAsync(formId, formVersion, cancellationToken).ConfigureAwait(false);
 			cancellationToken.ThrowIfCancellationRequested();
 		}
-		catch (OperationCanceledException)
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
 			throw;
 		}
@@ -111,7 +111,7 @@ public static class HostConnectorGuard
 			cancellationToken.ThrowIfCancellationRequested();
 			return authorized;
 		}
-		catch (OperationCanceledException)
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
 			throw;
 		}

@@ -42,8 +42,8 @@ public static class AiProviderResponseValidator
 		var callIds = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var call in response.ToolCalls)
 		{
-			if (call is null || string.IsNullOrWhiteSpace(call.CallId) || !callIds.Add(call.CallId) ||
-				string.IsNullOrWhiteSpace(call.ToolCode) || string.IsNullOrWhiteSpace(call.ToolVersion) ||
+			if (call is null || !IsIdentifier(call.CallId) || !callIds.Add(call.CallId) ||
+				!IsIdentifier(call.ToolCode) || !IsIdentifier(call.ToolVersion) ||
 				!AiFieldValidator.IsJsonObject(call.ArgumentsJson) ||
 				!registeredTools.Any(tool => string.Equals(tool.ToolCode, call.ToolCode, StringComparison.Ordinal) &&
 					string.Equals(tool.ToolVersion, call.ToolVersion, StringComparison.Ordinal)))
@@ -54,6 +54,9 @@ public static class AiProviderResponseValidator
 
 		return response;
 	}
+
+	private static bool IsIdentifier(string? value) =>
+		!string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsWhiteSpace);
 
 	private static bool IsValidUsage(AiUsage? usage)
 	{

@@ -54,7 +54,7 @@ public static class AiOptionsValidator
 
 	private static void ValidateProviders(AiCoreOptions options, List<AiOptionsValidationError> errors)
 	{
-		var providerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var providerPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var provider in options.Providers)
 		{
 			if (provider is null)
@@ -80,10 +80,11 @@ public static class AiOptionsValidator
 				errors.Add(new AiOptionsValidationError(nameof(AiProviderOptions.BaseUrl), endpointError!));
 			}
 
-			if (!string.IsNullOrWhiteSpace(provider.ProviderId) && !providerIds.Add(provider.ProviderId))
+			if (!string.IsNullOrWhiteSpace(provider.ProviderId) && !string.IsNullOrWhiteSpace(provider.ModelId) &&
+				!providerPairs.Add(provider.ProviderId + "\n" + provider.ModelId))
 			{
 				errors.Add(new AiOptionsValidationError(nameof(AiCoreOptions.Providers),
-					"Provider identifiers must be unique."));
+					"Provider/model pairs must be unique."));
 			}
 		}
 	}
@@ -131,35 +132,30 @@ public static class AiOptionsValidator
 
 	private static void ValidateDefaults(AiCoreOptions options, List<AiOptionsValidationError> errors)
 	{
-		AiProviderOptions? defaultProvider = null;
-		if (!string.IsNullOrWhiteSpace(options.DefaultProviderId))
+		var hasDefaultProvider = !string.IsNullOrWhiteSpace(options.DefaultProviderId);
+		var hasDefaultModel = !string.IsNullOrWhiteSpace(options.DefaultModelId);
+		if (hasDefaultProvider && !options.Providers.Any(provider => provider is not null &&
+			string.Equals(provider.ProviderId, options.DefaultProviderId, StringComparison.OrdinalIgnoreCase)))
 		{
-			defaultProvider = options.Providers.FirstOrDefault(p => p is not null &&
-				string.Equals(p.ProviderId, options.DefaultProviderId, StringComparison.OrdinalIgnoreCase));
-			if (defaultProvider is null)
-			{
-				errors.Add(new AiOptionsValidationError(nameof(AiCoreOptions.DefaultProviderId),
-					"DefaultProviderId must reference a configured provider."));
-			}
+			errors.Add(new AiOptionsValidationError(nameof(AiCoreOptions.DefaultProviderId),
+				"DefaultProviderId must reference a configured provider."));
 		}
 
-		if (string.IsNullOrWhiteSpace(options.DefaultModelId))
+		if (!hasDefaultModel)
 		{
 			return;
 		}
 
-		var modelExists = options.Providers.Any(p => p is not null &&
-			string.Equals(p.ModelId, options.DefaultModelId, StringComparison.OrdinalIgnoreCase));
-		if (!modelExists)
+		var defaultPairExists = options.Providers.Any(provider => provider is not null &&
+			string.Equals(provider.ModelId, options.DefaultModelId, StringComparison.OrdinalIgnoreCase) &&
+			(!hasDefaultProvider || string.Equals(provider.ProviderId, options.DefaultProviderId,
+				StringComparison.OrdinalIgnoreCase)));
+		if (!defaultPairExists)
 		{
 			errors.Add(new AiOptionsValidationError(nameof(AiCoreOptions.DefaultModelId),
-				"DefaultModelId must reference a configured provider model."));
-		}
-		else if (defaultProvider is not null &&
-			!string.Equals(defaultProvider.ModelId, options.DefaultModelId, StringComparison.OrdinalIgnoreCase))
-		{
-			errors.Add(new AiOptionsValidationError(nameof(AiCoreOptions.DefaultModelId),
-				"DefaultModelId must match the model of DefaultProviderId."));
+				hasDefaultProvider
+					? "DefaultModelId must match a model of DefaultProviderId."
+					: "DefaultModelId must reference a configured provider model."));
 		}
 	}
 

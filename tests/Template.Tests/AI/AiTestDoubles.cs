@@ -101,11 +101,16 @@ internal sealed class FakeHostConnector : IHostConnector
 {
 	internal AiHostContext Context { get; set; } = AiTestData.Context();
 	internal AiFormContext? FormContext { get; set; }
+	internal Exception? ContextError { get; set; }
 	internal bool Authorize { get; set; } = true;
 	internal List<AiToolAuthorizationRequest> AuthorizationRequests { get; } = [];
 
 	public Task<AiHostContext> GetContextAsync(CancellationToken cancellationToken = default)
 	{
+		if (ContextError is not null)
+		{
+			throw ContextError;
+		}
 		cancellationToken.ThrowIfCancellationRequested();
 		return Task.FromResult(Context);
 	}

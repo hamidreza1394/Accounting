@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Faranou.Modules.AI.Core.Abstractions;
@@ -10,6 +11,13 @@ public static class AiFieldValidator
 {
 	public const int MaxJsonBytes = 16 * 1024;
 	private const int MaxDepth = 16;
+	private static readonly string[] DateTimeFormats =
+	[
+		"yyyy-MM-dd'T'HH:mm:ss'Z'",
+		"yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
+		"yyyy-MM-dd'T'HH:mm:sszzz",
+		"yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+	];
 	private static readonly HashSet<string> ReservedContextKeys = new(StringComparer.OrdinalIgnoreCase)
 	{
 		"tenant", "tenantid", "company", "companyid", "fiscalperiod", "fiscalperiodid",
@@ -60,6 +68,10 @@ public static class AiFieldValidator
 		{
 			return false;
 		}
+		catch (InvalidOperationException)
+		{
+			return false;
+		}
 	}
 
 	public static bool TryValidateObjectJson(
@@ -105,6 +117,10 @@ public static class AiFieldValidator
 		{
 			return false;
 		}
+		catch (InvalidOperationException)
+		{
+			return false;
+		}
 	}
 
 	/// <summary>
@@ -120,17 +136,28 @@ public static class AiFieldValidator
 			return false;
 		}
 
-		var fieldsByName = fields!.ToDictionary(field => field.Name, StringComparer.Ordinal);
-		foreach (var pair in values)
+		try
 		{
-			if (string.IsNullOrWhiteSpace(pair.Key) || !fieldsByName.TryGetValue(pair.Key, out var field) ||
-				ReservedContextKeys.Contains(pair.Key) || !IsValidValue(pair.Value, field))
+			var fieldsByName = fields!.ToDictionary(field => field.Name, StringComparer.Ordinal);
+			foreach (var pair in values)
 			{
-				return false;
+				if (string.IsNullOrWhiteSpace(pair.Key) || !fieldsByName.TryGetValue(pair.Key, out var field) ||
+					ReservedContextKeys.Contains(pair.Key) || !IsValidValue(pair.Value, field))
+				{
+					return false;
+				}
 			}
-		}
 
-		return true;
+			return true;
+		}
+		catch (JsonException)
+		{
+			return false;
+		}
+		catch (InvalidOperationException)
+		{
+			return false;
+		}
 	}
 
 	private static bool AreValidRules(AiFieldType type, IReadOnlyList<AiFieldRule>? rules)
@@ -200,21 +227,29 @@ public static class AiFieldValidator
 		}
 
 		var text = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+		var textLength = text is null ? 0 : RuneCount(text);
 		foreach (var rule in field.Rules ?? Array.Empty<AiFieldRule>())
 		{
 			if (rule is null)
 			{
 				return false;
 			}
-			if (rule.MinLength is not null && (text is null || text.Length < rule.MinLength.Value) ||
-				rule.MaxLength is not null && (text is null || text.Length > rule.MaxLength.Value))
+			if (rule.MinLength is not null && (text is null || textLength < rule.MinLength.Value) ||
+				rule.MaxLength is not null && (text is null || textLength > rule.MaxLength.Value))
 			{
 				return false;
 			}
 
 			if (rule.Minimum is not null || rule.Maximum is not null)
 			{
-				if (!value.TryGetDouble(out var number) ||
+				if (field.Type == AiFieldType.Integer && value.TryGetInt64(out var integer))
+				{
+					if (!IsIntegerWithinBounds(integer, rule.Minimum, rule.Maximum))
+					{
+						return false;
+					}
+				}
+				else if (!value.TryGetDouble(out var number) ||
 					rule.Minimum is not null && number < rule.Minimum.Value ||
 					rule.Maximum is not null && number > rule.Maximum.Value)
 				{
@@ -236,5 +271,62 @@ public static class AiFieldValidator
 		DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
 	private static bool IsDateTime(string? value) =>
-		DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+		DateTimeOffset.TryParseExact(value, DateTimeFormats, CultureInfo.InvariantCulture,
+			DateTimeStyles.AssumeUniversal, out _);
+
+	private static int RuneCount(string value)
+	{
+		var count = 0;
+		var runes = value.EnumerateRunes();
+		while (runes.MoveNext())
+		{
+			count++;
+		}
+		return count;
+	}
+
+	private static bool IsIntegerWithinBounds(long integer, double? minimum, double? maximum)
+	{
+		if (minimum is not null && CompareIntegerToDouble(integer, minimum.Value) < 0)
+		{
+			return false;
+		}
+		return maximum is null || CompareIntegerToDouble(integer, maximum.Value) <= 0;
+	}
+
+	// Compare without first rounding the Int64 value to double. The IEEE-754 decomposition also
+	// handles fractional and very large finite bounds without a decimal-overflow fallback.
+	private static int CompareIntegerToDouble(long integer, double bound)
+	{
+		var bits = BitConverter.DoubleToInt64Bits(bound);
+		var isNegative = (bits & long.MinValue) != 0;
+		var exponentBits = (int)((bits >> 52) & 0x7ff);
+		var fraction = bits & 0x000fffffffffffffL;
+		long mantissa;
+		int exponent;
+		if (exponentBits == 0)
+		{
+			mantissa = fraction;
+			exponent = -1074;
+		}
+		else
+		{
+			mantissa = (1L << 52) | fraction;
+			exponent = exponentBits - 1023 - 52;
+		}
+
+		var signedMantissa = new BigInteger(mantissa);
+		if (isNegative)
+		{
+			signedMantissa = -signedMantissa;
+		}
+		var integerValue = new BigInteger(integer);
+		if (exponent >= 0)
+		{
+			return integerValue.CompareTo(signedMantissa << exponent);
+		}
+
+		var scale = BigInteger.One << -exponent;
+		return (integerValue * scale).CompareTo(signedMantissa);
+	}
 }

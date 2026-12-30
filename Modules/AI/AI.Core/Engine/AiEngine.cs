@@ -63,7 +63,8 @@ public sealed class AiEngine : IAiEngine
 		AiProviderResponse? response = null;
 		try
 		{
-			response = await resolution.Provider.SendAsync(providerRequest, timeoutSource.Token).ConfigureAwait(false);
+			response = await resolution.Provider.SendAsync(providerRequest, timeoutSource.Token)
+				.WaitAsync(timeoutSource.Token).ConfigureAwait(false);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{

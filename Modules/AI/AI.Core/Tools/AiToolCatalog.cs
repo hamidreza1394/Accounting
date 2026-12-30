@@ -12,7 +12,7 @@ namespace Faranou.Modules.AI.Core.Tools;
 public sealed class AiToolCatalog : IAiToolCatalog
 {
 	private readonly object _sync = new();
-		private readonly Dictionary<string, RegisteredTool> _tools = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, RegisteredTool> _tools = new(StringComparer.Ordinal);
 	private readonly IHostConnector _hostConnector;
 	private readonly AiCoreOptions _options;
 
@@ -40,7 +40,7 @@ public sealed class AiToolCatalog : IAiToolCatalog
 			{
 				throw new AiToolDefinitionInvalidException();
 			}
-			_tools.Add(key, new RegisteredTool(entry, executor));
+			_tools.Add(key, new RegisteredTool(Snapshot(entry), executor));
 		}
 	}
 
@@ -95,9 +95,13 @@ public sealed class AiToolCatalog : IAiToolCatalog
 
 		cancellationToken.ThrowIfCancellationRequested();
 		var context = await HostConnectorGuard.ResolveContextAsync(_hostConnector, cancellationToken).ConfigureAwait(false);
+		if ((entry.Scope & AiToolScope.FiscalPeriod) != 0 && context.FiscalPeriodId is null)
+		{
+			throw new AiHostContextUnavailableException();
+		}
 		var authorized = await HostConnectorGuard.AuthorizeAsync(_hostConnector,
 			new AiToolAuthorizationRequest(
-				context, entry.ToolCode, entry.Version, entry.RequiredPermissions, entry.SideEffect),
+				context, entry.ToolCode, entry.Version, entry.RequiredPermissions, entry.SideEffect, entry.Scope),
 			cancellationToken).ConfigureAwait(false);
 		if (!authorized)
 		{
@@ -117,7 +121,8 @@ public sealed class AiToolCatalog : IAiToolCatalog
 		AiToolResult? result = null;
 		try
 		{
-			result = await registered.Executor.ExecuteAsync(request, context, timeoutSource.Token).ConfigureAwait(false);
+			result = await registered.Executor.ExecuteAsync(request, context, timeoutSource.Token)
+				.WaitAsync(timeoutSource.Token).ConfigureAwait(false);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -155,6 +160,27 @@ public sealed class AiToolCatalog : IAiToolCatalog
 
 		return result;
 	}
+
+	private static AiToolCatalogEntry Snapshot(AiToolCatalogEntry entry) => new()
+	{
+		ToolCode = entry.ToolCode,
+		Version = entry.Version,
+		Description = entry.Description,
+		Module = entry.Module,
+		Resource = entry.Resource,
+		InputFields = AiContractSnapshot.Fields(entry.InputFields),
+		OutputFields = AiContractSnapshot.Fields(entry.OutputFields),
+		RequiredPermissions = AiContractSnapshot.List(entry.RequiredPermissions),
+		Scope = entry.Scope,
+		SideEffect = entry.SideEffect,
+		RiskClass = entry.RiskClass,
+		ConfirmationPolicy = entry.ConfirmationPolicy,
+		Idempotent = entry.Idempotent,
+		ConcurrencyControl = entry.ConcurrencyControl,
+		AuditEvent = entry.AuditEvent,
+		Timeout = entry.Timeout,
+		Compensation = entry.Compensation,
+	};
 
 	private static string Key(string toolCode, string version) => toolCode + "\n" + version;
 

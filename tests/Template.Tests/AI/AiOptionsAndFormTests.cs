@@ -80,6 +80,56 @@ public sealed class AiOptionsAndFormTests
 			HostConnectorGuard.ResolveFormContextAsync(host, "form-test", "2.0", CancellationToken.None));
 	}
 
+	[Fact]
+	public async Task Host_internal_cancellation_is_not_reported_as_caller_cancellation()
+	{
+		var host = new FakeHostConnector { ContextError = new OperationCanceledException() };
+
+		await Assert.ThrowsAsync<AiHostContextUnavailableException>(() =>
+			HostConnectorGuard.ResolveContextAsync(host));
+	}
+
+	[Fact]
+	public void Multiple_models_and_their_default_pair_are_supported()
+	{
+		var options = ValidOptions();
+		options.Providers.Add(new AiProviderOptions
+		{
+			ProviderId = "fake",
+			ModelId = "fake-model-2",
+			BaseUrl = "https://provider.example/v1",
+		});
+		options.DefaultModelId = "fake-model-2";
+
+		Assert.Empty(AiOptionsValidator.Validate(options));
+	}
+
+	[Fact]
+	public void Duplicate_provider_model_pairs_and_mismatched_defaults_are_rejected()
+	{
+		var options = ValidOptions();
+		options.Providers.Add(new AiProviderOptions
+		{
+			ProviderId = "FAKE",
+			ModelId = "FAKE-MODEL",
+			BaseUrl = "https://provider.example/v1",
+		});
+		Assert.Contains(AiOptionsValidator.Validate(options),
+			error => error.Property == nameof(AiCoreOptions.Providers));
+
+		options = ValidOptions();
+		options.Providers.Add(new AiProviderOptions
+		{
+			ProviderId = "other",
+			ModelId = "other-model",
+			BaseUrl = "https://provider.example/v1",
+		});
+		options.DefaultProviderId = "fake";
+		options.DefaultModelId = "other-model";
+		Assert.Contains(AiOptionsValidator.Validate(options),
+			error => error.Property == nameof(AiCoreOptions.DefaultModelId));
+	}
+
 	private static AiCoreOptions ValidOptions() => new()
 	{
 		Providers =

@@ -1,3 +1,4 @@
+using Faranou.Modules.AI.Core.Abstractions;
 using Faranou.Modules.AI.Core.Errors;
 using Faranou.Modules.AI.Core.ExternalApi;
 using Xunit;
@@ -66,6 +67,63 @@ public sealed class ExternalApiClientTests
 
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
 			client.SendAsync(AiTestData.ExternalRequest(), cancellation.Token));
+	}
+
+	[Fact]
+	public async Task Fiscal_period_scope_fails_closed_before_the_adapter()
+	{
+		var adapter = new FakeExternalApiAdapter();
+		var registry = new ExternalApiConnectionRegistry();
+		registry.Register(AiTestData.ExternalRegistration() with
+		{
+			Scope = AiToolScope.Company | AiToolScope.FiscalPeriod,
+		}, adapter);
+		var client = new ExternalApiClient(registry, new FakeHostConnector
+		{
+			Context = AiTestData.Context() with { FiscalPeriodId = null },
+		});
+
+		await Assert.ThrowsAsync<AiHostContextUnavailableException>(() =>
+			client.SendAsync(AiTestData.ExternalRequest()));
+		Assert.Equal(0, adapter.CallCount);
+	}
+
+	[Fact]
+	public async Task Adapter_exception_is_normalized_to_a_typed_failure()
+	{
+		var adapter = new FakeExternalApiAdapter((_, _) => Task.FromException<ExternalApiResponse>(
+			new InvalidOperationException("adapter failure")));
+		var client = CreateClient(adapter).Client;
+
+		await Assert.ThrowsAsync<AiExternalCallFailedException>(() =>
+			client.SendAsync(AiTestData.ExternalRequest()));
+	}
+
+	[Fact]
+	public async Task Adapter_that_ignores_cancellation_cannot_extend_the_timeout()
+	{
+		var neverCompletes = new TaskCompletionSource<ExternalApiResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var adapter = new FakeExternalApiAdapter((_, _) => neverCompletes.Task);
+		var client = CreateClient(adapter).Client;
+		var request = AiTestData.ExternalRequest() with { Timeout = TimeSpan.FromMilliseconds(30) };
+
+		await Assert.ThrowsAsync<AiExternalTimeoutException>(() => client.SendAsync(request));
+	}
+
+	[Fact]
+	public void Registration_allowlist_is_snapshotted()
+	{
+		var operations = new List<string> { "read" };
+		var registration = AiTestData.ExternalRegistration() with { AllowedOperations = operations };
+		var registry = new ExternalApiConnectionRegistry();
+		registry.Register(registration, new FakeExternalApiAdapter());
+
+		operations.Add("write");
+
+		Assert.Throws<AiExternalOperationNotAllowedException>(() =>
+			registry.Resolve("external-test", "write", out _));
+		var resolved = registry.Resolve("external-test", "read", out _);
+		Assert.Equal(1, resolved.AllowedOperations.Count);
 	}
 
 	private static (ExternalApiClient Client, FakeExternalApiAdapter Adapter) CreateClient(

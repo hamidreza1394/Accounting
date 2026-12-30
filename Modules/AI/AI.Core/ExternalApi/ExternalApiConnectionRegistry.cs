@@ -1,3 +1,4 @@
+using Faranou.Modules.AI.Core.Abstractions;
 using Faranou.Modules.AI.Core.Errors;
 
 namespace Faranou.Modules.AI.Core.ExternalApi;
@@ -24,7 +25,7 @@ public sealed class ExternalApiConnectionRegistry : IExternalApiConnectionRegist
 			{
 				throw new AiExternalRequestInvalidException();
 			}
-			_connections.Add(registration.ConnectionId, new RegisteredConnection(registration, adapter));
+			_connections.Add(registration.ConnectionId, new RegisteredConnection(Snapshot(registration), adapter));
 		}
 	}
 
@@ -63,6 +64,20 @@ public sealed class ExternalApiConnectionRegistry : IExternalApiConnectionRegist
 			return registered.Registration;
 		}
 	}
+
+	private static ExternalApiConnectionRegistration Snapshot(ExternalApiConnectionRegistration registration) => new()
+	{
+		ConnectionId = registration.ConnectionId,
+		ApiVersion = registration.ApiVersion,
+		AllowedOperations = AiContractSnapshot.List(registration.AllowedOperations),
+		RequestFields = AiContractSnapshot.Fields(registration.RequestFields),
+		ResponseFields = AiContractSnapshot.Fields(registration.ResponseFields),
+		RequiredPermissions = AiContractSnapshot.List(registration.RequiredPermissions),
+		Scope = registration.Scope,
+		SideEffect = registration.SideEffect,
+		Timeout = registration.Timeout,
+		Enabled = registration.Enabled,
+	};
 
 	private sealed record RegisteredConnection(
 		ExternalApiConnectionRegistration Registration,

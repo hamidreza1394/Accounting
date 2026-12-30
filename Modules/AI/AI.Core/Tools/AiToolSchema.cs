@@ -30,33 +30,43 @@ public static class AiToolSchema
 					writer.WriteString("format", "date-time");
 				}
 
-				foreach (var rule in field.Rules ?? Array.Empty<AiFieldRule>())
+				var rules = field.Rules ?? Array.Empty<AiFieldRule>();
+				if (rules.Count > 0)
 				{
-					if (rule.MinLength is not null)
+					// Keep each rule in its own schema. This preserves repeated constraints without
+					// emitting duplicate JSON keywords that a provider might overwrite.
+					writer.WriteStartArray("allOf");
+					foreach (var rule in rules)
 					{
-						writer.WriteNumber("minLength", rule.MinLength.Value);
-					}
-					if (rule.MaxLength is not null)
-					{
-						writer.WriteNumber("maxLength", rule.MaxLength.Value);
-					}
-					if (rule.Minimum is not null)
-					{
-						writer.WriteNumber("minimum", rule.Minimum.Value);
-					}
-					if (rule.Maximum is not null)
-					{
-						writer.WriteNumber("maximum", rule.Maximum.Value);
-					}
-					if (rule.AllowedValues is not null)
-					{
-						writer.WriteStartArray("enum");
-						foreach (var allowed in rule.AllowedValues)
+						writer.WriteStartObject();
+						if (rule.MinLength is not null)
 						{
-							writer.WriteStringValue(allowed);
+							writer.WriteNumber("minLength", rule.MinLength.Value);
 						}
-						writer.WriteEndArray();
+						if (rule.MaxLength is not null)
+						{
+							writer.WriteNumber("maxLength", rule.MaxLength.Value);
+						}
+						if (rule.Minimum is not null)
+						{
+							writer.WriteNumber("minimum", rule.Minimum.Value);
+						}
+						if (rule.Maximum is not null)
+						{
+							writer.WriteNumber("maximum", rule.Maximum.Value);
+						}
+						if (rule.AllowedValues is not null)
+						{
+							writer.WriteStartArray("enum");
+							foreach (var allowed in rule.AllowedValues)
+							{
+								writer.WriteStringValue(allowed);
+							}
+							writer.WriteEndArray();
+						}
+						writer.WriteEndObject();
 					}
+					writer.WriteEndArray();
 				}
 				writer.WriteEndObject();
 			}

@@ -86,6 +86,29 @@ public sealed class AiEngineTests
 	}
 
 	[Fact]
+	public async Task Provider_exception_is_normalized_to_a_typed_failure()
+	{
+		var provider = new FakeAiProvider(handler: (_, _) => Task.FromException<AiProviderResponse>(
+			new InvalidOperationException("provider failure")));
+		var engine = CreateEngine(provider);
+
+		await Assert.ThrowsAsync<AiProviderCallFailedException>(() => engine.SendAsync(AiTestData.EngineRequest()));
+	}
+
+	[Fact]
+	public async Task Tool_call_identifier_must_satisfy_the_executor_contract()
+	{
+		var provider = new FakeAiProvider(handler: (request, _) => Task.FromResult(
+			new AiProviderResponse("fake", "fake-model", null,
+				[AiTestData.ToolCall() with { CallId = "call 1" }], AiFinishReason.ToolCalls, null,
+				request.CorrelationId)));
+		var engine = CreateEngine(provider, includeTool: true);
+
+		await Assert.ThrowsAsync<AiProviderResponseInvalidException>(() =>
+			engine.SendAsync(AiTestData.EngineRequest(includeTools: true)));
+	}
+
+	[Fact]
 	public void Normalized_errors_do_not_copy_exception_or_provider_secrets()
 	{
 		var error = AiErrorNormalizer.Normalize(new InvalidOperationException(

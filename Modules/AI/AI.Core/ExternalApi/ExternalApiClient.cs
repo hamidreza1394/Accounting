@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Faranou.Modules.AI.Core.Abstractions;
 using Faranou.Modules.AI.Core.Errors;
 using Faranou.Modules.AI.Core.Host;
 using Faranou.Modules.AI.Core.Tools;
@@ -42,13 +43,18 @@ public sealed class ExternalApiClient : IExternalApiClient
 
 		cancellationToken.ThrowIfCancellationRequested();
 		var context = await HostConnectorGuard.ResolveContextAsync(_hostConnector, cancellationToken).ConfigureAwait(false);
+		if ((registration.Scope & AiToolScope.FiscalPeriod) != 0 && context.FiscalPeriodId is null)
+		{
+			throw new AiHostContextUnavailableException();
+		}
 		var authorized = await HostConnectorGuard.AuthorizeAsync(_hostConnector,
 			new AiToolAuthorizationRequest(
 				context,
 				registration.ConnectionId,
 				registration.ApiVersion,
 				registration.RequiredPermissions,
-				registration.SideEffect),
+				registration.SideEffect,
+				registration.Scope),
 			cancellationToken).ConfigureAwait(false);
 		if (!authorized)
 		{
@@ -63,7 +69,8 @@ public sealed class ExternalApiClient : IExternalApiClient
 		ExternalApiResponse? response = null;
 		try
 		{
-			response = await adapter.SendAsync(request with { Timeout = timeout }, timeoutSource.Token).ConfigureAwait(false);
+			response = await adapter.SendAsync(request with { Timeout = timeout }, timeoutSource.Token)
+				.WaitAsync(timeoutSource.Token).ConfigureAwait(false);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{

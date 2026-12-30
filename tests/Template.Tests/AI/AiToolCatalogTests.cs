@@ -111,4 +111,63 @@ public sealed class AiToolCatalogTests
 
 		await Assert.ThrowsAsync<AiToolExecutionFailedException>(() => catalog.ExecuteAsync(AiTestData.ToolCall()));
 	}
+
+	[Fact]
+	public async Task Fiscal_period_scope_fails_closed_before_authorization()
+	{
+		var host = new FakeHostConnector
+		{
+			Context = AiTestData.Context() with { FiscalPeriodId = null },
+		};
+		var catalog = new AiToolCatalog(host);
+		var executor = new FakeToolExecutor();
+		catalog.Register(AiTestData.ToolEntry() with
+		{
+			Scope = AiToolScope.Company | AiToolScope.FiscalPeriod,
+		}, executor);
+
+		await Assert.ThrowsAsync<AiHostContextUnavailableException>(() =>
+			catalog.ExecuteAsync(AiTestData.ToolCall()));
+		Assert.Empty(host.AuthorizationRequests);
+		Assert.Equal(0, executor.CallCount);
+	}
+
+	[Fact]
+	public async Task Registration_schema_and_permissions_are_snapshotted()
+	{
+		var inputFields = new List<AiFieldDefinition>
+		{
+			new("query", "Query", AiFieldType.String, true),
+		};
+		var permissions = new List<string> { "test.read" };
+		var entry = AiTestData.ToolEntry() with
+		{
+			InputFields = inputFields,
+			RequiredPermissions = permissions,
+		};
+		var host = new FakeHostConnector();
+		var catalog = new AiToolCatalog(host);
+		catalog.Register(entry, new FakeToolExecutor());
+
+		inputFields.Clear();
+		permissions.Clear();
+
+		var definition = Assert.Single(catalog.GetProviderDefinitions());
+		Assert.Contains("query", definition.InputSchemaJson, StringComparison.Ordinal);
+		await catalog.ExecuteAsync(AiTestData.ToolCall());
+		Assert.Contains("test.read", host.AuthorizationRequests[0].RequiredPermissions);
+	}
+
+	[Fact]
+	public async Task Executor_that_ignores_cancellation_cannot_extend_the_timeout()
+	{
+		var entry = AiTestData.ToolEntry() with { Timeout = TimeSpan.FromMilliseconds(30) };
+		var catalog = new AiToolCatalog(new FakeHostConnector(),
+			new AiCoreOptions { ToolTimeout = TimeSpan.FromSeconds(1) });
+		var neverCompletes = new TaskCompletionSource<AiToolResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var executor = new FakeToolExecutor(handler: (_, _, _) => neverCompletes.Task);
+		catalog.Register(entry, executor);
+
+		await Assert.ThrowsAsync<AiToolTimeoutException>(() => catalog.ExecuteAsync(AiTestData.ToolCall()));
+	}
 }
