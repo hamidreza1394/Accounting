@@ -6301,3 +6301,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: طرح و رفتار تب‌های «فرم‌های باز» و تب‌های فرم کالا (D-200)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-workspace-tabs-design.md`.
+
+## 2026-12-30 — طرح کالا: خروجی Excel و چاپ «ارتباط‌ها» و ارزهای کالا (D-201)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-print-extras.md`.

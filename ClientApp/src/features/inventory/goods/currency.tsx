@@ -3,6 +3,23 @@ import { faNumber } from '../model';
 import { combinations } from './variants';
 import { combinationKey, type AttributeOption, type CombinationCurrency, type Currencies, type CurrencyRow, type Option, type Variants } from './api';
 import { LinkCombo } from './LinkCombo';
+import { ReportButtons } from './reportButtons';
+
+/** One line per currency of the item or of a combination that has its own. */
+export function currencyReport(goodsId: string, value: Currencies, items: readonly Option[], titles: ReadonlyMap<string, string>) {
+  const yes = (on: boolean) => (on ? 'بله' : 'خیر');
+  const line = (key: string, combination: string, row: CurrencyRow) => ({
+    id: `${goodsId}:${key}:${row.currencyId}`,
+    cells: [combination, items.find((entry) => entry.id === row.currencyId)?.title ?? '—', yes(row.isDefault), yes(row.isActive), yes(row.warehouse), yes(row.sale)],
+  });
+  return [
+    ...value.rows.map((row) => line('', 'کل کالا', row)),
+    ...(value.perCombination ? value.combinations : []).flatMap((entry) => {
+      const key = combinationKey(entry.combination);
+      return (entry.rows ?? []).map((row) => line(key, titles.get(key) ?? 'ترکیبِ تغییرکرده', row));
+    }),
+  ];
+}
 
 const blank: Currencies = { enabled: false, perCombination: false, rows: [], combinations: [] };
 
@@ -21,6 +38,9 @@ type Props = {
   variants: Variants;
   canSell: boolean;
   stockless: boolean;
+  /** Set for a saved item; only then is there something to report. */
+  goodsId?: string | null;
+  onOpen?: (path: string) => void;
   onNew?: (() => void) | undefined;
   onEdit?: ((id: string) => void) | undefined;
   onReload: () => void;
@@ -102,6 +122,12 @@ export function GoodsCurrencies(props: Props) {
         <input type="checkbox" checked={value.enabled} disabled={readOnly} onChange={(event) => onChange({ ...value, enabled: event.target.checked })} />
         کالا ارزی است
       </label>
+      {props.goodsId && props.onOpen && value.enabled ? (
+        <div className="flex flex-wrap gap-2">
+          <ReportButtons onOpen={props.onOpen} kind="goods-currencies" name="currencies" header={['ترکیب', 'ارز', 'پیش‌فرض', 'فعال', 'انبار', 'فروش']}
+            rows={currencyReport(props.goodsId, value, items, new Map(all.map((combo) => [combo.key, combo.title])))} />
+        </div>
+      ) : null}
       {!value.enabled ? <div className="empty">برای تعریف ارز، «کالا ارزی است» را روشن کنید.</div> : (
         <>
           {all.length > 0 ? (

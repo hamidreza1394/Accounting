@@ -28,6 +28,8 @@ public static class PrintTemplateEndpoints
 		Map("units", StorageCenterEndpoints.UnitViewPermission, StorageCenterEndpoints.UnitEditPermission);
 		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, StorageCenterEndpoints.TaxIdEditPermission);
 		Map("goods", StorageCenterEndpoints.GoodsViewPermission, StorageCenterEndpoints.GoodsEditPermission);
+		Map("goods-relations", StorageCenterEndpoints.GoodsViewPermission, StorageCenterEndpoints.GoodsEditPermission);
+		Map("goods-currencies", StorageCenterEndpoints.GoodsViewPermission, StorageCenterEndpoints.GoodsEditPermission);
 		Map("attributes", StorageCenterEndpoints.AttributeViewPermission, StorageCenterEndpoints.AttributeEditPermission);
 		return api;
 

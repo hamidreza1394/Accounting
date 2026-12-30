@@ -794,6 +794,11 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
             var response = await client.GetAsync($"{GoodsRoute}/{screen}", Token);
             Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         }
+        foreach (var report in new[] { "goods-relations", "goods-currencies" })
+        {
+            var response = await client.GetAsync($"/api/v1/inventory/{report}/print-templates", Token);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        }
         var third = Guid.NewGuid();
         Assert.Equal("01-0002", One(await CreateAsync(client, Item(data, "کیف پارچه‌ای", third)), third)
             .GetProperty("code").GetString());

@@ -8,6 +8,7 @@ import { warehousesPrint } from './warehouse/print';
 import { unitsPrint } from './unit/print';
 import { taxIdsPrint } from './taxid/print';
 import { goodsPrint } from './goods/print';
+import { currenciesPrint, relationsPrint } from './goods/reportPrint';
 import { attributesPrint } from './attribute/print';
 
 const LazyInventorySettingsPage = lazy(() =>
@@ -292,13 +293,13 @@ function TaxIdPrintRoute() {
   );
 }
 
-function GoodsPrintRoute() {
+function GoodsPrintRoute({ profile = goodsPrint }: { profile?: typeof goodsPrint }) {
   const data = useContext(AppRouteDataContext);
   const { contextKey, onUnauthenticated } = useGoodsRoute();
   return (
     <LazyPrintDesigner
-      key={contextKey}
-      profile={goodsPrint}
+      key={`${contextKey}:${profile.kind}`}
+      profile={profile}
       companyId={data!.context.company.id}
       canEdit={can(data!.access, 'inventory.goods.edit', data!.context.company.id)}
       companyName={data!.context.company.name}
@@ -309,6 +310,9 @@ function GoodsPrintRoute() {
     />
   );
 }
+
+const GoodsRelationsPrintRoute = () => <GoodsPrintRoute profile={relationsPrint} />;
+const GoodsCurrenciesPrintRoute = () => <GoodsPrintRoute profile={currenciesPrint} />;
 
 /** The center form can also create a warehouse, which needs the warehouse permission. */
 function useCanAddWarehouse() {
@@ -410,6 +414,8 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/goods/tree', element: GoodsTreeRoute, title: 'درخت کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/import', element: GoodsImportRoute, title: 'دریافت کالا از Excel', permission: 'inventory.goods.create' },
   { path: '/inventory/goods/print', element: GoodsPrintRoute, title: 'طراحی چاپ کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/relations-print', element: GoodsRelationsPrintRoute, title: 'چاپ ارتباط‌های کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/currencies-print', element: GoodsCurrenciesPrintRoute, title: 'چاپ ارزهای کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/:goodsId', element: GoodsItemRoute, title: 'کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/tax-ids', element: TaxIdsRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/tax-ids/new', element: NewTaxIdRoute, title: 'شناسه مالیاتی جدید', permission: 'inventory.tax-ids.create' },

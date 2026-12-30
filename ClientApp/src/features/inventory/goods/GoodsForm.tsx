@@ -683,7 +683,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           ) : tab === 'relations' ? (
             record ? <Relations item={record} data={data} lookups={lookups} onOpen={openInNewTab} /> : null
           ) : tab === 'currency' ? (
-            <GoodsCurrencies value={draft.stock.currency} onChange={(currency) => changeStock({ currency })} readOnly={readOnly}
+            <GoodsCurrencies goodsId={stored} onOpen={openInNewTab} value={draft.stock.currency} onChange={(currency) => changeStock({ currency })} readOnly={readOnly}
               items={lookupItems('currency')} attributes={data.attributes} variants={draft.variants} canSell={draft.canSell}
               stockless={draft.kind === 'service' || draft.isNonStock}
               onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'currency', id: null }) : undefined}

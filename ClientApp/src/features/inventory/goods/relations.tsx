@@ -1,17 +1,14 @@
 import { useState } from 'react';
+import { ReportButtons } from './reportButtons';
 import { faNumber } from '../model';
 import type { Goods, GoodsData, Lookup } from './api';
 
+export const relationRowId = (goodsId: string, kind: string, linkId: string) => `${goodsId}:${kind}:${linkId}`;
+
 type Link = { id: string; title: string; note?: string; to?: string };
 
-/** Every record this item is linked to, from both sides; a link opens the other record in a new tab. */
-export function Relations({ item, data, lookups, onOpen }: {
-  item: Goods;
-  data: GoodsData;
-  lookups: readonly Lookup[];
-  onOpen: (path: string) => void;
-}) {
-  const [query, setQuery] = useState('');
+/** The links of one item, from both sides, by the kind of link. */
+export function relationCards(item: Goods, data: GoodsData, lookups: readonly Lookup[]): [string, Link[]][] {
   const { stock } = item;
   const titleOf = (list: readonly { id: string; title: string }[], id: string) => list.find((entry) => entry.id === id)?.title ?? '—';
   const goods = (entry: Goods, note = ''): Link => ({ id: entry.id, title: entry.title, note, to: `/inventory/goods/${entry.id}` });
@@ -42,11 +39,28 @@ export function Relations({ item, data, lookups, onOpen }: {
       id: row.currencyId, title: titleOf(lookups, row.currencyId), ...(row.isDefault ? { note: 'پیش‌فرض' } : {}),
     }))],
   ];
+  return cards;
+}
+
+/** Every record this item is linked to, from both sides; a link opens the other record in a new tab. */
+export function Relations({ item, data, lookups, onOpen }: {
+  item: Goods;
+  data: GoodsData;
+  lookups: readonly Lookup[];
+  onOpen: (path: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const cards = relationCards(item, data, lookups);
   const wanted = query.trim();
 
   return (
     <div className="flex flex-col gap-3">
-      <input className="in max-w-sm" aria-label="جستجو در ارتباط‌ها" placeholder="جستجو در ارتباط‌ها…" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="in max-w-sm" aria-label="جستجو در ارتباط‌ها" placeholder="جستجو در ارتباط‌ها…" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <ReportButtons onOpen={onOpen} kind="goods-relations" name={`relations-${item.code}`} header={['نوع ارتباط', 'مورد مرتبط', 'توضیح']}
+          rows={cards.flatMap(([title, links]) => links.filter((link) => !wanted || `${title} ${link.title} ${link.note ?? ''}`.includes(wanted))
+            .map((link) => ({ id: relationRowId(item.id, title, link.id), cells: [title, link.title, link.note ?? ''] })))} />
+      </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {cards.map(([title, links]) => {
           const shown = links.filter((link) => !wanted || `${title} ${link.title} ${link.note ?? ''}`.includes(wanted));
