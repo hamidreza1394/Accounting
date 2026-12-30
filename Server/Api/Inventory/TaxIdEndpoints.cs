@@ -417,8 +417,11 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// An identifier belongs to the company, so an item of any period keeps it from being deleted.
+		// A combination's own identifier is inside the stock details of its item.
+		var inStock = taxId.ToString();
 		if (await database.InventoryGoodsItems.AnyAsync(
-			x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.TaxId == taxId && !x.IsRemoved,
+			x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && !x.IsRemoved
+				&& (x.TaxId == taxId || x.Stock.Contains(inStock)),
 			cancellationToken))
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_tax_id_in_use", "این شناسه به کالا وصل است و حذف نمی‌شود.");

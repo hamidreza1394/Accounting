@@ -567,6 +567,26 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task ACombinationTaxIdMustExist()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای مالیاتی", id));
+        var body = Item(data, "کالای مالیاتی", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        body["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            combinationTaxes = new { enabled = true, rows = new[] { new { combination = new[] { Guid.NewGuid() }, taxId = Guid.NewGuid() } } },
+        });
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task AnExcelFileCreatesAllItsItemsOrNone()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

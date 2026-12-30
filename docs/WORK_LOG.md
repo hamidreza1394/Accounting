@@ -6285,3 +6285,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: توقف فروش کالا (D-196)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-sale-stop.md`.
+
+## 2026-12-30 — طرح کالا: شناسهٔ مالیاتی برای هر ترکیب ویژگی و خلاصهٔ مالیاتی کالا (D-197)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-tax.md`.

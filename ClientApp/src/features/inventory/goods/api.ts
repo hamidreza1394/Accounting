@@ -60,7 +60,7 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null;
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null; combinationTaxes: CombinationTaxes | null;
 };
 /** An empty date lasts until it is lifted by hand; no combinations means the whole item. */
 export type SaleStop = { on: boolean; reason: string; until: string; combinations: string[][] };
@@ -122,7 +122,12 @@ export type GoodsData = {
   attributes: AttributeOption[];
   warehouses: WarehouseOption[];
   centers: Option[];
+  taxDetails: TaxDetail[];
 };
+/** `kind` is the server's number, the position in the tax identifier kinds; dates are ISO or empty. */
+export type TaxDetail = { id: string; vatRate: number; kind: number; effectiveOn: string; expiresOn: string };
+/** Switched off, the item's identifier counts for every combination. */
+export type CombinationTaxes = { enabled: boolean; rows: { combination: string[]; taxId: string }[] };
 export type GoodsGroup = {
   id: string;
   parentId: string | null;
@@ -293,6 +298,7 @@ function parseStock(value: unknown): Stock {
     }),
     currency: body['currency'] ? parseCurrencies(record(body['currency'])) : null,
     saleStop: body['saleStop'] ? parseSaleStop(record(body['saleStop'])) : null,
+    combinationTaxes: body['combinationTaxes'] ? parseCombinationTaxes(record(body['combinationTaxes'])) : null,
     formulas: list(body['formulas'] ?? []).map((entry) => {
       const row = record(entry);
       return {
@@ -376,6 +382,10 @@ function parseData(value: unknown): GoodsData {
     attributes: list(body['attributes']).map(parseAttribute),
     warehouses: list(body['warehouses']).map((entry) => ({ ...parseOption(entry), center: text(record(entry)['center']) })),
     centers: list(body['centers'] ?? []).map(parseOption),
+    taxDetails: list(body['taxDetails'] ?? []).map((entry) => {
+      const row = record(entry);
+      return { id: text(row['id']), vatRate: count(row['vatRate']), kind: count(row['kind']), effectiveOn: link(row['effectiveOn'] ?? null), expiresOn: link(row['expiresOn'] ?? null) };
+    }),
   };
 }
 
@@ -450,8 +460,9 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop, combinationTaxes }: Stock) {
   return {
+    combinationTaxes,
     currency,
     saleStop: saleStop ? { ...saleStop, until: saleStop.until || null } : null,
     formulas: formulas.map((formula) => ({
@@ -635,3 +646,13 @@ function parseSaleStop(body: Record<string, unknown>): SaleStop {
 
 /** A stop whose last day has passed no longer applies. `today` is an ISO date. */
 export const saleStopped = (stop: SaleStop | null, today: string) => Boolean(stop?.on && (!stop.until || stop.until >= today));
+
+function parseCombinationTaxes(body: Record<string, unknown>): CombinationTaxes {
+  return {
+    enabled: flag(body['enabled']),
+    rows: list(body['rows']).map((entry) => {
+      const row = record(entry);
+      return { combination: list(row['combination']).map(text), taxId: text(row['taxId']) };
+    }),
+  };
+}

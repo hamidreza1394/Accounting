@@ -42,6 +42,7 @@ public static partial class StorageCenterEndpoints
 				Notes = sent.Notes ?? before.Notes,
 				Formulas = sent.Formulas ?? before.Formulas,
 				Currency = sent.Currency ?? before.Currency,
+				CombinationTaxes = sent.CombinationTaxes ?? before.CombinationTaxes,
 				// Sent switched off, the stop is lifted and nothing of it is kept.
 				SaleStop = sent.SaleStop is null ? before.SaleStop : sent.SaleStop.On ? sent.SaleStop : null,
 			};
@@ -116,6 +117,15 @@ public static partial class StorageCenterEndpoints
 			cancellationToken) != currencies.Count)
 		{
 			return GoodsRule("inventory_goods_link_inactive", "ارز پیدا نشد یا فعال نیست.");
+		}
+
+		var taxIds = (stock.CombinationTaxes?.Rows ?? []).Select(x => x.TaxId)
+			.Except((before.CombinationTaxes?.Rows ?? []).Select(x => x.TaxId)).Distinct().ToList();
+		if (taxIds.Count > 0 && await TaxIds(database, scope).CountAsync(x =>
+			taxIds.Contains(x.Id) && x.Status == InventoryTaxIdStatus.Active && (x.ExpiresOn == null || x.ExpiresOn >= today),
+			cancellationToken) != taxIds.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "شناسهٔ مالیاتی ترکیب پیدا نشد، فعال نیست یا منقضی شده است.");
 		}
 
 		var centers = (stock.Reorders ?? []).Select(x => x.CenterId)
@@ -219,6 +229,12 @@ public static partial class StorageCenterEndpoints
 			+ (stop.Combinations is { Count: > 0 } chosen
 				? $" (ترکیب‌ها: {string.Join("|", chosen.Select(x => string.Join(",", x.Order())).Order())})"
 				: string.Empty);
+
+	private static string CombinationTaxText(InventoryGoodsCombinationTaxes? taxes, Dictionary<Guid, string> codes) =>
+		taxes is not { Enabled: true }
+			? string.Empty
+			: string.Join("؛ ", taxes.Rows.Select(x => $"{string.Join(",", x.Combination.Order())}: {codes.GetValueOrDefault(x.TaxId, "؟")}")
+				.Order(StringComparer.Ordinal));
 
 	private static string NotesText(InventoryGoodsStock stock) =>
 		string.Join("؛ ", (stock.Notes ?? []).Select(x =>

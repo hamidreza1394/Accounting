@@ -49,6 +49,7 @@ import { Formulas } from './bom';
 import { GoodsCurrencies } from './currency';
 import { Relations } from './relations';
 import { SaleStopCard } from './saleStop';
+import { CombinationTaxIds, TaxSummary } from './tax';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -82,7 +83,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null, combinationTaxes: null },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -676,6 +677,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               onEdit={canEdit ? (id) => setDialog({ kind: 'lookup', of: 'currency', id }) : undefined}
               onReload={() => refresh(false)} />
           ) : tab === 'tax' ? (
+            <div className="flex flex-col gap-3">
+            <TaxSummary taxId={draft.taxId} taxIds={data.taxIds} details={data.taxDetails} />
             <div className="fgrid">
               {field('شناسه مالیاتی', (
                 <LinkCombo label="شناسه مالیاتی" items={data.taxIds} value={draft.taxId} disabled={readOnly} onChange={(taxId) => change({ taxId })}
@@ -683,6 +686,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               ))}
               {input('taxTitle', 'عنوان مالیاتی کالا', 300)}
               {field('زیرگروه مالیاتی', lookupCombo('tax-group', 'taxGroupId'))}
+            </div>
+            <CombinationTaxIds value={draft.stock.combinationTaxes} onChange={(combinationTaxes) => changeStock({ combinationTaxes })}
+              readOnly={readOnly} taxId={draft.taxId} taxIds={data.taxIds} details={data.taxDetails} attributes={data.attributes}
+              variants={draft.variants} onReload={() => refresh(false)} />
             </div>
           ) : (
             main

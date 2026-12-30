@@ -18,7 +18,8 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsNote>? Notes = null,
 	IReadOnlyList<InventoryGoodsFormula>? Formulas = null,
 	InventoryGoodsCurrencies? Currency = null,
-	InventoryGoodsSaleStop? SaleStop = null)
+	InventoryGoodsSaleStop? SaleStop = null,
+	InventoryGoodsCombinationTaxes? CombinationTaxes = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -40,7 +41,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -116,6 +117,13 @@ public sealed record InventoryGoodsStock(
 			|| (stop.Combinations ?? []).Any(x => x is null || x.Count is 0 or > 10)))
 		{
 			return "دلیل توقف فروش را بنویسید (حداکثر ۸۰ نویسه) و ترکیب‌ها را درست انتخاب کنید.";
+		}
+
+		if (CombinationTaxes is { } taxes && (taxes.Rows is null || taxes.Rows.Count > InventoryGoodsVariants.MaxCombinations
+			|| taxes.Rows.Any(x => x?.Combination is null || x.Combination.Count is 0 or > 10)
+			|| taxes.Rows.Select(x => string.Join(',', x.Combination.Order())).Distinct().Count() != taxes.Rows.Count))
+		{
+			return "شناسهٔ مالیاتی ترکیب‌ها درست ارسال نشده است.";
 		}
 
 		if (Currency?.Invalid() is { } currencyError)
@@ -301,6 +309,12 @@ public sealed record InventoryGoodsSaleStop(
 {
 	public const int MaxReason = 80;
 }
+
+/// <summary>A tax identifier of its own for one combination; the others use the item's.</summary>
+public sealed record InventoryGoodsCombinationTax(IReadOnlyList<Guid> Combination, Guid TaxId);
+
+/// <summary>Switched off, the rows are kept and the item's identifier counts for every combination.</summary>
+public sealed record InventoryGoodsCombinationTaxes(bool Enabled, IReadOnlyList<InventoryGoodsCombinationTax> Rows);
 
 /// <summary>One currency of the item or of one combination of it.</summary>
 public sealed record InventoryGoodsCurrency(Guid CurrencyId, bool IsDefault, bool IsActive, bool Warehouse, bool Sale);

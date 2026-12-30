@@ -215,7 +215,8 @@ public static partial class StorageCenterEndpoints
 				x.Id, $"{x.Code} - {x.Title}", x.Status == InventoryTaxIdStatus.Active)).ToList(),
 			await GoodsAttributesAsync(database, scope, cancellationToken),
 			await GoodsWarehousesAsync(database, scope, cancellationToken),
-			await GoodsCentersAsync(database, scope, cancellationToken));
+			await GoodsCentersAsync(database, scope, cancellationToken),
+			taxes.Select(x => new GoodsTaxDetail(x.Id, x.VatRate, (int)x.Kind, x.EffectiveOn, x.ExpiresOn)).ToList());
 	}
 
 	private static async Task<IResult> GoodsListAsync(
@@ -533,8 +534,10 @@ public static partial class StorageCenterEndpoints
 		var lookups = (await GoodsLookups(database, scope).AsNoTracking().ToListAsync(cancellationToken))
 			.Concat(database.InventoryGoodsLookups.Local)
 			.DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Title);
+		var combinationTaxes = (InventoryGoodsStock.Parse(after.Stock).CombinationTaxes?.Rows ?? [])
+			.Concat(InventoryGoodsStock.Parse(before?.Stock).CombinationTaxes?.Rows ?? []).Select(x => x.TaxId).ToList();
 		var taxes = await TaxIds(database, scope).AsNoTracking()
-			.Where(x => x.Id == after.TaxId || (before != null && x.Id == before.TaxId))
+			.Where(x => x.Id == after.TaxId || (before != null && x.Id == before.TaxId) || combinationTaxes.Contains(x.Id))
 			.ToDictionaryAsync(x => x.Id, x => x.Code, cancellationToken);
 
 		static string Text(decimal? value) =>
@@ -605,6 +608,7 @@ public static partial class StorageCenterEndpoints
 			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("شناسهٔ مالیاتی ترکیب‌ها", x => CombinationTaxText(InventoryGoodsStock.Parse(x.Stock).CombinationTaxes, taxes)),
 			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
@@ -864,7 +868,9 @@ public sealed record GoodsListResponse(
 	Guid PeriodId, bool AllowsWrites, bool SettingsSaved, bool SerialEnabled, bool ManualCodeAllowed,
 	IReadOnlyList<GoodsRow> Items, IReadOnlyList<GoodsOption> Units, IReadOnlyList<GoodsOption> TaxIds,
 	IReadOnlyList<GoodsAttributeOption> Attributes, IReadOnlyList<GoodsWarehouseOption> Warehouses,
-	IReadOnlyList<GoodsOption> Centers);
+	IReadOnlyList<GoodsOption> Centers, IReadOnlyList<GoodsTaxDetail> TaxDetails);
+
+public sealed record GoodsTaxDetail(Guid Id, decimal VatRate, int Kind, DateOnly? EffectiveOn, DateOnly? ExpiresOn);
 public sealed record GoodsWarehouseOption(Guid Id, string Title, bool IsActive, string Center);
 
 /// <summary>An attribute of the period's coding settings; every id here is the stable key.</summary>
