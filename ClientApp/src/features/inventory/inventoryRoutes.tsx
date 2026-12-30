@@ -3,7 +3,7 @@ import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import { useParams, type Route } from '@/lib/router';
 import { centersPrint } from './storage/centersPrint';
-import { scopePrintRequests } from './storage/printModel';
+import { scopePrintRequests } from '../print/printModel';
 import { warehousesPrint } from './warehouse/print';
 import { unitsPrint } from './unit/print';
 
@@ -37,7 +37,7 @@ const LazyWarehousesPage = lazy(() => import('./warehouse/WarehousesPage').then(
 const LazyWarehouseForm = lazy(() => import('./warehouse/WarehouseForm').then((module) => ({ default: module.WarehouseForm })));
 const LazyUnitsPage = lazy(() => import('./unit/UnitsPage').then((module) => ({ default: module.UnitsPage })));
 const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ default: module.UnitForm })));
-const LazyPrintDesigner = lazy(() => import('./storage/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
+const LazyPrintDesigner = lazy(() => import('../print/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
 function useStorageRoute() {

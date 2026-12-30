@@ -8,7 +8,8 @@ import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
 import { fa, statusChoices } from './formModel';
 import { Icon, type IconName } from './icons';
-import { ColumnsDrawer, FilterDrawer, PrintDrawer } from './ListDrawers';
+import { ColumnsDrawer, FilterDrawer } from './ListDrawers';
+import { PrintDialog, type PrintChoice } from '../../print/PrintDialog';
 import {
   applyFilters,
   columnDefaultOp,
@@ -25,7 +26,7 @@ import {
   type Condition,
   type Preferences,
 } from './listModel';
-import { requestPrint, type PrintProfile } from './printModel';
+import { requestPrint, type PrintProfile } from '../../print/printModel';
 import { ExtraTool, Toolbar, type ToolAction, type ToolId } from './Toolbar';
 import { shortcutKeys, useShortcuts, withKeys, type ShortcutId } from './shortcuts';
 import './storage.css';
@@ -102,7 +103,7 @@ function changeSummary(before: ReadonlyMap<string, string>, rows: readonly Recor
   return added + changed + removed === 0 ? 'تغییر تازه‌ای نیست.' : `${fa(added)} مورد تازه، ${fa(changed)} تغییریافته، ${fa(removed)} حذف‌شده.`;
 }
 
-type Drawer = 'filter' | 'cols' | 'print' | 'detail' | null;
+type Drawer = 'filter' | 'cols' | 'detail' | null;
 type Ask<R> = { rows: R[]; status: CenterStatus } | null;
 
 export function RecordList<R extends RecordRow>({
@@ -238,6 +239,25 @@ export function RecordList<R extends RecordRow>({
   const openInNewTab = useOpenInNewTab();
   const open = (id: string) => openInNewTab(`${config.route}/${id}`);
   const create = () => openInNewTab(`${config.route}/new`);
+  // «چاپ شناسنامه» of one row opens the same dialog with that row only; the print button offers the list.
+  // The scopes are a snapshot of what the list showed when the dialog opened: the dialog keeps the records
+  // it loaded at that moment, so a reload that lands while it is open must not add ids its records never had.
+  const [printing, setPrinting] = useState<{ layoutId: string | null; rowId: string | null; listIds: string[]; listRecordId: string | null; checkedIds: string[] | null } | null>(null);
+  const snapshot = (layoutId: string | null, rowId: string | null) => ({
+    layoutId,
+    rowId,
+    listIds: shown.map((row) => row.id),
+    listRecordId: rowId ?? pickedRow?.id ?? null,
+    checkedIds: rowId === null ? checkedRows.map((row) => row.id) : null,
+  });
+  const openPrint = () => setPrinting(snapshot(null, null));
+  const printScopes: PrintChoice[] = [
+    ...(printing?.rowId ? [{ id: 'one', label: 'همین مورد', ids: [printing.rowId], recordId: printing.rowId }] : []),
+    { id: 'all', label: 'همهٔ فهرست', ids: printing?.listIds ?? [], recordId: printing?.listRecordId ?? null },
+    ...(printing?.checkedIds && printing.checkedIds.length > 0
+      ? [{ id: 'checked', label: 'انتخاب‌شده‌ها', ids: printing.checkedIds, recordId: printing.checkedIds[0]! }]
+      : []),
+  ];
   const toPrint = (layoutId: string | null, recordId: string | null) => {
     requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
     navigate(`${config.route}/print`);
@@ -479,7 +499,7 @@ export function RecordList<R extends RecordRow>({
               {writes && canCreate ? menuItem('کپی', 'copy', () => copy(row)) : null}
               {config.rowActions?.(row, writes).map((action) => menuItem(action.label, action.icon, action.run))}
               {menuItem('خروجی Excel', 'export', () => exportRows([row]))}
-              {menuItem('چاپ شناسنامه', 'print', () => toPrint('card', row.id))}
+              {menuItem('چاپ شناسنامه', 'print', () => setPrinting(snapshot('card', row.id)))}
               {writes && canDeactivate
                 ? statusChoices
                     .filter((choice) => choice.value !== row.source.status)
@@ -540,7 +560,7 @@ export function RecordList<R extends RecordRow>({
     // A single record is deleted on its own tab, where it is in full view; several are confirmed here.
     delete: when(writes && canDelete && targets.length > 0, () => (one ? navigate(`${config.route}/${one.id}?delete`) : setDeleting(targets))),
     copy: when(writes && canCreate && one, () => one && copy(one)),
-    print: { run: () => toggleDrawer('print'), pressed: drawer === 'print' },
+    print: { run: openPrint, pressed: printing !== null },
     stats: { run: () => setShowStats(!showStats), pressed: showStats },
     reload: {
       run: () => {
@@ -913,7 +933,7 @@ export function RecordList<R extends RecordRow>({
       ) : null}
       </div>
 
-      {drawer === 'print' ? <PrintDrawer profile={config.print} storageKey={storageKey} companyId={companyId} onClose={closeDrawer} onPrint={(id) => toPrint(id, pickedRow?.id ?? null)} onDesign={() => toPrint(null, null)} /> : null}
+      {printing ? <PrintDialog profile={config.print} storageKey={storageKey} scopes={printScopes} companyId={companyId} layoutId={printing.layoutId} onClose={() => setPrinting(null)} /> : null}
       {drawer === 'filter' ? (
         <FilterDrawer
           columns={columns}
