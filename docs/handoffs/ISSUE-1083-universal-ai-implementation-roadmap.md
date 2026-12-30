@@ -73,3 +73,10 @@
 - قراردادها باید Connection Registry، Adapterهای نسخه‌دار، Authentication Handler، Request/Response Mapping، Capability Registry، تست اتصال، diagnostics، usage/cost و fallback سیاست‌محور را پوشش دهند.
 - API ناشناخته بدون Adapter/قرارداد و تست معتبر خودکار پشتیبانی‌شده نیست. مقصد شبکه آزاد نیست؛ allowlist، ضد SSRF، TLS، Secret Store، rate limit، timeout و سیاست انتقال داده الزامی‌اند.
 - این ثبت، تصمیم نیازمندی محصول است؛ انتخاب تکنولوژی، ساخت Adapter واقعی، UI مدیریت اتصال و فعال‌سازی Provider هنوز نیازمند طراحی/PR مستقل است.
+
+
+## تثبیت تجربه دوگانه دستیار — 2026-12-30
+- تصمیم مالک درباره دستیار سراسری و دستیار زمینه‌ای داخل فرم صریحاً در بخش 5.1 سند مادر ثبت شد.
+- هر دو تجربه از Core، Orchestration، Context Engine، Tool Catalog، Security Gateway و قرارداد مکالمه مشترک استفاده می‌کنند؛ صفحه اختصاصی فقط فضای تکمیلی تاریخچه و نتایج است.
+- Roadmap فاز 6 اکنون نقطه ورود داخل فرم، diff تغییرات، جلوگیری از نشت Form Context، و تست‌های مجوز/تأیید/Idempotency را به‌عنوان معیار پذیرش دارد.
+- این تغییر مستنداتی است و قابلیت اجرایی ایجاد نمی‌کند.
