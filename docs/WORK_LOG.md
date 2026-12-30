@@ -6317,3 +6317,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: دید معکوس کالاهای مرتبط (D-204)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-related-goods.md`.
+
+## 2026-12-30 — طرح کالا: درخت چندسطحی اجزای کالا (D-205)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-bom-tree.md`.
