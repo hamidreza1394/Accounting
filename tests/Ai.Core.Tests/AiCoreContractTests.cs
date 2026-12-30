@@ -203,6 +203,46 @@ public sealed class AiCoreContractTests
     }
 
     [Fact]
+    public void Form_context_validation_rejects_null_or_blank_list_entries()
+    {
+        var nullAllowedValue = new FormContext(
+            "inventory.product", 1, null, false,
+            [
+                new FormFieldContext(
+                    "unit", "واحد", "choice", true, false, null,
+                    new string[] { null! }, [])
+            ]);
+        var blankValidationRule = new FormContext(
+            "inventory.product", 1, null, false,
+            [
+                new FormFieldContext(
+                    "unit", "واحد", "choice", true, false, null,
+                    ["piece"], [" "])
+            ]);
+
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateFormContext(nullAllowedValue));
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateFormContext(blankValidationRule));
+    }
+
+    [Fact]
+    public void Provider_registry_uses_immutable_capability_snapshot_from_registration()
+    {
+        var capabilities = new HashSet<AiCapability> { AiCapability.TextGeneration };
+        var provider = new FakeProvider("mutable", capabilities);
+        var registry = new AiProviderRegistry([provider]);
+
+        capabilities.Add(AiCapability.SpeechToText);
+
+        Assert.False(registry.TryResolve(
+            "mutable",
+            new HashSet<AiCapability> { AiCapability.SpeechToText },
+            out _));
+        Assert.DoesNotContain(
+            AiCapability.SpeechToText,
+            registry.GetRegisteredProviders().Single().Capabilities);
+    }
+
+    [Fact]
     public void Commit_tool_must_require_explicit_user_confirmation()
     {
         var tool = new AiToolDefinition(
