@@ -1,5 +1,6 @@
 // **************************************************
 using Infrastructure.Middlewares;
+using Infrastructure.AI;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -126,6 +127,7 @@ if (serviceContext)
 }
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddFaranouAiCore(builder.Configuration);
 
 // Automatic local key-protection selection (TPM 2.0 → Windows DPAPI + CNG → ACL/service
 // account): adds the real capability probe, the central selector and the startup diagnostics

@@ -6189,3 +6189,13 @@ origin/main
 - ساخت مرکز از سال قدیمی‌تر دیگر رکورد اصلی انبار را تغییر نمی‌دهد (فقط آخرین سال باز)، با تست.
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
+
+2026-12-30 — تحویل ناقص فاز ۱ هسته مستقل AI (Issue #1084)
+
+- **دامنه:** افزودن `Modules/AI/AI.Core` provider-neutral برای Phase 1 و قرارداد External API Adapter و Form Context طبق Issue [#1084](https://github.com/hamidreza1394/Accounting/issues/1084)، مستقل از PR #1081.
+- **اجرا شده در کد:** `IAiProvider` و قراردادهای request/response، registry/resolution، engine، `IHostConnector` و `AiHostContext`، typed Tool Catalog/Executor، `IExternalApiClient` و allowlist operation، form metadata/read-only، Options validation، deterministic fakeها و contract/negative/security tests.
+- **امنیت:** Tenant/Company/FiscalPeriod/User/permissions فقط از Host معتبر سمت سرور می‌آیند؛ هیچ URL دلخواه/HTTP آزاد/Provider SDK/real call/Migration/UI/financial write اضافه نشده است. Credential فقط reference به User Secrets/Secret Store/Environment و errors/logs sanitized طراحی شده‌اند.
+- **آزمون‌های نوشته‌شده ولی اجرا نشده:** registration/resolution، malformed response، unsupported capability، timeout/cancellation، host authorization، form/field validation و SSRF policy. `dotnet restore/build/test` **اجرا نشد**: .NET SDK در sandbox نیست و Microsoft/NuGet hosts مسدودند. Parse tree-sitter روی ۶۷ فایل ۰ syntax error داد؛ این جایگزین compilation یا test نیست.
+- **بررسی‌های ایستا و محلی اجراشده:** tree-sitter روی ۶۷ فایل C# صفر خطای syntax، پارس XML/Solution و `python3 scripts/check_static_assets.py` = PASS، و `git diff --check` پاک بودند. این‌ها جایگزین Build/Test .NET نیستند.
+- **باقی‌مانده:** Build/Test و CI رسمی روی runner .NET 10، Host/provider/external adapter واقعی، DNS/redirect enforcement و flow مالی confirmation.
+- **Git:** Branch `arena/12653b05-accounting`؛ شناسه commit و PR در گزارش تحویل نهایی/description همین PR ثبت می‌شود؛ merge انجام نشده است.

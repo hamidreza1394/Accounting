@@ -1,3 +1,10 @@
+## هسته مستقل AI و قراردادهای فاز ۱ — Issue #1084 — 2026-12-30
+
+- **وضعیت کد:** `Implemented` در شاخه `arena/12653b05-accounting`: قراردادهای provider-neutral، registry/resolution، Host Connector، Tool Catalog/Executor، External API boundary، Form Context، Options و Fake-based contract tests در `Modules/AI/AI.Core` و `tests/Template.Tests/AI` افزوده شده‌اند.
+- **وضعیت تأیید:** `NotVerified` — `dotnet restore`، `dotnet build` و `dotnet test` **اجرا نشده**؛ .NET 10 SDK در sandbox موجود نیست و نصب آن از hosts مسدودشده ممکن نشد. بنابراین این entry گواهی Build/Test یا CI سبز نیست.
+- **مرزها:** هیچ Provider SDK، real external call، UI، endpoint، Migration، table یا مالی write افزوده نشده است. Tenant/Company/Period/User/permissions فقط از Host معتبر resolve می‌شوند و External API فقط connection/operation allowlist دارد.
+- **مستندات:** [AI_INTEGRATION_ENGINE.md](AI_INTEGRATION_ENGINE.md) و [handoff Issue #1084](handoffs/ISSUE-1084-universal-ai-phase1.md).
+
 ## وضعیت پس از ادغام حذف Development License Bypass — 2026-12-19
 
 مبنای این Snapshot: `main@76bc18ca1441b3c2a46c607752f715613d106dd1` (Merge PR #996).
