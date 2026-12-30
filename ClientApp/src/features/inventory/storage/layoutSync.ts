@@ -67,6 +67,8 @@ export function useServerLayout(
   const changed = useRef(false);
   const pending = useRef<{ layout: ColumnLayout; mark: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** The last mark this list itself managed to store. */
+  const stored = useRef<string | null>(null);
   const handlers = useRef({ onLoaded, onFailed, onUnauthenticated });
   handlers.current = { onLoaded, onFailed, onUnauthenticated };
 
@@ -127,8 +129,10 @@ export function useServerLayout(
       changed.current = true;
       const mark = JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] });
       writeUnsent(unsentKey, mark);
-      // What the browser really holds: after a failed write that is still the older mark, cleared by this save.
-      pending.current = { layout, mark: readUnsent(unsentKey) };
+      // After a failed write the browser still holds this list's older mark, which this save then clears.
+      // Another tab's mark is never taken over.
+      if (readUnsent(unsentKey) === mark) stored.current = mark;
+      pending.current = { layout, mark: stored.current };
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, saveDelayMs);
     },
