@@ -346,7 +346,8 @@ public static partial class StorageCenterEndpoints
 			row.ExternalCode = external;
 			row.Note = note;
 			row.IsGroup = group;
-			row.GroupByUser = group && !hasChildren;
+			// A mark the user set earlier stays while the value has children.
+			row.GroupByUser = group && (!hasChildren || row.GroupByUser);
 			return null;
 		}, cancellationToken);
 	}

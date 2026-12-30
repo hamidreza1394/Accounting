@@ -155,6 +155,27 @@ public sealed class InventoryAttributeHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task AGroupMarkedByTheUserSurvivesAnEditAndTheRemovalOfItsLastChild()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await SaveSettingsAsync(client, setup);
+        var list = await ListAsync(client);
+        var tree = Attribute(list, "ساخت").GetProperty("id").GetGuid();
+
+        list = await AddAsync(client, Draft(setup, list, "01", "ایران", tree, isLastLayer: false));
+        var country = Value(list, "ایران").GetProperty("id").GetGuid();
+        list = await AddAsync(client, Draft(setup, list, "001", "تهران", tree, country));
+        var city = Value(list, "تهران").GetProperty("id").GetGuid();
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Values}/{country}",
+            Draft(setup, list, "01", "ایران نو", isLastLayer: false)));
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Values}/{city}/delete",
+            new { periodId = setup.PeriodId, rowVersion = list.GetProperty("rowVersion").GetString() }));
+
+        Assert.True(Value(list, "ایران نو").GetProperty("isGroup").GetBoolean());
+    }
+
+    [Fact]
     public async Task ACodeOrTitleThatBreaksTheStructureIsRefused()
     {
         var setup = await SeedAsync();
@@ -224,6 +245,13 @@ public sealed class InventoryAttributeHttpTests : IClassFixture<ModuleProbeAppli
             new { periodId = setup.PeriodId, rowVersion = fresh.GetProperty("rowVersion").GetString(), settings = changed });
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Contains("inventory_attribute_has_values", await refused.Content.ReadAsStringAsync(Token));
+
+        var removed = JsonNode.Parse(fresh.GetProperty("settings").GetRawText())!;
+        removed["attributes"]!.AsArray().RemoveAt(1);
+        var omitted = await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute,
+            new { periodId = setup.PeriodId, rowVersion = fresh.GetProperty("rowVersion").GetString(), settings = removed });
+        Assert.Equal(HttpStatusCode.Conflict, omitted.StatusCode);
+        Assert.Contains("inventory_attribute_has_values", await omitted.Content.ReadAsStringAsync(Token));
     }
 
     [Fact]
