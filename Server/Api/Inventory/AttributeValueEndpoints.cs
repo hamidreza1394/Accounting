@@ -251,12 +251,13 @@ public static partial class StorageCenterEndpoints
 
 			var (kind, length) = tree ? (levels[depth - 1].Kind, levels[depth - 1].Length) : (attribute.Kind, attribute.Length);
 			var code = InventoryCodingRules.NormalizeCode(request.Code);
-			var fits = code.Length == length && kind switch
+			// An unchanged code stays valid: the settings screen keeps codes shorter than the length.
+			var fits = string.Equals(code, row?.Code, StringComparison.Ordinal) || (code.Length == length && kind switch
 			{
 				InventoryCodeKind.Numeric => code.All(char.IsAsciiDigit),
 				InventoryCodeKind.Alpha => code.All(char.IsAsciiLetter),
 				_ => code.All(char.IsAsciiLetterOrDigit),
-			};
+			});
 			if (!fits)
 			{
 				var kindTitle = kind switch { InventoryCodeKind.Numeric => "رقم", InventoryCodeKind.Alpha => "حرف لاتین", _ => "حرف لاتین یا رقم" };
