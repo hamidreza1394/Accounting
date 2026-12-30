@@ -126,8 +126,9 @@ export function useServerLayout(
     (layout: ColumnLayout) => {
       changed.current = true;
       const mark = JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] });
-      pending.current = { layout, mark };
       writeUnsent(unsentKey, mark);
+      // What the browser really holds: after a failed write that is still the older mark, cleared by this save.
+      pending.current = { layout, mark: readUnsent(unsentKey) };
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, saveDelayMs);
     },
