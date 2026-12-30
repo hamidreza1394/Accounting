@@ -719,7 +719,11 @@ function Designer({
                         className="in"
                         value={fromList ? listGrouping : doc.groupBy}
                         onChange={(event) => {
-                          if (event.target.value === listGrouping) return setDropped(null);
+                          if (event.target.value === listGrouping) {
+                            setPast((p) => [...p, { doc, dropped }].slice(-30));
+                            setFuture([]);
+                            return setDropped(null);
+                          }
                           setDropped(request);
                           commit({ groupBy: event.target.value });
                         }}
