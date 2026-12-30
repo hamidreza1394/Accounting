@@ -40,6 +40,7 @@ public static partial class StorageCenterEndpoints
 				Substitutes = sent.Substitutes ?? before.Substitutes,
 				Reorders = sent.Reorders ?? before.Reorders,
 				Notes = sent.Notes ?? before.Notes,
+				Formulas = sent.Formulas ?? before.Formulas,
 			};
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
@@ -84,6 +85,11 @@ public static partial class StorageCenterEndpoints
 				cancellationToken) != substitutes.Count))
 		{
 			return GoodsRule("inventory_goods_link_inactive", "کالای جایگزین باید کالای فعال دیگری باشد.");
+		}
+
+		if (await UnfitComponentAsync(database, scope, item, before, stock, cancellationToken) is { } unfitComponent)
+		{
+			return unfitComponent;
 		}
 
 		var centers = (stock.Reorders ?? []).Select(x => x.CenterId)
@@ -184,6 +190,59 @@ public static partial class StorageCenterEndpoints
 	private static string NotesText(InventoryGoodsStock stock) =>
 		string.Join("؛ ", (stock.Notes ?? []).Select(x =>
 			$"{x.Title}: {x.Text}" + (x.Pinned ? " (سنجاق)" : string.Empty)));
+
+	/// <summary>
+	/// A component new to the item is another active item that is not made, directly or through others, from this one.
+	/// </summary>
+	private static async Task<IResult?> UnfitComponentAsync(
+		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock before,
+		InventoryGoodsStock stock, CancellationToken cancellationToken)
+	{
+		var added = stock.Components().Except(before.Components()).ToList();
+		if (added.Count == 0)
+		{
+			return null;
+		}
+
+		var cycle = "کالایی که از همین کالا ساخته می‌شود نمی‌تواند جزء آن باشد.";
+		if (added.Contains(item.StableKey))
+		{
+			return GoodsRule("inventory_goods_formula_cycle", cycle);
+		}
+
+		var rows = (await GoodsItemRows(database, scope).Where(x => !x.IsRemoved)
+				.Select(x => new { x.StableKey, x.Status, x.Stock }).ToListAsync(cancellationToken))
+			.ToDictionary(x => x.StableKey);
+		if (added.Any(x => !rows.TryGetValue(x, out var row) || row.Status != InventoryGoodsStatus.Active))
+		{
+			return GoodsRule("inventory_goods_link_inactive", "جزء باید کالای فعالی باشد.");
+		}
+
+		var seen = new HashSet<Guid>();
+		var pending = new Stack<Guid>(added);
+		while (pending.TryPop(out var id))
+		{
+			if (id == item.StableKey)
+			{
+				return GoodsRule("inventory_goods_formula_cycle", cycle);
+			}
+
+			if (seen.Add(id) && rows.TryGetValue(id, out var row))
+			{
+				foreach (var next in InventoryGoodsStock.Parse(row.Stock).Components())
+				{
+					pending.Push(next);
+				}
+			}
+		}
+
+		return null;
+	}
+
+	private static string FormulasText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Formulas ?? []).Select(x =>
+			$"{x.Code} - {x.Title} (مبنا {Number(x.Base)}): " + string.Join("، ", x.Items.Select(item =>
+				$"{titles.GetValueOrDefault(item.GoodsId, "؟")} {Number(item.Quantity)} (ضایعات {Number(item.Waste)})"))));
 
 	private static string Number(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture) ?? "-";
 

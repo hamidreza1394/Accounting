@@ -6259,3 +6259,8 @@ origin/main
 
 - زبانه‌های «کالاهای جایگزین» و «یادداشت‌ها» و بخش سفارش‌گذاری در زبانهٔ «انبار».
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-supply.md`.
+
+## 2026-12-30 — طرح کالا: اجزای کالا (مرحلهٔ ۹، بخش دوم، D-191)
+
+- زبانهٔ «اجزای کالا» با فرمول‌ها، محاسبهٔ مقدار مورد نیاز و کنترل چرخه.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-bom.md`.

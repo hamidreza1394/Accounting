@@ -602,6 +602,7 @@ public static partial class StorageCenterEndpoints
 			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
 			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
+			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.

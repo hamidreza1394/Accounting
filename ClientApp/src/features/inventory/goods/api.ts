@@ -60,8 +60,11 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[];
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[];
 };
+/** An empty unit is the component's main unit. */
+export type Component = { goodsId: string; quantity: string; unitId: string; waste: string };
+export type Formula = { code: string; title: string; base: string; note: string; items: Component[] };
 export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean };
 export const reorderNumbers = [
   ['safety', 'ذخیرهٔ احتیاطی'], ['minimum', 'حداقل موجودی'], ['maximum', 'حداکثر موجودی'], ['point', 'نقطهٔ سفارش'],
@@ -282,6 +285,16 @@ function parseStock(value: unknown): Stock {
       for (const [key] of reorderTexts) row[key] = link(source[key] ?? null);
       return row;
     }),
+    formulas: list(body['formulas'] ?? []).map((entry) => {
+      const row = record(entry);
+      return {
+        code: text(row['code']), title: text(row['title']), base: String(count(row['base'])), note: link(row['note'] ?? null),
+        items: list(row['items']).map((value) => {
+          const part = record(value);
+          return { goodsId: text(part['goodsId']), quantity: String(count(part['quantity'])), unitId: link(part['unitId'] ?? null), waste: measure(part['waste'] ?? null) };
+        }),
+      };
+    }),
     notes: list(body['notes'] ?? []).map((entry) => {
       const row = record(entry);
       return { title: text(row['title']), text: link(row['text'] ?? null), pinned: flag(row['pinned']) };
@@ -429,8 +442,13 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas }: Stock) {
   return {
+    formulas: formulas.map((formula) => ({
+      ...formula,
+      base: numberOrNull(formula.base) ?? 0,
+      items: formula.items.map((row) => ({ goodsId: row.goodsId, quantity: numberOrNull(row.quantity) ?? 0, unitId: orNull(row.unitId), waste: numberOrNull(row.waste) })),
+    })),
     substitutes: substitutes.map((row) => ({ ...row, priority: numberOrNull(row.priority) ?? 0, ratio: numberOrNull(row.ratio) ?? 0 })),
     reorders: reorders.map((row) => ({ ...row, ...Object.fromEntries(reorderNumbers.map(([key]) => [key, numberOrNull(row[key])])) })),
     notes,
@@ -448,7 +466,13 @@ function stockBody({ units, warehouses, factors, policy, barcodes, patterns, sub
 }
 
 /** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
-export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes }: Stock): string | null {
+export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes, formulas }: Stock): string | null {
+  if (formulas.some((formula) => !formula.code.trim() || !formula.title.trim())) return 'کد و عنوان هر فرمول اجزا را وارد کنید.';
+  const positive = (value: string) => Number(latinNumber(value)) > 0;
+  if (formulas.some((formula) => !positive(formula.base) || formula.items.some((row) => !row.goodsId || !positive(row.quantity)
+    || (row.waste.trim() !== '' && !(Number(latinNumber(row.waste)) >= 0))))) {
+    return 'در اجزای کالا، مقدار مبنا، کالای هر ردیف و مقدار آن را کامل کنید.';
+  }
   if (substitutes.some((row) => !row.goodsId) || reorders.some((row) => !row.centerId) || notes.some((row) => !row.title.trim())) {
     return 'ردیف‌های ناقصِ کالای جایگزین، سفارش‌گذاری یا یادداشت را کامل یا حذف کنید.';
   }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { componentNeed } from '../goods/bom';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
 import { GoodsPage } from '../goods/GoodsPage';
@@ -20,7 +21,7 @@ const item = {
   ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
   valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
   status: 'active', statusReason: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
@@ -278,6 +279,19 @@ describe('goods stock details', () => {
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent).toMatchObject({ stock: { substitutes: [], notes: [{ title: 'بسته‌بندی', text: '', pinned: true }] } }));
+  });
+
+  it('adds a formula and waits until it is complete', async () => {
+    const calls = stubApi(reads);
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'اجزای کالا' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ فرمول' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('عنوان هر فرمول');
+    expect(calls.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+
+    const formula = { code: '1', title: 'اصلی', base: '2', note: '', items: [] };
+    expect(componentNeed(formula, { goodsId: 'x', quantity: '3', unitId: '', waste: '10' }, '4')).toBe('۶٫۶');
   });
 
   it('keeps an unfinished row from being sent', async () => {

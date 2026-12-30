@@ -45,6 +45,7 @@ import {
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
+import { Formulas } from './bom';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -64,7 +65,7 @@ export type GoodsFormProps = {
 
 type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
-type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'notes' | 'desc';
+type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -78,7 +79,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -499,7 +500,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'bom', label: 'اجزای کالا' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
         <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
@@ -543,6 +544,12 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           <div className="p-3">
             <Substitutes rows={draft.stock.substitutes} onChange={(substitutes) => changeStock({ substitutes })} readOnly={readOnly} items={data.items}
               goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'bom' ? (
+          <div className="p-3">
+            <Formulas rows={draft.stock.formulas} onChange={(formulas) => changeStock({ formulas })} readOnly={readOnly} items={data.items}
+              units={data.units} goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
           </div>
         ) : null}
         {sub === 'notes' ? (

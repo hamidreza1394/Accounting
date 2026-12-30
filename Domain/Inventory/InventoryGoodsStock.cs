@@ -15,7 +15,8 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<Guid>? Patterns = null,
 	IReadOnlyList<InventoryGoodsSubstitute>? Substitutes = null,
 	IReadOnlyList<InventoryGoodsReorder>? Reorders = null,
-	IReadOnlyList<InventoryGoodsNote>? Notes = null)
+	IReadOnlyList<InventoryGoodsNote>? Notes = null,
+	IReadOnlyList<InventoryGoodsFormula>? Formulas = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -24,6 +25,8 @@ public sealed record InventoryGoodsStock(
 	public const int MaxBarcodeLength = 64;
 	public const int MaxSubstitutes = 50;
 	public const int MaxNotes = 100;
+	public const int MaxFormulas = 20;
+	public const int MaxComponents = 100;
 
 	private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -34,7 +37,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) == 0 && Policy is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -105,6 +108,11 @@ public sealed record InventoryGoodsStock(
 			return supplyError;
 		}
 
+		if (FormulasInvalid() is { } formulaError)
+		{
+			return formulaError;
+		}
+
 		if (BarcodesInvalid(mainUnitId) is { } barcodeError)
 		{
 			return barcodeError;
@@ -153,6 +161,44 @@ public sealed record InventoryGoodsStock(
 			? "هر یادداشت عنوان دارد (حداکثر ۱۰۰ نویسه) و متن آن تا ۲۰۰۰ نویسه است."
 			: null;
 	}
+
+	private string? FormulasInvalid()
+	{
+		if (Formulas is not { } formulas)
+		{
+			return null;
+		}
+
+		if (formulas.Count > MaxFormulas || formulas.Any(x => x is null || x.Items is null || x.Items.Count > MaxComponents
+			|| x.Items.Any(item => item is null)))
+		{
+			return "تعداد فرمول‌ها یا اجزا بیش از حد مجاز است.";
+		}
+
+		if (formulas.Any(x => string.IsNullOrWhiteSpace(x.Code) || x.Code.Length > 20
+			|| string.IsNullOrWhiteSpace(x.Title) || x.Title.Length > 100 || x.Note?.Length > 500))
+		{
+			return "کد و عنوان هر فرمول را وارد کنید.";
+		}
+
+		if (formulas.Select(x => x.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count() != formulas.Count)
+		{
+			return "کد فرمول تکراری است.";
+		}
+
+		if (formulas.Any(x => x.Base <= 0 || x.Base > InventoryGoodsItemRules.MaxMeasure
+			|| x.Items.Any(item => item.Quantity <= 0 || item.Quantity > InventoryGoodsItemRules.MaxMeasure || item.Waste is < 0 or > 1000)))
+		{
+			return "مقدار مبنا و مقدار هر جزء بزرگ‌تر از صفر و ضایعات بین ۰ تا ۱۰۰۰ درصد است.";
+		}
+
+		return formulas.Any(x => x.Items.Select(item => item.GoodsId).Distinct().Count() != x.Items.Count)
+			? "هر کالا در یک فرمول یک بار می‌آید."
+			: null;
+	}
+
+	/// <summary>Every item used by any formula.</summary>
+	public IEnumerable<Guid> Components() => (Formulas ?? []).SelectMany(x => x.Items).Select(x => x.GoodsId).Distinct();
 
 	/// <summary>Two barcodes are the same when they differ only in letter case.</summary>
 	private string? BarcodesInvalid(Guid mainUnitId)
@@ -241,3 +287,10 @@ public sealed record InventoryGoodsReorder(
 	string? PreviousCode, string? Note);
 
 public sealed record InventoryGoodsNote(string Title, string? Text, bool Pinned);
+
+/// <summary>One way to make <see cref="Base"/> units of the item from its components.</summary>
+public sealed record InventoryGoodsFormula(
+	string Code, string Title, decimal Base, string? Note, IReadOnlyList<InventoryGoodsComponent> Items);
+
+/// <summary>A null unit is the component's main unit.</summary>
+public sealed record InventoryGoodsComponent(Guid GoodsId, decimal Quantity, Guid? UnitId, decimal? Waste);

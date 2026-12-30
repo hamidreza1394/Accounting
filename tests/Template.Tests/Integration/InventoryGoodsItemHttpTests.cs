@@ -467,6 +467,35 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task AFormulaNeverMakesAnItemFromItself()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        static JsonNode Stock(Guid component) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            formulas = new[] { new { code = "1", title = "اصلی", @base = 1, items = new[] { new { goodsId = component, quantity = 2 } } } },
+        })!;
+        var part = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "پارچه", part));
+        var made = Guid.NewGuid();
+        var item = Item(data, "کیف", made);
+        item["stock"] = Stock(made);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_formula_cycle");
+        item["stock"] = Stock(part);
+        var list = await CreateAsync(client, item);
+        Assert.Equal(part, One(list, made).GetProperty("stock").GetProperty("formulas")[0].GetProperty("items")[0].GetProperty("goodsId").GetGuid());
+
+        var update = Item(data, "پارچه", rowVersion: One(list, part).GetProperty("rowVersion").GetString());
+        update["stock"] = Stock(made);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{part}", update),
+            HttpStatusCode.Conflict, "inventory_goods_formula_cycle");
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
