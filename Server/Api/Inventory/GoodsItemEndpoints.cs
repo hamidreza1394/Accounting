@@ -212,7 +212,8 @@ public static partial class StorageCenterEndpoints
 			taxes.Select(x => new GoodsOption(
 				x.Id, $"{x.Code} - {x.Title}", x.Status == InventoryTaxIdStatus.Active)).ToList(),
 			await GoodsAttributesAsync(database, scope, cancellationToken),
-			await GoodsWarehousesAsync(database, scope, cancellationToken));
+			await GoodsWarehousesAsync(database, scope, cancellationToken),
+			await GoodsCentersAsync(database, scope, cancellationToken));
 	}
 
 	private static async Task<IResult> GoodsListAsync(
@@ -546,6 +547,9 @@ public static partial class StorageCenterEndpoints
 
 		var warehouses = (await GoodsWarehousesAsync(database, scope, cancellationToken)).ToDictionary(x => x.Id, x => x.Title);
 		var factorTitles = attributes.ToDictionary(x => x.Id, x => x.Title);
+		var goodsTitles = await GoodsItemRows(database, scope).Where(x => !x.IsRemoved)
+			.ToDictionaryAsync(x => x.StableKey, x => x.Title, cancellationToken);
+		var centerTitles = (await GoodsCentersAsync(database, scope, cancellationToken)).ToDictionary(x => x.Id, x => x.Title);
 		foreach (var (id, title) in lookups)
 		{
 			factorTitles[id] = title;
@@ -595,6 +599,9 @@ public static partial class StorageCenterEndpoints
 			("سیاست کنترل موجودی", x => PolicyText(InventoryGoodsStock.Parse(x.Stock).Policy)),
 			("بارکدها", x => BarcodesText(InventoryGoodsStock.Parse(x.Stock))),
 			("الگوی بارکد", x => PatternsText(InventoryGoodsStock.Parse(x.Stock), factorTitles)),
+			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
+			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.
@@ -850,7 +857,8 @@ public sealed record GoodsRow(
 public sealed record GoodsListResponse(
 	Guid PeriodId, bool AllowsWrites, bool SettingsSaved, bool SerialEnabled, bool ManualCodeAllowed,
 	IReadOnlyList<GoodsRow> Items, IReadOnlyList<GoodsOption> Units, IReadOnlyList<GoodsOption> TaxIds,
-	IReadOnlyList<GoodsAttributeOption> Attributes, IReadOnlyList<GoodsWarehouseOption> Warehouses);
+	IReadOnlyList<GoodsAttributeOption> Attributes, IReadOnlyList<GoodsWarehouseOption> Warehouses,
+	IReadOnlyList<GoodsOption> Centers);
 public sealed record GoodsWarehouseOption(Guid Id, string Title, bool IsActive, string Center);
 
 /// <summary>An attribute of the period's coding settings; every id here is the stable key.</summary>

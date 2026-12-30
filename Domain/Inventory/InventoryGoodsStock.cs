@@ -12,13 +12,18 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsFactor> Factors,
 	InventoryGoodsPolicy? Policy,
 	IReadOnlyList<InventoryGoodsBarcode>? Barcodes = null,
-	IReadOnlyList<Guid>? Patterns = null)
+	IReadOnlyList<Guid>? Patterns = null,
+	IReadOnlyList<InventoryGoodsSubstitute>? Substitutes = null,
+	IReadOnlyList<InventoryGoodsReorder>? Reorders = null,
+	IReadOnlyList<InventoryGoodsNote>? Notes = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
 	public const int MaxFactors = 20;
 	public const int MaxBarcodes = 500;
 	public const int MaxBarcodeLength = 64;
+	public const int MaxSubstitutes = 50;
+	public const int MaxNotes = 100;
 
 	private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -28,7 +33,8 @@ public sealed record InventoryGoodsStock(
 		string.IsNullOrEmpty(text) ? Empty : JsonSerializer.Deserialize<InventoryGoodsStock>(text, Options)!;
 
 	/// <summary>Empty text for an item that says nothing.</summary>
-	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) == 0 && Policy is null
+	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
+		+ (Notes?.Count ?? 0) == 0 && Policy is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -94,6 +100,11 @@ public sealed record InventoryGoodsStock(
 			return "الگوی بارکد تکراری یا بیش از حد است.";
 		}
 
+		if (SupplyInvalid() is { } supplyError)
+		{
+			return supplyError;
+		}
+
 		if (BarcodesInvalid(mainUnitId) is { } barcodeError)
 		{
 			return barcodeError;
@@ -102,6 +113,44 @@ public sealed record InventoryGoodsStock(
 		return Policy is { } policy && (!Enum.IsDefined(policy.Negative) || !Enum.IsDefined(policy.BelowMinimum)
 			|| !Enum.IsDefined(policy.AboveMaximum) || !Enum.IsDefined(policy.Expired) || !Enum.IsDefined(policy.Level))
 			? "سیاست کنترل موجودی شناخته‌شده نیست."
+			: null;
+	}
+
+	private string? SupplyInvalid()
+	{
+		if (Substitutes is { } substitutes && (substitutes.Count > MaxSubstitutes || substitutes.Any(x => x is null)
+			|| substitutes.Select(x => x.GoodsId).Distinct().Count() != substitutes.Count
+			|| substitutes.Any(x => x.Priority is < 1 or > 999 || x.Ratio <= 0 || x.Ratio > InventoryGoodsItemRules.MaxMeasure)))
+		{
+			return "کالای جایگزین تکراری نیست؛ اولویت ۱ تا ۹۹۹ و نسبت مقداری بزرگ‌تر از صفر است.";
+		}
+
+		if (Reorders is { } reorders)
+		{
+			if (reorders.Count > MaxWarehouses || reorders.Any(x => x is null)
+				|| reorders.Select(x => x.CenterId).Distinct().Count() != reorders.Count)
+			{
+				return "هر مرکز نگهداری یک ردیف سفارش‌گذاری دارد.";
+			}
+
+			if (reorders.Any(x => new[] { x.Safety, x.Minimum, x.Maximum, x.Point, x.EconomicQuantity, x.Orderable, x.MonthlyUse }
+					.Any(value => value is < 0 || value > InventoryGoodsItemRules.MaxMeasure)
+				|| x.LeadDays is < 0 or > 3650
+				|| new[] { x.PlanCode, x.PeakFrom, x.PeakTo, x.PreviousCode }.Any(value => value?.Length > 40)
+				|| x.Note?.Length > 500))
+			{
+				return "مقدارهای سفارش‌گذاری منفی یا بیش از حد مجاز نیست.";
+			}
+
+			if (reorders.Any(x => x.Minimum > x.Maximum))
+			{
+				return "حداقل موجودی از حداکثر موجودی بیشتر است.";
+			}
+		}
+
+		return Notes is { } notes && (notes.Count > MaxNotes || notes.Any(x => x is null
+			|| string.IsNullOrWhiteSpace(x.Title) || x.Title.Length > 100 || x.Text?.Length > 2000))
+			? "هر یادداشت عنوان دارد (حداکثر ۱۰۰ نویسه) و متن آن تا ۲۰۰۰ نویسه است."
 			: null;
 	}
 
@@ -181,3 +230,14 @@ public enum InventoryPolicyLevel
 	Warehouse = 1,
 	Variant = 2,
 }
+
+/// <summary>Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds.</summary>
+public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse);
+
+/// <summary>What a storage center keeps of the item and when it orders more; no document reads it yet.</summary>
+public sealed record InventoryGoodsReorder(
+	Guid CenterId, decimal? Safety, decimal? Minimum, decimal? Maximum, decimal? Point, decimal? EconomicQuantity,
+	decimal? Orderable, int? LeadDays, decimal? MonthlyUse, string? PlanCode, string? PeakFrom, string? PeakTo,
+	string? PreviousCode, string? Note);
+
+public sealed record InventoryGoodsNote(string Title, string? Text, bool Pinned);

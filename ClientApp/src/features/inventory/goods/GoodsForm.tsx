@@ -44,6 +44,7 @@ import {
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { BarcodePatterns } from './patterns';
+import { Notes, Reorders, Substitutes } from './supply';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -63,7 +64,7 @@ export type GoodsFormProps = {
 
 type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
-type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'desc';
+type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -77,7 +78,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -498,7 +499,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
         <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
@@ -536,6 +537,17 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               onStored={(next) => setLoaded({ ...loaded, lookups: next })} onReload={() => refresh(false)} onUnauthenticated={onUnauthenticated} />
             <Barcodes rows={draft.stock.barcodes} onChange={(barcodes) => changeStock({ barcodes })} readOnly={readOnly} units={data.units}
               mainUnitId={draft.unitId} subUnits={draft.stock.units} attributes={data.attributes} variants={draft.variants} />
+          </div>
+        ) : null}
+        {sub === 'subs' ? (
+          <div className="p-3">
+            <Substitutes rows={draft.stock.substitutes} onChange={(substitutes) => changeStock({ substitutes })} readOnly={readOnly} items={data.items}
+              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'notes' ? (
+          <div className="p-3">
+            <Notes rows={draft.stock.notes} onChange={(notes) => changeStock({ notes })} readOnly={readOnly} />
           </div>
         ) : null}
         {sub === 'units' ? (
@@ -622,6 +634,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             <div className="flex flex-col gap-3">
               <GoodsWarehouses rows={draft.stock.warehouses} onChange={(warehouses) => changeStock({ warehouses })} readOnly={readOnly}
                 warehouses={data.warehouses} onOpen={(id) => openInNewTab(id ? `/inventory/warehouses/${id}` : '/inventory/warehouses/new')} onReload={() => refresh(false)} />
+              {draft.kind === 'service' || draft.isNonStock ? null : (
+                <Reorders rows={draft.stock.reorders} onChange={(reorders) => changeStock({ reorders })} readOnly={readOnly} centers={data.centers}
+                  onReload={() => refresh(false)} />
+              )}
               {draft.kind === 'service' || draft.isNonStock ? null : (
                 <PolicySection policy={draft.stock.policy} onChange={(policy) => changeStock({ policy })} readOnly={readOnly}
                   expiry={draft.hasExpiryDate} hasCombinations={draft.variants.attributes.some((entry) => entry.values.length > 0)} />

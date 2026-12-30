@@ -20,7 +20,7 @@ const item = {
   ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
   valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
   status: 'active', statusReason: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
@@ -252,6 +252,32 @@ describe('goods stock details', () => {
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(item_).toMatchObject({ stock: { patterns: [(pattern as { id: string }).id] } }));
+  });
+
+  it('sends a pinned note and keeps an unfinished substitute back', async () => {
+    let sent: unknown;
+    stubApi({
+      ...reads,
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body;
+        return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'کالاهای جایگزین' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ کالای جایگزین' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('ناقص');
+    expect(sent).toBeUndefined();
+
+    await userEvent.click(screen.getByRole('button', { name: 'حذف جایگزین ۱' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'یادداشت‌ها' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ یادداشت' }));
+    await userEvent.type(screen.getByLabelText('عنوان یادداشت ۱'), 'بسته‌بندی');
+    await userEvent.click(screen.getByLabelText('سنجاق'));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent).toMatchObject({ stock: { substitutes: [], notes: [{ title: 'بسته‌بندی', text: '', pinned: true }] } }));
   });
 
   it('keeps an unfinished row from being sent', async () => {

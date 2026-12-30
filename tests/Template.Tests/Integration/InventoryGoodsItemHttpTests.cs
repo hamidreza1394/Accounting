@@ -432,6 +432,41 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task SubstitutesAndNotesAreCheckedAndKept()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var first = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", first));
+        var second = Guid.NewGuid();
+        var item = Item(data, "کوله", second);
+        JsonNode Stock(Guid substitute, decimal ratio, decimal? minimum = null) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            substitutes = new[] { new { goodsId = substitute, priority = 1, ratio, reverse = true } },
+            reorders = minimum is null ? [] : new[] { new { centerId = Guid.NewGuid(), minimum, maximum = 5m } },
+            notes = new[] { new { title = "بسته‌بندی", text = "خشک نگه دارید", pinned = true } },
+        })!;
+
+        item["stock"] = Stock(second, 1);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"] = Stock(first, 0);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(first, 1, minimum: 9);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(first, 1, minimum: 1);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"] = Stock(first, 2);
+        var list = await CreateAsync(client, item);
+        var stock = One(list, second).GetProperty("stock");
+        Assert.Equal(first, stock.GetProperty("substitutes")[0].GetProperty("goodsId").GetGuid());
+        Assert.Equal("بسته‌بندی", stock.GetProperty("notes")[0].GetProperty("title").GetString());
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

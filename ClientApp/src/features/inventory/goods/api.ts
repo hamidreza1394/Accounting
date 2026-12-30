@@ -59,7 +59,19 @@ export type StockFactor = { factorId: string; priority: string; affectsPrice: bo
 export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum: number; expired: number; level: number; checkBackdated: boolean };
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
-export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[] };
+export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[];
+};
+export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean };
+export const reorderNumbers = [
+  ['safety', 'ذخیرهٔ احتیاطی'], ['minimum', 'حداقل موجودی'], ['maximum', 'حداکثر موجودی'], ['point', 'نقطهٔ سفارش'],
+  ['economicQuantity', 'مقدار اقتصادی سفارش'], ['orderable', 'مقدار قابل سفارش'], ['leadDays', 'زمان پیشرو (روز)'], ['monthlyUse', 'متوسط مصرف ماهانه'],
+] as const;
+export const reorderTexts = [
+  ['planCode', 'کد برنامه‌ریزی'], ['peakFrom', 'شروع دورهٔ پرمصرف'], ['peakTo', 'پایان دورهٔ پرمصرف'], ['previousCode', 'کد قبلی'], ['note', 'توضیحات'],
+] as const;
+export type Reorder = { centerId: string } & Record<(typeof reorderNumbers)[number][0] | (typeof reorderTexts)[number][0], string>;
+export type GoodsNote = { title: string; text: string; pinned: boolean };
 export const maxBarcodes = 500;
 /** The same value ids in any order give the same key; empty for the item itself. */
 export const combinationKey = (values: readonly string[] | null) => (values ? [...values].sort().join(',') : '');
@@ -100,6 +112,7 @@ export type GoodsData = {
   taxIds: Option[];
   attributes: AttributeOption[];
   warehouses: WarehouseOption[];
+  centers: Option[];
 };
 export type GoodsGroup = {
   id: string;
@@ -258,6 +271,21 @@ function parseStock(value: unknown): Stock {
       };
     }),
     patterns: list(body['patterns'] ?? []).map(text),
+    substitutes: list(body['substitutes'] ?? []).map((entry) => {
+      const row = record(entry);
+      return { goodsId: text(row['goodsId']), priority: String(count(row['priority'])), ratio: String(count(row['ratio'])), reverse: flag(row['reverse']) };
+    }),
+    reorders: list(body['reorders'] ?? []).map((entry) => {
+      const source = record(entry);
+      const row = { centerId: text(source['centerId']) } as Reorder;
+      for (const [key] of reorderNumbers) row[key] = measure(source[key] ?? null);
+      for (const [key] of reorderTexts) row[key] = link(source[key] ?? null);
+      return row;
+    }),
+    notes: list(body['notes'] ?? []).map((entry) => {
+      const row = record(entry);
+      return { title: text(row['title']), text: link(row['text'] ?? null), pinned: flag(row['pinned']) };
+    }),
     policy: policy && {
       negative: count(policy['negative']),
       belowMinimum: count(policy['belowMinimum']),
@@ -326,6 +354,7 @@ function parseData(value: unknown): GoodsData {
     taxIds: list(body['taxIds']).map(parseOption),
     attributes: list(body['attributes']).map(parseAttribute),
     warehouses: list(body['warehouses']).map((entry) => ({ ...parseOption(entry), center: text(record(entry)['center']) })),
+    centers: list(body['centers'] ?? []).map(parseOption),
   };
 }
 
@@ -400,8 +429,11 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes }: Stock) {
   return {
+    substitutes: substitutes.map((row) => ({ ...row, priority: numberOrNull(row.priority) ?? 0, ratio: numberOrNull(row.ratio) ?? 0 })),
+    reorders: reorders.map((row) => ({ ...row, ...Object.fromEntries(reorderNumbers.map(([key]) => [key, numberOrNull(row[key])])) })),
+    notes,
     patterns: patterns.filter(Boolean),
     barcodes: barcodes.map((row) => ({ ...row, code: barcodeText(row.code), unitId: orNull(row.unitId) })),
     units: units.map((row) => ({
@@ -416,7 +448,22 @@ function stockBody({ units, warehouses, factors, policy, barcodes, patterns }: S
 }
 
 /** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
-export function stockProblem({ units, warehouses, factors, barcodes }: Stock): string | null {
+export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes }: Stock): string | null {
+  if (substitutes.some((row) => !row.goodsId) || reorders.some((row) => !row.centerId) || notes.some((row) => !row.title.trim())) {
+    return 'ردیف‌های ناقصِ کالای جایگزین، سفارش‌گذاری یا یادداشت را کامل یا حذف کنید.';
+  }
+  const numbers = [
+    ...substitutes.flatMap((row) => [row.priority, row.ratio]),
+    ...reorders.flatMap((row) => reorderNumbers.map(([key]) => row[key])),
+  ];
+  if (numbers.some((value) => value.trim() !== '' && !Number.isFinite(Number(latinNumber(value))))) {
+    return 'در جایگزین‌ها و سفارش‌گذاری فقط عدد بنویسید.';
+  }
+  if (substitutes.some((row) => !(Number(latinNumber(row.ratio)) > 0) || !Number.isInteger(Number(latinNumber(row.priority))))) {
+    return 'اولویت جایگزین عدد صحیح و نسبت مقداری بزرگ‌تر از صفر است.';
+  }
+  if (reorders.some((row) => row.leadDays.trim() !== '' && !Number.isInteger(Number(latinNumber(row.leadDays))))) return 'زمان پیشرو عدد صحیح روز است.';
+
   const codes = barcodes.map((row) => barcodeText(row.code));
   if (codes.some((code) => !/^[!#-[\]-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
   if (new Set(codes.map((code) => code.toLowerCase())).size !== codes.length) return 'بارکد در همین کالا تکراری است.';

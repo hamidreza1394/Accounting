@@ -30,10 +30,17 @@ public static partial class StorageCenterEndpoints
 		CancellationToken cancellationToken)
 	{
 		var before = InventoryGoodsStock.Parse(item.Stock);
-		// A sender that says nothing about barcodes or their patterns keeps the stored ones.
+		// A sender that says nothing about one of the lists added later keeps the stored one.
 		var stock = sent is null
 			? before
-			: sent with { Barcodes = sent.Barcodes ?? before.Barcodes, Patterns = sent.Patterns ?? before.Patterns };
+			: sent with
+			{
+				Barcodes = sent.Barcodes ?? before.Barcodes,
+				Patterns = sent.Patterns ?? before.Patterns,
+				Substitutes = sent.Substitutes ?? before.Substitutes,
+				Reorders = sent.Reorders ?? before.Reorders,
+				Notes = sent.Notes ?? before.Notes,
+			};
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
 			return GoodsInvalid(error);
@@ -68,6 +75,24 @@ public static partial class StorageCenterEndpoints
 			cancellationToken) != patterns.Count)
 		{
 			return GoodsRule("inventory_goods_link_inactive", "الگوی بارکد پیدا نشد یا فعال نیست.");
+		}
+
+		var substitutes = (stock.Substitutes ?? []).Select(x => x.GoodsId)
+			.Except((before.Substitutes ?? []).Select(x => x.GoodsId)).ToList();
+		if (substitutes.Count > 0 && (substitutes.Contains(item.StableKey) || await GoodsItemRows(database, scope)
+			.CountAsync(x => substitutes.Contains(x.StableKey) && !x.IsRemoved && x.Status == InventoryGoodsStatus.Active,
+				cancellationToken) != substitutes.Count))
+		{
+			return GoodsRule("inventory_goods_link_inactive", "کالای جایگزین باید کالای فعال دیگری باشد.");
+		}
+
+		var centers = (stock.Reorders ?? []).Select(x => x.CenterId)
+			.Except((before.Reorders ?? []).Select(x => x.CenterId)).ToList();
+		if (centers.Count > 0 && await database.StorageCenters.CountAsync(x =>
+			x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && centers.Contains(x.Id)
+			&& x.Status == StorageCenterStatus.Active, cancellationToken) != centers.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "مرکز نگهداری پیدا نشد یا فعال نیست.");
 		}
 
 		var warehouses = stock.Warehouses.Select(x => x.WarehouseId)
@@ -134,6 +159,31 @@ public static partial class StorageCenterEndpoints
 
 	private static string PatternsText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
 		string.Join("؛ ", (stock.Patterns ?? []).Select(x => titles.GetValueOrDefault(x, "؟")));
+
+	private static async Task<List<GoodsOption>> GoodsCentersAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		(await database.StorageCenters.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
+			.OrderBy(x => x.Code).ToListAsync(cancellationToken))
+		.Select(x => new GoodsOption(x.Id, $"{x.Code} - {x.Name}", x.Status == StorageCenterStatus.Active))
+		.ToList();
+
+	private static string SubstitutesText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Substitutes ?? []).Select(x =>
+			$"{x.Priority}. {titles.GetValueOrDefault(x.GoodsId, "؟")}: نسبت {Number(x.Ratio)}"
+			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty)));
+
+	private static string ReordersText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Reorders ?? []).Select(x =>
+			$"{titles.GetValueOrDefault(x.CenterId, "؟")}: احتیاطی {Number(x.Safety)}، حداقل {Number(x.Minimum)}، "
+			+ $"حداکثر {Number(x.Maximum)}، نقطه سفارش {Number(x.Point)}، اقتصادی {Number(x.EconomicQuantity)}، "
+			+ $"قابل سفارش {Number(x.Orderable)}، پیشرو {x.LeadDays?.ToString(CultureInfo.InvariantCulture) ?? "-"}، "
+			+ $"مصرف {Number(x.MonthlyUse)}، برنامه‌ریزی {x.PlanCode}، پرمصرف {x.PeakFrom} تا {x.PeakTo}، "
+			+ $"کد قبلی {x.PreviousCode}، {x.Note}"));
+
+	private static string NotesText(InventoryGoodsStock stock) =>
+		string.Join("؛ ", (stock.Notes ?? []).Select(x =>
+			$"{x.Title}: {x.Text}" + (x.Pinned ? " (سنجاق)" : string.Empty)));
 
 	private static string Number(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture) ?? "-";
 
