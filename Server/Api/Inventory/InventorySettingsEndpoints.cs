@@ -304,10 +304,11 @@ public static class InventorySettingsEndpoints
 			foreach (var attribute in baseline.Attributes.Where(x => x.IsTree && x.Values.Count > 0))
 			{
 				var submitted = draft.Attributes!.FirstOrDefault(x => x.Id == attribute.Id);
-				if (submitted is not null && !KeepsTree(current.Attributes!.Single(x => x.Id == attribute.Id), submitted))
+				// Leaving the attribute out of an edit would delete its values; a new period loses nothing by it.
+				if (submitted is null ? !create : !KeepsTree(current.Attributes!.Single(x => x.Id == attribute.Id), submitted))
 				{
 					return Problem(StatusCodes.Status409Conflict, "inventory_attribute_has_values",
-						$"برای ویژگی درختی «{attribute.Title}» مقدار تعریف شده است؛ نوع، طول و سطح‌های آن تغییر نمی‌کند.");
+						$"برای ویژگی درختی «{attribute.Title}» مقدار تعریف شده است؛ نوع، طول و سطح‌های آن تغییر نمی‌کند و خود ویژگی حذف نمی‌شود.");
 				}
 			}
 		}
