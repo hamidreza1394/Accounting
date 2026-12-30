@@ -77,6 +77,45 @@ public sealed class AiCoreContractTests
     }
 
     [Fact]
+    public void Host_context_validation_rejects_missing_identity_and_inconsistent_scope()
+    {
+        var permissions = new HashSet<string>(StringComparer.Ordinal) { "inventory.read" };
+
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+            new HostExecutionContext("", "company-1", "period-1", "user-1", permissions)));
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+            new HostExecutionContext("tenant-1", "company-1", "period-1", " ", permissions)));
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+            new HostExecutionContext("tenant-1", null, "period-1", "user-1", permissions)));
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+            new HostExecutionContext("tenant-1", "company-1", null, "user-1", null!)));
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+            new HostExecutionContext("tenant-1", "company-1", null, "user-1",
+                new HashSet<string>(StringComparer.Ordinal) { " " })));
+    }
+
+    [Fact]
+    public async Task Provider_exposes_normalized_typed_failures_and_preserves_cancellation()
+    {
+        var failure = new AiFailure(AiErrorCode.RateLimited, true, "Provider rate limit reached.");
+        var provider = new FakeProvider(
+            "fake",
+            new HashSet<AiCapability> { AiCapability.TextGeneration },
+            failure);
+
+        var exception = await Assert.ThrowsAsync<AiProviderException>(async () =>
+            await provider.GenerateAsync(
+                new AiProviderRequest(
+                    [new AiMessage(AiMessageRole.User, "test")],
+                    new HashSet<AiCapability> { AiCapability.TextGeneration },
+                    "correlation-2")));
+
+        Assert.Equal(failure, exception.Failure);
+        Assert.Equal(AiErrorCode.RateLimited, exception.Failure.Code);
+        Assert.True(exception.Failure.IsRetryable);
+    }
+
+    [Fact]
     public void Form_context_can_describe_current_values_constraints_and_read_only_state()
     {
         var context = new FormContext(
@@ -114,7 +153,8 @@ public sealed class AiCoreContractTests
 
         Assert.Equal("warehouse-sync", adapter.LastOperation?.ConnectionId);
         Assert.Equal("lookup-item", adapter.LastOperation?.OperationId);
-        Assert.Equal("P-100", result.GetProperty("externalCode").GetString());
+        Assert.Equal("P-100", adapter.LastInput.GetProperty("sku").GetString());
+        Assert.Equal("EXT-100", result.GetProperty("externalCode").GetString());
         Assert.DoesNotContain(
             typeof(RegisteredApiOperation).GetProperties(),
             property => property.Name.Contains("Url", StringComparison.OrdinalIgnoreCase) ||
@@ -189,7 +229,8 @@ public sealed class AiCoreContractTests
 
     private sealed class FakeProvider(
         string providerId,
-        IReadOnlySet<AiCapability> capabilities) : IAiProvider
+        IReadOnlySet<AiCapability> capabilities,
+        AiFailure? failure = null) : IAiProvider
     {
         public CancellationToken LastCancellationToken { get; private set; }
 
@@ -202,6 +243,9 @@ public sealed class AiCoreContractTests
         {
             LastCancellationToken = cancellationToken;
             cancellationToken.ThrowIfCancellationRequested();
+            if (failure is not null)
+                throw new AiProviderException(failure);
+
             return ValueTask.FromResult(new AiProviderResponse("fake-response"));
         }
     }
@@ -219,6 +263,7 @@ public sealed class AiCoreContractTests
     private sealed class FakeRegisteredApiAdapter : IRegisteredApiAdapter
     {
         public RegisteredApiOperation? LastOperation { get; private set; }
+        public JsonElement LastInput { get; private set; }
 
         public ValueTask<JsonElement> ExecuteAsync(
             RegisteredApiOperation operation,
@@ -227,6 +272,7 @@ public sealed class AiCoreContractTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             LastOperation = operation;
+            LastInput = input.Clone();
             using var response = JsonDocument.Parse("""{"externalCode":"EXT-100"}""");
             return ValueTask.FromResult(response.RootElement.Clone());
         }
