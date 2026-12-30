@@ -241,7 +241,7 @@ public sealed class InventoryGoodsGroupHttpTests : IClassFixture<ModuleProbeAppl
 
         // Digits would still fit a wider kind; the layer is locked all the same.
         settings["layers"]![0]!["length"] = 2;
-        settings["layers"]![0]!["kind"] = "alphaNumeric";
+        settings["layers"]![0]!["kind"] = "alphanumeric";
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute,
             new { periodId = setup.PeriodId, rowVersion = saved.GetProperty("rowVersion").GetString(), settings }),
             HttpStatusCode.Conflict, "inventory_goods_groups_exist");
