@@ -378,6 +378,18 @@ export function pageSize(doc: PrintDoc): { width: number; height: number } {
   return doc.orient === 'p' ? { width: a, height: b } : { width: b, height: a };
 }
 
+/**
+ * The height a text or field draws with: its font size, the paper's 1.7 line height and the wrapping
+ * over its width. It is an estimate — a Persian glyph draws near 0.62 of the font size and the exact
+ * height is only known once the text is drawn — but it grows with the font and the text, unlike a
+ * fixed guess, so a tall text is kept off the foot instead of spilling into it.
+ */
+const textHeight = (element: PrintElement, width: number): number => {
+  const fs = Math.max(1, element.fs);
+  const perLine = Math.max(1, Math.ceil((element.text.length * fs * 0.62) / Math.max(1, width - 10)));
+  return perLine * fs * 1.7 + 8;
+};
+
 /** Rows begin under the paper head and are drawn between the margins; the head is 84px in every theme. */
 const rowsStart = (doc: PrintDoc): number => Math.round(doc.margin * 2.83) + 84;
 
@@ -397,7 +409,7 @@ export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: nu
     : element.type === 'bar' ? 70
     : element.type === 'sign' ? 66
     : element.type === 'image' ? 80
-    : 28;
+    : textHeight(element, w);
   return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - h - 24)), w, h };
 }
 

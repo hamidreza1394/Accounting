@@ -142,6 +142,17 @@ describe('signature position', () => {
     expect(clampPosition(sign, doc, 500, 10)).toEqual({ x: 445, y: 10 });
   });
 
+  it('grows a tall text with its font and wrapping and keeps it off the foot', () => {
+    const doc = standardDoc(centersPrint);
+    const base: PrintElement = { id: 4, type: 'text', text: 'متن', x: 10, y: 700, w: 160, fs: 12, align: 'right', color: '#142f47', lock: false };
+    const tall = { ...base, text: 'متن آزمون '.repeat(12), fs: 24 };
+    expect(placed(tall, doc).h).toBeGreaterThan(placed(base, doc).h);
+    // The paper is 842 high: even a 12-line estimate ends above the foot.
+    const at = placed(tall, doc);
+    expect(at.y).toBeGreaterThanOrEqual(0);
+    expect(at.y + at.h).toBeLessThanOrEqual(842 - 24);
+  });
+
   it('caps a QR wider than the sheet is high, so its square stays inside', () => {
     // A5 landscape holds 595 wide but only 396 under its foot: a 500-wide QR shrinks to fit.
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
