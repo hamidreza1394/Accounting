@@ -41,6 +41,7 @@ public static partial class StorageCenterEndpoints
 				Reorders = sent.Reorders ?? before.Reorders,
 				Notes = sent.Notes ?? before.Notes,
 				Formulas = sent.Formulas ?? before.Formulas,
+				Currency = sent.Currency ?? before.Currency,
 			};
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
@@ -90,6 +91,14 @@ public static partial class StorageCenterEndpoints
 		if (await UnfitComponentAsync(database, scope, item, before, stock, cancellationToken) is { } unfitComponent)
 		{
 			return unfitComponent;
+		}
+
+		var currencies = (stock.Currency?.Ids() ?? []).Except(before.Currency?.Ids() ?? []).ToList();
+		if (currencies.Count > 0 && await GoodsLookups(database, scope).CountAsync(x =>
+			currencies.Contains(x.Id) && x.Kind == InventoryGoodsLookupKind.Currency && x.IsActive,
+			cancellationToken) != currencies.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "ارز پیدا نشد یا فعال نیست.");
 		}
 
 		var centers = (stock.Reorders ?? []).Select(x => x.CenterId)

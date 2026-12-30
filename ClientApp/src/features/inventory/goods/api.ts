@@ -60,8 +60,12 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[];
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null;
 };
+export type CurrencyRow = { currencyId: string; isDefault: boolean; isActive: boolean; warehouse: boolean; sale: boolean };
+/** Null rows follow the item's own currencies. */
+export type CombinationCurrency = { combination: string[]; isActive: boolean; rows: CurrencyRow[] | null };
+export type Currencies = { enabled: boolean; perCombination: boolean; rows: CurrencyRow[]; combinations: CombinationCurrency[] };
 /** An empty unit is the component's main unit. */
 export type Component = { goodsId: string; quantity: string; unitId: string; waste: string };
 export type Formula = { code: string; title: string; base: string; note: string; items: Component[] };
@@ -137,7 +141,7 @@ export type GroupData = {
   layers: GoodsLayer[];
   groups: GoodsGroup[];
 };
-export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern';
+export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern' | 'currency';
 export type Lookup = Option & { kind: LookupKind; rowVersion: string; pattern: BarcodePattern | null };
 
 export const patternKinds = [
@@ -285,6 +289,7 @@ function parseStock(value: unknown): Stock {
       for (const [key] of reorderTexts) row[key] = link(source[key] ?? null);
       return row;
     }),
+    currency: body['currency'] ? parseCurrencies(record(body['currency'])) : null,
     formulas: list(body['formulas'] ?? []).map((entry) => {
       const row = record(entry);
       return {
@@ -424,7 +429,7 @@ function parseLookups(value: unknown): Lookup[] {
   return list(record(value)['items']).map((entry) => {
     const item = record(entry);
     const kind = text(item['kind']);
-    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern') {
+    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern' && kind !== 'currency') {
       throw new ContractError();
     }
     return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']), pattern: item['pattern'] ? parsePattern(item['pattern']) : null };
@@ -442,8 +447,9 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency }: Stock) {
   return {
+    currency,
     formulas: formulas.map((formula) => ({
       ...formula,
       base: numberOrNull(formula.base) ?? 0,
@@ -595,4 +601,20 @@ export async function checkGoodsImport(periodId: string, content: string): Promi
 
 export async function importGoods(periodId: string, content: string, skip: readonly number[]): Promise<void> {
   await sendJson('POST', '/inventory/goods/import', { periodId, content, preview: false, skip });
+}
+
+function parseCurrencies(body: Record<string, unknown>): Currencies {
+  const rows = (value: unknown) => list(value).map((entry) => {
+    const row = record(entry);
+    return { currencyId: text(row['currencyId']), isDefault: flag(row['isDefault']), isActive: flag(row['isActive']), warehouse: flag(row['warehouse']), sale: flag(row['sale']) };
+  });
+  return {
+    enabled: flag(body['enabled']),
+    perCombination: flag(body['perCombination']),
+    rows: rows(body['rows']),
+    combinations: list(body['combinations']).map((entry) => {
+      const row = record(entry);
+      return { combination: list(row['combination']).map(text), isActive: flag(row['isActive']), rows: row['rows'] ? rows(row['rows']) : null };
+    }),
+  };
 }

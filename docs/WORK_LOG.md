@@ -6269,3 +6269,7 @@ origin/main
 
 - فایل نمونه، بررسی ردیف‌ها پیش از ورود و ورود انتخابی در صفحهٔ تب جدا.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-import.md`.
+
+## 2026-12-30 — طرح کالا: اطلاعات ارزی کالا (D-193)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-currency.md`.

@@ -496,6 +496,44 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task CurrenciesAreKeptAndNeedOneActiveDefault()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای ارزی", id));
+        var lookups = await ReadAsync(await client.GetAsync("/api/v1/inventory/goods-lookups", TestContext.Current.CancellationToken));
+        var currency = lookups.GetProperty("items").EnumerateArray()
+            .First(x => x.GetProperty("kind").GetString() == "currency").GetProperty("id").GetGuid();
+
+        JsonObject Body(bool isDefault, Guid currencyId)
+        {
+            var body = Item(data, "کالای ارزی", id);
+            body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+            body["stock"] = JsonSerializer.SerializeToNode(new
+            {
+                units = Array.Empty<object>(),
+                warehouses = Array.Empty<object>(),
+                factors = Array.Empty<object>(),
+                currency = new
+                {
+                    enabled = true,
+                    perCombination = false,
+                    rows = new[] { new { currencyId, isDefault, isActive = true, warehouse = true, sale = false } },
+                    combinations = Array.Empty<object>(),
+                },
+            });
+            return body;
+        }
+
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(false, currency)), HttpStatusCode.BadRequest);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, Guid.NewGuid())), HttpStatusCode.Conflict);
+        var saved = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, currency)));
+        Assert.Equal(currency, One(saved, id).GetProperty("stock").GetProperty("currency").GetProperty("rows")[0].GetProperty("currencyId").GetGuid());
+    }
+
+    [Fact]
     public async Task AnExcelFileCreatesAllItsItemsOrNone()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

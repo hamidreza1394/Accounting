@@ -46,6 +46,7 @@ import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
 import { Formulas } from './bom';
+import { GoodsCurrencies } from './currency';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -64,7 +65,7 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
+type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'photos' | 'files' | 'audit';
 type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
@@ -79,7 +80,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -630,7 +631,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
@@ -659,6 +660,13 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             ) : (
               <GoodsAttachments goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated} />
             )
+          ) : tab === 'currency' ? (
+            <GoodsCurrencies value={draft.stock.currency} onChange={(currency) => changeStock({ currency })} readOnly={readOnly}
+              items={lookupItems('currency')} attributes={data.attributes} variants={draft.variants} canSell={draft.canSell}
+              stockless={draft.kind === 'service' || draft.isNonStock}
+              onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'currency', id: null }) : undefined}
+              onEdit={canEdit ? (id) => setDialog({ kind: 'lookup', of: 'currency', id }) : undefined}
+              onReload={() => refresh(false)} />
           ) : tab === 'tax' ? (
             <div className="fgrid">
               {field('شناسه مالیاتی', (
@@ -702,7 +710,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             setLoaded({ ...loaded, lookups: next });
             if (dialog.id === null) {
               if (dialog.of === 'control-factor') changeStock({ factors: [...draft.stock.factors, newFactor(draft.stock.factors, id)] });
-              else change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
+              else if (dialog.of !== 'currency') change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
             }
             setDialog(null);
           }}
