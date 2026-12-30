@@ -612,6 +612,35 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task MessagesAreKeptWithTheirWriterAndGroupingsMustExist()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای گفتگو", id));
+        var period = Item(data, "کالای گفتگو", id)["periodId"]!.GetValue<Guid>();
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/{id}/messages",
+            new JsonObject { ["periodId"] = period, ["text"] = " " }), HttpStatusCode.BadRequest);
+        using var sent = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/{id}/messages",
+            new JsonObject { ["periodId"] = period, ["text"] = "لطفاً موجودی بررسی شود" });
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        Assert.Contains("لطفاً موجودی بررسی شود", JsonDocument.Parse(await sent.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.EnumerateArray().Single()
+            .GetProperty("changes")[0].GetProperty("new").GetString());
+
+        var body = Item(data, "کالای گفتگو", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        body["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            groupings = new[] { Guid.NewGuid() },
+        });
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task AnExcelFileCreatesAllItsItemsOrNone()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

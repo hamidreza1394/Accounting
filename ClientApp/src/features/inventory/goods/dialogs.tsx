@@ -15,6 +15,7 @@ export const lookupNames: Record<LookupKind, string> = {
   'control-factor': 'عامل کنترل موجودی',
   'barcode-pattern': 'الگوی بارکد',
   currency: 'ارز',
+  grouping: 'گروه‌بندی',
 };
 
 type Common = { periodId: string; onClose: () => void; onUnauthenticated: (error: unknown) => boolean };

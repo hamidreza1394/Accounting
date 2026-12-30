@@ -60,7 +60,7 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null; combinationTaxes: CombinationTaxes | null; subsidiary: Subsidiary | null;
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null; combinationTaxes: CombinationTaxes | null; subsidiary: Subsidiary | null; groupings: string[];
 };
 export type Subsidiary = { code: string; title: string };
 /** An empty date lasts until it is lifted by hand; no combinations means the whole item. */
@@ -149,7 +149,7 @@ export type GroupData = {
   layers: GoodsLayer[];
   groups: GoodsGroup[];
 };
-export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern' | 'currency';
+export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern' | 'currency' | 'grouping';
 export type Lookup = Option & { kind: LookupKind; rowVersion: string; pattern: BarcodePattern | null };
 
 export const patternKinds = [
@@ -300,6 +300,7 @@ function parseStock(value: unknown): Stock {
     currency: body['currency'] ? parseCurrencies(record(body['currency'])) : null,
     saleStop: body['saleStop'] ? parseSaleStop(record(body['saleStop'])) : null,
     combinationTaxes: body['combinationTaxes'] ? parseCombinationTaxes(record(body['combinationTaxes'])) : null,
+    groupings: list(body['groupings'] ?? []).map(text),
     subsidiary: body['subsidiary'] ? { code: text(record(body['subsidiary'])['code']), title: text(record(body['subsidiary'])['title']) } : null,
     formulas: list(body['formulas'] ?? []).map((entry) => {
       const row = record(entry);
@@ -444,7 +445,7 @@ function parseLookups(value: unknown): Lookup[] {
   return list(record(value)['items']).map((entry) => {
     const item = record(entry);
     const kind = text(item['kind']);
-    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern' && kind !== 'currency') {
+    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern' && kind !== 'currency' && kind !== 'grouping') {
       throw new ContractError();
     }
     return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']), pattern: item['pattern'] ? parsePattern(item['pattern']) : null };
@@ -454,6 +455,12 @@ function parseLookups(value: unknown): Lookup[] {
 const one = (base: string, id: string) => `${base}/${encodeURIComponent(id)}`;
 
 export const loadGoods = async (signal?: AbortSignal) => parseData(await getJson(path, signal));
+export const loadStatusHistory = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
+  parseHistory(await getJson(`${one(path, id)}/status-history`, signal));
+export const loadMessages = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
+  parseHistory(await getJson(`${one(path, id)}/messages`, signal));
+export const sendMessage = async (id: string, periodId: string, message: string): Promise<HistoryEntry[]> =>
+  parseHistory(await (await sendJson('POST', `${one(path, id)}/messages`, { periodId, text: message })).json());
 export const loadGroups = async (signal?: AbortSignal) => parseGroups(await getJson(groupPath, signal));
 export const loadLookups = async (signal?: AbortSignal) => parseLookups(await getJson(lookupPath, signal));
 export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
@@ -462,10 +469,11 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop, combinationTaxes, subsidiary }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop, combinationTaxes, subsidiary, groupings }: Stock) {
   return {
     combinationTaxes,
     subsidiary,
+    groupings,
     currency,
     saleStop: saleStop ? { ...saleStop, until: saleStop.until || null } : null,
     formulas: formulas.map((formula) => ({

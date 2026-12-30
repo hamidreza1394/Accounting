@@ -20,7 +20,8 @@ public sealed record InventoryGoodsStock(
 	InventoryGoodsCurrencies? Currency = null,
 	InventoryGoodsSaleStop? SaleStop = null,
 	InventoryGoodsCombinationTaxes? CombinationTaxes = null,
-	InventoryGoodsSubsidiary? Subsidiary = null)
+	InventoryGoodsSubsidiary? Subsidiary = null,
+	IReadOnlyList<Guid>? Groupings = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -32,6 +33,7 @@ public sealed record InventoryGoodsStock(
 	public const int MaxFormulas = 20;
 	public const int MaxCurrencies = 30;
 	public const int MaxComponents = 100;
+	public const int MaxGroupings = 50;
 
 	private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -42,7 +44,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null && Subsidiary is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) + (Groupings?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null && Subsidiary is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -132,6 +134,11 @@ public sealed record InventoryGoodsStock(
 			|| subsidiary.Title.Length > InventoryGoodsSubsidiary.MaxTitle))
 		{
 			return "کد تفصیلی باید حداکثر ۲۰ رقم و عنوان آن حداکثر ۲۰۰ نویسه باشد.";
+		}
+
+		if (Groupings is { } groupings && (groupings.Count > MaxGroupings || groupings.Distinct().Count() != groupings.Count))
+		{
+			return "گروه‌بندی تکراری یا بیش از حد مجاز است.";
 		}
 
 		if (Currency?.Invalid() is { } currencyError)

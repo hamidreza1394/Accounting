@@ -135,4 +135,5 @@ public enum InventoryGoodsLookupKind
 	ControlFactor = 4,
 	BarcodePattern = 5,
 	Currency = 6,
+	Grouping = 7,
 }

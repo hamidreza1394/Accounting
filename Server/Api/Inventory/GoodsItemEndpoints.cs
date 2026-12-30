@@ -37,6 +37,9 @@ public static partial class StorageCenterEndpoints
 		goods.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		Read(goods.MapGet("", GoodsListAsync), GoodsCreatePermission);
 		Read(goods.MapGet("/{goodsId:guid}/history", GoodsHistoryAsync));
+		Read(goods.MapGet("/{goodsId:guid}/status-history", GoodsStatusHistoryAsync));
+		Read(goods.MapGet("/{goodsId:guid}/messages", GoodsMessagesAsync));
+		Write(goods.MapPost("/{goodsId:guid}/messages", AddGoodsMessageAsync), GoodsEditPermission);
 		Write(goods.MapPost("", CreateGoodsAsync), GoodsCreatePermission);
 		Read(goods.MapGet("/import-template", GoodsImportTemplate), GoodsCreatePermission);
 		Write(goods.MapPost("/import", ImportGoodsAsync), GoodsCreatePermission);
@@ -225,8 +228,23 @@ public static partial class StorageCenterEndpoints
 			? TypedResults.Ok(await GoodsResponseAsync(database, scope, cancellationToken))
 			: ContextRequired();
 
-	private static async Task<IResult> GoodsHistoryAsync(
-		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
+	private const string GoodsMessageEvent = "GoodsMessage";
+	private const int MaxGoodsMessage = 250;
+
+	private static Task<IResult> GoodsHistoryAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, null, httpContext, database, cancellationToken);
+
+	private static Task<IResult> GoodsStatusHistoryAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, "GoodsStatusChanged", httpContext, database, cancellationToken);
+
+	private static Task<IResult> GoodsMessagesAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, GoodsMessageEvent, httpContext, database, cancellationToken);
+
+	private static async Task<IResult> GoodsEventsAsync(
+		Guid goodsId, string? only, HttpContext httpContext, Data.DatabaseContext database, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -235,8 +253,47 @@ public static partial class StorageCenterEndpoints
 
 		var items = await CurrentGoodsItemsAsync(database, scope, cancellationToken);
 		return await items.AnyAsync(x => x.StableKey == goodsId, cancellationToken)
-			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken))
+			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken, only))
 			: NotFound();
+	}
+
+	/// <summary>A message is kept with the item's history: its writer and time are the server's and it cannot be edited.</summary>
+	private static async Task<IResult> AddGoodsMessageAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
+		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<GoodsMessageRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		if (request.PeriodId != scope.PeriodId)
+		{
+			return ContextChanged();
+		}
+
+		var text = StorageCenterRules.Clean(request.Text);
+		if (text.Length is 0 or > MaxGoodsMessage)
+		{
+			return GoodsInvalid("متن پیام را بنویسید (حداکثر ۲۵۰ نویسه).");
+		}
+
+		var items = await CurrentGoodsItemsAsync(database, scope, cancellationToken);
+		if (!await items.AnyAsync(x => x.StableKey == goodsId, cancellationToken))
+		{
+			return NotFound();
+		}
+
+		AddHistory(database, httpContext, scope, GoodsItemEntity, goodsId, GoodsMessageEvent,
+			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیام", string.Empty, text)]);
+		await database.SaveChangesAsync(cancellationToken);
+		return TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken, GoodsMessageEvent));
 	}
 
 	private static Microsoft.AspNetCore.Http.HttpResults.ValidationProblem GoodsInvalid(string error) =>
@@ -611,6 +668,8 @@ public static partial class StorageCenterEndpoints
 			("شناسهٔ مالیاتی ترکیب‌ها", x => CombinationTaxText(InventoryGoodsStock.Parse(x.Stock).CombinationTaxes, taxes)),
 			("کد تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Code ?? string.Empty),
 			("عنوان تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Title ?? string.Empty),
+			("گروه‌بندی‌ها", x => string.Join("، ", (InventoryGoodsStock.Parse(x.Stock).Groupings ?? [])
+				.Select(id => factorTitles.GetValueOrDefault(id, string.Empty)))),
 			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
@@ -854,6 +913,7 @@ public sealed record SaveGoodsRequest(
 	// Null leaves the units, warehouses, factors and policy as they are.
 	InventoryGoodsStock? Stock = null);
 
+public sealed record GoodsMessageRequest(Guid PeriodId, string? Text);
 public sealed record GoodsStatusRequest(Guid PeriodId, string? RowVersion, string? Status, string? Reason);
 
 public sealed record GoodsRow(

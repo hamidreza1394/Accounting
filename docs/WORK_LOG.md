@@ -6293,3 +6293,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: اطلاعات تفصیلی کالا (D-198)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-subsidiary.md`.
+
+## 2026-12-30 — طرح کالا: گروه‌بندی‌ها، تاریخچه وضعیت، مکالمات و فرآیندهای مرتبط کالا (D-199)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-talk.md`.

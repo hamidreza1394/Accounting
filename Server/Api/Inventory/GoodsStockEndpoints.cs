@@ -42,6 +42,7 @@ public static partial class StorageCenterEndpoints
 				Notes = sent.Notes ?? before.Notes,
 				Formulas = sent.Formulas ?? before.Formulas,
 				Currency = sent.Currency ?? before.Currency,
+				Groupings = sent.Groupings ?? before.Groupings,
 				CombinationTaxes = sent.CombinationTaxes ?? before.CombinationTaxes,
 				// Sent empty, the subsidiary account is removed.
 				Subsidiary = sent.Subsidiary is null ? before.Subsidiary : sent.Subsidiary is { Code: "", Title: "" } ? null : sent.Subsidiary,
@@ -119,6 +120,14 @@ public static partial class StorageCenterEndpoints
 			cancellationToken) != currencies.Count)
 		{
 			return GoodsRule("inventory_goods_link_inactive", "ارز پیدا نشد یا فعال نیست.");
+		}
+
+		var groupings = (stock.Groupings ?? []).Except(before.Groupings ?? []).ToList();
+		if (groupings.Count > 0 && await GoodsLookups(database, scope).CountAsync(x =>
+			groupings.Contains(x.Id) && x.Kind == InventoryGoodsLookupKind.Grouping && x.IsActive,
+			cancellationToken) != groupings.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "گروه‌بندی پیدا نشد یا فعال نیست.");
 		}
 
 		var taxIds = (stock.CombinationTaxes?.Rows ?? []).Select(x => x.TaxId)
