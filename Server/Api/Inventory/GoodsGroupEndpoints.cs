@@ -171,7 +171,11 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		return (await CurrentGoodsGroupsAsync(database, scope, cancellationToken)).Any(x => x.StableKey == groupId)
+		// A removed group keeps its history.
+		var source = await InheritedGoodsGroupsAsync(database, scope, cancellationToken) is { } earlier
+			? scope with { PeriodId = earlier }
+			: scope;
+		return await GoodsGroupRows(database, source).AnyAsync(x => x.StableKey == groupId, cancellationToken)
 			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsGroupEntity, groupId, cancellationToken))
 			: NotFound();
 	}

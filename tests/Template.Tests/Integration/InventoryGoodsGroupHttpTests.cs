@@ -176,6 +176,8 @@ public sealed class InventoryGoodsGroupHttpTests : IClassFixture<ModuleProbeAppl
         list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Route}/{leaf}/delete",
             new { periodId = setup.PeriodId, rowVersion = Version(list, leaf) }));
         Assert.True(Group(list, sub).GetProperty("isLastLayer").GetBoolean());
+        var removed = await ReadAsync(await client.GetAsync($"{Route}/{leaf}/history", Token));
+        Assert.Contains("0001", removed.GetRawText());
         // The code and title of a deleted group are free again.
         await AddAsync(client, Draft(setup, "0001", "کیف اداری", Guid.NewGuid(), sub));
         var history = await ReadAsync(await client.GetAsync($"{Route}/{main}/history", Token));
