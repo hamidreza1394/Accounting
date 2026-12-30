@@ -403,3 +403,22 @@
   /* A combobox gets the whole width under its label, so its value stays readable. */
   .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 }
+
+/* Right-click menu of a row: placed at the pointer. */
+.sc .pop.ctx-menu { position: fixed; z-index: 60; width: 232px; max-height: calc(100vh - 12px); overflow-y: auto; }
+.sc .ctx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--sc-line); }
+.sc .ctx-head b { min-width: 0; overflow-wrap: anywhere; }
+
+/* The goods tree becomes cards on a narrow screen, so nothing is scrolled sideways. */
+@media (max-width: 720px) {
+  .sc .att-tree.att-stack { min-width: 0; }
+  .sc .att-tree.att-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sc .att-tree.att-stack, .sc .att-tree.att-stack tbody { display: block; }
+  .sc .att-tree.att-stack tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; border-bottom: 1px solid var(--sc-line); padding: 4px 0; }
+  .sc .att-tree.att-stack td { display: block; border: 0; padding: 2px 10px; }
+  .sc .att-tree.att-stack td:first-child { flex-basis: 100%; }
+}
+.branch-info { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; }
+.branch-info dt { font-weight: 700; }
+.sc .att-tree.att-stack td:last-child { white-space: nowrap; }
+.sc .att-tree.att-stack .att-indent { white-space: nowrap; }

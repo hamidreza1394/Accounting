@@ -6234,3 +6234,8 @@ origin/main
 
 - ستون `Stock` و Migration `AddInventoryGoodsStock`، واحدهای فرعی، انبارهای کالا، عوامل کنترلی و سیاست کنترل موجودی در سرور و فرم.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-stock.md`.
+
+## 2026-12-30 — طرح کالا: منوی راست‌کلیک و درخت کالا (مرحلهٔ ۲، D-186)
+
+- منوی راست‌کلیک مشترک فهرست‌ها؛ منوی گروه و کالا در درخت، ساخت گروهی زیرگروه، اطلاعات شاخه، چاپ درختی، آیکون‌ها و ستون‌های واحد و ماهیت.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-list-context.md`.

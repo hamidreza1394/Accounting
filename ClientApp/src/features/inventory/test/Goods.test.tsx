@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
@@ -206,5 +206,58 @@ describe('goods stock details', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('ناقص');
     expect(calls.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+  });
+});
+
+describe('right-click menus', () => {
+  it('opens the actions of a list row at the pointer and closes with Escape', async () => {
+    stubApi(reads);
+    inRouter(<GoodsPage companyId="c1" {...rights} />);
+    const name = await screen.findByRole('button', { name: 'کیف اداری' });
+    fireEvent.contextMenu(name, { clientX: 200, clientY: 200 });
+
+    const menu = screen.getByRole('menu', { name: 'کیف اداری' });
+    expect(within(menu).getByRole('menuitem', { name: 'کالای جدید در همین گروه' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'رونوشت کد و عنوان' })).toBeTruthy();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: 'کیف اداری' })).toBeNull();
+  });
+
+  it('offers a group of the tree only what it can take', async () => {
+    stubApi(reads);
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    fireEvent.contextMenu(within(tree).getByText('لوازم اداری'), { clientX: 100, clientY: 100 });
+
+    const menu = screen.getByRole('menu', { name: 'لوازم اداری' });
+    expect(within(menu).getByRole('menuitem', { name: 'کالای جدید' })).toBeTruthy();
+    // A group that already holds an item takes no subgroup and is not deleted.
+    expect(within(menu).queryByRole('menuitem', { name: 'زیرگروه جدید' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: 'حذف' })).toBeNull();
+  });
+});
+
+describe('bulk subgroups', () => {
+  it('saves one group per line with its own code', async () => {
+    const empty = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'digits', length: 2 }] };
+    const saved: unknown[] = [];
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': { status: 200, body: empty },
+      'POST /api/v1/inventory/goods-groups': ({ body }) => {
+        saved.push(body);
+        return { status: 200, body: empty };
+      },
+    });
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    fireEvent.contextMenu(within(tree).getByText('لوازم اداری'), { clientX: 100, clientY: 100 });
+    await userEvent.click(screen.getByRole('menuitem', { name: 'ساخت گروهی زیرگروه‌ها' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'عنوان‌ها' }), 'قلم{Enter}{Enter}کاغذ');
+    await userEvent.click(screen.getByRole('button', { name: 'ساخت ۲ مورد' }));
+
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'عنوان‌ها' })).toBeNull());
+    expect(saved).toMatchObject([{ parentId: 'g1', title: 'قلم' }, { parentId: 'g1', title: 'کاغذ' }]);
   });
 });

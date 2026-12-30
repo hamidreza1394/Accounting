@@ -111,6 +111,10 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
   const withTree = useMemo<RecordListConfig<ListRow>>(
     () => ({
       ...config,
+      rowActions: (row, writes) =>
+        writes && props.canCreate
+          ? [{ label: 'کالای جدید در همین گروه', icon: 'new' as const, run: () => openInNewTab(`${goodsRoute}/new?group=${row.source.groupId}`) }]
+          : [],
       headerActions: () => (
         <button type="button" className="btn" onClick={() => openInNewTab(goodsTreeRoute)}>
           <Icon name="flow" size={17} />
@@ -118,7 +122,7 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         </button>
       ),
     }),
-    [openInNewTab],
+    [openInNewTab, props.canCreate],
   );
   return <RecordList config={withTree} storageKey={storageKey} {...props} />;
 }

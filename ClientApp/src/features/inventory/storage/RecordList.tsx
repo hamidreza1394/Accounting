@@ -6,6 +6,7 @@ import { useNavigate } from '@/lib/router';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
+import { ContextMenu, menuPoint, type MenuItem, type MenuPoint } from './ContextMenu';
 import { fitLayout, useServerLayout, type LayoutForm } from './layoutSync';
 import { fa, statusChoices } from './formModel';
 import { Icon, type IconName } from './icons';
@@ -166,6 +167,7 @@ export function RecordList<R extends RecordRow>({
   const [cardMode, setCardMode] = useState(false);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [context, setContext] = useState<{ id: string; at: MenuPoint } | null>(null);
   const [ask, setAsk] = useState<Ask<R>>(null);
   const [reason, setReason] = useState('');
   const [askError, setAskError] = useState('');
@@ -321,6 +323,11 @@ export function RecordList<R extends RecordRow>({
   }
   // Nothing is written yet: the new form opens filled, and the user saves it.
   const copy = (row: R) => openInNewTab(`${config.route}/new?from=${row.id}`);
+  const copyText = (text: string) => {
+    const refused = () => setToast('مرورگر اجازهٔ رونوشت نداد.');
+    if (!navigator.clipboard) return refused();
+    navigator.clipboard.writeText(text).then(() => setToast('رونوشت شد.'), refused);
+  };
   const exportRows = (rows: R[]) => {
     if (!data) return;
     if (group.length > 0 && rows.length > 0) return void report(async () => exportGrouped(rows), false);
@@ -429,6 +436,40 @@ export function RecordList<R extends RecordRow>({
     return <span className={id === 'code' ? 'code-cell' : undefined}>{cellText(row, id)}</span>;
   };
 
+  const rowItems = (row: R): MenuItem[] => [
+    { label: writes && canEdit ? 'ویرایش' : 'مشاهده', icon: writes && canEdit ? 'edit' : 'eye', run: () => open(row.id) },
+    {
+      label: 'نمای سریع',
+      icon: 'eye',
+      run: () => {
+        setPicked(row.id);
+        setDrawer('detail');
+      },
+    },
+    ...(writes && canCreate ? [{ label: 'کپی', icon: 'copy' as const, run: () => copy(row) }] : []),
+    ...(config.rowActions?.(row, writes) ?? []),
+    { label: 'رونوشت کد و عنوان', icon: 'clip', run: () => copyText(`${row.code}\t${row.name}`) },
+    { label: 'خروجی Excel', icon: 'export', run: () => exportRows([row]) },
+    { label: 'چاپ شناسنامه', icon: 'print', run: () => toPrint('card', row.id) },
+    ...(writes && canDeactivate
+      ? statusChoices
+          .filter((choice) => choice.value !== row.source.status)
+          .map((choice) => ({ label: statusVerb[choice.value], icon: choice.icon, run: () => askStatus([row], choice.value) }))
+      : []),
+    ...(writes && canDelete ? [{ label: 'حذف', icon: 'trash' as const, run: () => setDeleting([row]), danger: true }] : []),
+  ];
+  /** A right click on one of several ticked rows acts on all of them. */
+  const selectionItems = (rows: R[]): MenuItem[] => [
+    ...(config.selectionActions?.(rows, writes) ?? []),
+    { label: 'رونوشت کدها و عنوان‌ها', icon: 'clip', run: () => copyText(rows.map((row) => `${row.code}\t${row.name}`).join('\n')) },
+    { label: 'خروجی Excel', icon: 'export', run: () => exportRows(rows) },
+    ...(writes && canDeactivate
+      ? statusChoices.map((choice) => ({ label: statusVerb[choice.value], icon: choice.icon, run: () => askStatus(rows, choice.value) }))
+      : []),
+    ...(writes && canDelete ? [{ label: 'حذف انتخاب‌شده‌ها', icon: 'trash' as const, run: () => setDeleting(rows), danger: true }] : []),
+    { label: 'برداشتن انتخاب', icon: 'x', run: () => setChecked(new Set()) },
+  ];
+
   const lines: ReactNode[] = [];
   let previous: string | null = null;
   pageRows.forEach((row, index) => {
@@ -462,7 +503,8 @@ export function RecordList<R extends RecordRow>({
         onContextMenu={(event) => {
           event.preventDefault();
           setPicked(row.id);
-          setMenuFor(row.id);
+          setMenuFor(null);
+          setContext({ id: row.id, at: menuPoint(event) });
         }}
       >
         <div role="cell">
@@ -514,21 +556,7 @@ export function RecordList<R extends RecordRow>({
           </button>
           {menuFor === row.id ? (
             <div role="menu" className={index >= 5 ? 'pop row-menu up' : 'pop row-menu'}>
-              {menuItem(writes && canEdit ? 'ویرایش' : 'مشاهده', writes && canEdit ? 'edit' : 'eye', () => open(row.id))}
-              {menuItem('نمای سریع', 'eye', () => {
-                setPicked(row.id);
-                setDrawer('detail');
-              })}
-              {writes && canCreate ? menuItem('کپی', 'copy', () => copy(row)) : null}
-              {config.rowActions?.(row, writes).map((action) => menuItem(action.label, action.icon, action.run))}
-              {menuItem('خروجی Excel', 'export', () => exportRows([row]))}
-              {menuItem('چاپ شناسنامه', 'print', () => toPrint('card', row.id))}
-              {writes && canDeactivate
-                ? statusChoices
-                    .filter((choice) => choice.value !== row.source.status)
-                    .map((choice) => menuItem(statusVerb[choice.value], choice.icon, () => askStatus([row], choice.value)))
-                : null}
-              {writes && canDelete ? menuItem('حذف', 'trash', () => setDeleting([row]), true) : null}
+              {rowItems(row).map((item) => menuItem(item.label, item.icon, item.run, item.danger))}
             </div>
           ) : null}
         </div>
@@ -1005,6 +1033,22 @@ export function RecordList<R extends RecordRow>({
           }}
         />
       ) : null}
+
+      {(() => {
+        const row = context ? shown.find((entry) => entry.id === context.id) : undefined;
+        if (!context || !row) return null;
+        const many = checked.has(row.id) && checkedRows.length > 1;
+        return (
+          <ContextMenu
+            key={`${context.id}:${context.at.x}:${context.at.y}`}
+            at={context.at}
+            title={many ? `${fa(checkedRows.length)} ${noun} انتخاب شده` : row.name}
+            {...(many ? {} : { code: row.code, note: row.status })}
+            items={many ? selectionItems(checkedRows) : rowItems(row)}
+            onClose={() => setContext(null)}
+          />
+        );
+      })()}
 
       <ConfirmDialog
         open={ask !== null}
