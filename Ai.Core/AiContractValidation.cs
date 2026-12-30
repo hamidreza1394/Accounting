@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
+using Faranou.AI.Host;
 using Faranou.AI.Tools;
 
 namespace Faranou.AI;
@@ -8,6 +9,32 @@ namespace Faranou.AI;
 /// <summary>Boundary validation for contracts received from Host composition or trusted registries.</summary>
 public static class AiContractValidation
 {
+    public static void ValidateHostExecutionContext(HostExecutionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (string.IsNullOrWhiteSpace(context.TenantId) ||
+            string.IsNullOrWhiteSpace(context.UserId))
+        {
+            throw new ArgumentException("A host context requires a tenant ID and user ID.", nameof(context));
+        }
+
+        if (context.CompanyId is not null && string.IsNullOrWhiteSpace(context.CompanyId))
+            throw new ArgumentException("A company ID must be non-empty when supplied.", nameof(context));
+
+        if (context.FiscalPeriodId is not null &&
+            (string.IsNullOrWhiteSpace(context.FiscalPeriodId) || context.CompanyId is null))
+        {
+            throw new ArgumentException(
+                "A fiscal period requires a non-empty fiscal period ID and company ID.",
+                nameof(context));
+        }
+
+        ArgumentNullException.ThrowIfNull(context.PermissionCodes);
+        if (context.PermissionCodes.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("Permission codes cannot be empty.", nameof(context));
+    }
+
     public static void ValidateFormContext(FormContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
