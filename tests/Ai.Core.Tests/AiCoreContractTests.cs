@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
@@ -134,6 +133,56 @@ public sealed class AiCoreContractTests
                 new RegisteredApiOperation("registered", "operation", "{}", "{}"),
                 document.RootElement,
                 cancellation.Token));
+    }
+
+    [Fact]
+    public void Form_context_validation_rejects_duplicate_field_ids_and_invalid_choice_values()
+    {
+        var duplicateFields = new FormContext(
+            "sales.invoice",
+            1,
+            null,
+            false,
+            [
+                new FormFieldContext("customer", "مشتری", "choice", true, false, "C-1", ["C-1"], []),
+                new FormFieldContext("customer", "مشتری دوم", "choice", true, false, "C-1", ["C-1"], [])
+            ]);
+
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateFormContext(duplicateFields));
+
+        var invalidChoice = duplicateFields with
+        {
+            Fields =
+            [
+                new FormFieldContext("customer", "مشتری", "choice", true, false, "C-2", ["C-1"], [])
+            ]
+        };
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateFormContext(invalidChoice));
+    }
+
+    [Fact]
+    public void Commit_tool_must_require_explicit_user_confirmation()
+    {
+        var tool = new AiToolDefinition(
+            "invoice.commit",
+            "ثبت نهایی فاکتور",
+            """{"type":"object"}""",
+            AiToolCapability.Commit,
+            false);
+
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateToolDefinition(tool));
+    }
+
+    [Fact]
+    public void Registered_api_operation_rejects_invalid_schema_documents()
+    {
+        var operation = new RegisteredApiOperation(
+            "registered-connection",
+            "lookup",
+            "not-json",
+            """{"type":"object"}""");
+
+        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateRegisteredApiOperation(operation));
     }
 
     private sealed class FakeProvider(
