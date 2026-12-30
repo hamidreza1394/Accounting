@@ -8,6 +8,8 @@ export type ColumnLayout = { order: string[]; hidden: string[] };
 const path = (form: LayoutForm) => `/inventory/${form}/list-layout`;
 const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
 export const saveDelayMs = 600;
+/** One queue per browser key, so a reopened list writes after the one it replaced. */
+const queues = new Map<string, Promise<unknown>>();
 
 function readUnsent(key: string): string | null {
   try {
@@ -65,7 +67,6 @@ export function useServerLayout(
   const changed = useRef(false);
   const pending = useRef<ColumnLayout | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const handlers = useRef({ onLoaded, onFailed, onUnauthenticated });
   handlers.current = { onLoaded, onFailed, onUnauthenticated };
 
@@ -74,7 +75,8 @@ export function useServerLayout(
     const layout = pending.current;
     pending.current = null;
     if (!layout) return;
-    queue.current = queue.current.then(async () => {
+    const mark = readUnsent(unsentKey);
+    queues.set(unsentKey, (queues.get(unsentKey) ?? Promise.resolve()).then(async () => {
       const send = () => sendJson('PUT', path(form), { ...layout, companyId });
       try {
         // Two first saves at once answer 409; the same layout then updates the row that won.
@@ -83,12 +85,12 @@ export function useServerLayout(
           throw failure;
         });
         // A newer change made while this one was on its way keeps its mark.
-        if (readUnsent(unsentKey) === JSON.stringify(layout)) writeUnsent(unsentKey, null);
+        if (readUnsent(unsentKey) === mark) writeUnsent(unsentKey, null);
       } catch (failure) {
         if (failure instanceof UnauthenticatedError && handlers.current.onUnauthenticated(failure)) return;
         handlers.current.onFailed();
       }
-    });
+    }));
   }, [form, companyId, unsentKey]);
 
   useEffect(() => {
@@ -98,6 +100,7 @@ export function useServerLayout(
     if (unsent) {
       // The browser holds a newer layout than the server: send it instead of taking the older one.
       pending.current = unsent;
+      handlers.current.onLoaded(unsent);
       flush();
       return flush;
     }
@@ -121,7 +124,7 @@ export function useServerLayout(
     (layout: ColumnLayout) => {
       changed.current = true;
       pending.current = layout;
-      writeUnsent(unsentKey, JSON.stringify(layout));
+      writeUnsent(unsentKey, JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] }));
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, saveDelayMs);
     },
