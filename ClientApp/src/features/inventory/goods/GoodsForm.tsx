@@ -45,6 +45,7 @@ import {
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
+import { combinations } from './variants';
 import { Formulas } from './bom';
 import { GoodsCurrencies } from './currency';
 import { Relations } from './relations';
@@ -553,7 +554,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         {sub === 'subs' ? (
           <div className="p-3">
             <Substitutes rows={draft.stock.substitutes} onChange={(substitutes) => changeStock({ substitutes })} readOnly={readOnly} items={data.items}
-              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)}
+              combos={(combinations(data.attributes, draft.variants).rows ?? []).map((row) => ({ ids: row.map((entry) => entry.id), title: row.map((entry) => entry.title).join(' / ') }))} />
           </div>
         ) : null}
         {sub === 'bom' ? (

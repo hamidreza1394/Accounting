@@ -6321,3 +6321,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: درخت چندسطحی اجزای کالا (D-205)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-bom-tree.md`.
+
+## 2026-12-30 — طرح کالا: جایگزین برای هر ترکیب کالا و ویژگی (D-206)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-combination-substitutes.md`.

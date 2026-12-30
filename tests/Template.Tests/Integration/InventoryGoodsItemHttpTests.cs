@@ -467,6 +467,18 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public void ASubstituteMayRepeatOnlyForAnotherCombination()
+    {
+        var (item, red) = (Guid.NewGuid(), Guid.NewGuid());
+        string? Check(params Guid[]?[] combinations) => new Domain.InventoryGoodsStock([], [], [], null,
+            Substitutes: combinations.Select(x => new Domain.InventoryGoodsSubstitute(item, 1, 1, false, x)).ToList()).Invalid(Guid.NewGuid());
+
+        Assert.Null(Check(null, [red]));
+        Assert.NotNull(Check([red], [red]));
+        Assert.NotNull(Check(Array.Empty<Guid>()));
+    }
+
+    [Fact]
     public async Task AFormulaNeverMakesAnItemFromItself()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

@@ -72,7 +72,7 @@ export type Currencies = { enabled: boolean; perCombination: boolean; rows: Curr
 /** An empty unit is the component's main unit. */
 export type Component = { goodsId: string; quantity: string; unitId: string; waste: string };
 export type Formula = { code: string; title: string; base: string; note: string; items: Component[] };
-export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean };
+export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean; combination?: string[] | null };
 export const reorderNumbers = [
   ['safety', 'ذخیرهٔ احتیاطی'], ['minimum', 'حداقل موجودی'], ['maximum', 'حداکثر موجودی'], ['point', 'نقطهٔ سفارش'],
   ['economicQuantity', 'مقدار اقتصادی سفارش'], ['orderable', 'مقدار قابل سفارش'], ['leadDays', 'زمان پیشرو (روز)'], ['monthlyUse', 'متوسط مصرف ماهانه'],
@@ -288,7 +288,7 @@ function parseStock(value: unknown): Stock {
     patterns: list(body['patterns'] ?? []).map(text),
     substitutes: list(body['substitutes'] ?? []).map((entry) => {
       const row = record(entry);
-      return { goodsId: text(row['goodsId']), priority: String(count(row['priority'])), ratio: String(count(row['ratio'])), reverse: flag(row['reverse']) };
+      return { goodsId: text(row['goodsId']), priority: String(count(row['priority'])), ratio: String(count(row['ratio'])), reverse: flag(row['reverse']), ...(row['combination'] ? { combination: list(row['combination']).map(text) } : {}) };
     }),
     reorders: list(body['reorders'] ?? []).map((entry) => {
       const source = record(entry);

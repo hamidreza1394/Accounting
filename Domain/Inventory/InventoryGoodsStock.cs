@@ -165,7 +165,8 @@ public sealed record InventoryGoodsStock(
 	private string? SupplyInvalid()
 	{
 		if (Substitutes is { } substitutes && (substitutes.Count > MaxSubstitutes || substitutes.Any(x => x is null)
-			|| substitutes.Select(x => x.GoodsId).Distinct().Count() != substitutes.Count
+			|| substitutes.Any(x => x.Combination is { Count: 0 or > 10 })
+			|| substitutes.Select(x => (x.GoodsId, string.Join(',', (x.Combination ?? []).Order()))).Distinct().Count() != substitutes.Count
 			|| substitutes.Any(x => x.Priority is < 1 or > 999 || x.Ratio <= 0 || x.Ratio > InventoryGoodsItemRules.MaxMeasure)))
 		{
 			return "کالای جایگزین تکراری نیست؛ اولویت ۱ تا ۹۹۹ و نسبت مقداری بزرگ‌تر از صفر است.";
@@ -315,8 +316,11 @@ public enum InventoryPolicyLevel
 	Variant = 2,
 }
 
-/// <summary>Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds.</summary>
-public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse);
+/// <summary>
+/// Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds. A
+/// <see cref="Combination"/> limits it to one attribute combination of this item; null means the whole item.
+/// </summary>
+public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse, IReadOnlyList<Guid>? Combination = null);
 
 /// <summary>New sales are stopped; stock and purchase go on. No combinations means the whole item.</summary>
 public sealed record InventoryGoodsSaleStop(

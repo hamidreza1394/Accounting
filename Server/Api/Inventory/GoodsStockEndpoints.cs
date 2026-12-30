@@ -170,7 +170,7 @@ public static partial class StorageCenterEndpoints
 			return GoodsRule("inventory_goods_link_inactive", "الگوی بارکد پیدا نشد یا فعال نیست.");
 		}
 
-		var substitutes = (stock.Substitutes ?? []).Select(x => x.GoodsId)
+		var substitutes = (stock.Substitutes ?? []).Select(x => x.GoodsId).Distinct()
 			.Except((before.Substitutes ?? []).Select(x => x.GoodsId)).ToList();
 		if (substitutes.Count > 0 && (substitutes.Contains(item.StableKey) || await GoodsItemRows(database, scope)
 			.CountAsync(x => substitutes.Contains(x.StableKey) && !x.IsRemoved && x.Status == InventoryGoodsStatus.Active,
@@ -294,7 +294,7 @@ public static partial class StorageCenterEndpoints
 	private static string SubstitutesText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
 		string.Join("؛ ", (stock.Substitutes ?? []).Select(x =>
 			$"{x.Priority}. {titles.GetValueOrDefault(x.GoodsId, "؟")}: نسبت {Number(x.Ratio)}"
-			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty)));
+			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty) + (x.Combination is null ? string.Empty : "، ویژهٔ یک ترکیب")));
 
 	private static string ReordersText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
 		string.Join("؛ ", (stock.Reorders ?? []).Select(x =>
