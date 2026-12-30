@@ -6207,3 +6207,5 @@ origin/main
 - اعتبارسنجی Build/Test برای commit اصلاحی هنوز منتظر CI است؛ اجرای محلی در این نشست انجام نشده است.
 
 - قرارداد Provider از ابتدا محل استقرار را مستقل نگه می‌دارد: SaaS، سرور inference اختصاصی فرانو با پروتکل سازگار یا اختصاصی، و runtime محلی؛ endpoint و secret فقط در Host امن پیکربندی می‌شوند.
+
+- دو nitpick معتبر CodeAnt نیز اصلاح شدند: عناصر null/خالی در AllowedValues و ValidationRules رد می‌شوند؛ capabilityهای Provider هنگام ثبت snapshot تغییرناپذیر می‌گیرند تا تغییر HashSet اصلی بعداً مجوز جدیدی ایجاد نکند.
