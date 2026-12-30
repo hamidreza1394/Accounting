@@ -55,3 +55,11 @@
 ## شناسه‌های Git
 - **Branch:** `docs/universal-ai-agent-architecture`
 - **PR:** [#1081](https://github.com/hamidreza1394/Accounting/pull/1081)
+
+
+## تکمیل دامنه — موتور اتصال عمومی API (2026-12-30)
+- به درخواست مالک محصول، سند مادر معماری بخش 32.6 و Roadmap بخش 3.5 با الزام Universal API Integration Engine تکمیل شدند.
+- دامنه شامل AI Providerها، STT/TTS/OCR و پردازش سند، بانک/پرداخت، پیامک/ایمیل، ERP/CRM، سرویس‌های دولتی و APIهای اختصاصی مشتری است.
+- قراردادها باید Connection Registry، Adapterهای نسخه‌دار، Authentication Handler، Request/Response Mapping، Capability Registry، تست اتصال، diagnostics، usage/cost و fallback سیاست‌محور را پوشش دهند.
+- API ناشناخته بدون Adapter/قرارداد و تست معتبر خودکار پشتیبانی‌شده نیست. مقصد شبکه آزاد نیست؛ allowlist، ضد SSRF، TLS، Secret Store، rate limit، timeout و سیاست انتقال داده الزامی‌اند.
+- این ثبت، تصمیم نیازمندی محصول است؛ انتخاب تکنولوژی، ساخت Adapter واقعی، UI مدیریت اتصال و فعال‌سازی Provider هنوز نیازمند طراحی/PR مستقل است.
