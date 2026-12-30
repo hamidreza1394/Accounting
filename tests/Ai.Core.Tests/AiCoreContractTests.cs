@@ -1,0 +1,183 @@
+using System.Reflection;
+using System.Text.Json;
+using Faranou.AI.ExternalApis;
+using Faranou.AI.Forms;
+using Faranou.AI.Host;
+using Faranou.AI.Providers;
+using Xunit;
+
+namespace Ai.Core.Tests;
+
+public sealed class AiCoreContractTests
+{
+    [Fact]
+    public void Registry_resolves_only_registered_provider_with_all_required_capabilities()
+    {
+        var provider = new FakeProvider(
+            "local-test",
+            new HashSet<AiCapability> { AiCapability.TextGeneration, AiCapability.StructuredOutput });
+        var registry = new AiProviderRegistry([provider]);
+
+        Assert.True(registry.TryResolve(
+            "LOCAL-TEST",
+            new HashSet<AiCapability> { AiCapability.TextGeneration },
+            out var resolved));
+        Assert.Same(provider, resolved);
+
+        Assert.False(registry.TryResolve(
+            "local-test",
+            new HashSet<AiCapability> { AiCapability.SpeechToText },
+            out _));
+        Assert.False(registry.TryResolve("unregistered", null, out _));
+    }
+
+    [Fact]
+    public void Registry_rejects_duplicate_provider_ids_case_insensitively()
+    {
+        var first = new FakeProvider("provider-a", new HashSet<AiCapability> { AiCapability.TextGeneration });
+        var second = new FakeProvider("PROVIDER-A", new HashSet<AiCapability> { AiCapability.TextGeneration });
+
+        Assert.Throws<ArgumentException>(() => new AiProviderRegistry([first, second]));
+    }
+
+    [Fact]
+    public async Task Provider_receives_cancellation_token_and_stops_cancelled_request()
+    {
+        var provider = new FakeProvider("fake", new HashSet<AiCapability> { AiCapability.TextGeneration });
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await provider.GenerateAsync(
+                new AiProviderRequest(
+                    [new AiMessage(AiMessageRole.User, "test")],
+                    new HashSet<AiCapability> { AiCapability.TextGeneration },
+                    "correlation-1"),
+                cancellation.Token));
+
+        Assert.Equal(cancellation.Token, provider.LastCancellationToken);
+    }
+
+    [Fact]
+    public async Task Host_connector_returns_server_resolved_scope_without_model_supplied_scope()
+    {
+        var expected = new HostExecutionContext(
+            "tenant-1",
+            "company-2",
+            "period-3",
+            "user-4",
+            new HashSet<string>(StringComparer.Ordinal) { "inventory.read" });
+        var connector = new FakeHostConnector(expected);
+
+        var actual = await connector.GetCurrentContextAsync();
+
+        Assert.Equal(expected, actual);
+        Assert.Contains("inventory.read", actual.PermissionCodes);
+    }
+
+    [Fact]
+    public void Form_context_can_describe_current_values_constraints_and_read_only_state()
+    {
+        var context = new FormContext(
+            "inventory.product",
+            2,
+            "product-123",
+            false,
+            [
+                new FormFieldContext(
+                    "code", "کد کالا", "string", true, true, "P-100",
+                    Array.Empty<string>(), ["unique"]),
+                new FormFieldContext(
+                    "unit", "واحد", "choice", true, false, "piece",
+                    ["piece", "box"], ["required"])
+            ]);
+
+        Assert.Equal(2, context.SchemaVersion);
+        Assert.True(context.Fields[0].IsReadOnly);
+        Assert.Equal("P-100", context.Fields[0].CurrentValue);
+        Assert.Contains("box", context.Fields[1].AllowedValues);
+    }
+
+    [Fact]
+    public async Task Registered_api_adapter_receives_only_registered_operation_reference()
+    {
+        using var document = JsonDocument.Parse("""{"sku":"P-100"}""");
+        var operation = new RegisteredApiOperation(
+            "warehouse-sync",
+            "lookup-item",
+            """{"type":"object","required":["sku"]}""",
+            """{"type":"object"}""");
+        var adapter = new FakeRegisteredApiAdapter();
+
+        var result = await adapter.ExecuteAsync(operation, document.RootElement);
+
+        Assert.Equal("warehouse-sync", adapter.LastOperation?.ConnectionId);
+        Assert.Equal("lookup-item", adapter.LastOperation?.OperationId);
+        Assert.Equal("P-100", result.GetProperty("externalCode").GetString());
+        Assert.DoesNotContain(
+            typeof(RegisteredApiOperation).GetProperties(),
+            property => property.Name.Contains("Url", StringComparison.OrdinalIgnoreCase) ||
+                        property.Name.Contains("Host", StringComparison.OrdinalIgnoreCase) ||
+                        property.Name.Contains("Endpoint", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Registered_api_adapter_honors_cancellation()
+    {
+        using var document = JsonDocument.Parse("{}");
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var adapter = new FakeRegisteredApiAdapter();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await adapter.ExecuteAsync(
+                new RegisteredApiOperation("registered", "operation", "{}", "{}"),
+                document.RootElement,
+                cancellation.Token));
+    }
+
+    private sealed class FakeProvider(
+        string providerId,
+        IReadOnlySet<AiCapability> capabilities) : IAiProvider
+    {
+        public CancellationToken LastCancellationToken { get; private set; }
+
+        public AiProviderDescriptor Descriptor { get; } =
+            new(providerId, "Deterministic fake", capabilities);
+
+        public ValueTask<AiProviderResponse> GenerateAsync(
+            AiProviderRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            LastCancellationToken = cancellationToken;
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(new AiProviderResponse("fake-response"));
+        }
+    }
+
+    private sealed class FakeHostConnector(HostExecutionContext context) : IHostContextConnector
+    {
+        public ValueTask<HostExecutionContext> GetCurrentContextAsync(
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(context);
+        }
+    }
+
+    private sealed class FakeRegisteredApiAdapter : IRegisteredApiAdapter
+    {
+        public RegisteredApiOperation? LastOperation { get; private set; }
+
+        public ValueTask<JsonElement> ExecuteAsync(
+            RegisteredApiOperation operation,
+            JsonElement input,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            LastOperation = operation;
+            using var response = JsonDocument.Parse("""{"externalCode":"EXT-100"}""");
+            return ValueTask.FromResult(response.RootElement.Clone());
+        }
+    }
+}
