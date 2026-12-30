@@ -31,7 +31,10 @@ fi
 shard=$((10#$shard)); count=$((10#$count))
 
 main_project="tests/Template.Tests/Template.Tests.csproj"
-extra_projects=("tests/Licensing.Contracts.Tests/Licensing.Contracts.Tests.csproj")
+extra_projects=(
+  "tests/Licensing.Contracts.Tests/Licensing.Contracts.Tests.csproj"
+  "tests/Ai.Core.Tests/Ai.Core.Tests.csproj"
+ )
 exe="tests/Template.Tests/bin/Release/net10.0/Template.Tests"
 
 # Every test project that Template.sln builds must be known here. Project paths are read from
