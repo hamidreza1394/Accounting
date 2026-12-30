@@ -6209,3 +6209,6 @@ origin/main
 - قرارداد Provider از ابتدا محل استقرار را مستقل نگه می‌دارد: SaaS، سرور inference اختصاصی فرانو با پروتکل سازگار یا اختصاصی، و runtime محلی؛ endpoint و secret فقط در Host امن پیکربندی می‌شوند.
 
 - دو nitpick معتبر CodeAnt نیز اصلاح شدند: عناصر null/خالی در AllowedValues و ValidationRules رد می‌شوند؛ capabilityهای Provider هنگام ثبت snapshot تغییرناپذیر می‌گیرند تا تغییر HashSet اصلی بعداً مجوز جدیدی ایجاد نکند.
+
+- CI پیگیری‌شده: Semgrep روی commit قبلی موفق شد؛ .NET CI همان commit پیش از پایان لغو شد. Build اولیه روی commit `8183813` به‌علت ابهام نام HostExecutionContext بین نوع فرانو و System.Threading شکست خورد؛ alias صریح در ToolContracts، Validator و تست‌ها افزوده شد. برای HEAD فعلی `c7908fe` هنوز Run تازه‌ای ثبت نشده است؛ بنابراین Build/Test اصلاحات اخیر تأییدشده نیست.
+- همهٔ inline review threadها پس از اعمال اصلاحات resolve شدند؛ بازبینی مجدد CodeAnt برای HEAD فعلی درخواست شده است. PR همچنان باز و merge نشده است.
