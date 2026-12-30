@@ -310,3 +310,11 @@
 | [handoffs/ISSUE-1026-database-recovery.md](handoffs/ISSUE-1026-database-recovery.md) | تحویل بازیابی گرافیکی اتصال دیتابیس پیش از ورود و مقاومت راه‌اندازی (#1026، تصمیم‌های Accepted D-145 و D-146؛ تفکیک کد اجراشدهٔ محلی از `C# build/tests & SQL Server tests are Not Verified locally`) |
 | D-145 و D-146 در [DECISIONS.md](DECISIONS.md) | ADRهای بازیابی اتصال دیتابیس Vendor پیش از ورود و اصلاحیه‌های امنیتی/معماری بازبینی PR #1028 (Append-only) |
 | [handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md](handoffs/ISSUE-1057-signing-probe-timeout-cancellation.md) | اصلاح محدود timeout/cancellation در Vendor signing readiness probe، تست regression و اصلاح نوسان تست مالکیت دیتابیس که `.NET CI` را قرمز کرده بود (2026-12-27) |
+
+
+## افزودهٔ ۲۰۲۶-۱۲-۳۰ — نقشه اجرایی موتور هوشمند فرانو (Issue #1083)
+
+| سند | کاربرد |
+|---|---|
+| [AI_ASSISTANT_IMPLEMENTATION_ROADMAP.md](AI_ASSISTANT_IMPLEMENTATION_ROADMAP.md) | برنامه فازبندی‌شده Universal AI Core و Faranou Connector، قراردادهای Provider/Tool، PRهای کوچک، معیارهای پذیرش، گیت‌های امنیت و راهبرد انتخاب مدل؛ Proposed و بدون مجوز پیاده‌سازی اجرایی |
+| [handoffs/ISSUE-1083-universal-ai-implementation-roadmap.md](handoffs/ISSUE-1083-universal-ai-implementation-roadmap.md) | تحویل Issue #1083، محدوده، فایل‌ها، وضعیت واقعی تست و کارهای باقی‌مانده |
