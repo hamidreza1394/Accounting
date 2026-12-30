@@ -458,7 +458,9 @@ export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLin
   const marks = doc.extras
     .filter((e) => e.type === 'sign' || e.type === 'stamp')
     .map((e) => placed(e, doc))
-    .filter((at) => at.y + at.h > start);
+    // A mark that ends inside the head is crossed by no data row and holds none back; anything that
+    // reaches the rows band makes every sheet end its rows above it.
+    .filter((at) => at.y + at.h > start + row);
   // The header row is drawn before the data rows, so of the band under the lowest mark one row is the
   // header's and only the rest belong to the data rows.
   const above = marks.length ? Math.floor((Math.min(...marks.map((at) => at.y)) - start) / row) - 1 : whole;

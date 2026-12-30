@@ -93,6 +93,20 @@ describe('PrintDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('makes the scrolling pages region focusable and named in «چاپ و خروجی»', async () => {
+    open();
+    const pick = screen.getByRole('dialog', { name: 'چاپ' });
+    await within(pick).findByRole('button', { name: /قالب شرکت/ });
+    fireEvent.click(within(pick).getByRole('button', { name: 'چاپ و خروجی' }));
+    const out = screen.getByRole('dialog', { name: 'چاپ و خروجی' });
+    const region = within(out).getByRole('region', { name: 'صفحه‌های چاپ' });
+    expect(region.getAttribute('tabindex')).toBe('0');
+    // It is part of the dialog's Tab trap: focusing it, Tab keeps the cycle inside.
+    region.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(out.contains(document.activeElement)).toBe(true);
+  });
+
   it('keeps the focus inside the dialog when the mode changes', async () => {
     open();
     const pick = screen.getByRole('dialog', { name: 'چاپ' });
@@ -160,6 +174,31 @@ describe('PrintDialog', () => {
     expect(document.activeElement).toBe(restored);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leaves nothing stale printable while a retry read is in flight', async () => {
+    let delayed = false;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (delayed) await new Promise((r) => setTimeout(r, 40));
+      return templateAnswer('company-1');
+    }));
+    const view = render(<RouterProvider routes={[]}><PrintDialog profile={profile} companyId="company-1" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    const dialog = screen.getByRole('dialog', { name: 'چاپ' });
+    await within(dialog).findByRole('button', { name: /قالب شرکت/ });
+    expect(within(dialog).getByText('مرکز الف')).toBeTruthy();
+    // A work context change remounts the reads: the templates of company-1 refuse company-2, and the
+    // error stands over the data still held in state.
+    view.rerender(<RouterProvider routes={[]}><PrintDialog profile={profile} companyId="company-2" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
+    // The retry repeats from scratch: the accepted data leaves the screen while the read is in flight.
+    delayed = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'تلاش دوباره' }));
+    expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'چاپ و خروجی' })).toBeDisabled();
+    expect(within(dialog).getByRole('status')).toHaveTextContent('در حال آماده‌سازی چاپ…');
+    // The replacement answers with the other company's templates: blocked again, with nothing shown.
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
+    expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();
   });
 
   it('retries a failed card alone, without rereading the shared templates', async () => {

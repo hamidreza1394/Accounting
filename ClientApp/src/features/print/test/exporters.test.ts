@@ -151,6 +151,15 @@ describe('signature position', () => {
     expect(at.y + at.h).toBeLessThanOrEqual(420 - 24);
   });
 
+  it('lets a mark that ends inside the head hold no rows back', () => {
+    // A stamp ending above the first data row is crossed by nothing: the page keeps its full capacity.
+    const doc = { ...standardDoc(centersPrint), total: false, summary: false, extras: [{ ...standardDoc(centersPrint).extras[0]!, type: 'stamp' as const, y: 50 }] };
+    const pages = printPages(printLines(rows(30), doc).lines, doc);
+    expect(pages[0]!.length).toBeGreaterThan(5);
+    // and it warns, since the header row of every sheet is drawn over it.
+    expect(placementProblems(doc)).toHaveLength(1);
+  });
+
   it('names a signature that no row can clear, and keeps the one-row floor', () => {
     // A5 landscape with a wide margin: the mark sits where the first row of every sheet would be.
     const doc = signAt({ ...standardDoc(centersPrint), margin: 30, rowH: 44, size: 'A5' as const, orient: 'l' as const, total: false, summary: false }, 212);

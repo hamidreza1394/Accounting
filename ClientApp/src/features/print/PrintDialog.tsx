@@ -131,7 +131,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     const key = (event: KeyboardEvent) => {
       // Tab stays inside the modal.
       if (event.key === 'Tab' && dialog.current) {
-        const stops = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), [href]')];
+        const stops = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), [href], [tabindex="0"]')];
         const at = stops.indexOf(document.activeElement as HTMLElement);
         const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : -1) : at === stops.length - 1 ? 0 : -1;
         if (next < 0 || stops.length === 0) return;
@@ -235,6 +235,10 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
       setCardAttempt((n) => n + 1);
       return;
     }
+    // The shared read repeats from scratch: the previously accepted layouts and records leave the
+    // screen until the replacement answers, so nothing stale can be printed or exported in between.
+    setStore(null);
+    setRecords(null);
     setError(null);
     setAttempt((n) => n + 1);
   };
@@ -351,7 +355,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
             <p className="po-hint" role="status">
               {notice || printText.formatsHint}
             </p>
-            <div className="po-pages">{status ?? sheets.map((_, index) => scaled(index, zoom))}</div>
+            <div className="po-pages" role="region" aria-label={printText.pagesRegion} tabIndex={0}>{status ?? sheets.map((_, index) => scaled(index, zoom))}</div>
           </>
         )}
       </div>
