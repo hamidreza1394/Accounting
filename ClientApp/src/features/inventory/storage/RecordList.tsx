@@ -319,7 +319,7 @@ export function RecordList<R extends RecordRow>({
     const changing = rows.filter((row) => row.source.status !== next);
     if (!data || changing.length === 0) return;
     if (next === 'active' || config.noStatusReason) {
-      void runEach(changing, (row) => config.changeStatus(row.id, data.periodId, row.source.rowVersion, next, ''), 'فعال شد');
+      void runEach(changing, (row) => config.changeStatus(row.id, data.periodId, row.source.rowVersion, next, ''), `${statusLabel[next]} شد`);
       return;
     }
     setReason('');
