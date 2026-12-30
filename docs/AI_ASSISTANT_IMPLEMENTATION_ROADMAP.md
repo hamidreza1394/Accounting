@@ -76,6 +76,22 @@ Tool فقط از allowlist سمت سرور قابل انتخاب است. مدل 
 
 خروجی داخلی باید نوع‌دار باشد و دست‌کم انواع Text، Clarification، ToolProposal، ToolResult، Table، Chart، ReportReference، Warning و Error را از هم جدا کند. کلاینت نباید متن آزاد مدل را به‌عنوان دستور UI یا عملیات اجرا کند.
 
+### 3.5 قرارداد موتور اتصال عمومی API
+
+علاوه بر Providerهای هوش مصنوعی، Core باید از یک **Universal API Integration Engine** استفاده کند تا سرویس‌های تجاری و فنی خارجی نیز از طریق قراردادهای کنترل‌شده قابل اتصال باشند. این موتور با Universal AI Core هم‌مرز است، اما به AI محدود نمی‌شود.
+
+- **Connection Registry:** شناسه، نوع، مالک/tenant، نسخه، قابلیت‌ها و وضعیت اتصال.
+- **Adapter contracts:** قرارداد مشترک برای ارسال درخواست و دریافت پاسخ نوع‌دار؛ Adapterهای مستقل برای OpenAI-compatible، HTTP/REST و پروتکل‌های دیگر.
+- **Authentication:** قابلیت توسعه برای Bearer/API Key، Basic، OAuth 2.0 و روش‌های اختصاصی؛ Secret فقط در مخزن امن و سمت سرور.
+- **Mapping:** تبدیل request/response و schema validation؛ mapping ساده قابل پیکربندی و رفتار پیچیده در Adapter مستقل بازبینی‌شده.
+- **Capabilities:** اعلام قابلیت واقعی، محدودیت‌ها، streaming، فایل، tool calling، نسخه API و محدودیت اندازه.
+- **Operations:** تست اتصال، timeout/cancellation، retry محدود، rate limit، diagnostics، usage/cost و fallback سیاست‌محور.
+- **Targets:** AI/LLM، STT/TTS، OCR، بانک و پرداخت، پیامک/ایمیل، ERP/CRM، سامانه‌های دولتی و APIهای اختصاصی مشتری.
+
+این موتور به معنی اجازه ارسال درخواست به URL دلخواه مدل یا دسترسی آزاد به شبکه نیست. مقصدها باید policy/allowlist داشته باشند؛ SSRF، private/loopback access، redirect ناامن، TLS نامعتبر، افشای Secret و انتقال داده بدون مجوز باید مسدود شوند. مدل فقط می‌تواند از اتصال‌ها و capabilityهای ثبت‌شده و مجاز استفاده کند.
+
+پشتیبانی از «هر API» از نظر معماری با Adapter قابل توسعه هدف‌گذاری می‌شود؛ API ناشناخته یا اختصاصی تا زمان ساخت و تست Adapter سازگار، خودکار پشتیبانی‌شده محسوب نمی‌شود. این مرز از ادعای غیرواقعی سازگاری همگانی جلوگیری می‌کند.
+
 ## 4. فازبندی و گیت‌های تحویل
 
 ### فاز 0 — تثبیت برنامه و قراردادها (این Issue)
@@ -193,7 +209,7 @@ Tool فقط از allowlist سمت سرور قابل انتخاب است. مدل 
 |---|---|---|
 | 0 | مستندات Roadmap و قراردادها | همین Issue؛ مستندات فقط |
 | 1 | Core contracts و مدل‌های نوع‌دار | پس از تصویب فنی و ممیزی محل پروژه |
-| 2 | Options، validation و Fake Provider/Host | بدون Provider واقعی و Secret |
+| 2 | Options، validation و Fake Provider/Host | بدون Provider واقعی و Secret؛ قرارداد پایه API Adapter نیز با Fake تست شود |
 | 3 | Provider آزمایشی اول | پس از ارزیابی حریم داده و سهمیه |
 | 4 | Conversation API و orchestration پایه | با persistence مطابق الگوی موجود |
 | 5 | Tool Registry و read-only execution | پس از تست authorization و tenant isolation |
