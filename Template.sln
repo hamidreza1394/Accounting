@@ -51,6 +51,10 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Trade.Application", "Module
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Trade.Infrastructure", "Modules\Trade\Trade.Infrastructure\Trade.Infrastructure.csproj", "{F1111111-1111-4111-8111-111111111111}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ai.Core", "Ai.Core\Ai.Core.csproj", "{C0A1B2C3-D4E5-4678-9012-3456789ABCDE}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ai.Core.Tests", "tests\Ai.Core.Tests\Ai.Core.Tests.csproj", "{C0A1B2C3-D4E5-4678-9012-3456789ABCDF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -129,6 +133,14 @@ Global
 		{F1111111-1111-4111-8111-111111111111}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F1111111-1111-4111-8111-111111111111}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F1111111-1111-4111-8111-111111111111}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C0A1B2C3-D4E5-4678-9012-3456789ABCDF}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
