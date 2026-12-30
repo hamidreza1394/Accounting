@@ -6197,4 +6197,4 @@ origin/main
 - تصمیم‌های D-179 تا D-185 در وضعیت `Proposed` ثبت شدند؛ ثبت سند به معنی تأیید پیاده‌سازی نیست.
 - دامنهٔ این تغییر مستندات است؛ هیچ کد محصول، Schema، Migration، API یا وابستگی اجرایی تغییر نکرد.
 - اعتبارسنجی: بررسی محتوای فایل‌ها و diff از طریق GitHub؛ Build/Test اجرا نشده‌اند چون تغییر فقط مستندات است.
-- PR: در حال آماده‌سازی روی شاخهٔ `docs/issue-1089-ai-assistant-architecture`.
+- PR #1091 باز است: https://github.com/hamidreza1394/Accounting/pull/1091 (شاخهٔ `docs/issue-1089-ai-assistant-architecture`).
