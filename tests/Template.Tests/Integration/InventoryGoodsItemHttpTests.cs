@@ -496,6 +496,56 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task AnExcelFileCreatesAllItsItemsOrNone()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var seed = Guid.NewGuid();
+        var list = await CreateAsync(client, Item(data, "نمونه", seed));
+        var code = One(list, seed).GetProperty("code").GetString()!;
+        // The template takes the group's code; an item's code is the group's followed by its serial.
+        var groupCode = code[..^One(list, seed).GetProperty("serial").GetString()!.Length].TrimEnd('-', '.', '/', ' ');
+        var unit = list.GetProperty("units").EnumerateArray()
+            .Single(x => x.GetProperty("id").GetGuid() == One(list, seed).GetProperty("unitId").GetGuid()).GetProperty("title").GetString()!;
+
+        using var template = await client.GetAsync($"{GoodsRoute}/import-template", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, template.StatusCode);
+        var bytes = await template.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
+        var headers = new[]
+        {
+            "کد گروه (لایهٔ آخر)", "عنوان", "عنوان انگلیسی", "واحد سنجش", "ماهیت کالا", "کالا یا خدمت",
+            "خریدنی (بله/خیر)", "فروختنی (بله/خیر)", "ساختنی (بله/خیر)", "کد مرجع خارجی", "شماره فنی", "شرح",
+            "بارکد", "کد مالیاتی",
+        };
+        Assert.NotNull(Infrastructure.Inventory.WarehouseWorkbook.ReadTemplate(bytes, headers, out var wrong));
+        Assert.False(wrong);
+
+        object Body(params string[][] rows) => Request(false, [], rows);
+        object Request(bool preview, int[] skip, params string[][] rows) => new
+        {
+            periodId = Item(data, "x")["periodId"]!.GetValue<Guid>(),
+            content = Infrastructure.Inventory.WarehouseWorkbook.Write("کالاها", headers, rows),
+            preview,
+            skip,
+        };
+        string[] Row(string title, string group) => [group, title, "", unit, "ماده اولیه", "", "بله", "", "", "", "", "", "", ""];
+
+        await RefusedAsync(await PostAsync(client, $"{GoodsRoute}/import", Body(Row("یک", groupCode), Row("دو", "999999"))), HttpStatusCode.BadRequest);
+        var preview = await ReadAsync(await PostAsync(client, $"{GoodsRoute}/import",
+            Request(true, [], Row("یک", groupCode), Row("یک", "999999"), Row("دو", groupCode))));
+        var problems = preview.GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("problem").GetString()).ToList();
+        Assert.Equal([true, false, true], problems.Select(x => x is null));
+
+        var barcoded = Row("دو", groupCode);
+        barcoded[12] = "6260000000017";
+        var imported = await ReadAsync(await PostAsync(client, $"{GoodsRoute}/import",
+            Request(false, [3], Row("یک", groupCode), Row("خراب", "999999"), barcoded)));
+        // The preview kept nothing, and the skipped row is not created.
+        Assert.Equal(3, imported.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

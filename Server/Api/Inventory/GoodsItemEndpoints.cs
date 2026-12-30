@@ -38,6 +38,8 @@ public static partial class StorageCenterEndpoints
 		Read(goods.MapGet("", GoodsListAsync), GoodsCreatePermission);
 		Read(goods.MapGet("/{goodsId:guid}/history", GoodsHistoryAsync));
 		Write(goods.MapPost("", CreateGoodsAsync), GoodsCreatePermission);
+		Read(goods.MapGet("/import-template", GoodsImportTemplate), GoodsCreatePermission);
+		Write(goods.MapPost("/import", ImportGoodsAsync), GoodsCreatePermission);
 		Write(goods.MapPut("/{goodsId:guid}", UpdateGoodsAsync), GoodsEditPermission);
 		Write(goods.MapPost("/{goodsId:guid}/status", ChangeGoodsStatusAsync), GoodsDeactivatePermission);
 		Write(goods.MapPost("/{goodsId:guid}/delete", DeleteGoodsAsync), GoodsDeletePermission);

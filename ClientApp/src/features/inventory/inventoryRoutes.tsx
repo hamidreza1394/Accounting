@@ -43,6 +43,7 @@ const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ de
 const LazyTaxIdsPage = lazy(() => import('./taxid/TaxIdsPage').then((module) => ({ default: module.TaxIdsPage })));
 const LazyTaxIdForm = lazy(() => import('./taxid/TaxIdForm').then((module) => ({ default: module.TaxIdForm })));
 const LazyGoodsPage = lazy(() => import('./goods/GoodsPage').then((module) => ({ default: module.GoodsPage })));
+const LazyGoodsImportPage = lazy(() => import('./goods/GoodsImportPage').then((module) => ({ default: module.GoodsImportPage })));
 const LazyGoodsForm = lazy(() => import('./goods/GoodsForm').then((module) => ({ default: module.GoodsForm })));
 const LazyGoodsTreePage = lazy(() => import('./goods/GoodsTreePage').then((module) => ({ default: module.GoodsTreePage })));
 const LazyAttributesPage = lazy(() => import('./attribute/AttributesPage').then((module) => ({ default: module.AttributesPage })));
@@ -81,6 +82,19 @@ function GoodsItemRoute() {
   const { contextKey, ...props } = useGoodsRoute();
   const goodsId = useParams()['goodsId'] ?? '';
   return <LazyGoodsForm key={`${contextKey}:${goodsId}`} goodsId={goodsId} {...props} />;
+}
+
+function GoodsImportRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, canCreate, onUnauthenticated } = useGoodsRoute();
+  return (
+    <LazyGoodsImportPage
+      key={contextKey}
+      periodId={data!.context.fiscalPeriod.id}
+      canCreate={canCreate}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
 }
 
 function GoodsTreeRoute() {
@@ -394,6 +408,7 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/goods', element: GoodsRoute, title: 'کالا و خدمات', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/new', element: NewGoodsRoute, title: 'کالای جدید', permission: 'inventory.goods.create' },
   { path: '/inventory/goods/tree', element: GoodsTreeRoute, title: 'درخت کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/import', element: GoodsImportRoute, title: 'دریافت کالا از Excel', permission: 'inventory.goods.create' },
   { path: '/inventory/goods/print', element: GoodsPrintRoute, title: 'طراحی چاپ کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/:goodsId', element: GoodsItemRoute, title: 'کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/tax-ids', element: TaxIdsRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },

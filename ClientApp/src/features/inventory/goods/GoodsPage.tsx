@@ -61,6 +61,7 @@ const config: RecordListConfig<ListRow> = {
   searchKeys: ['name', 'code', 'latin', 'external', 'technical', 'group'],
   searchPlaceholder: 'جستجو در کد، عنوان، گروه یا شماره فنی',
   print: goodsPrint,
+  importPage: `${goodsRoute}/import`,
   layoutForm: 'goods',
   quickReasons: { active: [], suspended: ['بررسی کالا'], inactive: ['دیگر خرید و فروش نمی‌شود', 'تعریف اشتباه'] },
   async load(signal) {

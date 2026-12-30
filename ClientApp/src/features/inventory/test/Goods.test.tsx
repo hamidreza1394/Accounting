@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { GoodsImportPage } from '../goods/GoodsImportPage';
 import { componentNeed } from '../goods/bom';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
@@ -396,5 +397,40 @@ describe('goods pictures and attachments', () => {
     expect(await screen.findByRole('link', { name: 'manual.txt' })).toBeTruthy();
     await userEvent.upload(screen.getByLabelText('افزودن پیوست'), new File(['ab'], 'note.txt', { type: 'text/plain' }));
     await waitFor(() => expect(sent).toMatchObject([{ periodId: 'period', name: 'note.txt', content: btoa('ab'), isImage: false, combination: [] }]));
+  });
+});
+
+describe('goods Excel import', () => {
+  it('checks every row first and creates only the chosen good ones', async () => {
+    const sent: { preview?: boolean; skip?: number[] }[] = [];
+    stubApi({
+      ...antiforgeryRoute,
+      'POST /api/v1/inventory/goods/import': ({ body }) => {
+        const request = body as { preview?: boolean; skip?: number[] };
+        sent.push(request);
+        return {
+          status: 200,
+          body: request.preview
+            ? { rows: [
+                { line: 2, group: '01', title: 'پیچ', unit: 'عدد', problem: null },
+                { line: 3, group: '99', title: 'مهره', unit: 'عدد', problem: 'گروه کالا با این کد پیدا نشد.' },
+                { line: 4, group: '01', title: 'واشر', unit: 'عدد', problem: null },
+              ] }
+            : {},
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<GoodsImportPage periodId="p1" canCreate onUnauthenticated={() => false} />);
+
+    await user.upload(screen.getByLabelText('انتخاب فایل Excel'), new File(['x'], 'goods.xlsx'));
+    expect(await screen.findByText('گروه کالا با این کد پیدا نشد.')).toBeTruthy();
+    expect((screen.getByLabelText('ورود ردیف ۳') as HTMLInputElement).disabled).toBe(true);
+    await user.click(screen.getByLabelText('ورود ردیف ۴'));
+    await user.click(screen.getByRole('button', { name: 'ورود ۱ کالا' }));
+
+    expect(await screen.findByText('۱ کالا وارد شد.')).toBeTruthy();
+    expect(sent.map((request) => request.preview)).toEqual([true, false]);
+    expect(sent[1]!.skip).toEqual([3, 4]);
   });
 });

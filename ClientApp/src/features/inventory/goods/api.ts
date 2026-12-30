@@ -1,4 +1,4 @@
-import { ApiError, getJson, sendJson } from '@/api/client';
+import { ApiError, getJson, sendJson, apiUrl } from '@/api/client';
 import { ContractError } from '../api';
 import { parseHistory, storageErrors, type CenterStatus, type HistoryEntry } from '../storage/api';
 import { latinNumber } from '../taxid/api';
@@ -573,4 +573,26 @@ export function goodsErrors(reason: unknown, writing: boolean): string[] {
     if (reason.problemCode?.startsWith('inventory_goods_')) return [reason.message];
   }
   return storageErrors(reason, writing);
+}
+
+export type GoodsImportRow = { line: number; group: string; title: string; unit: string; problem: string };
+
+export const goodsTemplateUrl = () => apiUrl('/inventory/goods/import-template');
+
+/** Every row of the sheet is tried on the server and nothing is kept. */
+export async function checkGoodsImport(periodId: string, content: string): Promise<GoodsImportRow[]> {
+  const response = await sendJson('POST', '/inventory/goods/import', { periodId, content, preview: true });
+  const rows = ((await response.json()) as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) throw new ApiError(500, 'invalid_response');
+  return rows.map((entry) => {
+    const row = entry as Partial<GoodsImportRow>;
+    if (typeof row.line !== 'number') throw new ApiError(500, 'invalid_response');
+    return {
+      line: row.line, group: row.group ?? '', title: row.title ?? '', unit: row.unit ?? '', problem: row.problem ?? '',
+    };
+  });
+}
+
+export async function importGoods(periodId: string, content: string, skip: readonly number[]): Promise<void> {
+  await sendJson('POST', '/inventory/goods/import', { periodId, content, preview: false, skip });
 }

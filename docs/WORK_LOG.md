@@ -6264,3 +6264,8 @@ origin/main
 
 - زبانهٔ «اجزای کالا» با فرمول‌ها، محاسبهٔ مقدار مورد نیاز و کنترل چرخه.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-bom.md`.
+
+## 2026-12-30 — طرح کالا: دریافت کالا از Excel (مرحلهٔ ۱۰، D-192)
+
+- فایل نمونه، بررسی ردیف‌ها پیش از ورود و ورود انتخابی در صفحهٔ تب جدا.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-import.md`.
