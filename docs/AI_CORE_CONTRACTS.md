@@ -17,6 +17,16 @@ Ai.Core/Ai.Core.csproj کتابخانه‌ای مستقل با هدف net10.0 ا
 | Tools | IAiToolCatalog, IAiToolExecutor, AiToolDefinition | ابزارهای ثبت‌شده با JSON Schema؛ اجرای واقعی نیازمند بررسی مجدد scope و permission در Host است. ابزار Commit باید صریحاً تأیید کاربر بخواهد. |
 | External API | IRegisteredApiAdapter, RegisteredApiOperation | فقط ConnectionId/OperationId ثبت‌شده و Schemaها؛ URL/Host/Port دلخواه در قرارداد وجود ندارد. |
 
+## استقلال از محل استقرار مدل
+
+قرارداد `IAiProvider` عمداً نوع استقرار یا پروتکل شبکه را در Core ثابت نمی‌کند. پیاده‌سازی‌های آینده می‌توانند به این منابع متصل شوند:
+
+- سرویس‌های SaaS از طریق API ارائه‌دهنده؛
+- سرور inference اختصاصی فرانو، معمولاً از طریق endpoint سازگار با OpenAI یا پروتکل اختصاصی؛
+- runtime محلی که در همان فرایند یا روی همان سرور اجرا می‌شود.
+
+برای استفاده از مدل اختصاصی، خرید یا مصرف API تجاری شرکت ثالث الزامی نیست. بااین‌حال اگر مدل روی سرور جدا اجرا شود، ارتباط نرم‌افزار با آن همچنان به یک transport/protocol (معمولاً HTTP داخلی) نیاز دارد؛ این ارتباط، API تجاری شخص ثالث نیست. نشانی مقصد، احراز هویت و تنظیمات اتصال فقط در Host و Secret/Configuration امن مدیریت می‌شوند و هرگز از Prompt یا خروجی مدل دریافت نمی‌شوند. تعویض بین Provider ابری و Self-Hosted نباید قراردادهای Core یا منطق حسابداری را تغییر دهد.
+
 ## اصول امنیتی اجرایی
 
 - HostExecutionContext باید در Host از هویت احراز‌شده و سرویس‌های مجوز سمت سرور ساخته شود؛ هرگز از پارامترهای مدل ساخته نشود. پیش از مصرف، ValidateHostExecutionContext شناسه Tenant/User، وابستگی FiscalPeriod به Company و خالی نبودن PermissionCodes را کنترل می‌کند.
