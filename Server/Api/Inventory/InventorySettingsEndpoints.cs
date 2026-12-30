@@ -263,6 +263,14 @@ public static class InventorySettingsEndpoints
 			database.Entry(settings).Property(x => x.RowVersion).OriginalValue = rowVersion;
 		}
 
+		// Stored goods groups must stay inside their coding layer (D-182).
+		if (!await StorageCenterEndpoints.GoodsGroupsFitAsync(database, tenantId, scope.CompanyId, periodId,
+			draft.Layers!.Select(x => (InventoryCodingRules.ParseKind(x.Kind)!.Value, x.Length)).ToList(), cancellationToken))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_goods_groups_exist",
+				"گروه‌های کالا با این لایه‌ها ساخته شده‌اند؛ نوع و طول کد لایهٔ دارای گروه تغییر نمی‌کند و لایهٔ آن حذف نمی‌شود.");
+		}
+
 		if (baseline is not null)
 		{
 			var current = ToDraft(baseline);

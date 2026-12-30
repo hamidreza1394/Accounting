@@ -6209,3 +6209,8 @@ origin/main
 
 - فهرست با طرح مشترک، فرم، نمای تمام درختی، چاپ، ورود و خروجی Excel، چیدمان ستون هر کاربر و منو.
 - جزئیات آزمون‌ها و موارد اجرانشده: `docs/handoffs/ISSUE-UNNUMBERED-inventory-attribute-screens.md`.
+
+## 2026-12-30 — طرح کالا: گروه‌های کدینگ، بخش سرور (D-182)
+
+- جدول دوره‌ای گروه‌ها، API، مجوزهای `inventory.goods.*`، محافظ دورهٔ مالی و قفل ساختار لایهٔ دارای گروه. صفحه‌ها ساخته نشده‌اند.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-groups.md`.
