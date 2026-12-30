@@ -28,6 +28,17 @@
 
 در فاز مهاجرت، نام‌ها و مسیرهای فعلی حفظ می‌شوند تا جابه‌جایی مکانیکی، رفتار را خراب نکند. پروژه‌های جدید فقط وقتی افزوده شوند که مرز واقعی مسئولیت مشخص باشد.
 
+## هسته مستقل دستیار هوشمند (Issue #1084، مرحله فنی اول)
+
+- پروژه مستقل `Ai.Core` در ریشه مخزن، قراردادهای Provider، Host Context، Form Context، Tool Catalog/Executor و عملیات API ثبت‌شده را نگه می‌دارد.
+- `Ai.Core` به `Server`، `Domain`، `Infrastructure`، EF Core، شبکه، SDK شرکت‌های مدل یا پروژه‌های Vendor وابسته نیست. Host در مرحله بعد از طریق Adapter به این قراردادها متصل می‌شود.
+- `AiProviderRegistry` فقط Providerهای ثبت‌شده در composition مورد اعتماد را resolve می‌کند و capabilityهای لازم را بررسی می‌کند؛ ثبت Provider از ورودی مدل یا کاربر عادی پشتیبانی نمی‌شود.
+- `HostExecutionContext` مرجع سمت سرور برای Tenant/Company/FiscalPeriod/User و Permission است. این مقادیر نباید از مدل یا payload کلاینت پذیرفته شوند.
+- `FormContext` فقط snapshot پالایش‌شده و مجاز فرم است؛ Host مسئول حذف داده حساس و به‌روزرسانی context هنگام جابه‌جایی فرم/رکورد است.
+- ابزارها با شناسه ثبت‌شده و JSON Schema تعریف می‌شوند. اجرای واقعی باید در Host، scope و مجوز را دوباره بررسی کند. ابزار Commit باید تأیید صریح کاربر را الزام کند.
+- `RegisteredApiOperation` فقط شناسه اتصال و عملیات ثبت‌شده و Schemaهای ورودی/خروجی دارد؛ URL/Host/Port دلخواه جزو قرارداد نیست. Host/Adapter مسئول resolve مقصد، TLS، allowlist، اعتبارسنجی Schema و کنترل مجوز است.
+- این مرحله هنوز به Server متصل نیست و Provider واقعی، API Key، endpoint، persistence، UI، Migration یا اجرای ابزار مالی ندارد. وضعیت اجرایی فقط با Build/Test/CI تأیید می‌شود؛ جزئیات قراردادها در [AI_CORE_CONTRACTS.md](AI_CORE_CONTRACTS.md) است.
+
 ## پارادایم‌ها
 - **OOP**: انتخاب اصلی برای مدل‌سازی موجودیت‌ها و رفتارهای دارای هویت/مسئولیت.
 - **Procedural**: مناسب اسکریپت‌ها و جریان‌های ساده؛ نه دلیل برای شکستن هر عملیات به کلاس‌های اضافی.
