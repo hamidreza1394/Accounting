@@ -408,7 +408,9 @@ export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: nu
 export function clampPosition(element: PrintElement, doc: PrintDoc, x: number, y: number): { x: number; y: number } {
   const { width, height } = pageSize(doc);
   const at = placed(element, doc);
-  return { x: Math.max(0, Math.min(width - at.w, Math.round(x))), y: Math.max(0, Math.min(height - 30, Math.round(y))) };
+  // Both bounds come from `placed`, so a stored position is always one the paper really draws:
+  // nothing snaps back after the drag or the arrow keys.
+  return { x: Math.max(0, Math.min(width - at.w, Math.round(x))), y: Math.max(0, Math.min(height - at.h - 24, Math.round(y))) };
 }
 
 /** A printed record: its cells by column id, already in display form. */

@@ -230,8 +230,9 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   );
   const problem = error ?? (isCard ? cardError : null);
   const retry = () => {
-    // The visible error names its own read: a card failure repeats the card alone.
-    if (problem && problem === cardError) {
+    // Which read is on screen decides: the shared error outranks the card's, and the two are never
+    // compared by their text — equal texts must not send a shared failure to the card's retry.
+    if (error === null && cardError !== null) {
       setCardAttempt((n) => n + 1);
       return;
     }

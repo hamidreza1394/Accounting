@@ -136,7 +136,8 @@ describe('signature position', () => {
     // width would give, and the other types keep their old bounds.
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
     const qr: PrintElement = { id: 2, type: 'qr', text: 'فارنا', x: 150, y: 10, w: 500, fs: 11, align: 'right', color: '#142f47', lock: false };
-    expect(clampPosition(qr, doc, 400, 10)).toEqual({ x: 199, y: 10 });
+    // The y bound matches `placed` too: the capped square (396 high) only fits at the top of the 420 sheet.
+    expect(clampPosition(qr, doc, 400, 300)).toEqual({ x: 199, y: 0 });
     const sign: PrintElement = { id: 3, type: 'sign', text: 'امضا', x: 0, y: 10, w: 150, fs: 11, align: 'right', color: '#142f47', lock: false };
     expect(clampPosition(sign, doc, 500, 10)).toEqual({ x: 445, y: 10 });
   });
