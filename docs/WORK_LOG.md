@@ -6235,3 +6235,8 @@ origin/main
 - فاز فنی اول پس از Roadmap، اسکلت Provider-neutral با Fake Provider/Host و تست قراردادهاست؛ اتصال واقعی API و کلید محرمانه به مرحله بعد موکول شد.
 - هیچ کد اجرایی، endpoint، package، Schema، Migration، API Key یا اتصال واقعی Provider ایجاد نشد. هیچ داده مشتری ارسال نشد.
 - Handoff: `docs/handoffs/ISSUE-1083-universal-ai-implementation-roadmap.md`. Build/Test و `git diff --check` اجرا نشده‌اند؛ CI و بازبینی PR باقی است.
+
+
+### بازبینی مستندات دستیار هوشمند — اصلاح ساختار سند
+- نکته CodeAnt درباره قرارگرفتن پاراگراف «وضعیت نهایی» پیش از بخش‌های 26 تا 32 بررسی شد؛ پاراگراف میانی حذف شد و وضعیت نهایی در بخش 33 متمرکز است.
+- این اصلاح صرفاً مستنداتی است؛ Build/Test و `git diff --check` اجرا نشده‌اند.
