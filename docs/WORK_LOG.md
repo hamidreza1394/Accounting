@@ -6189,3 +6189,11 @@ origin/main
 - ساخت مرکز از سال قدیمی‌تر دیگر رکورد اصلی انبار را تغییر نمی‌دهد (فقط آخرین سال باز)، با تست.
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
+
+
+## 2026-12-30 — Issue #1084: برش اول هسته مستقل AI
+- پروژه مستقل Ai.Core بدون ProjectReference/PackageReference به Solution اضافه شد؛ Provider registry، قراردادهای Provider، Host Context، Form Context، Tool Catalog/Executor و Registered API تعریف شدند.
+- اعتبارسنجی اولیه فرم، schema ابزار/عملیات و الزام تأیید صریح برای ابزار Commit اضافه شد.
+- Fake Provider، Fake Host، Fake API Adapter و تست‌های واحد در Ai.Core.Tests اضافه شدند.
+- هیچ Provider واقعی، HTTP client، endpoint، API Key، Migration، DB schema یا UI اضافه نشد؛ Server هنوز به Core متصل نشده است.
+- Build/Test و git diff --check در این نشست اجرا نشده‌اند؛ وضعیت Verified منوط به CI و بازبینی PR است.
