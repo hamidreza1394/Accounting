@@ -6289,3 +6289,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: شناسهٔ مالیاتی برای هر ترکیب ویژگی و خلاصهٔ مالیاتی کالا (D-197)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-tax.md`.
+
+## 2026-12-30 — طرح کالا: اطلاعات تفصیلی کالا (D-198)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-subsidiary.md`.

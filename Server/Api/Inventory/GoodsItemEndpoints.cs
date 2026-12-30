@@ -609,6 +609,8 @@ public static partial class StorageCenterEndpoints
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
 			("شناسهٔ مالیاتی ترکیب‌ها", x => CombinationTaxText(InventoryGoodsStock.Parse(x.Stock).CombinationTaxes, taxes)),
+			("کد تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Code ?? string.Empty),
+			("عنوان تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Title ?? string.Empty),
 			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))

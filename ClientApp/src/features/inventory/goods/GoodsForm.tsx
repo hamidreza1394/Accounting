@@ -50,6 +50,7 @@ import { GoodsCurrencies } from './currency';
 import { Relations } from './relations';
 import { SaleStopCard } from './saleStop';
 import { CombinationTaxIds, TaxSummary } from './tax';
+import { SubsidiaryCard } from './subsidiary';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -68,7 +69,7 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'photos' | 'files' | 'relations' | 'audit';
+type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'subsidiary' | 'photos' | 'files' | 'relations' | 'audit';
 type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
@@ -83,7 +84,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null, combinationTaxes: null },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null, combinationTaxes: null, subsidiary: null },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -638,7 +639,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'relations' as const, label: 'ارتباط‌ها' }, { id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'subsidiary', label: 'اطلاعات تفصیلی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'relations' as const, label: 'ارتباط‌ها' }, { id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
@@ -676,6 +677,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'currency', id: null }) : undefined}
               onEdit={canEdit ? (id) => setDialog({ kind: 'lookup', of: 'currency', id }) : undefined}
               onReload={() => refresh(false)} />
+          ) : tab === 'subsidiary' ? (
+            <SubsidiaryCard value={draft.stock.subsidiary} onChange={(subsidiary) => changeStock({ subsidiary })} readOnly={readOnly} />
           ) : tab === 'tax' ? (
             <div className="flex flex-col gap-3">
             <TaxSummary taxId={draft.taxId} taxIds={data.taxIds} details={data.taxDetails} />

@@ -43,6 +43,8 @@ public static partial class StorageCenterEndpoints
 				Formulas = sent.Formulas ?? before.Formulas,
 				Currency = sent.Currency ?? before.Currency,
 				CombinationTaxes = sent.CombinationTaxes ?? before.CombinationTaxes,
+				// Sent empty, the subsidiary account is removed.
+				Subsidiary = sent.Subsidiary is null ? before.Subsidiary : sent.Subsidiary is { Code: "", Title: "" } ? null : sent.Subsidiary,
 				// Sent switched off, the stop is lifted and nothing of it is kept.
 				SaleStop = sent.SaleStop is null ? before.SaleStop : sent.SaleStop.On ? sent.SaleStop : null,
 			};

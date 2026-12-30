@@ -587,6 +587,31 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task TheSubsidiaryAccountIsKeptAndItsCodeIsDigits()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای تفصیلی", id));
+        var body = Item(data, "کالای تفصیلی", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        JsonNode? Stock(string code) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            subsidiary = new { code, title = "حساب کالا" },
+        });
+        body["stock"] = Stock("12a");
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.BadRequest);
+        body["stock"] = Stock("1204");
+        using var saved = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("1204", await saved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task AnExcelFileCreatesAllItsItemsOrNone()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

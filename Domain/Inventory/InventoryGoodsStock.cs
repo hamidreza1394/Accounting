@@ -19,7 +19,8 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsFormula>? Formulas = null,
 	InventoryGoodsCurrencies? Currency = null,
 	InventoryGoodsSaleStop? SaleStop = null,
-	InventoryGoodsCombinationTaxes? CombinationTaxes = null)
+	InventoryGoodsCombinationTaxes? CombinationTaxes = null,
+	InventoryGoodsSubsidiary? Subsidiary = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -41,7 +42,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null && Subsidiary is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -124,6 +125,13 @@ public sealed record InventoryGoodsStock(
 			|| taxes.Rows.Select(x => string.Join(',', x.Combination.Order())).Distinct().Count() != taxes.Rows.Count))
 		{
 			return "شناسهٔ مالیاتی ترکیب‌ها درست ارسال نشده است.";
+		}
+
+		if (Subsidiary is { } subsidiary && (subsidiary.Code is null || subsidiary.Title is null
+			|| subsidiary.Code.Length > InventoryGoodsSubsidiary.MaxCode || !subsidiary.Code.All(char.IsAsciiDigit)
+			|| subsidiary.Title.Length > InventoryGoodsSubsidiary.MaxTitle))
+		{
+			return "کد تفصیلی باید حداکثر ۲۰ رقم و عنوان آن حداکثر ۲۰۰ نویسه باشد.";
 		}
 
 		if (Currency?.Invalid() is { } currencyError)
@@ -308,6 +316,13 @@ public sealed record InventoryGoodsSaleStop(
 	bool On, string Reason, DateOnly? Until, IReadOnlyList<IReadOnlyList<Guid>>? Combinations)
 {
 	public const int MaxReason = 80;
+}
+
+/// <summary>The item's subsidiary account; both empty means none.</summary>
+public sealed record InventoryGoodsSubsidiary(string Code, string Title)
+{
+	public const int MaxCode = 20;
+	public const int MaxTitle = 200;
 }
 
 /// <summary>A tax identifier of its own for one combination; the others use the item's.</summary>
