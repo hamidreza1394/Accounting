@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { ApiError, getJson, sendJson, UnauthenticatedError } from '@/api/client';
 
 /** The lists whose column layout the server keeps for each user. */
-export type LayoutForm = 'storage-centers' | 'warehouses' | 'units' | 'tax-ids';
+export type LayoutForm = 'storage-centers' | 'warehouses' | 'units' | 'tax-ids' | 'attributes';
 export type ColumnLayout = { order: string[]; hidden: string[] };
 
 const path = (form: LayoutForm) => `/inventory/${form}/list-layout`;

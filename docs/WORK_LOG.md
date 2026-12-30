@@ -6204,3 +6204,8 @@ origin/main
 
 - API، Migration و مجوزها برای مقدارهای ساده و درختی؛ صفحه‌ها هنوز ساخته نشده‌اند.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-attribute-values.md`.
+
+## 2026-12-30 — مقدارهای ویژگی کالا، صفحه‌ها (D-181)
+
+- فهرست با طرح مشترک، فرم، نمای تمام درختی، چاپ، ورود و خروجی Excel، چیدمان ستون هر کاربر و منو.
+- جزئیات آزمون‌ها و موارد اجرانشده: `docs/handoffs/ISSUE-UNNUMBERED-inventory-attribute-screens.md`.

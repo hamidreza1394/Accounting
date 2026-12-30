@@ -139,11 +139,12 @@ export const navigation: NavEntry[] = [
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
         { label: 'کالا', icon: Package, ...inventoryLists },
         { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
-        { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
+        { label: 'ویژگی کالا', icon: Tags, to: '/inventory/attributes', ...inventoryLists },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
         { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
         { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
         { label: 'معرفی شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids/new', ...inventoryBase },
+        { label: 'معرفی ویژگی کالا', icon: Tags, to: '/inventory/attributes/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
@@ -507,6 +508,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/attributes/new':
+          return canAccess('inventory.attributes.create');
+        case '/inventory/attributes':
+          return canAccess('inventory.attributes.view');
         case '/inventory/tax-ids/new':
           return canAccess('inventory.tax-ids.create');
         case '/inventory/tax-ids':

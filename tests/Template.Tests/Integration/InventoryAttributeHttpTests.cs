@@ -283,4 +283,49 @@ public sealed class InventoryAttributeHttpTests : IClassFixture<ModuleProbeAppli
         Assert.True(Value(copied, "ایران").GetProperty("isGroup").GetBoolean());
         Assert.Equal("CLR-2", Value(copied, "سفید").GetProperty("externalCode").GetString());
     }
+
+    [Fact]
+    public async Task ExcelRowsBuildTheTreeAllTogetherOrNotAtAll()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        await SaveSettingsAsync(client, setup);
+        string[] headers = ["عنوان ویژگی", "مسیر والد", "کد", "عنوان فارسی", "عنوان انگلیسی", "کد مرجع خارجی", "وضعیت"];
+        byte[] File(params IReadOnlyList<string>[] rows) => WarehouseWorkbook.Write("ویژگی‌ها", headers, rows);
+        async Task<HttpResponseMessage> Import(byte[] content) => await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Route}/import",
+            new { periodId = setup.PeriodId, rowVersion = (await ListAsync(client)).GetProperty("rowVersion").GetString(), content });
+
+        var broken = await Import(File(
+            ["ساخت", "", "01", "ایران", "", "", ""],
+            ["ساخت", "ترکیه", "001", "آنکارا", "", "", ""]));
+        Assert.Equal(HttpStatusCode.BadRequest, broken.StatusCode);
+        Assert.Contains("attributeValue", await broken.Content.ReadAsStringAsync(Token));
+        Assert.Empty(Attribute(await ListAsync(client), "ساخت").GetProperty("values").EnumerateArray());
+
+        await ReadAsync(await Import(File(
+            ["ساخت", "", "01", "ایران", "Iran", "IR", ""],
+            ["ساخت", "ایران", "001", "تهران", "", "", ""])));
+        var list = await ListAsync(client);
+        Assert.True(Value(list, "ایران").GetProperty("isGroup").GetBoolean());
+        Assert.Equal(Value(list, "ایران").GetProperty("id").GetGuid(), Value(list, "تهران").GetProperty("parentId").GetGuid());
+
+        var export = await client.GetAsync($"{Route}/export?id={Value(list, "تهران").GetProperty("id").GetGuid()}", Token);
+        var sheet = WarehouseWorkbook.ReadTemplate(await export.Content.ReadAsByteArrayAsync(Token), headers, out _);
+        var row = Assert.Single(sheet!);
+        Assert.Equal("ایران", row.Item2[1]);
+        Assert.Equal("تهران", row.Item2[3]);
+    }
+
+    [Fact]
+    public async Task EachUserKeepsAColumnLayoutOfTheAttributeList()
+    {
+        var setup = await SeedAsync();
+        using var client = await SignInAsync(setup);
+        const string layout = Route + "/list-layout";
+
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, layout,
+            new { companyId = setup.Company.Id, order = new[] { "code", "name" }, hidden = new[] { "ext" } }));
+
+        Assert.Contains("ext", (await ReadAsync(await client.GetAsync(layout, Token))).GetRawText());
+    }
 }

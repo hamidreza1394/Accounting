@@ -369,3 +369,22 @@
   /* The rows whose content differs, under the stored value. */
   .sc .stale .stale-rows { margin: 4px 0 0; padding-inline-start: 16px; font-size: 12px; color: var(--sc-ink); }
 }
+
+/* The full tree of item attributes (CSP: indents are static classes). */
+.sc .att-tree { width: 100%; min-width: 640px; border-collapse: collapse; }
+.sc .att-tree th, .sc .att-tree td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+.sc .att-tree tbody tr[aria-selected="true"] { background: var(--sc-soft); }
+.sc .att-tree tr.off td { opacity: .6; }
+.sc .att-tree .att-head { background: var(--sc-soft); }
+.sc .att-indent { display: inline-flex; align-items: center; gap: 6px; }
+.sc .att-gap { display: inline-block; inline-size: 28px; }
+.sc .att-l1 { padding-inline-start: 22px; }
+.sc .att-l2 { padding-inline-start: 44px; }
+.sc .att-l3 { padding-inline-start: 66px; }
+.sc .att-l4 { padding-inline-start: 88px; }
+.sc .att-l5 { padding-inline-start: 110px; }
+.sc .att-l6 { padding-inline-start: 132px; }
+.sc .att-l7 { padding-inline-start: 154px; }
+.sc .att-l8 { padding-inline-start: 176px; }
+.sc .att-l9 { padding-inline-start: 198px; }
+.sc .att-l10 { padding-inline-start: 220px; }
