@@ -14,13 +14,13 @@
 
 ## خلاصه تغییرات
 - سند معماری جامع دستیار هوشمند اضافه شد.
-- D-200 تا D-206 به‌صورت Proposed ثبت شدند.
+- D-200 تا D-206 به‌صورت Proposed و D-207 (موتور داخلی در Modular Monolith) به‌صورت Accepted / NotImplemented ثبت شدند.
 - فهرست مستندات و Work Log به‌روزرسانی شد.
 - هیچ کد محصول یا Schema تغییر نکرد.
 
 ## فایل‌های مهم تغییرکرده
 - `docs/AI_ASSISTANT_ARCHITECTURE.md` — سند معماری.
-- `docs/DECISIONS.md` — تصمیم‌های پیشنهادی D-200..D-206.
+- `docs/DECISIONS.md` — تصمیم‌های پیشنهادی D-200..D-206 و تصمیم پذیرفته‌شدهٔ D-207.
 - `docs/INDEX.md` — فهرست سند.
 - `docs/WORK_LOG.md` — ثبت تحویل.
 
