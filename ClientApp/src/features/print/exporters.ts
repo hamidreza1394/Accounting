@@ -18,6 +18,7 @@ export function outTable(
   cells: readonly PrintCells[],
   card: CardData | null,
   who: { company: string; period: string; date: string },
+  fromList?: Parameters<typeof printLines>[2],
 ): OutTable {
   const subtitle = [who.company, who.period, who.date && `تاریخ تهیه: ${who.date}`].filter(Boolean).join(' — ');
   const signatures = doc.extras.filter((e) => e.type === 'sign').map((e) => e.text);
@@ -32,7 +33,7 @@ export function outTable(
     ...(doc.rowNo ? [{ id: 'row', label: 'ردیف', w: 0.8 }] : []),
     ...doc.cols.filter((c) => c.on).map((c) => ({ id: c.id, label: profile.columns[c.id] ?? '', w: c.w })),
   ];
-  const { lines } = printLines(cells, doc);
+  const { lines } = printLines(cells, doc, fromList);
   // The group headings the paper draws between the records go to the export too, in the first column
   // that is not the row number; the row numbers themselves are the ones `printLines` gave the records.
   const headingAt = columns[0]?.id === 'row' && columns.length > 1 ? 1 : 0;

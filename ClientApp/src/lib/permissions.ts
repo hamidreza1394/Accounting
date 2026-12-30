@@ -201,6 +201,7 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
         case 'inventory.units.delete':
           return has(permission);
         case 'inventory.tax-ids.view':
+          // As on the server (TaxIdEndpoints): whoever holds any tax-id code may read the list.
           return ['view', 'create', 'edit', 'deactivate', 'delete'].some((action) => has(`inventory.tax-ids.${action}`));
         case 'inventory.tax-ids.create':
         case 'inventory.tax-ids.edit':

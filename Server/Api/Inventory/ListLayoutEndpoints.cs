@@ -21,11 +21,17 @@ public static class ListLayoutEndpoints
 	public static RouteGroupBuilder MapInventoryListLayoutEndpoints(this RouteGroupBuilder api)
 	{
 		Map("storage-centers", StorageCenterEndpoints.ViewPermission,
-			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission]);
+			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
+				StorageCenterEndpoints.DeactivatePermission, StorageCenterEndpoints.DeletePermission]);
 		Map("warehouses", StorageCenterEndpoints.WarehouseViewPermission,
-			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission]);
-		Map("units", StorageCenterEndpoints.UnitViewPermission, []);
-		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, []);
+			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission,
+				StorageCenterEndpoints.WarehouseDeactivatePermission, StorageCenterEndpoints.WarehouseDeletePermission]);
+		Map("units", StorageCenterEndpoints.UnitViewPermission,
+			[StorageCenterEndpoints.UnitCreatePermission, StorageCenterEndpoints.UnitEditPermission,
+				StorageCenterEndpoints.UnitDeactivatePermission, StorageCenterEndpoints.UnitDeletePermission]);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission,
+			[StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdEditPermission,
+				StorageCenterEndpoints.TaxIdDeactivatePermission, StorageCenterEndpoints.TaxIdDeletePermission]);
 		return api;
 
 		void Map(string formKey, string viewPermission, string[] alternatives)
