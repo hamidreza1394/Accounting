@@ -6212,3 +6212,5 @@ origin/main
 
 - CI پیگیری‌شده: Semgrep روی commit قبلی موفق شد؛ .NET CI همان commit پیش از پایان لغو شد. Build اولیه روی commit `8183813` به‌علت ابهام نام HostExecutionContext بین نوع فرانو و System.Threading شکست خورد؛ alias صریح در ToolContracts، Validator و تست‌ها افزوده شد. برای HEAD فعلی `c7908fe` هنوز Run تازه‌ای ثبت نشده است؛ بنابراین Build/Test اصلاحات اخیر تأییدشده نیست.
 - همهٔ inline review threadها پس از اعمال اصلاحات resolve شدند؛ بازبینی مجدد CodeAnt برای HEAD فعلی درخواست شده است. PR همچنان باز و merge نشده است.
+
+- بازبینی تکمیلی CodeAnt یک ناهماهنگی دقیق در نوع استثنای تست null PermissionCodes پیدا کرد؛ assertion به `ArgumentNullException` اصلاح و CodeAnt همان پیشنهاد را تأیید و resolve کرد. HEAD کد اکنون `5a23b67` است؛ هنوز CI تازه‌ای برای این HEAD ثبت نشده است.
