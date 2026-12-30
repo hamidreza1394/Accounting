@@ -6189,3 +6189,12 @@ origin/main
 - ساخت مرکز از سال قدیمی‌تر دیگر رکورد اصلی انبار را تغییر نمی‌دهد (فقط آخرین سال باز)، با تست.
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
+
+
+## 2026-12-30 — مستندسازی معماری دستیار هوشمند فرانو (Issue #1089)
+
+- سند مستقل `docs/AI_ASSISTANT_ARCHITECTURE.md` اضافه شد: دستیار سراسری و زمینه‌مند با یک موتور مشترک، Domain Intelligence، Provider Adapter، Context Pack، RAG، Tool Catalog، Few-Shot، Semantic Model، Form Patch و مسیر Draft/Preview/Confirm/Commit.
+- تصمیم‌های D-179 تا D-185 در وضعیت `Proposed` ثبت شدند؛ ثبت سند به معنی تأیید پیاده‌سازی نیست.
+- دامنهٔ این تغییر مستندات است؛ هیچ کد محصول، Schema، Migration، API یا وابستگی اجرایی تغییر نکرد.
+- اعتبارسنجی: بررسی محتوای فایل‌ها و diff از طریق GitHub؛ Build/Test اجرا نشده‌اند چون تغییر فقط مستندات است.
+- PR: در حال آماده‌سازی روی شاخهٔ `docs/issue-1089-ai-assistant-architecture`.
