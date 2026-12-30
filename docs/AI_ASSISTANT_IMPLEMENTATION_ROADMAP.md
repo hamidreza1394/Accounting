@@ -111,11 +111,12 @@ Tool فقط از allowlist سمت سرور قابل انتخاب است. مدل 
 **هدف:** ایجاد حداقل مرزهای داخلی هسته، بدون اتصال به سرویس واقعی.
 
 - تعیین محل پروژه/namespace با ممیزی ساختار و جهت وابستگی موجود؛
-- تعریف interfaceهای Provider، Tool Catalog/Executor، Host Connector و مدل پاسخ؛
+- تعریف interfaceهای Provider، Tool Catalog/Executor، Host Connector، API Connection/Adapter و مدل پاسخ؛
 - تعریف Options و اعتبارسنجی تنظیمات بدون قراردادن Secret در فایل tracked؛
 - ثبت خطاهای نوع‌دار، timeout و CancellationToken؛
+- تعریف مرز Adapter و capability برای اتصال‌های خارجی، بدون اتصال واقعی یا بازکردن دسترسی شبکه عمومی؛
 - پیاده‌سازی Fake Provider و Fake Host برای تست قطعی؛
-- تست قراردادها، ورودی نامعتبر، پاسخ نامعتبر و خطای Provider.
+- تست قراردادها، ورودی نامعتبر، پاسخ نامعتبر و خطای Provider/Adapter؛
 
 **خارج از دامنه:** مکالمه پایدار در دیتابیس، UI، اتصال زنده به مدل، Toolهای مالی، Migration، RAG، صوت و عملیات نوشتنی.
 
