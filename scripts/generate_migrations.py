@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261230052746"
-DELTA_MIGRATION_NAME = "AddInventoryListLayouts"
+DELTA_MIGRATION_ID = "20261230064531"
+DELTA_MIGRATION_NAME = "AddInventoryTaxIds"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261230064531"
-CURRENT_MIGRATION_NAME = "AddInventoryTaxIds"
-CURRENT_MIGRATION_CLASS = "AddInventoryTaxIds"
+CURRENT_MIGRATION_ID = "20261230074033"
+CURRENT_MIGRATION_NAME = "AddInventoryAttributeValueDetails"
+CURRENT_MIGRATION_CLASS = "AddInventoryAttributeValueDetails"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -516,6 +516,18 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         ],
         [
             "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000001', 'f47a2026-1230-4d00-8000-000000000002', 'f47a2026-1230-4d00-8000-000000000003', 'f47a2026-1230-4d00-8000-000000000004', 'f47a2026-1230-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230074033": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000011', 'inventory.attributes.view', N'مشاهده ویژگی‌های کالا', N'اجازه مشاهده مقدارهای ویژگی و سوابق آن‌ها.', 30027, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000012', 'inventory.attributes.create', N'تعریف ویژگی کالا', N'اجازه تعریف مقدار ویژگی.', 30028, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000013', 'inventory.attributes.edit', N'ویرایش ویژگی کالا', N'اجازه ویرایش مقدار ویژگی.', 30029, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000014', 'inventory.attributes.deactivate', N'تغییر وضعیت ویژگی کالا', N'اجازه فعال، معلق یا غیرفعال کردن مقدار ویژگی.', 30030, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000015', 'inventory.attributes.delete', N'حذف ویژگی کالا', N'اجازه حذف مقدار ویژگی استفاده‌نشده.', 30031, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000011', 'f47a2026-1230-4d00-8000-000000000012', 'f47a2026-1230-4d00-8000-000000000013', 'f47a2026-1230-4d00-8000-000000000014', 'f47a2026-1230-4d00-8000-000000000015') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
         ],
     ),
 }

@@ -6199,3 +6199,8 @@ origin/main
 
 - جدول، API، مجوزها، فهرست، فرم، چاپ، ورود و خروجی Excel. بخش وابسته به کالا انجام نشده است.
 - جزئیات آزمون‌ها و موارد اجرانشده: `docs/handoffs/ISSUE-UNNUMBERED-inventory-tax-ids.md`.
+
+## 2026-12-30 — مقدارهای ویژگی کالا، بخش سرور (D-181)
+
+- API، Migration و مجوزها برای مقدارهای ساده و درختی؛ صفحه‌ها هنوز ساخته نشده‌اند.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-attribute-values.md`.

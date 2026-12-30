@@ -94,6 +94,26 @@ public sealed class InventoryAttributeValue : Seedwork.Entity, IInventorySetting
 	public Guid AttributeId { get; set; }
 	public InventoryAttributeDefinition? Definition { get; set; }
 	public string Code { get; set; } = string.Empty;
+
+	/// <summary>The value one level up in a tree attribute; null at the first level and in a flat attribute.</summary>
+	public Guid? ParentId { get; set; }
+	public string LatinTitle { get; set; } = string.Empty;
+	public string ExternalCode { get; set; } = string.Empty;
+	public InventoryAttributeValueStatus Status { get; set; }
+
+	/// <summary>A group only holds other values. The default (false) is a last-layer value that goods can use.</summary>
+	public bool IsGroup { get; set; }
+
+	/// <summary>The user marked it as a group by hand, so removing its last child does not turn it back.</summary>
+	public bool GroupByUser { get; set; }
+	public string Note { get; set; } = string.Empty;
+}
+
+public enum InventoryAttributeValueStatus
+{
+	Active = 0,
+	Suspended = 1,
+	Inactive = 2,
 }
 
 public sealed class InventoryAttributeTreeLevel : Seedwork.Entity, IInventorySettingsChild
