@@ -3,7 +3,7 @@
 - **Issue:** [#1084](https://github.com/hamidreza1394/Accounting/issues/1084)
 - **Agent/مسئول:** Arena.ai Agent Mode
 - **تاریخ:** 2026-12-30
-- **وضعیت:** ناقص — کد فاز ۱ نوشته شده؛ Build/Test به‌دلیل نبود .NET SDK مسدود است.
+- **وضعیت:** کد فاز ۱ پیاده شده و `.NET CI` روی commit `c2d00c1` موفق است؛ adapterهای واقعی و جریان‌های مالی همچنان خارج از فاز ۱ هستند.
 
 ## هدف و معیارهای پذیرش
 - [x] محل Core و جهت وابستگی با شواهد پروژهٔ مخزن انتخاب شده است.
@@ -11,7 +11,7 @@
 - [x] API عمومی External API انتخاب URL دلخواه یا HTTP آزاد را ممکن نمی‌کند.
 - [x] Form Context ساختار/version/read-only و metadata نوع‌دار را provider-neutral توصیف می‌کند.
 - [x] Fake Provider/Host/Tool/API Adapter و قراردادهای منفی برای تست بدون شبکه/Key/DB نوشته شده‌اند.
-- [ ] Build و تست‌های مربوطه با خروجی واقعی اجرا و سبز شوند — مسدود: SDK در دسترس نیست.
+- [x] Build و تست‌های مربوطه با خروجی واقعی روی runner .NET 10 اجرا و سبز شدند — [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474).
 - [x] Migration، package یا endpoint غیرضروری اضافه نشده است.
 - [x] handoff، WORK_LOG و سند معماری/پیاده‌سازی به‌روز شده‌اند.
 
@@ -19,6 +19,7 @@
 - افزودن `Modules/AI/AI.Core` با قراردادهای provider-neutral، registry/resolution، engine، host connector، tool catalog/executor، external API boundary و form metadata.
 - افزودن Options/validation، credential reference، timeout/cancellation و error normalization بدون نشت secret/endpoint/provider internals.
 - افزودن Fakeها و تست‌های قرارداد در `tests/Template.Tests/AI/` و گاردهای معماری/publish allow-list.
+- سخت‌گیری بازبینی: زوج provider/model و default pair، اجبار FiscalPeriod scope، snapshotهای read-only و immune به mutation برای registrationها، validation دقیق field/schema و bounded wait برای adapterهایی که cancellation را نادیده می‌گیرند.
 - ثبت حداقل DI options/registry در `Server`؛ بدون ثبت Provider یا Host واقعی.
 
 ## فایل‌های مهم تغییرکرده
@@ -37,12 +38,11 @@
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
-| `dotnet restore Template.sln` | اجرا نشده | .NET SDK موجود نیست؛ Microsoft/NuGet hosts در sandbox مسدود هستند. |
-| `dotnet build Template.sln --no-restore -c Release` | اجرا نشده | وابسته به restore/SDK. |
-| `dotnet test Template.sln --no-build -c Release` | اجرا نشده | هیچ شمارش تست موفق ادعا نمی‌شود. |
-| C# syntax parse با tree-sitter | موفق — ۶۷ فایل، ۰ خطای syntax | جایگزین Build semantic/type-check نیست. |
+| `dotnet restore/build/test` در sandbox | اجرا نشده | .NET SDK موجود نیست؛ Microsoft/NuGet hosts در sandbox مسدود هستند. |
+| `.NET CI` روی `c2d00c1` | موفق — [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474) | Restore، Build، هر دو Test shard، Publish، Windows Publish، E2E، Client، Scripts، Secret Scan و skipped-test identity gate موفق بودند. |
+| C# syntax parse با tree-sitter | موفق — ۶۹ فایل، ۰ خطای syntax | جایگزین Build semantic/type-check نیست؛ Build واقعی توسط CI تأیید شد. |
 | `python3` XML/project checks | موفق | csprojها قابل پارس و project entries موجودند. |
-| `git diff --check` | موفق | در پایان دوباره اجرا می‌شود. |
+| `git diff --check` | موفق | در بررسی نهایی این revision اجرا شد. |
 | `python3 scripts/check_static_assets.py` | موفق — PASS | هیچ reference خارجی CDN در assets application-owned یافت نشد. |
 
 ## امنیت، داده و سازگاری
@@ -52,11 +52,11 @@
 - External API واقعی و DNS/redirect enforcement برای adapter آینده باقی است.
 
 ## ریسک‌ها و کارهای باقی‌مانده
-- Build/test/CI و static checks رسمی باید روی runner .NET 10 اجرا شوند.
+- شواهد Build/test/CI بالا مربوط به کد `c2d00c1` است؛ هر تغییر کد بعدی باید جداگانه راستی‌آزمایی شود.
 - production Host Connector، provider adapter، tool executor و external HTTP adapter هنوز پیاده نشده‌اند.
 - DNS/redirect checks در external adapter واقعی و جریان confirmation مالی در فازهای بعد باقی است.
 
 ## شناسه‌های Git
 - Branch: `arena/12653b05-accounting` (شاخهٔ ثابت جلسه؛ branch اختصاصی جدید ساخته نشد).
-- Commit: شناسه implementation commit در description همین PR ثبت شده است.
+- Commit کد و آزمون: `c2d00c10b3f15bbb04a90dd4737e0973b846dc5f`.
 - Pull Request: [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ merge نشده است.

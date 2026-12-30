@@ -6190,7 +6190,7 @@ origin/main
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
 
-2026-12-30 — تحویل ناقص فاز ۱ هسته مستقل AI (Issue #1084)
+## 2026-12-30 — تحویل ناقص فاز ۱ هسته مستقل AI (Issue #1084)
 
 - **دامنه:** افزودن `Modules/AI/AI.Core` provider-neutral برای Phase 1 و قرارداد External API Adapter و Form Context طبق Issue [#1084](https://github.com/hamidreza1394/Accounting/issues/1084)، مستقل از PR #1081.
 - **اجرا شده در کد:** `IAiProvider` و قراردادهای request/response، registry/resolution، engine، `IHostConnector` و `AiHostContext`، typed Tool Catalog/Executor، `IExternalApiClient` و allowlist operation، form metadata/read-only، Options validation، deterministic fakeها و contract/negative/security tests.
@@ -6199,3 +6199,11 @@ origin/main
 - **بررسی‌های ایستا و محلی اجراشده:** tree-sitter روی ۶۷ فایل C# صفر خطای syntax، پارس XML/Solution و `python3 scripts/check_static_assets.py` = PASS، و `git diff --check` پاک بودند. این‌ها جایگزین Build/Test .NET نیستند.
 - **باقی‌مانده:** Build/Test و CI رسمی روی runner .NET 10، Host/provider/external adapter واقعی، DNS/redirect enforcement و flow مالی confirmation.
 - **Git:** Branch `arena/12653b05-accounting`؛ PR [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ شناسه commit در description همین PR ثبت شده و merge انجام نشده است.
+
+## 2026-12-30 — سخت‌گیری بازبینی فاز ۱ AI و نتیجهٔ CI
+
+- **کد و آزمون:** commit `c2d00c10b3f15bbb04a90dd4737e0973b846dc5f` شامل validation زوج provider/model و default pair، اجبار FiscalPeriod scope، snapshot read-only برای tool/external registrationها، strict field/schema validation و bounded wait برای adapterهای non-cooperative است.
+- **CI میزبان‌شده:** [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474) روی همین کد موفق بود؛ Build، هر دو Test shard، Publish، Windows Publish، E2E، Client، Scripts، Secret Scan، CodeQL/Semgrep و skipped-test identity gate سبز بودند. Test shard اول: ۱۸۹۹ مجموع، ۱۸۹۴ موفق، ۵ skipped، ۰ failed؛ Licensing.Contracts: ۴۹۳/۴۹۳ موفق. Test shard دوم نیز موفق بود و ۱۱ skipped آن report-only ثبت شد.
+- **محلی:** `dotnet restore/build/test` در sandbox اجرا نشد چون .NET 10 SDK در دسترس نیست. tree-sitter روی ۶۹ فایل C# صفر خطای syntax داد؛ این فقط syntax check است و جایگزین Build/Test نیست.
+- **باقی‌مانده:** production Host Connector، provider/external HTTP adapter، DNS/redirect enforcement و جریان Draft/Write/confirmation مالی همچنان خارج از فاز ۱ هستند.
+- **Git:** Branch `arena/12653b05-accounting`؛ PR [#1086](https://github.com/hamidreza1394/Accounting/pull/1086) باز و merge نشده است. این کار مستقل از PR #1081 است و هیچ تغییر روی آن انجام نشده است.

@@ -1,7 +1,7 @@
 ## هسته مستقل AI و قراردادهای فاز ۱ — Issue #1084 — 2026-12-30
 
-- **وضعیت کد:** `Implemented` در شاخه `arena/12653b05-accounting`: قراردادهای provider-neutral، registry/resolution، Host Connector، Tool Catalog/Executor، External API boundary، Form Context، Options و Fake-based contract tests در `Modules/AI/AI.Core` و `tests/Template.Tests/AI` افزوده شده‌اند.
-- **وضعیت تأیید:** `NotVerified` — `dotnet restore`، `dotnet build` و `dotnet test` **اجرا نشده**؛ .NET 10 SDK در sandbox موجود نیست و نصب آن از hosts مسدودشده ممکن نشد. بنابراین این entry گواهی Build/Test یا CI سبز نیست.
+- **وضعیت کد:** `Implemented` در شاخه `arena/12653b05-accounting`: قراردادهای provider-neutral، registry/resolution، Host Connector، Tool Catalog/Executor، External API boundary، Form Context، Options و Fake-based contract tests در `Modules/AI/AI.Core` و `tests/Template.Tests/AI` افزوده شده‌اند؛ validation، fiscal-period scope، immutable registration snapshots و bounded cancellation نیز سخت‌گیری شده‌اند.
+- **وضعیت تأیید:** `.NET CI` روی commit `c2d00c1` موفق است — [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474)، شامل Build، هر دو Test shard، Publish، Windows Publish، E2E و skipped-test identity gate. `dotnet restore/build/test` محلی در sandbox اجرا نشده است زیرا .NET 10 SDK در دسترس نیست؛ شواهد سبز فقط به runner میزبانی‌شده محدود است.
 - **مرزها:** هیچ Provider SDK، real external call، UI، endpoint، Migration، table یا مالی write افزوده نشده است. Tenant/Company/Period/User/permissions فقط از Host معتبر resolve می‌شوند و External API فقط connection/operation allowlist دارد.
 - **مستندات:** [AI_INTEGRATION_ENGINE.md](AI_INTEGRATION_ENGINE.md) و [handoff Issue #1084](handoffs/ISSUE-1084-universal-ai-phase1.md).
 

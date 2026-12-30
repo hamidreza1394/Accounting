@@ -1,7 +1,7 @@
 # Universal AI Integration Engine — معماری و پیاده‌سازی فاز ۱
 
 - **Issue:** [#1084](https://github.com/hamidreza1394/Accounting/issues/1084)
-- **وضعیت کد:** `Implemented` در شاخه کاری؛ **وضعیت اجرا:** `NotVerified` تا زمانی که Build و تست‌های مربوطه واقعاً اجرا شوند.
+- **وضعیت کد:** `Implemented` در شاخه کاری؛ **وضعیت اجرا:** `.NET CI` روی commit `c2d00c1` موفق است — [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474). اجرای محلی .NET در sandbox انجام نشده است.
 - **مبنای طراحی:** Modular Monolith و جهت وابستگی موجود در [`ARCHITECTURE.md`](ARCHITECTURE.md)؛ سند Proposed مربوط به PR #1081 به‌تنهایی مجوز Provider واقعی یا endpoint جدید نیست.
 
 ## ۱. مرز و جهت وابستگی
@@ -74,16 +74,17 @@ AI.Core ───────▶ فقط BCL / System.Text.Json
 
 - registration، duplicate، priority، disabled، resolution و unsupported capability،
 - malformed provider response و tool arguments،
-- provider/tool/external timeout و caller cancellation،
-- invalid input، reserved context keys، unauthorized host و malformed output،
-- read-only/write/R4 policy، form metadata، endpoint/SSRF policy و redaction،
+- provider/tool/external timeout و caller cancellation، از جمله adapterهایی که token را نادیده می‌گیرند،
+- invalid input، reserved context keys، unauthorized host، malformed output و adapter exception،
+- read-only/write/R4 policy، fiscal-period scope، form metadata، endpoint/SSRF policy و redaction،
+- Unicode/integer/date-time field rules، repeated schema rules، immutable registration snapshots،
 - architecture dependency و publish allow-list.
 
-**نتیجهٔ اجرا در این محیط:** `dotnet restore`، `dotnet build` و `dotnet test` **اجرا نشده**؛ SDK .NET 10 در sandbox موجود نیست و نصب آن از hosts مسدودشده ممکن نشد. بنابراین هیچ شمارش موفق یا سبز بودن CI ادعا نمی‌شود.
+**نتیجهٔ اجرا:** `.NET CI` روی `c2d00c1` موفق بود ([run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474))؛ Build، هر دو Test shard، Publish، Windows Publish، E2E، Client، Scripts، Secret Scan و skipped-test identity gate سبز بودند. `dotnet restore/build/test` محلی در sandbox اجرا نشده است؛ tree-sitter فقط syntax check است.
 
 ## ۶. باقی‌مانده و ریسک‌ها
 
-- Build، test، Semgrep، secret-scan و CI این PR هنوز باید روی runner دارای .NET 10 اجرا شوند.
+- شواهد CI بالا مربوط به کد `c2d00c1` است؛ هر تغییر کد بعدی باید روی runner دارای .NET 10 دوباره اجرا شود.
 - تولید adapter واقعی Provider/HTTP، Host Connector فرانو و toolهای تجاری در فازهای بعدی است؛ هیچ اتصال زنده یا دادهٔ واقعی ارسال نشده است.
 - کنترل DNS/redirect در adapter واقعی خارجی هنوز باید پیاده‌سازی و تست شود؛ core فعلی هیچ HTTP clientی ندارد.
 - اجرای Draft/Write و جریان confirmation مالی عمداً `NotImplemented` است.
