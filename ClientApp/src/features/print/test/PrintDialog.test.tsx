@@ -186,16 +186,19 @@ describe('PrintDialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'چاپ' });
     await within(dialog).findByRole('button', { name: /قالب شرکت/ });
     expect(within(dialog).getByText('مرکز الف')).toBeTruthy();
+    // The dialog is in «چاپ و خروجی» when the context change lands, like a user who had moved on.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'چاپ و خروجی' }));
     // A work context change remounts the reads: the templates of company-1 refuse company-2, and the
     // error stands over the data still held in state.
     view.rerender(<RouterProvider routes={[]}><PrintDialog profile={profile} companyId="company-2" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
-    // The retry repeats from scratch: the accepted data leaves the screen while the read is in flight.
+    // The retry repeats from scratch: the accepted data leaves the screen while the read is in flight,
+    // and the output view shows the preparing status instead of dereferencing the absent layout.
     delayed = true;
     fireEvent.click(within(dialog).getByRole('button', { name: 'تلاش دوباره' }));
     expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'چاپ و خروجی' })).toBeDisabled();
     expect(within(dialog).getByRole('status')).toHaveTextContent('در حال آماده‌سازی چاپ…');
+    expect(within(dialog).getByRole('region', { name: 'صفحه‌های چاپ' })).toBeTruthy();
     // The replacement answers with the other company's templates: blocked again, with nothing shown.
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
     expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();

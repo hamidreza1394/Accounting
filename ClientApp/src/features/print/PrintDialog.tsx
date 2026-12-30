@@ -315,7 +315,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
               </button>
             </footer>
           </>
-        ) : (
+        ) : store && layout ? (
           <>
             <header className="po-bar">
               <button type="button" className="btn exit" onClick={onClose}>
@@ -357,6 +357,10 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
             </p>
             <div className="po-pages" role="region" aria-label={printText.pagesRegion} tabIndex={0}>{status ?? sheets.map((_, index) => scaled(index, zoom))}</div>
           </>
+        ) : (
+          // The retry of the shared read empties the layouts: the output view shows the preparing
+          // status until the replacement answers, instead of dereferencing the absent layout.
+          <div className="po-pages" role="region" aria-label={printText.pagesRegion} tabIndex={0}>{status}</div>
         )}
       </div>
       {printing && usable ? (
