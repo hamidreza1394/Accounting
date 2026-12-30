@@ -46,6 +46,9 @@ import { elementName, PrintPaper, type CardData, type PaperContext } from './Pri
 import '../inventory/storage/storage.css';
 import './print.css';
 
+/** One undo step: the document and whether the list grouping was dropped with it. */
+type Step = { doc: PrintDoc; dropped: object | null };
+
 export type PrintDesignerProps = {
   /** Which records are printed; centers when not given. */
   profile?: PrintProfile;
@@ -150,8 +153,8 @@ function Designer({
   const version = useRef(shared.rowVersion);
   const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
-  const [past, setPast] = useState<PrintDoc[]>([]);
-  const [future, setFuture] = useState<PrintDoc[]>([]);
+  const [past, setPast] = useState<Step[]>([]);
+  const [future, setFuture] = useState<Step[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
@@ -303,7 +306,7 @@ function Designer({
   const setLayout = (patch: Partial<PrintDoc>) =>
     setStore((s) => ({ ...s, layouts: s.layouts.map((l) => (l.id === layout.id ? { ...l, doc: { ...l.doc, ...patch } } : l)) }));
   const commit = (patch: Partial<PrintDoc>) => {
-    setPast((p) => [...p, doc].slice(-30));
+    setPast((p) => [...p, { doc, dropped }].slice(-30));
     setFuture([]);
     setMessage('');
     setLayout(patch);
@@ -427,7 +430,7 @@ function Designer({
       const from = drag.current;
       drag.current = null;
       if (from?.moved) {
-        setPast((p) => [...p, from.before].slice(-30));
+        setPast((p) => [...p, { doc: from.before, dropped }].slice(-30));
         setFuture([]);
       }
     },
@@ -522,10 +525,11 @@ function Designer({
           'واگرد',
           'undo',
           () => {
-            setFuture((f) => [doc, ...f]);
-            setLayout(past[past.length - 1]!);
+            const step = past[past.length - 1]!;
+            setFuture((f) => [{ doc, dropped }, ...f]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setPast((p) => p.slice(0, -1));
-            if (past.length === 1) setDropped(null);
           },
           past.length === 0,
         )}
@@ -533,10 +537,11 @@ function Designer({
           'انجام دوباره',
           'redo',
           () => {
-            setPast((p) => [...p, doc]);
-            setLayout(future[0]!);
+            const step = future[0]!;
+            setPast((p) => [...p, { doc, dropped }]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setFuture((f) => f.slice(1));
-            if (future[0]!.groupBy !== doc.groupBy) setDropped(request);
           },
           future.length === 0,
         )}
