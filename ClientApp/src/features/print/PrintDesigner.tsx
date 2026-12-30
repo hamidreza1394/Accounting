@@ -41,6 +41,7 @@ import {
   type SharedPrintStore,
 } from './printModel';
 import { PrintSheets } from './PrintSheets';
+import { printText } from './text';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import '../inventory/storage/storage.css';
 import './print.css';
@@ -524,6 +525,7 @@ function Designer({
             setFuture((f) => [doc, ...f]);
             setLayout(past[past.length - 1]!);
             setPast((p) => p.slice(0, -1));
+            if (past.length === 1) setDropped(null);
           },
           past.length === 0,
         )}
@@ -534,6 +536,7 @@ function Designer({
             setPast((p) => [...p, doc]);
             setLayout(future[0]!);
             setFuture((f) => f.slice(1));
+            if (future[0]!.groupBy !== doc.groupBy) setDropped(request);
           },
           future.length === 0,
         )}
@@ -697,7 +700,7 @@ function Designer({
                     ))}
                     <label className="l">
                       مرتب‌سازی بر اساس
-                      <select className="in" value={doc.sortBy} onChange={(event) => commit({ sortBy: event.target.value })}>
+                      <select className="in" value={doc.sortBy} disabled={fromList !== undefined} title={fromList ? printText.orderFromList : undefined} onChange={(event) => commit({ sortBy: event.target.value })}>
                         {profile.sortOptions.map(([value, label]) => (
                           <option key={value} value={value}>
                             {label}
@@ -716,7 +719,7 @@ function Designer({
                           commit({ groupBy: event.target.value });
                         }}
                       >
-                        {request.groups ? <option value={listGrouping}>طبق گروه‌بندی فهرست</option> : null}
+                        {request.groups ? <option value={listGrouping}>{printText.followList}</option> : null}
                         <option value="">بدون گروه</option>
                         {profile.groupOptions.map(([value, label]) => (
                           <option key={value} value={value}>

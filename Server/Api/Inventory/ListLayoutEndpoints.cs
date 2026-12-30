@@ -21,12 +21,20 @@ public static class ListLayoutEndpoints
 	public static RouteGroupBuilder MapInventoryListLayoutEndpoints(this RouteGroupBuilder api)
 	{
 		Map("storage-centers", StorageCenterEndpoints.ViewPermission,
-			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission]);
+			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
+				StorageCenterEndpoints.DeactivatePermission, StorageCenterEndpoints.DeletePermission]);
 		Map("warehouses", StorageCenterEndpoints.WarehouseViewPermission,
-			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission]);
-		Map("units", StorageCenterEndpoints.UnitViewPermission, []);
-		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, []);
-		Map("attributes", StorageCenterEndpoints.AttributeViewPermission, []);
+			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission,
+				StorageCenterEndpoints.WarehouseDeactivatePermission, StorageCenterEndpoints.WarehouseDeletePermission]);
+		Map("units", StorageCenterEndpoints.UnitViewPermission,
+			[StorageCenterEndpoints.UnitCreatePermission, StorageCenterEndpoints.UnitEditPermission,
+				StorageCenterEndpoints.UnitDeactivatePermission, StorageCenterEndpoints.UnitDeletePermission]);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission,
+			[StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdEditPermission,
+				StorageCenterEndpoints.TaxIdDeactivatePermission, StorageCenterEndpoints.TaxIdDeletePermission]);
+		Map("attributes", StorageCenterEndpoints.AttributeViewPermission,
+			[StorageCenterEndpoints.AttributeCreatePermission, StorageCenterEndpoints.AttributeEditPermission,
+				StorageCenterEndpoints.AttributeDeactivatePermission, StorageCenterEndpoints.AttributeDeletePermission]);
 		return api;
 
 		void Map(string formKey, string viewPermission, string[] alternatives)

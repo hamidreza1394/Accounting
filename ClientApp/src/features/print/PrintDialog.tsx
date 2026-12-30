@@ -15,7 +15,7 @@ import '../inventory/storage/storage.css';
 import './print.css';
 
 /** Which records can be chosen for printing; `ids: null` is every record of the profile. */
-export type PrintChoice = { id: string; label: string; ids: string[] | null; recordId: string | null };
+export type PrintChoice = { id: string; label: string; ids: string[] | null; recordId: string | null; groups?: Readonly<Record<string, string>> | undefined };
 
 type Props = {
   profile: PrintProfile;
@@ -93,6 +93,8 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const scope = scopes.find((s) => s.id === scopeId) ?? scopes[0]!;
   const wanted = scope.ids && new Set(scope.ids);
   const cells = (records ?? []).filter((r) => !wanted || wanted.has(r.id));
+  // A grouped list prints in its own order under its own headings, here as in the designer.
+  const fromList = scope.ids && scope.groups ? { ids: scope.ids, groups: scope.groups } : undefined;
   const recordId = scope.recordId ?? cells[0]?.id ?? null;
   const isCard = layout?.doc.kind === 'card';
   const cardData = isCard && card?.id === recordId ? card.data : null;
@@ -160,7 +162,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     logo: store?.logo ?? '',
   };
 
-  const printed = layout ? printLines(cells, layout.doc) : null;
+  const printed = layout ? printLines(cells, layout.doc, fromList) : null;
   const sheets = layout && printed ? printPages(printed.lines, layout.doc) : [[]];
   const shown = Math.min(page, sheets.length);
   // A card needs a record; an empty scope has none, and that is not «still loading».
@@ -168,7 +170,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const usable = ready && !empty;
 
   const toDesigner = (action?: 'new' | 'copy') => {
-    requestPrint({ kind: profile.kind, ids: scope.ids, layoutId: layout?.id ?? null, recordId, action });
+    requestPrint({ kind: profile.kind, ids: scope.ids, layoutId: layout?.id ?? null, recordId, action, ...(scope.groups ? { groups: scope.groups } : {}) });
     onClose();
     navigate(`${profile.listRoute}/print`);
   };
@@ -177,7 +179,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     setBusy(format);
     setNotice('');
     try {
-      const table = outTable(profile, layout!.doc, cells, cardData, context);
+      const table = outTable(profile, layout!.doc, cells, cardData, context, fromList);
       download(outFileName(table.title, format), await buildFile(format, table));
       setNotice(printText.fileReady);
     } catch {
@@ -382,7 +384,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
         )}
       </div>
       {printing && usable ? (
-        <PrintSheets profile={profile} layouts={[layout!]} copies={1} cells={cells} card={cardData} context={context} onDone={() => setPrinting(false)} />
+        <PrintSheets profile={profile} layouts={[layout!]} copies={1} cells={cells} card={cardData} context={context} fromList={fromList} onDone={() => setPrinting(false)} />
       ) : null}
       </div>
     ) : null,
