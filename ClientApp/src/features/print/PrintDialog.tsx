@@ -50,8 +50,10 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const [printing, setPrinting] = useState(false);
   const [busy, setBusy] = useState<OutFormat | null>(null);
   const [notice, setNotice] = useState('');
-  // A failed first read (or card) can be repeated without closing the dialog.
+  // A failed first read (or card) can be repeated without closing the dialog; the card repeats alone,
+  // so a recovered card is never masked by a failed reread of the already accepted shared data.
   const [attempt, setAttempt] = useState(0);
+  const [cardAttempt, setCardAttempt] = useState(0);
   const dialog = useRef<HTMLDivElement>(null);
   const companyId = givenCompany ?? session?.context.company.id ?? '';
   const storageKey = given ?? `${browserKeys[profile.kind]}:${companyId}`;
@@ -105,21 +107,24 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
       (reason: unknown) => !controller.signal.aborted && fail(reason, setCardError),
     );
     return () => controller.abort();
-  }, [isCard, recordId, records, profile, attempt]);
+  }, [isCard, recordId, records, profile, cardAttempt]);
 
+  // The opener is the control that opened the dialog: it is captured once per opening and takes the
+  // focus back when the dialog finally closes — not after the round trips of its own workspace tab.
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     // The dialog is (re)created when its tab becomes active again, so focus follows `tabActive`, not
-    // only the first mount; on the way out the opener takes its focus back.
+    // only the first mount.
     if (!tabActive) return;
-    const opener = document.activeElement as HTMLElement | null;
+    opener.current ??= document.activeElement as HTMLElement | null;
     dialog.current?.focus();
-    return () => opener?.focus?.();
   }, [tabActive]);
   useEffect(() => {
     // Switching modes replaces every control of the dialog: focus returns to its container instead of
     // falling to the body when the button that opened the new mode unmounts.
     dialog.current?.focus();
   }, [mode]);
+  useEffect(() => () => opener.current?.focus?.(), []);
   useEffect(() => {
     // A hidden tab's dialog answers no keys; its pane is not on screen.
     if (!tabActive) return;
@@ -225,8 +230,12 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   );
   const problem = error ?? (isCard ? cardError : null);
   const retry = () => {
+    // The visible error names its own read: a card failure repeats the card alone.
+    if (problem && problem === cardError) {
+      setCardAttempt((n) => n + 1);
+      return;
+    }
     setError(null);
-    setCardError(null);
     setAttempt((n) => n + 1);
   };
   const status = problem ? (

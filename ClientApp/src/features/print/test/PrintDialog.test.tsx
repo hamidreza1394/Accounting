@@ -17,8 +17,8 @@ const profile: PrintProfile = {
   loadRecords: async () => ({ cells: [{ id: 'a', statusId: 'active', code: '۱', name: 'مرکز الف', status: 'فعال', region: '—', phone: '—', address: '—' }], periodId: 'period-1' }),
 };
 const layouts = [{ id: 't1', name: 'قالب شرکت', doc: standardDoc(centersPrint) }];
-const templateAnswer = (answeredFor = 'company-1') =>
-  new Response(JSON.stringify({ companyId: answeredFor, content: { layouts, defaultId: 't1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const templateAnswer = (answeredFor = 'company-1', withLayouts = layouts) =>
+  new Response(JSON.stringify({ companyId: answeredFor, content: { layouts: withLayouts, defaultId: 't1', logo: '' }, rowVersion: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 function open(onClose = vi.fn(), answeredFor = 'company-1') {
   vi.stubGlobal('fetch', vi.fn(async () => templateAnswer(answeredFor)));
@@ -160,6 +160,37 @@ describe('PrintDialog', () => {
     expect(document.activeElement).toBe(restored);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('retries a failed card alone, without rereading the shared templates', async () => {
+    const cardLayouts = [{ id: 'card', name: 'شناسنامه', doc: { ...standardDoc(centersPrint), kind: 'card' as const } }];
+    let templateCalls = 0;
+    let cardCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (String(input).includes('print-templates')) {
+        templateCalls += 1;
+        return templateAnswer('company-1', cardLayouts);
+      }
+      throw new Error('unexpected fetch');
+    }));
+    const p: PrintProfile = {
+      ...profile,
+      loadCard: async () => {
+        cardCalls += 1;
+        if (cardCalls === 1) throw new Error('boom');
+        return { code: '۱', sections: { basic: [['کد', '۱']] } };
+      },
+    };
+    render(<RouterProvider routes={[]}><PrintDialog profile={p} companyId="company-1" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    const dialog = screen.getByRole('dialog', { name: 'چاپ' });
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'چاپ و خروجی' })).toBeDisabled();
+    // The card repeats alone: the accepted templates are not reread, so a transient shared failure
+    // cannot hide the recovered card behind a new error.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'تلاش دوباره' }));
+    expect(await within(dialog).findByRole('button', { name: 'چاپ و خروجی' })).toBeEnabled();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(templateCalls).toBe(1);
   });
 
   it('offers a retry after a failed load and recovers with it', async () => {
