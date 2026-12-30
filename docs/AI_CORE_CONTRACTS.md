@@ -11,9 +11,9 @@ Ai.Core/Ai.Core.csproj کتابخانه‌ای مستقل با هدف net10.0 ا
 | حوزه | قرارداد | مسئولیت و مرز اعتماد |
 |---|---|---|
 | Provider | IAiProvider, AiProviderRequest/Response, AiProviderDescriptor, AiProviderException | پیام و capability مستقل از شرکت/مدل؛ خطاهای Provider با AiFailure تایپ‌شده و قابل بررسی منتقل می‌شوند؛ CancellationToken جداگانه رعایت می‌شود. |
-| Registry | AiProviderRegistry | فقط Providerهای ثبت‌شده در composition مورد اعتماد؛ ID تکراری رد و capabilityهای لازم بررسی می‌شوند. |
+| Registry | AiProviderRegistry | فقط Providerهای ثبت‌شده در composition مورد اعتماد؛ ID تکراری رد می‌شود و capabilityها هنگام ثبت به snapshot تغییرناپذیر تبدیل می‌شوند تا تغییر مجموعه اصلی بعداً دسترسی جدیدی ایجاد نکند. |
 | Host | IHostContextConnector, HostExecutionContext | هویت و scope از Host سمت سرور؛ ValidateHostExecutionContext شناسه‌های الزامی، سازگاری Company/Period و PermissionCodes را بررسی می‌کند. مدل/کلاینت نمی‌تواند این مقادیر را تعیین کند. |
-| Form | FormContext, FormFieldContext | metadata و مقادیر پالایش‌شده مجاز؛ Field ID تکراری، نسخه نامعتبر و مقدار خارج از AllowedValues رد می‌شوند. |
+| Form | FormContext, FormFieldContext | metadata و مقادیر پالایش‌شده مجاز؛ Field ID تکراری، نسخه نامعتبر، مقادیر خالی در AllowedValues/ValidationRules و مقدار خارج از AllowedValues رد می‌شوند. |
 | Tools | IAiToolCatalog, IAiToolExecutor, AiToolDefinition | ابزارهای ثبت‌شده با JSON Schema؛ اجرای واقعی نیازمند بررسی مجدد scope و permission در Host است. ابزار Commit باید صریحاً تأیید کاربر بخواهد. |
 | External API | IRegisteredApiAdapter, RegisteredApiOperation | فقط ConnectionId/OperationId ثبت‌شده و Schemaها؛ URL/Host/Port دلخواه در قرارداد وجود ندارد. |
 
@@ -38,7 +38,7 @@ Ai.Core/Ai.Core.csproj کتابخانه‌ای مستقل با هدف net10.0 ا
 
 ## تست‌ها
 
-tests/Ai.Core.Tests Fake Provider، Fake Host و Fake API Adapter را برای آزمون قطعی بدون اینترنت، API Key یا دیتابیس نگه می‌دارد. تست‌ها انتخاب Provider و capability، ID تکراری، cancellation، انتقال AiFailure تایپ‌شده، اعتبارسنجی scope میزبان، snapshot فرم، جلوگیری از Commit بدون تأیید، اعتبارسنجی Schema و نبود فیلد مقصد دلخواه را پوشش می‌دهند.
+tests/Ai.Core.Tests Fake Provider، Fake Host و Fake API Adapter را برای آزمون قطعی بدون اینترنت، API Key یا دیتابیس نگه می‌دارد. تست‌ها انتخاب Provider و capability، snapshot تغییرناپذیر capability، ID تکراری، cancellation، انتقال AiFailure تایپ‌شده، اعتبارسنجی scope میزبان و ورودی‌های لیست فرم، جلوگیری از Commit بدون تأیید، اعتبارسنجی Schema و نبود فیلد مقصد دلخواه را پوشش می‌دهند.
 
 فرمان‌های مرجع:
 ```bash
