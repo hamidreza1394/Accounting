@@ -14,6 +14,7 @@
 | سند | کاربرد |
 |---|---|
 | [AI_ASSISTANT_ARCHITECTURE.md](AI_ASSISTANT_ARCHITECTURE.md) | معماری مادر دستیار هوشمند سراسری فرانو: عملیات متنی/صوتی، گزارش و تحلیل، هشدار، گردش کار، حافظه سازمانی، Universal API Integration Engine برای اتصال توسعه‌پذیر به AI و APIهای تجاری/اختصاصی، امنیت و مدل استقرار (Proposed) |
+| [AI_ASSISTANT_IMPLEMENTATION_ROADMAP.md](AI_ASSISTANT_IMPLEMENTATION_ROADMAP.md) | نقشه اجرایی فازبندی‌شده Universal AI Core و Host Connector، قراردادهای Provider/Tool، وابستگی‌ها، معیارهای خروج و گیت‌های امنیتی (Proposed) |
 | [TRADE_MODULE.md](TRADE_MODULE.md) | معماری، امنیت چندشرکتی، استفاده مشترک از دوره‌های مالی، فرم‌ها، گزارش‌ها و مسیر استخراج ماژول بازرگانی (D-061/D-062) |
 | [TRADE_S3_ARCHITECTURE.md](TRADE_S3_ARCHITECTURE.md) | مبنای پذیرفته‌شده S3 در D-086 و قرارداد Tenant/Company و استقرار مشترک/اختصاصی در D-087 |
 | [DATABASE.md](DATABASE.md) و [database-migrations.md](database-migrations.md) | مدل منطقی و Schema فعلی/هدف، قواعد مالکیت پیش‌فرض Company-owned و اشتراک کنترل‌شده در D-105، قواعد Migration و انحراف پیاده‌سازی D-087 |
