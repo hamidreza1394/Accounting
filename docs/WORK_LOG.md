@@ -6227,3 +6227,11 @@ origin/main
 - مرجع هویت، scope، مجوز، validation و Audit نرم‌افزار میزبان است. جداسازی داده/حافظه/فایل/cache/telemetry بین مشتریان و Hostها الزامی است.
 - نقشه راه: Connector مرجع فرانو، سپس اتصال یک Host دوم برای اثبات قابلیت حمل Core؛ هیچ کد اجرایی یا SDK/API در این تغییر ایجاد نشد.
 - Handoff به‌روزرسانی شد. Build/Test و `git diff --check` اجرا نشده‌اند.
+
+
+## 2026-12-30 — نقشه اجرایی موتور هوشمند عمومی فرانو (Issue #1083)
+- سند `docs/AI_ASSISTANT_IMPLEMENTATION_ROADMAP.md` افزوده شد: تفکیک Universal AI Core و Host Connector، قراردادهای مفهومی Provider/Tool، فازهای 0 تا 9، ترتیب PRها و گیت‌های پذیرش.
+- راهبرد Provider: GLM، Qwen و DeepSeek فقط نامزد benchmark هستند؛ رایگان بودن سهمیه، دسترسی منطقه‌ای، retention و شرایط تجاری باید هنگام انتخاب دوباره بررسی شوند. هیچ Provider نهایی انتخاب نشد.
+- فاز فنی اول پس از Roadmap، اسکلت Provider-neutral با Fake Provider/Host و تست قراردادهاست؛ اتصال واقعی API و کلید محرمانه به مرحله بعد موکول شد.
+- هیچ کد اجرایی، endpoint، package، Schema، Migration، API Key یا اتصال واقعی Provider ایجاد نشد. هیچ داده مشتری ارسال نشد.
+- Handoff: `docs/handoffs/ISSUE-1083-universal-ai-implementation-roadmap.md`. Build/Test و `git diff --check` اجرا نشده‌اند؛ CI و بازبینی PR باقی است.
