@@ -6309,3 +6309,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: ورود Excel مشترک و کمبوباکس تأییدشده در شناسهٔ مالیاتی (D-202)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-taxid-combo-import.md`.
+
+## 2026-12-30 — طرح کالا: تخصیص گروهی انبار (D-203)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-warehouse-allocation.md`.

@@ -534,6 +534,44 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task WarehousesAreAllocatedToSeveralItemsAtOnce()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var (first, second, warehouse) = (Guid.NewGuid(), Guid.NewGuid(), Guid.Empty);
+        await CreateAsync(client, Item(data, "کالای یک", first));
+        await CreateAsync(client, Item(data, "کالای دو", second));
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var row = new Domain.Warehouse
+            {
+                TenantId = db.InventoryGoodsItems.Where(x => x.CompanyId == data.Setup.Company.Id).Select(x => x.TenantId).First(),
+                CompanyId = data.Setup.Company.Id,
+                Code = "1",
+                Name = "مرکزی",
+                NormalizedName = "مرکزی",
+            };
+            db.Warehouses.Add(row);
+            await db.SaveChangesAsync();
+            warehouse = row.Id;
+        });
+
+        Task<HttpResponseMessage> Allocate(Guid id) => TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/allocate-warehouses",
+            new { periodId = data.Setup.PeriodId, goodsIds = new[] { first, second }, warehouseIds = new[] { id } });
+
+        await RefusedAsync(await Allocate(Guid.NewGuid()), HttpStatusCode.Conflict);
+        await ReadAsync(await Allocate(warehouse));
+        var list = await ReadAsync(await Allocate(warehouse));
+
+        foreach (var id in new[] { first, second })
+        {
+            Assert.Equal(warehouse, One(list, id).GetProperty("stock").GetProperty("warehouses").EnumerateArray().Single()
+                .GetProperty("warehouseId").GetGuid());
+        }
+    }
+
+    [Fact]
     public async Task ASaleStopNeedsAReasonAndIsLiftedWhenSwitchedOff()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

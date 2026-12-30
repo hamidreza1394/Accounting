@@ -7,6 +7,76 @@ namespace Server.Api.Inventory;
 /// <summary>Further units, warehouses, control factors and stock policy of a goods item.</summary>
 public static partial class StorageCenterEndpoints
 {
+	private const int MaxAllocationGoods = 200;
+
+	/// <summary>Adds the chosen warehouses to each chosen item that does not have them yet; all items or none.</summary>
+	private static async Task<IResult> AllocateWarehousesAsync(
+		HttpContext httpContext, [Microsoft.AspNetCore.Mvc.FromServices] Data.DatabaseContext database,
+		[Microsoft.AspNetCore.Mvc.FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<AllocateWarehousesRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		var goodsIds = (request.GoodsIds ?? []).Distinct().ToList();
+		var warehouseIds = (request.WarehouseIds ?? []).Distinct().ToList();
+		if (goodsIds.Count is 0 or > MaxAllocationGoods || warehouseIds.Count is 0 or > InventoryGoodsStock.MaxWarehouses)
+		{
+			return GoodsInvalid($"دست‌کم یک کالا و یک انبار انتخاب کنید (حداکثر {Fa(MaxAllocationGoods)} کالا).");
+		}
+
+		var now = timeProvider.GetUtcNow().UtcDateTime;
+		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async _ =>
+		{
+			if (await database.Warehouses.CountAsync(x =>
+				x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && warehouseIds.Contains(x.Id)
+				&& x.Status == WarehouseStatus.Active, cancellationToken) != warehouseIds.Count)
+			{
+				return GoodsRule("inventory_goods_link_inactive", "انبار پیدا نشد یا فعال نیست.");
+			}
+
+			var items = await GoodsItemRows(database, scope)
+				.Where(x => !x.IsRemoved && goodsIds.Contains(x.StableKey)).ToListAsync(cancellationToken);
+			if (items.Count != goodsIds.Count)
+			{
+				return NotFound();
+			}
+
+			foreach (var item in items)
+			{
+				var stock = InventoryGoodsStock.Parse(item.Stock);
+				var added = warehouseIds.Except(stock.Warehouses.Select(x => x.WarehouseId))
+					.Select(id => new InventoryGoodsWarehouse(id, InventoryGoodsStatus.Active)).ToList();
+				if (added.Count == 0)
+				{
+					continue;
+				}
+
+				var next = stock with { Warehouses = [.. stock.Warehouses, .. added] };
+				if (next.Invalid(item.UnitId) is { } error)
+				{
+					return GoodsInvalid($"{item.Title}: {error}");
+				}
+
+				var before = (InventoryGoodsItem)database.Entry(item).CurrentValues.ToObject();
+				item.Stock = next.Serialize();
+				item.UpdatedAtUtc = now;
+				item.UpdatedByUserId = scope.UserId;
+				AddHistory(database, httpContext, scope, GoodsItemEntity, item.StableKey, "GoodsUpdated", now,
+					await GoodsChangesAsync(database, scope, before, item, cancellationToken));
+			}
+
+			return null;
+		}, cancellationToken);
+	}
+
 	private static async Task<List<GoodsWarehouseOption>> GoodsWarehousesAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
 	{
@@ -336,3 +406,5 @@ public static partial class StorageCenterEndpoints
 			+ $"سطح کنترل: {levels[(int)policy.Level]}؛ سند با تاریخ گذشته: {(policy.CheckBackdated ? "کنترل می‌شود" : "کنترل نمی‌شود")}";
 	}
 }
+
+public sealed record AllocateWarehousesRequest(Guid PeriodId, Guid[]? GoodsIds, Guid[]? WarehouseIds);

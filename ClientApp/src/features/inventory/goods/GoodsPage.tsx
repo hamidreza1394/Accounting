@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
+import { storageChanged } from '../storage/changes';
 import { fa } from '../storage/formModel';
 import { Icon } from '../storage/icons';
 import { Drawer } from '../storage/ListDrawers';
 import { downloadCsv, toCsv, type ColumnSpec } from '../storage/listModel';
 import { RecordList, type RecordListConfig, type RecordListProps } from '../storage/RecordList';
+import { WarehouseAllocationDialog } from './allocation';
 import {
+  allocateWarehouses,
   changeGoodsStatus,
   deleteGoods,
   goodsErrors,
@@ -16,6 +19,7 @@ import {
   loadLookups,
   saleStopped,
   type Goods,
+  type WarehouseOption,
 } from './api';
 import { goodsPrint } from './print';
 import { goodsCells } from './rows';
@@ -134,12 +138,17 @@ export type GoodsPageProps = Omit<RecordListProps, 'storageKey'> & { storageKey?
 
 export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPageProps) {
   const openInNewTab = useOpenInNewTab();
+  const [allocation, setAllocation] = useState<string[] | null>(null);
   const withTree = useMemo<RecordListConfig<ListRow>>(
     () => ({
       ...config,
       rowActions: (row, writes) =>
         writes && props.canCreate
           ? [{ label: 'کالای جدید در همین گروه', icon: 'new' as const, run: () => openInNewTab(`${goodsRoute}/new?group=${row.source.groupId}`) }]
+          : [],
+      selectionActions: (rows, writes) =>
+        writes && props.canEdit && rows.length > 0
+          ? [{ label: 'تخصیص گروهی به انبار', icon: 'new' as const, run: () => setAllocation(rows.map((row) => row.id)) }]
           : [],
       headerActions: () => (
         <button type="button" className="btn" onClick={() => openInNewTab(goodsTreeRoute)}>
@@ -148,7 +157,49 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         </button>
       ),
     }),
-    [openInNewTab, props.canCreate],
+    [openInNewTab, props.canCreate, props.canEdit],
   );
-  return <RecordList config={withTree} storageKey={storageKey} {...props} />;
+  return (
+    <>
+      <RecordList config={withTree} storageKey={storageKey} {...props} />
+      {allocation ? <ListAllocation goodsIds={allocation} onClose={() => setAllocation(null)} onUnauthenticated={props.onUnauthenticated} /> : null}
+    </>
+  );
+}
+
+/** The bulk allocation asked from the list, for the ticked or focused items. */
+function ListAllocation({ goodsIds, onClose, onUnauthenticated }: {
+  goodsIds: readonly string[];
+  onClose: () => void;
+  onUnauthenticated: (error: unknown) => boolean;
+}) {
+  const [data, setData] = useState<{ periodId: string; warehouses: readonly WarehouseOption[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const control = new AbortController();
+    loadGoods(control.signal).then(setData, (failure: unknown) => {
+      if (!control.signal.aborted && !onUnauthenticated(failure)) setError(goodsErrors(failure, false).join(' '));
+    });
+    return () => control.abort();
+  }, [onUnauthenticated]);
+
+  const save = async (warehouseIds: string[]) => {
+    if (!data) return;
+    setBusy(true);
+    setError('');
+    try {
+      await allocateWarehouses(data.periodId, goodsIds, warehouseIds);
+      storageChanged();
+      onClose();
+    } catch (failure) {
+      if (!onUnauthenticated(failure)) setError(goodsErrors(failure, true).join(' '));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <WarehouseAllocationDialog warehouses={data?.warehouses ?? []} note={`${fa(goodsIds.length)} کالا انتخاب شده است.`}
+      busy={busy} error={error} onConfirm={(ids) => void save(ids)} onClose={onClose} />
+  );
 }

@@ -667,3 +667,7 @@ function parseCombinationTaxes(body: Record<string, unknown>): CombinationTaxes 
     }),
   };
 }
+
+export async function allocateWarehouses(periodId: string, goodsIds: readonly string[], warehouseIds: readonly string[]): Promise<void> {
+  await sendJson('POST', '/inventory/goods/allocate-warehouses', { periodId, goodsIds, warehouseIds });
+}
