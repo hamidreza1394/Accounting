@@ -21,6 +21,22 @@ describe('print exports', () => {
     expect(table.marked).toEqual([false, true]);
   });
 
+  it('carries the group headings of a grouped layout, in their printed place', () => {
+    const doc = { ...standardDoc(centersPrint), groupBy: 'region' };
+    const table = outTable(centersPrint, doc, [row(1), { ...row(2), region: 'تهران' }, { ...row(3), region: 'تهران' }], null, who);
+    // Two groups (— and تهران): each heading takes the row the paper gives it (after the row number)
+    // and its numbered records follow.
+    expect(table.rows).toHaveLength(5);
+    expect(table.rows[0]![0]).toBe('');
+    expect(table.rows[0]!.some((cell) => cell.includes('۱ مورد'))).toBe(true);
+    expect(table.rows[1]![0]).toBe('۱');
+    expect(table.rows[2]!.some((cell) => cell.includes('۲ مورد'))).toBe(true);
+    expect(table.rows[3]![0]).toBe('۲');
+    expect(table.rows[4]![0]).toBe('۳');
+    expect(table.marked[0]).toBe(false);
+    expect(table.marked[2]).toBe(false);
+  });
+
   it('writes well-formed Word and Excel parts whatever the data holds', () => {
     for (const [name, text] of [...xlsxFiles(table), ...docxFiles(table)]) expect(parses(text), name).toBe(true);
   });
@@ -111,6 +127,16 @@ describe('signature position', () => {
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
     const element: PrintElement = { id: 1, type: 'qr', text: 'فارنا', x: 60, y: 660, w: 160, fs: 11, align: 'right', color: '#142f47', lock: false };
     const at = placed(element, doc);
+    expect(at.h).toBe(at.w);
+    expect(at.y + at.h).toBeLessThanOrEqual(420 - 24);
+  });
+
+  it('caps a QR wider than the sheet is high, so its square stays inside', () => {
+    // A5 landscape holds 595 wide but only 396 under its foot: a 500-wide QR shrinks to fit.
+    const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
+    const element: PrintElement = { id: 2, type: 'qr', text: 'فارنا', x: 20, y: 10, w: 500, fs: 11, align: 'right', color: '#142f47', lock: false };
+    const at = placed(element, doc);
+    expect(at.w).toBe(420 - 24);
     expect(at.h).toBe(at.w);
     expect(at.y + at.h).toBeLessThanOrEqual(420 - 24);
   });

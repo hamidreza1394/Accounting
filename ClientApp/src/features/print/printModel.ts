@@ -388,7 +388,9 @@ const rowsStart = (doc: PrintDoc): number => Math.round(doc.margin * 2.83) + 84;
  */
 export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: number; w: number; h: number } {
   const { width, height } = pageSize(doc);
-  const w = Math.min(element.w, width);
+  // A QR is square at its width: one wider than the sheet is high would cross the paper edge even at
+  // the top, so its width is capped to the space the sheet has under its foot.
+  const w = element.type === 'qr' ? Math.min(element.w, width, height - 24) : Math.min(element.w, width);
   const h = element.type === 'qr' ? w
     : element.type === 'stamp' ? 88
     : element.type === 'rect' ? 72

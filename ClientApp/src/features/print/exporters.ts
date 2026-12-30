@@ -32,13 +32,27 @@ export function outTable(
     ...(doc.rowNo ? [{ id: 'row', label: 'ردیف', w: 0.8 }] : []),
     ...doc.cols.filter((c) => c.on).map((c) => ({ id: c.id, label: profile.columns[c.id] ?? '', w: c.w })),
   ];
-  const records = printLines(cells, doc).records;
+  const { lines } = printLines(cells, doc);
+  // The group headings the paper draws between the records go to the export too, in the first column
+  // that is not the row number; the row numbers themselves are the ones `printLines` gave the records.
+  const headingAt = columns[0]?.id === 'row' && columns.length > 1 ? 1 : 0;
+  const rows: string[][] = [];
+  const marked: boolean[] = [];
+  for (const line of lines) {
+    if ('group' in line) {
+      rows.push(columns.map((_, i) => (i === headingAt ? line.group : '')));
+      marked.push(false);
+    } else {
+      rows.push(columns.map((c) => (c.id === 'row' ? line.row : (line[c.id] ?? ''))));
+      marked.push(doc.mark && line.statusId !== 'active');
+    }
+  }
   return {
     ...base,
     headers: columns.map((c) => c.label),
     widths: columns.map((c) => c.w),
-    rows: records.map((r, i) => columns.map((c) => (c.id === 'row' ? fa(i + 1) : (r[c.id] ?? '')))),
-    marked: records.map((r) => doc.mark && r.statusId !== 'active'),
+    rows,
+    marked,
   };
 }
 
