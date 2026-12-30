@@ -33,6 +33,7 @@
 - پروژه مستقل `Ai.Core` در ریشه مخزن، قراردادهای Provider، Host Context، Form Context، Tool Catalog/Executor و عملیات API ثبت‌شده را نگه می‌دارد.
 - `Ai.Core` به `Server`، `Domain`، `Infrastructure`، EF Core، شبکه، SDK شرکت‌های مدل یا پروژه‌های Vendor وابسته نیست. Host در مرحله بعد از طریق Adapter به این قراردادها متصل می‌شود.
 - `AiProviderRegistry` فقط Providerهای ثبت‌شده در composition مورد اعتماد را resolve می‌کند و capabilityهای لازم را بررسی می‌کند؛ ثبت Provider از ورودی مدل یا کاربر عادی پشتیبانی نمی‌شود.
+- قرارداد `IAiProvider` به محل اجرای مدل وابسته نیست: Adapterهای آینده می‌توانند به سرویس SaaS، سرور inference اختصاصی خود فرانو (با پروتکل OpenAI-compatible یا پروتکل اختصاصی) یا runtime محلی متصل شوند. آدرس، اعتبارنامه و سیاست اتصال فقط از تنظیمات امن سمت سرور می‌آیند؛ مدل و کاربر عادی نمی‌توانند مقصد اتصال را تعیین کنند. تغییر نوع استقرار Provider نباید نیازمند تغییر Ai.Core یا منطق مالی/فرمی باشد.
 - `HostExecutionContext` مرجع سمت سرور برای Tenant/Company/FiscalPeriod/User و Permission است. این مقادیر نباید از مدل یا payload کلاینت پذیرفته شوند.
 - `FormContext` فقط snapshot پالایش‌شده و مجاز فرم است؛ Host مسئول حذف داده حساس و به‌روزرسانی context هنگام جابه‌جایی فرم/رکورد است.
 - ابزارها با شناسه ثبت‌شده و JSON Schema تعریف می‌شوند. اجرای واقعی باید در Host، scope و مجوز را دوباره بررسی کند. ابزار Commit باید تأیید صریح کاربر را الزام کند.
