@@ -6257,3 +6257,10 @@ origin/main
 - «هر API» به معنی قابلیت افزودن Adapter برای پروتکل/قرارداد جدید است؛ نه پشتیبانی خودکار از API ناشناخته و نه دسترسی آزاد شبکه. SSRF، مقصدهای private/loopback، redirect ناامن، TLS نامعتبر، افشای Secret و انتقال داده بدون مجوز باید مسدود شوند.
 - فاز 1 و قراردادهای Fake در Roadmap برای مرز API Adapter/capability گسترش یافتند؛ اتصال واقعی، پنل مدیریت و Adapterهای عملیاتی همچنان PRهای مستقل و مشروط به گیت امنیت هستند.
 - این تغییر فقط مستنداتی است؛ هیچ کد اجرایی، endpoint، package، Secret، Schema، Migration یا اتصال واقعی اضافه نشد. Build/Test و git diff --check اجرا نشده‌اند.
+
+
+## 2026-12-30 — تثبیت تجربه دستیار سراسری و زمینه‌ای داخل فرم
+- تصمیم مالک درباره دو تجربه مشترک در سند مادر صریح شد: Global Assistant و Contextual Form Assistant؛ صفحه اختصاصی گفتگو فقط فضای تکمیلی است، نه دستیار مستقل.
+- یک Core، Orchestration، Context Engine، Tool Catalog و Security Gateway برای هر دو تجربه الزامی شد.
+- فاز 6 Roadmap با معیارهای قابل آزمون برای نشت‌نکردن Form Context، diff تغییرات، اعمال/لغو انتخابی، مجوز، تأیید، concurrency و idempotency تکمیل شد.
+- این تغییر مستنداتی است؛ Build/Test و git diff --check اجرا نشده‌اند.
