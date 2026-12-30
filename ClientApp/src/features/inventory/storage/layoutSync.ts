@@ -65,17 +65,18 @@ export function useServerLayout(
   onUnauthenticated: (error: unknown) => boolean,
 ) {
   const changed = useRef(false);
-  const pending = useRef<ColumnLayout | null>(null);
+  const pending = useRef<{ layout: ColumnLayout; mark: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handlers = useRef({ onLoaded, onFailed, onUnauthenticated });
   handlers.current = { onLoaded, onFailed, onUnauthenticated };
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
-    const layout = pending.current;
+    const change = pending.current;
     pending.current = null;
-    if (!layout) return;
-    const mark = readUnsent(unsentKey);
+    if (!change) return;
+    // The mark of this change: another tab may have stored a newer one since.
+    const { layout, mark } = change;
     queues.set(unsentKey, (queues.get(unsentKey) ?? Promise.resolve()).then(async () => {
       const send = () => sendJson('PUT', path(form), { ...layout, companyId });
       try {
@@ -96,10 +97,11 @@ export function useServerLayout(
   useEffect(() => {
     const controller = new AbortController();
     changed.current = false;
-    const unsent = parseLayout(readUnsent(unsentKey));
+    const stored = readUnsent(unsentKey);
+    const unsent = parseLayout(stored);
     if (unsent) {
       // The browser holds a newer layout than the server: send it instead of taking the older one.
-      pending.current = unsent;
+      pending.current = { layout: unsent, mark: stored };
       handlers.current.onLoaded(unsent);
       flush();
       return flush;
@@ -123,8 +125,9 @@ export function useServerLayout(
   return useCallback(
     (layout: ColumnLayout) => {
       changed.current = true;
-      pending.current = layout;
-      writeUnsent(unsentKey, JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] }));
+      const mark = JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] });
+      pending.current = { layout, mark };
+      writeUnsent(unsentKey, mark);
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, saveDelayMs);
     },
