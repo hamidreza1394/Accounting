@@ -3,7 +3,7 @@
 - **Issue:** [#1089](https://github.com/hamidreza1394/Accounting/issues/1089)
 - **Agent/مسئول:** ChatGPT
 - **تاریخ:** 2026-12-30
-- **وضعیت:** انجام‌شده در سطح مستندات؛ PR برای بازبینی
+- **وضعیت:** PR باز برای بازبینی (#1091)
 
 ## هدف و معیارهای پذیرش
 - [x] ثبت معماری دستیار سراسری و زمینه‌مند به‌عنوان یک موتور مشترک.
@@ -48,5 +48,5 @@
 
 ## شناسه‌های Git
 - Branch: `docs/issue-1089-ai-assistant-architecture`
-- Commit: در حال ثبت تغییرات مستندات
-- Pull Request: در حال ایجاد
+- Commit: `20e817b7f3671a6ed9b9164e56f26336145ad80d`
+- Pull Request: [#1091](https://github.com/hamidreza1394/Accounting/pull/1091)
