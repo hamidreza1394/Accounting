@@ -20,7 +20,7 @@ const item = {
   ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
   valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
   status: 'active', statusReason: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
@@ -218,6 +218,40 @@ describe('goods stock details', () => {
     const { code } = (sent as { stock: { barcodes: { code: string }[] } }).stock.barcodes[0]!;
     const sum = [...code].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
     expect(sum % 10).toBe(0);
+  });
+
+  it('saves a new barcode pattern and gives it to the item', async () => {
+    let pattern: unknown;
+    let item_: unknown;
+    stubApi({
+      ...reads,
+      'POST /api/v1/inventory/goods-lookups': ({ body }) => {
+        pattern = body;
+        const sent = body as { id: string };
+        return { status: 200, body: { items: [{ id: sent.id, kind: 'barcode-pattern', title: 'داخلی', isActive: true, rowVersion: 'v1', pattern: { code: '001', once: false, note: '', parts: [], values: [] } }] } };
+      },
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        item_ = body;
+        return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ الگوی بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: 'فهرست الگوی بارکد ۱' }));
+    await userEvent.click(within(screen.getByRole('listbox', { name: 'الگوی بارکد ۱' }).parentElement!).getByRole('button', { name: 'جدید' }));
+    const editor = screen.getByRole('region', { name: 'الگوی بارکد جدید' });
+    await userEvent.type(within(editor).getByLabelText('نام الگو'), 'داخلی');
+    await userEvent.click(within(editor).getByRole('button', { name: '+ مقداردهی' }));
+    await userEvent.click(within(editor).getByRole('button', { name: 'ذخیرهٔ الگو' }));
+    expect(within(editor).getByRole('alert').textContent).toContain('نوع');
+    expect(pattern).toBeUndefined();
+    await userEvent.click(within(editor).getByRole('button', { name: 'حذف مقداردهی ۱' }));
+    await userEvent.click(within(editor).getByRole('button', { name: 'ذخیرهٔ الگو' }));
+    await waitFor(() => expect(pattern).toMatchObject({ kind: 'barcode-pattern', title: 'داخلی', pattern: { code: '001', parts: [] } }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(item_).toMatchObject({ stock: { patterns: [(pattern as { id: string }).id] } }));
   });
 
   it('keeps an unfinished row from being sent', async () => {

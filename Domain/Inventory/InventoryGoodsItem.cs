@@ -86,6 +86,10 @@ public sealed class InventoryGoodsLookup : Seedwork.Entity
 	public InventoryGoodsLookupKind Kind { get; set; }
 	public string Title { get; set; } = string.Empty;
 	public string NormalizedTitle { get; set; } = string.Empty;
+
+	/// <summary>A barcode pattern, as <see cref="InventoryBarcodePattern"/> writes it; empty for other lists.</summary>
+	public string Definition { get; set; } = string.Empty;
+
 	public bool IsActive { get; set; }
 	public DateTime CreatedAtUtc { get; set; }
 	public Guid CreatedByUserId { get; set; }
@@ -129,4 +133,5 @@ public enum InventoryGoodsLookupKind
 	ValueClass = 2,
 	Maker = 3,
 	ControlFactor = 4,
+	BarcodePattern = 5,
 }

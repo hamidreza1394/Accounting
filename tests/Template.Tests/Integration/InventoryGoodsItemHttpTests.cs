@@ -385,6 +385,53 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task ABarcodePatternIsCheckedAndKept_AndAnItemTakesOnlyAnActiveOne()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        const string route = "/api/v1/inventory/goods-lookups";
+        var periodId = Item(data, "کیف")["periodId"]!.DeepClone();
+        var id = Guid.NewGuid();
+        JsonObject Pattern(Guid entry, string title, string code, params (int From, int To)[] values) => new()
+        {
+            ["periodId"] = periodId.DeepClone(),
+            ["id"] = entry,
+            ["kind"] = "barcode-pattern",
+            ["title"] = title,
+            ["pattern"] = JsonSerializer.SerializeToNode(new
+            {
+                code,
+                once = false,
+                parts = new[] { new { length = 12, kind = "spec", spec = "کد کالا" } },
+                values = values.Select(x => new { type = "توضیحات", from = x.From, to = x.To }),
+            }),
+        };
+
+        await RefusedAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (1, 13))), HttpStatusCode.BadRequest);
+        await RefusedAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (1, 4), (4, 6))), HttpStatusCode.BadRequest);
+        var list = await ReadAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (5, 6), (1, 4))));
+        var stored = list.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal("001", stored.GetProperty("pattern").GetProperty("code").GetString());
+        await RefusedAsync(await PostAsync(client, route, Pattern(Guid.NewGuid(), "دوم", "001")),
+            HttpStatusCode.Conflict, "inventory_goods_lookup_taken");
+
+        var goodsId = Guid.NewGuid();
+        var item = Item(data, "کیف", goodsId);
+        item["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            patterns = new[] { Guid.NewGuid() },
+        });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"]!["patterns"] = new JsonArray(id.ToString());
+        var goods = await CreateAsync(client, item);
+        Assert.Equal(id, One(goods, goodsId).GetProperty("stock").GetProperty("patterns")[0].GetGuid());
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

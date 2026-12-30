@@ -59,7 +59,7 @@ export type StockFactor = { factorId: string; priority: string; affectsPrice: bo
 export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum: number; expired: number; level: number; checkBackdated: boolean };
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
-export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[] };
+export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[] };
 export const maxBarcodes = 500;
 /** The same value ids in any order give the same key; empty for the item itself. */
 export const combinationKey = (values: readonly string[] | null) => (values ? [...values].sort().join(',') : '');
@@ -121,8 +121,60 @@ export type GroupData = {
   layers: GoodsLayer[];
   groups: GoodsGroup[];
 };
-export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor';
-export type Lookup = Option & { kind: LookupKind; rowVersion: string };
+export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern';
+export type Lookup = Option & { kind: LookupKind; rowVersion: string; pattern: BarcodePattern | null };
+
+export const patternKinds = [
+  { id: 'spec', title: 'مشخصه کالا' }, { id: 'attr', title: 'ویژگی کالا' }, { id: 'desc', title: 'مقادیر توصیفی' }, { id: 'other', title: 'سایر' },
+];
+export const patternSpecs = ['کد کالا', 'طول', 'عرض', 'وزن', 'ارتفاع', 'مشخصه فنی', 'سایر مشخصات'].map((title) => ({ id: title, title }));
+export const patternModes = ['یکی از مقادیر', 'مساوی', 'مشابه'].map((title) => ({ id: title, title }));
+const ordinals = ['۱', '۲', '۳', '۴', '۵'];
+export const documentValues = [
+  ...ordinals.map((n) => `عامل کنترل موجودی ${n}`),
+  'مقدار (صحیح)', 'مقدار (اعشار)', 'توضیحات', 'مقدار به واحد دوم (صحیح)', 'مقدار به واحد دوم (اعشار)',
+  'مقدار به واحد فرعی اول (صحیح)', 'مقدار به واحد فرعی اول (اعشار)', 'مقدار به واحد فرعی دوم (صحیح)', 'مقدار به واحد فرعی دوم (اعشار)',
+  ...ordinals.map((n) => `فیلد اختیاری ${n}`),
+].map((title) => ({ id: title, title }));
+export type PatternPart = { length: string; kind: string; spec: string; attributeId: string; mode: string; text: string };
+export type PatternValue = { type: string; from: string; to: string };
+export type BarcodePattern = { code: string; once: boolean; note: string; parts: PatternPart[]; values: PatternValue[] };
+export const maxPatternRows = 40;
+
+const wholeNumber = (value: string) => {
+  const number = Number(latinNumber(value));
+  return value.trim() !== '' && Number.isInteger(number) ? number : null;
+};
+export const patternLength = (parts: readonly PatternPart[]) => parts.reduce((total, part) => total + (wholeNumber(part.length) ?? 0), 0);
+
+/** The same rules the server keeps, told before anything is sent. */
+export function patternProblem({ code, parts, values }: BarcodePattern): string | null {
+  if (!code.trim()) return '«کد الگو» را وارد کنید.';
+  if (parts.some((part) => { const length = wholeNumber(part.length); return length === null || length < 1 || length > 100; })) {
+    return 'طول هر جزء الگو بین ۱ تا ۱۰۰ است.';
+  }
+  if (parts.some((part) => (part.kind === 'spec' && !part.spec) || (part.kind === 'attr' && !part.attributeId)
+    || (part.kind === 'desc' && (!part.mode || !part.text.trim())))) return 'اجزای الگو کامل نیست.';
+  const total = patternLength(parts);
+  let taken = 0;
+  for (const row of [...values].sort((a, b) => (wholeNumber(a.from) ?? 0) - (wholeNumber(b.from) ?? 0))) {
+    const from = wholeNumber(row.from);
+    const to = wholeNumber(row.to);
+    if (!row.type) return 'در مقداردهی اسناد، «نوع» را انتخاب کنید.';
+    if (from === null || to === null || from < 1 || to < from) return '«از رقم» از ۱ شروع می‌شود و «تا رقم» کمتر از آن نیست.';
+    if (total > 0 && to > total) return '«تا رقم» از طول کل الگو بیشتر است.';
+    if (from <= taken) return 'بازهٔ رقم‌ها در مقداردهی اسناد هم‌پوشانی دارد.';
+    taken = to;
+  }
+  return null;
+}
+
+const patternBody = (pattern: BarcodePattern) => ({
+  ...pattern,
+  code: latinNumber(pattern.code).trim(),
+  parts: pattern.parts.map((part) => ({ ...part, length: wholeNumber(part.length) ?? 0, attributeId: part.attributeId || null })),
+  values: pattern.values.map((row) => ({ type: row.type, from: wholeNumber(row.from) ?? 0, to: wholeNumber(row.to) ?? 0 })),
+});
 
 type Json = Record<string, unknown>;
 function record(value: unknown): Json {
@@ -205,6 +257,7 @@ function parseStock(value: unknown): Stock {
         combination: row['combination'] ? list(row['combination']).map(text) : null,
       };
     }),
+    patterns: list(body['patterns'] ?? []).map(text),
     policy: policy && {
       negative: count(policy['negative']),
       belowMinimum: count(policy['belowMinimum']),
@@ -304,12 +357,35 @@ function parseGroups(value: unknown): GroupData {
   };
 }
 
+function parsePattern(value: unknown): BarcodePattern {
+  const body = record(value);
+  const optional = (entry: unknown) => (entry === null || entry === undefined ? '' : text(entry));
+  return {
+    code: text(body['code']),
+    once: flag(body['once']),
+    note: optional(body['note']),
+    parts: list(body['parts']).map((entry) => {
+      const part = record(entry);
+      return {
+        length: String(count(part['length'])), kind: text(part['kind']), spec: optional(part['spec']),
+        attributeId: optional(part['attributeId']), mode: optional(part['mode']), text: optional(part['text']),
+      };
+    }),
+    values: list(body['values']).map((entry) => {
+      const row = record(entry);
+      return { type: text(row['type']), from: String(count(row['from'])), to: String(count(row['to'])) };
+    }),
+  };
+}
+
 function parseLookups(value: unknown): Lookup[] {
   return list(record(value)['items']).map((entry) => {
     const item = record(entry);
     const kind = text(item['kind']);
-    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor') throw new ContractError();
-    return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']) };
+    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern') {
+      throw new ContractError();
+    }
+    return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']), pattern: item['pattern'] ? parsePattern(item['pattern']) : null };
   });
 }
 
@@ -324,8 +400,9 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns }: Stock) {
   return {
+    patterns: patterns.filter(Boolean),
     barcodes: barcodes.map((row) => ({ ...row, code: barcodeText(row.code), unitId: orNull(row.unitId) })),
     units: units.map((row) => ({
       ...row,
@@ -397,10 +474,10 @@ export async function saveLookup(
   id: string | null,
   periodId: string,
   rowVersion: string,
-  value: { kind: LookupKind; title: string; isActive: boolean },
+  { pattern, ...value }: { kind: LookupKind; title: string; isActive: boolean; pattern?: BarcodePattern },
   createId: string,
 ): Promise<Lookup[]> {
-  const body = { periodId, id: id ? null : createId, rowVersion, ...value };
+  const body = { periodId, id: id ? null : createId, rowVersion, ...value, ...(pattern ? { pattern: patternBody(pattern) } : {}) };
   return parseLookups(await (await sendJson(id ? 'PUT' : 'POST', id ? one(lookupPath, id) : lookupPath, body)).json());
 }
 

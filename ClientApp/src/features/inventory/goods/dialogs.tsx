@@ -13,6 +13,7 @@ export const lookupNames: Record<LookupKind, string> = {
   'value-class': 'نوع ارزش',
   maker: 'سازنده',
   'control-factor': 'عامل کنترل موجودی',
+  'barcode-pattern': 'الگوی بارکد',
 };
 
 type Common = { periodId: string; onClose: () => void; onUnauthenticated: (error: unknown) => boolean };

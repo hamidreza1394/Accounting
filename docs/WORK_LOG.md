@@ -6249,3 +6249,8 @@ origin/main
 
 - ثبت و ساخت بارکد برای کالا و ترکیب‌های ویژگی، یکتایی در سرور و زبانهٔ «بارکد» در فرم کالا.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-barcodes.md`.
+
+## 2026-12-30 — طرح کالا: الگوی بارکد (مرحلهٔ ۸، بخش سوم، D-189)
+
+- تعریف الگو (اجزا و مقداردهی اسناد) و انتساب آن به کالا در زبانهٔ «بارکد».
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-barcode-patterns.md`.

@@ -30,8 +30,10 @@ public static partial class StorageCenterEndpoints
 		CancellationToken cancellationToken)
 	{
 		var before = InventoryGoodsStock.Parse(item.Stock);
-		// A sender that says nothing about barcodes keeps the stored ones.
-		var stock = sent is null ? before : sent.Barcodes is null ? sent with { Barcodes = before.Barcodes } : sent;
+		// A sender that says nothing about barcodes or their patterns keeps the stored ones.
+		var stock = sent is null
+			? before
+			: sent with { Barcodes = sent.Barcodes ?? before.Barcodes, Patterns = sent.Patterns ?? before.Patterns };
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
 			return GoodsInvalid(error);
@@ -58,6 +60,14 @@ public static partial class StorageCenterEndpoints
 		if (await TakenBarcodeAsync(database, scope, item, before, stock, cancellationToken) is { } taken)
 		{
 			return GoodsRule("inventory_goods_barcode_taken", taken);
+		}
+
+		var patterns = (stock.Patterns ?? []).Except(before.Patterns ?? []).ToList();
+		if (patterns.Count > 0 && await GoodsLookups(database, scope).CountAsync(x =>
+			patterns.Contains(x.Id) && x.Kind == InventoryGoodsLookupKind.BarcodePattern && x.IsActive,
+			cancellationToken) != patterns.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "الگوی بارکد پیدا نشد یا فعال نیست.");
 		}
 
 		var warehouses = stock.Warehouses.Select(x => x.WarehouseId)
@@ -121,6 +131,9 @@ public static partial class StorageCenterEndpoints
 		string.Join("؛ ", (stock.Barcodes ?? []).Select(x =>
 			x.Code + (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
 			+ (x.Combination is { Count: > 0 } ? " (ترکیب)" : string.Empty)));
+
+	private static string PatternsText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Patterns ?? []).Select(x => titles.GetValueOrDefault(x, "؟")));
 
 	private static string Number(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture) ?? "-";
 

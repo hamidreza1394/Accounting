@@ -11,7 +11,8 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsWarehouse> Warehouses,
 	IReadOnlyList<InventoryGoodsFactor> Factors,
 	InventoryGoodsPolicy? Policy,
-	IReadOnlyList<InventoryGoodsBarcode>? Barcodes = null)
+	IReadOnlyList<InventoryGoodsBarcode>? Barcodes = null,
+	IReadOnlyList<Guid>? Patterns = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -27,7 +28,7 @@ public sealed record InventoryGoodsStock(
 		string.IsNullOrEmpty(text) ? Empty : JsonSerializer.Deserialize<InventoryGoodsStock>(text, Options)!;
 
 	/// <summary>Empty text for an item that says nothing.</summary>
-	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) == 0 && Policy is null
+	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) == 0 && Policy is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -86,6 +87,11 @@ public sealed record InventoryGoodsStock(
 		if (Factors.Any(x => x.Priority is < 1 or > 999))
 		{
 			return "اولویت عامل بین ۱ و ۹۹۹ است.";
+		}
+
+		if (Patterns is { } patterns && (patterns.Count > MaxFactors || patterns.Distinct().Count() != patterns.Count))
+		{
+			return "الگوی بارکد تکراری یا بیش از حد است.";
 		}
 
 		if (BarcodesInvalid(mainUnitId) is { } barcodeError)

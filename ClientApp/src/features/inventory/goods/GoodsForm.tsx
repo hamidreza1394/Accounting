@@ -43,6 +43,7 @@ import {
   type Stock,
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
+import { BarcodePatterns } from './patterns';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -68,7 +69,7 @@ type Dialog =
   | { kind: 'delete' | 'reload' }
   | { kind: 'first'; after: After; title: string }
   | { kind: 'group'; parentId: string | null; id: string | null }
-  | { kind: 'lookup'; of: LookupKind; id: string | null };
+  | { kind: 'lookup'; of: Exclude<LookupKind, 'barcode-pattern'>; id: string | null };
 
 export const blankGoods = (groupId = ''): GoodsDraft => ({
   groupId, serial: '', title: '', latinTitle: '', externalCode: '', technicalNumber: '', kind: 'goods', unitId: '', natureId: '',
@@ -76,7 +77,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -367,7 +368,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   const canSave = allowsWrites && !busy && (writable || (stored !== null && canDeactivate));
 
   const lookupItems = (of: LookupKind) => lookups.filter((item) => item.kind === of);
-  const lookupCombo = (of: LookupKind, key: 'natureId' | 'taxGroupId' | 'valueClassId' | 'makerId', required = false) => (
+  const lookupCombo = (of: Exclude<LookupKind, 'barcode-pattern'>, key: 'natureId' | 'taxGroupId' | 'valueClassId' | 'makerId', required = false) => (
     <LinkCombo
       label={lookupNames[of]}
       items={lookupItems(of)}
@@ -529,7 +530,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           </div>
         ) : null}
         {sub === 'barcodes' ? (
-          <div className="p-3">
+          <div className="flex flex-col gap-4 p-3">
+            <BarcodePatterns value={draft.stock.patterns} onChange={(patterns) => changeStock({ patterns })} readOnly={readOnly}
+              patterns={lookupItems('barcode-pattern')} attributes={data.attributes} periodId={periodId} canCreate={canCreate} canEdit={canEdit}
+              onStored={(next) => setLoaded({ ...loaded, lookups: next })} onReload={() => refresh(false)} onUnauthenticated={onUnauthenticated} />
             <Barcodes rows={draft.stock.barcodes} onChange={(barcodes) => changeStock({ barcodes })} readOnly={readOnly} units={data.units}
               mainUnitId={draft.unitId} subUnits={draft.stock.units} attributes={data.attributes} variants={draft.variants} />
           </div>

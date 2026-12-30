@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "AddInventoryGoodsGroups"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261230143511"
-CURRENT_MIGRATION_NAME = "AddInventoryGoodsFiles"
-CURRENT_MIGRATION_CLASS = "AddInventoryGoodsFiles"
+CURRENT_MIGRATION_ID = "20261230152644"
+CURRENT_MIGRATION_NAME = "AddInventoryBarcodePatterns"
+CURRENT_MIGRATION_CLASS = "AddInventoryBarcodePatterns"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
