@@ -57,7 +57,31 @@ public enum AiErrorCode
 /// <summary>Safe, normalized failure metadata. Never store provider secrets or raw credentials here.</summary>
 public sealed record AiFailure(AiErrorCode Code, bool IsRetryable, string SafeMessage);
 
-/// <summary>Provider boundary. Implementations must honor cancellation and validate external responses.</summary>
+/// <summary>A provider failure normalized into the shared AI contract.</summary>
+public sealed class AiProviderException : Exception
+{
+    public AiFailure Failure { get; }
+
+    public AiProviderException(AiFailure failure)
+        : base(GetSafeMessage(failure))
+    {
+        Failure = failure;
+    }
+
+    private static string GetSafeMessage(AiFailure failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        if (string.IsNullOrWhiteSpace(failure.SafeMessage))
+            throw new ArgumentException("A safe provider failure message is required.", nameof(failure));
+
+        return failure.SafeMessage;
+    }
+}
+
+/// <summary>
+/// Provider boundary. Implementations must honor cancellation, validate external responses,
+/// and throw <see cref="AiProviderException"/> for normalized provider failures.
+/// </summary>
 public interface IAiProvider
 {
     AiProviderDescriptor Descriptor { get; }
