@@ -59,5 +59,5 @@
 
 ## شناسه‌های Git
 - **Branch:** feature/1084-universal-ai-core-contracts
-- **Commit head:** در PR ثبت می‌شود.
-- **Pull Request:** در حال ایجاد
+- **Commit head:** با هر اصلاح CI در PR قابل پیگیری است.
+- **Pull Request:** https://github.com/hamidreza1394/Accounting/pull/1088 (Draft)
