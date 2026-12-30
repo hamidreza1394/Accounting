@@ -49,7 +49,7 @@ export type PrintElement = {
 export type PrintColumn = string;
 export type CardSection = string;
 export type CardData = { code: string; sections: Partial<Record<CardSection, [string, string][]>> };
-export type PrintKindId = 'centers' | 'warehouses' | 'units';
+export type PrintKindId = 'centers' | 'warehouses' | 'units' | 'tax-ids';
 
 /** Everything the one print designer needs to know about a kind of record. Must be a stable object. */
 export type PrintProfile = {
@@ -287,6 +287,7 @@ const templatePaths: Record<PrintKindId, string> = {
   centers: '/inventory/storage-centers/print-templates',
   warehouses: '/inventory/warehouses/print-templates',
   units: '/inventory/units/print-templates',
+  'tax-ids': '/inventory/tax-ids/print-templates',
 };
 
 /** The layouts of a company, the version to save over, and what the browser had to leave out of them. */

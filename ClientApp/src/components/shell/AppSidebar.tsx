@@ -13,6 +13,7 @@ import {
   FolderTree,
   LayoutTemplate,
   PackageCheck,
+  ReceiptText,
   Ruler,
   Tags,
   FileText,
@@ -131,6 +132,7 @@ export const navigation: NavEntry[] = [
         { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
         { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', ...inventoryLists },
         { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
+        { label: 'شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids', ...inventoryLists },
         { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
         { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
@@ -141,6 +143,7 @@ export const navigation: NavEntry[] = [
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
         { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
         { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
+        { label: 'معرفی شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
@@ -504,6 +507,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/tax-ids/new':
+          return canAccess('inventory.tax-ids.create');
+        case '/inventory/tax-ids':
+          return canAccess('inventory.tax-ids.view');
         case '/inventory/units/new':
           return canAccess('inventory.units.create');
         case '/inventory/units':

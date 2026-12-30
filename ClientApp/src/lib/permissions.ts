@@ -53,6 +53,11 @@ export type Permission =
   | 'inventory.units.edit'
   | 'inventory.units.deactivate'
   | 'inventory.units.delete'
+  | 'inventory.tax-ids.view'
+  | 'inventory.tax-ids.create'
+  | 'inventory.tax-ids.edit'
+  | 'inventory.tax-ids.deactivate'
+  | 'inventory.tax-ids.delete'
   // Module availability of the active company (licensed AND activated, server-computed). Not even an installation
   // administrator passes without it: the module itself is off for the company.
   | `module.${ModuleCode}`

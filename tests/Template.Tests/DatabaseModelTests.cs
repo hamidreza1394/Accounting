@@ -73,6 +73,7 @@ public sealed class DatabaseModelTests
 				"InventoryListLayouts",
 				"InventoryPrintTemplates",
 				"InventoryRegions",
+				"InventoryTaxIds",
 				"InventoryWarehouseTypes",
 				"LoginLogs",
 				"MenuItems",

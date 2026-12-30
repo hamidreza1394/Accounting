@@ -6194,3 +6194,8 @@ origin/main
 
 - جدول `InventoryListLayouts`، API چیدمان، هم‌گام‌سازی کلاینت؛ چاپ و خروجی مطابق گروه‌بندی. نقشهٔ مراحل: `docs/INVENTORY_PREVIEW_PLAN.md`.
 - جزئیات آزمون‌ها و موارد اجرانشده: `docs/handoffs/ISSUE-UNNUMBERED-inventory-list-layouts.md`.
+
+## 2026-12-30 — طرح کالا: شناسه مالیاتی (D-180)
+
+- جدول، API، مجوزها، فهرست، فرم، چاپ، ورود و خروجی Excel. بخش وابسته به کالا انجام نشده است.
+- جزئیات آزمون‌ها و موارد اجرانشده: `docs/handoffs/ISSUE-UNNUMBERED-inventory-tax-ids.md`.

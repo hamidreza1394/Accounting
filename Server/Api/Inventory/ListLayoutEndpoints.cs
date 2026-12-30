@@ -25,6 +25,7 @@ public static class ListLayoutEndpoints
 		Map("warehouses", StorageCenterEndpoints.WarehouseViewPermission,
 			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission]);
 		Map("units", StorageCenterEndpoints.UnitViewPermission, []);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, []);
 		return api;
 
 		void Map(string formKey, string viewPermission, string[] alternatives)
