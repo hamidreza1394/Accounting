@@ -6197,3 +6197,11 @@ origin/main
 - Fake Provider، Fake Host، Fake API Adapter و تست‌های واحد در Ai.Core.Tests اضافه شدند.
 - هیچ Provider واقعی، HTTP client، endpoint، API Key، Migration، DB schema یا UI اضافه نشد؛ Server هنوز به Core متصل نشده است.
 - Build/Test و git diff --check در این نشست اجرا نشده‌اند؛ وضعیت Verified منوط به CI و بازبینی PR است.
+
+
+## 2026-12-30 — PR #1088: اصلاح بازبینی و پوشش CI هسته AI
+- اعتبارسنجی HostExecutionContext اضافه شد: TenantId/UserId الزامی، FiscalPeriod وابسته به Company، PermissionCodes غیرتهی و بدون مقدار خالی.
+- AiProviderException خطای نرمال‌شده AiFailure را از قرارداد Provider به مصرف‌کننده منتقل می‌کند؛ CancellationToken همچنان با OperationCanceledException جدا می‌ماند.
+- تست Fake API ورودی SKU را نیز بررسی می‌کند و مقدار externalCode را مطابق پاسخ Fake (EXT-100) انتظار دارد.
+- پروژه Ai.Core.Tests به allowlist اجرای shard و گزارش TRX به baseline اضافه شد؛ مستندات fenced code block نیز اصلاح شدند.
+- اعتبارسنجی Build/Test برای commit اصلاحی هنوز منتظر CI است؛ اجرای محلی در این نشست انجام نشده است.
