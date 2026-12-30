@@ -42,6 +42,7 @@ public static partial class StorageCenterEndpoints
 		Write(goods.MapPost("/{goodsId:guid}/status", ChangeGoodsStatusAsync), GoodsDeactivatePermission);
 		Write(goods.MapPost("/{goodsId:guid}/delete", DeleteGoodsAsync), GoodsDeletePermission);
 		MapGoodsLookupEndpoints(api);
+		MapGoodsFileEndpoints(goods);
 
 		static void Read(RouteHandlerBuilder route, params string[] alternatives) => route
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, GoodsViewPermission, CompanyModuleAccessIntent.Read,

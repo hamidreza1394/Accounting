@@ -86,6 +86,7 @@ public sealed class FileMaintenanceService(
 			.Concat(database.WarehouseAttachments.Where(x => x.StoredFileId != null).Select(x => x.StoredFileId!.Value))
 			.Concat(database.UnitOfMeasureAttachments.Where(x => x.StoredFileId != null).Select(x => x.StoredFileId!.Value))
 			.Concat(database.CompanyEmployeePhotos.Where(x => x.StoredFileId != null).Select(x => x.StoredFileId!.Value))
+			.Concat(database.InventoryGoodsFiles.Where(x => x.StoredFileId != null).Select(x => x.StoredFileId!.Value))
 			.ToListAsync(cancellationToken);
 		return [.. ids];
 	}

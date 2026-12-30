@@ -6239,3 +6239,8 @@ origin/main
 
 - منوی راست‌کلیک مشترک فهرست‌ها؛ منوی گروه و کالا در درخت، ساخت گروهی زیرگروه، اطلاعات شاخه، چاپ درختی، آیکون‌ها و ستون‌های واحد و ماهیت.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-list-context.md`.
+
+## 2026-12-30 — طرح کالا: تصاویر و پیوست‌ها (مرحلهٔ ۸، بخش اول، D-187)
+
+- جدول `InventoryGoodsFiles` و Migration `AddInventoryGoodsFiles`، API بارگذاری، دانلود، تصویر اصلی، تعویض و حذف؛ زبانه‌های «تصاویر» و «پیوست‌ها» در فرم کالا.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-files.md`.

@@ -279,6 +279,74 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task PicturesAndAttachmentsLiveInTheFileStore_AndOneOfThePicturesIsTheMainOne()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", id));
+        var files = $"{GoodsRoute}/{id}/files";
+        var picture = Picture();
+        object Body(string name, byte[] content, bool isImage, Guid? upload = null) =>
+            new { periodId = data.Setup.PeriodId, name, content, isImage, uploadId = upload };
+        async Task<List<JsonElement>> ListAsync() =>
+            (await ReadAsync(await client.GetAsync(files, Token))).EnumerateArray().ToList();
+
+        // A picture must really be one; a text file may only be an attachment.
+        await RefusedAsync(await PostAsync(client, files, Body("a.txt", "متن"u8.ToArray(), true)), HttpStatusCode.BadRequest);
+        var first = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("front.png", picture, true, first)));
+        var second = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("back.png", picture, true, second)));
+        await ReadAsync(await PostAsync(client, files, Body("manual.txt", "متن"u8.ToArray(), false)));
+        var list = await ListAsync();
+        Assert.Equal(3, list.Count);
+        Assert.Equal(first, list.Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+
+        var shown = await client.GetAsync($"{files}/{first}", Token);
+        Assert.Equal("image/png", shown.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(picture, await shown.Content.ReadAsByteArrayAsync(Token));
+        await factory.WithDatabaseAsync(async db =>
+            Assert.NotNull((await db.InventoryGoodsFiles.SingleAsync(x => x.Id == first, Token)).StoredFileId));
+
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/primary", new { periodId = data.Setup.PeriodId }));
+        Assert.Equal(second, (await ListAsync()).Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+
+        // A replacement keeps the place and the main mark of the picture it replaces.
+        var edited = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files,
+            new { periodId = data.Setup.PeriodId, name = "back.png", content = picture, isImage = true, uploadId = edited, replaces = second }));
+        Assert.Equal(edited, (await ListAsync()).Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+        second = edited;
+
+        // Removing the main picture hands the mark on; sending the old upload again brings nothing back.
+        var delete = new { periodId = data.Setup.PeriodId };
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/delete", delete));
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/delete", delete));
+        await ReadAsync(await PostAsync(client, files, Body("back.png", picture, true, second)));
+        list = await ListAsync();
+        Assert.Equal(2, list.Count);
+        Assert.Equal(first, list.Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+        await RefusedAsync(await client.GetAsync($"{files}/{second}", Token), HttpStatusCode.NotFound);
+        await RefusedAsync(await client.GetAsync($"{GoodsRoute}/{Guid.NewGuid()}/files", Token), HttpStatusCode.NotFound);
+
+        // Another company of the same deployment sees neither the item nor its files.
+        var other = await SeedAsync();
+        using var stranger = await SignInAsync(other);
+        await RefusedAsync(await stranger.GetAsync($"{files}/{first}", Token), HttpStatusCode.NotFound);
+    }
+
+    private static byte[] Picture()
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(4, 4);
+        bitmap.Erase(SkiaSharp.SKColors.Teal);
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+        return data.ToArray();
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

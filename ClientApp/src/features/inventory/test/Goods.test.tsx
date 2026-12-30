@@ -5,6 +5,7 @@ import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
+import { GoodsAttachments, GoodsImages } from '../goods/files';
 import { GoodsPage } from '../goods/GoodsPage';
 import { GoodsTreePage } from '../goods/GoodsTreePage';
 
@@ -259,5 +260,45 @@ describe('bulk subgroups', () => {
 
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'عنوان‌ها' })).toBeNull());
     expect(saved).toMatchObject([{ parentId: 'g1', title: 'قلم' }, { parentId: 'g1', title: 'کاغذ' }]);
+  });
+});
+
+describe('goods pictures and attachments', () => {
+  const stored = [
+    { id: 'p1', name: 'front.jpg', size: 10, isImage: true, isPrimary: true, combination: '' },
+    { id: 'p2', name: 'back.jpg', size: 10, isImage: true, isPrimary: false, combination: '' },
+    { id: 'f1', name: 'manual.txt', size: 2048, isImage: false, isPrimary: false, combination: '' },
+  ];
+  const routes = () => ({ ...reads, 'GET /api/v1/inventory/goods/i1/files': { status: 200, body: stored } });
+  const props = { goodsId: 'i1', periodId: 'period', canEdit: true, onUnauthenticated: () => true };
+
+  it('makes another picture the main one', async () => {
+    const calls: string[] = [];
+    stubApi({
+      ...routes(),
+      'POST /api/v1/inventory/goods/i1/files/p2/primary': ({ url }) => {
+        calls.push(url);
+        return { status: 200, body: {} };
+      },
+    });
+    render(<GoodsImages {...props} attributes={[]} variants={{ attributes: [], combinations: [] }} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'تصویر ۲' }));
+    await userEvent.click(screen.getByRole('button', { name: 'تصویر اصلی شود' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+  });
+
+  it('sends a chosen attachment as its bytes', async () => {
+    const sent: unknown[] = [];
+    stubApi({
+      ...routes(),
+      'POST /api/v1/inventory/goods/i1/files': ({ body }) => {
+        sent.push(body);
+        return { status: 200, body: {} };
+      },
+    });
+    render(<GoodsAttachments {...props} />);
+    expect(await screen.findByRole('link', { name: 'manual.txt' })).toBeTruthy();
+    await userEvent.upload(screen.getByLabelText('افزودن پیوست'), new File(['ab'], 'note.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(sent).toMatchObject([{ periodId: 'period', name: 'note.txt', content: btoa('ab'), isImage: false, combination: [] }]));
   });
 });

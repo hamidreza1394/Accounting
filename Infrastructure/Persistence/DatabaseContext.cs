@@ -98,6 +98,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsItem> InventoryGoodsItems { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsLookup> InventoryGoodsLookups { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureUpload> UnitOfMeasureUploads { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsFile> InventoryGoodsFiles { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureNote> UnitOfMeasureNotes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureMessage> UnitOfMeasureMessages { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureAttachment> UnitOfMeasureAttachments { get; set; }

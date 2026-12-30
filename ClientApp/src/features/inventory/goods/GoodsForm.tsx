@@ -45,6 +45,7 @@ import {
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
+import { GoodsAttachments, GoodsImages } from './files';
 import { VariantsSection } from './variants';
 import '../storage/storage.css';
 
@@ -60,7 +61,7 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'stock' | 'tax' | 'audit';
+type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
 type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
@@ -596,7 +597,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
@@ -612,6 +613,15 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
                   expiry={draft.hasExpiryDate} hasCombinations={draft.variants.attributes.some((entry) => entry.values.length > 0)} />
               )}
             </div>
+          ) : tab === 'photos' || tab === 'files' ? (
+            !stored ? (
+              <div className="empty">برای افزودن تصویر و پیوست، ابتدا کالا را ذخیره کنید.</div>
+            ) : tab === 'photos' ? (
+              <GoodsImages goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated}
+                attributes={data.attributes} variants={record?.variants ?? draft.variants} />
+            ) : (
+              <GoodsAttachments goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated} />
+            )
           ) : tab === 'tax' ? (
             <div className="fgrid">
               {field('شناسه مالیاتی', (
