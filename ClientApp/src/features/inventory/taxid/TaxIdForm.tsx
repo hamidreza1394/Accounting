@@ -10,6 +10,7 @@ import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
+import { RelatedGoods, taxRole } from '../goods/RelatedGoods';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
 import { requestPrint } from '../storage/printModel';
@@ -45,7 +46,7 @@ export type TaxIdFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'audit';
+type TabId = 'main' | 'audit' | 'goods';
 
 const blank = (): TaxIdDraft => ({
   code: '', title: '', kind: '', vatRate: '', issuedOn: today(), effectiveOn: '', expiresOn: '', status: 'active', statusReason: '',
@@ -339,12 +340,14 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های شناسه مالیاتی"
-          items={stored ? [{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'audit', label: 'سوابق تغییرات' }] : [{ id: 'main', label: 'اطلاعات اصلی' }]}
+          items={stored ? [{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'audit', label: 'سوابق تغییرات' }, { id: 'goods', label: 'کالاهای مرتبط' }] : [{ id: 'main', label: 'اطلاعات اصلی' }]}
           value={tab}
           onSelect={setTab}
         />
         <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} className="px-[22px] py-[18px]">
-          {tab === 'audit' ? (
+          {tab === 'goods' && stored ? (
+            <RelatedGoods match={taxRole(stored)} roleTitle="محل ارتباط" name="tax-id-goods" empty="این شناسه به کالایی وصل نشده است." onUnauthenticated={onUnauthenticated} />
+          ) : tab === 'audit' ? (
             <AuditTab history={history} />
           ) : (
             <div className="fgrid">

@@ -13,6 +13,7 @@ import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel } from '../storage/api';
 import { storageChanged } from '../storage/changes';
 import { copiedName, fa, statusChoices } from '../storage/formModel';
+import { RelatedGoods, unitRole } from '../goods/RelatedGoods';
 import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
 import { requestPrint } from '../storage/printModel';
@@ -52,7 +53,7 @@ export type UnitFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc';
+type TabId = 'main' | 'log' | 'audit' | 'chat' | 'notes' | 'files' | 'proc' | 'goods';
 const maxAttachmentBytes = 5 * 1024 * 1024;
 const maxAttachments = 20;
 
@@ -681,6 +682,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
     { id: 'notes', label: unitText.tabs.notes, ...(draft.notes.length ? { count: draft.notes.length } : {}) },
     { id: 'files', label: unitText.tabs.files, ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
     { id: 'proc', label: unitText.tabs.proc },
+    { id: 'goods', label: 'کالاهای مرتبط' },
   ];
   // A record that is not stored yet shows only what can be filled in for it.
   const shownTabs = unitId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'notes');
@@ -796,6 +798,9 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         <TabList<TabId> idBase={tabsId} label={unitText.formSections} items={shownTabs} value={tab} onSelect={setTab} />
         <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="px-[22px] py-[18px]">
           {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : 'یادداشت‌ها'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
+          {tab === 'goods' && unitId ? (
+            <RelatedGoods match={unitRole(unitId)} roleTitle="نقش واحد" name="unit-goods" empty="این واحد هنوز در کالایی به‌کار نرفته است." onUnauthenticated={onUnauthenticated} />
+          ) : null}
           <fieldset disabled={(readOnly || busy) && tab !== 'log' && tab !== 'audit'}>
             {tab === 'main' ? (
               <div className="fgrid">
