@@ -1,4 +1,4 @@
-﻿
+
 
 # گزارش کار و تحویل Agentها
 
@@ -6198,4 +6198,4 @@ origin/main
 - **آزمون‌های نوشته‌شده ولی اجرا نشده:** registration/resolution، malformed response، unsupported capability، timeout/cancellation، host authorization، form/field validation و SSRF policy. `dotnet restore/build/test` **اجرا نشد**: .NET SDK در sandbox نیست و Microsoft/NuGet hosts مسدودند. Parse tree-sitter روی ۶۷ فایل ۰ syntax error داد؛ این جایگزین compilation یا test نیست.
 - **بررسی‌های ایستا و محلی اجراشده:** tree-sitter روی ۶۷ فایل C# صفر خطای syntax، پارس XML/Solution و `python3 scripts/check_static_assets.py` = PASS، و `git diff --check` پاک بودند. این‌ها جایگزین Build/Test .NET نیستند.
 - **باقی‌مانده:** Build/Test و CI رسمی روی runner .NET 10، Host/provider/external adapter واقعی، DNS/redirect enforcement و flow مالی confirmation.
-- **Git:** Branch `arena/12653b05-accounting`؛ شناسه commit و PR در گزارش تحویل نهایی/description همین PR ثبت می‌شود؛ merge انجام نشده است.
+- **Git:** Branch `arena/12653b05-accounting`؛ PR [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ شناسه commit در description همین PR ثبت شده و merge انجام نشده است.

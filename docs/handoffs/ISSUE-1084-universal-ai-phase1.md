@@ -58,5 +58,5 @@
 
 ## شناسه‌های Git
 - Branch: `arena/12653b05-accounting` (شاخهٔ ثابت جلسه؛ branch اختصاصی جدید ساخته نشد).
-- Commit: شناسه در گزارش تحویل نهایی و PR ثبت می‌شود.
-- Pull Request: پس از push ایجاد می‌شود؛ merge نشده است.
+- Commit: شناسه implementation commit در description همین PR ثبت شده است.
+- Pull Request: [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ merge نشده است.
