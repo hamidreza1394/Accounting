@@ -8,7 +8,7 @@ import { antiforgeryRoute, stubApi } from '@/test/api';
 import { TabList } from '../storage/formParts';
 import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
-import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
+import { printScope, requestPrint, scopePrintRequests } from '../../print/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
 import { EditGrid } from '../storage/EditGrid';
 import { ExtraTool } from '../storage/Toolbar';

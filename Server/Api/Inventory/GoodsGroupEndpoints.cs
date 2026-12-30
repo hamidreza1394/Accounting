@@ -26,7 +26,9 @@ public static partial class StorageCenterEndpoints
 	{
 		var groups = api.MapGroup("/inventory/goods-groups");
 		groups.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
-		Read(groups.MapGet("", GoodsGroupListAsync), GoodsCreatePermission);
+		// Every writer needs the list for the row version its own request carries.
+		Read(groups.MapGet("", GoodsGroupListAsync),
+			GoodsCreatePermission, GoodsEditPermission, GoodsDeactivatePermission, GoodsDeletePermission);
 		Read(groups.MapGet("/{groupId:guid}/history", GoodsGroupHistoryAsync));
 		Write(groups.MapPost("", CreateGoodsGroupAsync), GoodsCreatePermission);
 		Write(groups.MapPut("/{groupId:guid}", UpdateGoodsGroupAsync), GoodsEditPermission);
@@ -78,15 +80,18 @@ public static partial class StorageCenterEndpoints
 
 	/// <summary>
 	/// Whether every group of this period still fits the given coding layers. The settings must not be changed so
-	/// that a stored group falls outside its layer.
+	/// that a stored group falls outside its layer, and a layer that holds groups keeps its kind and length even
+	/// when the stored codes would also fit the new ones.
 	/// </summary>
 	internal static async Task<bool> GoodsGroupsFitAsync(
 		Data.DatabaseContext database, Guid tenantId, Guid companyId, Guid periodId,
-		IReadOnlyList<(InventoryCodeKind Kind, int Length)> layers, CancellationToken cancellationToken)
+		IReadOnlyList<(InventoryCodeKind Kind, int Length)> layers,
+		IReadOnlyList<(InventoryCodeKind Kind, int Length)>? previous, CancellationToken cancellationToken)
 	{
 		var scope = new Scope(tenantId, companyId, periodId, Guid.Empty, AllowsWrites: true);
 		return (await CurrentGoodsGroupsAsync(database, scope, cancellationToken)).All(x =>
-			x.Level < layers.Count && InventoryGoodsGroupRules.CodeFits(x.Code, layers[x.Level].Kind, layers[x.Level].Length));
+			x.Level < layers.Count && InventoryGoodsGroupRules.CodeFits(x.Code, layers[x.Level].Kind, layers[x.Level].Length)
+			&& (previous is null || x.Level >= previous.Count || previous[x.Level] == layers[x.Level]));
 	}
 
 	/// <summary>Gives a period without groups its own copy of the inherited ones, once.</summary>
@@ -306,7 +311,7 @@ public static partial class StorageCenterEndpoints
 		group.NormalizedTitle = nameKey;
 		group.LatinTitle = latin;
 		group.IsLastLayer = isLast;
-		group.KeepsSubGroups = !isLast && !hasChildren;
+		group.KeepsSubGroups = !isLast && (!hasChildren || group.KeepsSubGroups);
 		return null;
 	}
 
@@ -393,8 +398,8 @@ public static partial class StorageCenterEndpoints
 
 			if (parent is not null && (parent.IsLastLayer || parent.KeepsSubGroups))
 			{
+				// KeepsSubGroups stays: it is the user's own choice and decides what the last removal restores.
 				parent.IsLastLayer = false;
-				parent.KeepsSubGroups = false;
 				parent.UpdatedAtUtc = now;
 				parent.UpdatedByUserId = scope.UserId;
 			}

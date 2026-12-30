@@ -12,7 +12,7 @@ import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import {
@@ -224,6 +224,10 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
           // The create was stored but its answer was lost: the stored record is taken over.
           if (!(error instanceof ApiError && error.problemCode === 'inventory_tax_id_already_created')) throw error;
           current = (await loadTaxId(createId.current)).item;
+          // What was typed after that attempt is written over the stored record, not dropped.
+          if (fields(draftOf(current)) !== fields(draft)) {
+            current = (await saveTaxId(current.id, periodId, current.rowVersion, draft, createId.current)).item;
+          }
         }
         wrote = true;
         storageChanged();
@@ -287,6 +291,7 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
   return (
     <div className="sc" ref={root}>
       {!allowsWrites ? <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">دورهٔ مالی بسته است و فقط خواندنی است.</div> : null}
+      {loadError ? <Alert tone="error">{loadError}</Alert> : null}
       {errors.length > 0 && dialog === null ? (
         <Alert tone="error">
           {errors.map((text) => (

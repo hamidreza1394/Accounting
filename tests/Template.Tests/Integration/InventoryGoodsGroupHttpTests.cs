@@ -238,6 +238,28 @@ public sealed class InventoryGoodsGroupHttpTests : IClassFixture<ModuleProbeAppl
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute,
             new { periodId = setup.PeriodId, rowVersion = saved.GetProperty("rowVersion").GetString(), settings }),
             HttpStatusCode.Conflict, "inventory_goods_groups_exist");
+
+        // Digits would still fit a wider kind; the layer is locked all the same.
+        settings["layers"]![0]!["length"] = 2;
+        settings["layers"]![0]!["kind"] = "alphaNumeric";
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute,
+            new { periodId = setup.PeriodId, rowVersion = saved.GetProperty("rowVersion").GetString(), settings }),
+            HttpStatusCode.Conflict, "inventory_goods_groups_exist");
+    }
+
+    [Fact]
+    public async Task AParentTheUserMarkedKeepsSubGroupsAfterItsLastChildGoes()
+    {
+        var setup = await ReadyAsync();
+        using var client = await SignInAsync(setup);
+        Guid main = Guid.NewGuid(), sub = Guid.NewGuid();
+
+        await AddAsync(client, Draft(setup, "01", "لوازم", main, isLastLayer: false));
+        var list = await AddAsync(client, Draft(setup, "01", "کیف", sub, main));
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Route}/{sub}/delete",
+            new { periodId = setup.PeriodId, rowVersion = Version(list, sub) }));
+
+        Assert.False(Group(list, main).GetProperty("isLastLayer").GetBoolean());
     }
 
     [Fact]
