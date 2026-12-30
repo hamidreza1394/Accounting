@@ -87,7 +87,7 @@ public sealed class AiCoreContractTests
             new HostExecutionContext("tenant-1", "company-1", "period-1", " ", permissions)));
         Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
             new HostExecutionContext("tenant-1", null, "period-1", "user-1", permissions)));
-        Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
+        Assert.Throws<ArgumentNullException>(() => AiContractValidation.ValidateHostExecutionContext(
             new HostExecutionContext("tenant-1", "company-1", null, "user-1", null!)));
         Assert.Throws<ArgumentException>(() => AiContractValidation.ValidateHostExecutionContext(
             new HostExecutionContext("tenant-1", "company-1", null, "user-1",
