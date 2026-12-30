@@ -252,9 +252,9 @@ function Designer({
         if (controller.signal.aborted) return;
         if (wantedPeriod && loaded.periodId !== wantedPeriod) {
           // The editor is replaced whole and nothing of the other company stays on screen — not even
-          // across a retry: the old rows are dropped together with the error, so the cleared error can
-          // never show them again while the replacement read is in flight.
-          setData([]);
+          // across a retry: the records leave entirely (`null`, not an empty list) so the loading guard
+          // applies and no row of the old period is drawn or printable while the read is in flight.
+          setData(null);
           setError(new PrintContextChangedError().message);
           return;
         }

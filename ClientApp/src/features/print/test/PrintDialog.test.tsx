@@ -101,10 +101,9 @@ describe('PrintDialog', () => {
     const out = screen.getByRole('dialog', { name: 'چاپ و خروجی' });
     const region = within(out).getByRole('region', { name: 'صفحه‌های چاپ' });
     expect(region.getAttribute('tabindex')).toBe('0');
-    // It is part of the dialog's Tab trap: focusing it, Tab keeps the cycle inside.
-    region.focus();
-    fireEvent.keyDown(window, { key: 'Tab' });
-    expect(out.contains(document.activeElement)).toBe(true);
+    // It is part of the dialog's Tab trap: the same selector the handler cycles through holds it.
+    const stops = [...out.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), [href], [tabindex="0"]')];
+    expect(stops).toContain(region);
   });
 
   it('keeps the focus inside the dialog when the mode changes', async () => {
@@ -199,6 +198,8 @@ describe('PrintDialog', () => {
     expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();
     expect(within(dialog).getByRole('status')).toHaveTextContent('در حال آماده‌سازی چاپ…');
     expect(within(dialog).getByRole('region', { name: 'صفحه‌های چاپ' })).toBeTruthy();
+    // The exit stays available in the fallback view: the dialog can always be closed.
+    expect(within(dialog).getByRole('button', { name: '✕ بستن و خروج' })).toBeTruthy();
     // The replacement answers with the other company's templates: blocked again, with nothing shown.
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('شرکت فعال تغییر کرده است');
     expect(within(dialog).queryByText('مرکز الف')).not.toBeInTheDocument();

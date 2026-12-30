@@ -359,8 +359,20 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
           </>
         ) : (
           // The retry of the shared read empties the layouts: the output view shows the preparing
-          // status until the replacement answers, instead of dereferencing the absent layout.
-          <div className="po-pages" role="region" aria-label={printText.pagesRegion} tabIndex={0}>{status}</div>
+          // status until the replacement answers, instead of dereferencing the absent layout. The
+          // controls that need no layouts stay, so the view can still be closed or left.
+          <>
+            <header className="po-bar">
+              <button type="button" className="btn exit" onClick={onClose}>
+                {printText.closeAndExit}
+              </button>
+              <button type="button" className="btn" onClick={() => setMode('pick')}>
+                {printText.back}
+              </button>
+              <span className="grow" />
+            </header>
+            <div className="po-pages" role="region" aria-label={printText.pagesRegion} tabIndex={0}>{status}</div>
+          </>
         )}
       </div>
       {printing && usable ? (
