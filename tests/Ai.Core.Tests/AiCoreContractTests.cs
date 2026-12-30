@@ -4,6 +4,7 @@ using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
 using Faranou.AI.Host;
 using Faranou.AI.Providers;
+using Faranou.AI.Tools;
 using Xunit;
 
 namespace Ai.Core.Tests;
