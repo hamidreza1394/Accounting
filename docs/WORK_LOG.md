@@ -6305,3 +6305,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: خروجی Excel و چاپ «ارتباط‌ها» و ارزهای کالا (D-201)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-print-extras.md`.
+
+## 2026-12-30 — طرح کالا: ورود Excel مشترک و کمبوباکس تأییدشده در شناسهٔ مالیاتی (D-202)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-taxid-combo-import.md`.

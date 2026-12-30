@@ -30,6 +30,7 @@ import {
   type TaxIdDraft,
 } from './api';
 import { faCode, today } from './text';
+import { LinkCombo } from '../goods/LinkCombo';
 import '../storage/storage.css';
 
 export type TaxIdFormProps = {
@@ -358,29 +359,22 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
                 <input id={`${ids}-title`} className="in" maxLength={300} aria-required readOnly={readOnlyFields} value={draft.title} onChange={(event) => change({ title: event.target.value })} />
               </div>
               <div className="fl">
-                <label className="req" htmlFor={`${ids}-kind`}>نوع</label>
-                <select id={`${ids}-kind`} className="in" aria-required disabled={readOnlyFields} value={draft.kind} onChange={(event) => change({ kind: event.target.value })}>
-                  <option value="">انتخاب کنید</option>
-                  {taxKinds.map(([key, label]) => (
-                    <option key={key} value={key}>{label}</option>
-                  ))}
-                </select>
+                <span className="req">نوع</span>
+                <LinkCombo label="نوع" required disabled={readOnlyFields} items={taxKinds.map(([id, title]) => ({ id, title }))}
+                  value={draft.kind} onChange={(kind) => change({ kind })} />
               </div>
               <div className="fl">
                 <label className="req" htmlFor={`${ids}-vat`}>ارزش افزوده (٪)</label>
                 <input id={`${ids}-vat`} className="in" dir="ltr" inputMode="decimal" maxLength={6} aria-required readOnly={readOnlyFields} value={draft.vatRate} onChange={(event) => change({ vatRate: event.target.value })} />
               </div>
               <div className="fl">
-                <label htmlFor={`${ids}-status`}>وضعیت</label>
-                <select id={`${ids}-status`} className="in" disabled={!allowsWrites || busy || !canDeactivate || stored === null} value={draft.status}
-                  onChange={(event) => {
-                    const value = statusChoices.find((choice) => choice.value === event.target.value)!.value;
+                <span>وضعیت</span>
+                <LinkCombo label="وضعیت" noClear disabled={!allowsWrites || busy || !canDeactivate || stored === null}
+                  items={statusChoices.map((choice) => ({ id: choice.value, title: statusLabel[choice.value] }))} value={draft.status}
+                  onChange={(id) => {
+                    const value = statusChoices.find((choice) => choice.value === id)!.value;
                     change({ status: value, ...(value === 'active' ? { statusReason: '' } : {}) });
-                  }}>
-                  {statusChoices.map((choice) => (
-                    <option key={choice.value} value={choice.value}>{statusLabel[choice.value]}</option>
-                  ))}
-                </select>
+                  }} />
               </div>
               {draft.status !== 'active' ? (
                 <div className="fl">

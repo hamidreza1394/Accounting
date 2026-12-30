@@ -119,16 +119,17 @@ export async function deleteTaxId(id: string, periodId: string, rowVersion: stri
   await sendJson('POST', `${one(id)}/delete`, { periodId, rowVersion });
 }
 
-export async function importTaxIds(periodId: string, file: File): Promise<number> {
-  const content = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-    reader.onerror = () => reject(new Error('file_read_failed'));
-    reader.readAsDataURL(file);
+export async function checkTaxIdImport(periodId: string, content: string): Promise<{ line: number; problem: string; cells: string[] }[]> {
+  const rows = record(await (await sendJson('POST', `${path}/import`, { periodId, content, preview: true })).json())['rows'];
+  if (!Array.isArray(rows)) throw new ContractError();
+  return rows.map((entry) => {
+    const row = record(entry);
+    return { line: Number(row['row']), problem: String(row['problem'] ?? ''), cells: [String(row['code']), String(row['kind']), String(row['title'])] };
   });
-  const created = record(await (await sendJson('POST', `${path}/import`, { periodId, content })).json())['created'];
-  if (typeof created !== 'number') throw new ContractError();
-  return created;
+}
+
+export async function importTaxIds(periodId: string, content: string, skip: number[]): Promise<void> {
+  await sendJson('POST', `${path}/import`, { periodId, content, preview: false, skip });
 }
 
 /** The most rows an export address may name; «all rows» names none. */

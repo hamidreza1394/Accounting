@@ -44,6 +44,7 @@ const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ de
 const LazyTaxIdsPage = lazy(() => import('./taxid/TaxIdsPage').then((module) => ({ default: module.TaxIdsPage })));
 const LazyTaxIdForm = lazy(() => import('./taxid/TaxIdForm').then((module) => ({ default: module.TaxIdForm })));
 const LazyGoodsPage = lazy(() => import('./goods/GoodsPage').then((module) => ({ default: module.GoodsPage })));
+const LazyTaxIdImportPage = lazy(() => import('./taxid/TaxIdImportPage').then((module) => ({ default: module.TaxIdImportPage })));
 const LazyGoodsImportPage = lazy(() => import('./goods/GoodsImportPage').then((module) => ({ default: module.GoodsImportPage })));
 const LazyGoodsForm = lazy(() => import('./goods/GoodsForm').then((module) => ({ default: module.GoodsForm })));
 const LazyGoodsTreePage = lazy(() => import('./goods/GoodsTreePage').then((module) => ({ default: module.GoodsTreePage })));
@@ -275,6 +276,14 @@ function TaxIdRoute() {
   return <LazyTaxIdForm key={`${contextKey}:${taxId}`} taxId={taxId} {...props} />;
 }
 
+function TaxIdImportRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, canCreate, onUnauthenticated } = useTaxIdRoute();
+  return (
+    <LazyTaxIdImportPage key={contextKey} periodId={data!.context.fiscalPeriod.id} canCreate={canCreate} onUnauthenticated={onUnauthenticated} />
+  );
+}
+
 function TaxIdPrintRoute() {
   const data = useContext(AppRouteDataContext);
   const { contextKey, onUnauthenticated } = useTaxIdRoute();
@@ -419,6 +428,7 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/goods/:goodsId', element: GoodsItemRoute, title: 'کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/tax-ids', element: TaxIdsRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/tax-ids/new', element: NewTaxIdRoute, title: 'شناسه مالیاتی جدید', permission: 'inventory.tax-ids.create' },
+  { path: '/inventory/tax-ids/import', element: TaxIdImportRoute, title: 'دریافت شناسه مالیاتی از Excel', permission: 'inventory.tax-ids.create' },
   { path: '/inventory/tax-ids/print', element: TaxIdPrintRoute, title: 'طراحی چاپ شناسه‌های مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/tax-ids/:taxId', element: TaxIdRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },

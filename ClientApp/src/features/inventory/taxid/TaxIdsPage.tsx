@@ -10,7 +10,6 @@ import { download } from '../warehouse/api';
 import {
   changeTaxIdStatus,
   deleteTaxId,
-  importTaxIds,
   loadTaxIds,
   maxExportSelection,
   taxIdErrors,
@@ -105,10 +104,7 @@ const config: RecordListConfig<ListRow> = {
     download(taxIdExportUrl(everything ? [] : rows.map((row) => row.id)));
     return `خروجی Excel ${fa(rows.length)} شناسه دریافت می‌شود.`;
   },
-  async importFile(file, periodId) {
-    const created = await importTaxIds(periodId, file);
-    return `${fa(created)} شناسه از Excel ثبت شد.`;
-  },
+  importPage: `${taxIdsRoute}/import`,
   cardLine: (row) => `${row.kind}، ${row.vat}`,
   renderDetail: (row, onClose, onEdit) => (
     <Drawer label="نمای سریع" title={row.name} lead={<span className="tag">{row.code}</span>} onClose={onClose}>

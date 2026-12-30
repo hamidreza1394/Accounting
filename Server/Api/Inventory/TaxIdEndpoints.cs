@@ -508,7 +508,10 @@ public static partial class StorageCenterEndpoints
 		}
 	}
 
-	/// <summary>All rows of the file are stored, or none: one wrong row refuses the file with the reason of each.</summary>
+	/// <summary>
+	/// With <see cref="ImportGoodsRequest.Preview"/> every row is checked and reported and nothing is kept. Without it
+	/// the rows that are not skipped are all stored, or none: one wrong row refuses the file with the reason of each.
+	/// </summary>
 	private static async Task<IResult> ImportTaxIdsAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] ILoggerFactory loggerFactory,
 		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
@@ -518,7 +521,7 @@ public static partial class StorageCenterEndpoints
 			return ContextRequired();
 		}
 
-		var (request, bodyError) = await InventoryJsonBody.ReadAsync<ImportWarehousesRequest>(httpContext);
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<ImportGoodsRequest>(httpContext);
 		if (request is null)
 		{
 			return bodyError!;
@@ -541,15 +544,26 @@ public static partial class StorageCenterEndpoints
 			return TaxInvalid([$"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف)."]);
 		}
 
+		var skip = (request.Skip ?? []).ToHashSet();
+		if (!request.Preview)
+		{
+			sheet = sheet.Where(x => !skip.Contains(x.Row)).ToList();
+			if (sheet.Count == 0)
+			{
+				return TaxInvalid(["هیچ ردیفی برای ورود انتخاب نشده است."]);
+			}
+		}
+
 		await using var transaction = await SerializableAsync(database, scope, cancellationToken);
 		var codes = (await TaxIds(database, scope).Select(x => x.Code).ToListAsync(cancellationToken)).ToHashSet();
-		if (codes.Count + sheet.Count > MaxTaxIds)
+		if (!request.Preview && codes.Count + sheet.Count > MaxTaxIds)
 		{
 			return TaxInvalid(["تعداد شناسه‌های مالیاتی از سقف مجاز بیشتر می‌شود."]);
 		}
 
 		var kinds = TaxKindTitles.Select(StorageCenterRules.NameKey).ToList();
 		var errors = new List<string>();
+		var checkedRows = new List<TaxIdImportRow>();
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		foreach (var (line, cells) in sheet)
 		{
@@ -569,6 +583,13 @@ public static partial class StorageCenterEndpoints
 				problems.Add("شناسه تکراری است");
 			}
 
+			if (request.Preview)
+			{
+				// Nothing of a preview is added to the context, so nothing can be saved.
+				checkedRows.Add(new TaxIdImportRow(line, cells[0], cells[1], cells[2], problems.Count > 0 ? string.Join("، ", problems) : null));
+				continue;
+			}
+
 			if (value is null || problems.Count > 0)
 			{
 				errors.Add($"ردیف {Fa(line)}: {string.Join("، ", problems)}");
@@ -583,6 +604,11 @@ public static partial class StorageCenterEndpoints
 			database.InventoryTaxIds.Add(value);
 			AddHistory(database, httpContext, scope, TaxIdEntity, value.Id, "TaxIdCreated", now,
 				[new FieldChange("تعریف شناسه", string.Empty, value.Code)]);
+		}
+
+		if (request.Preview)
+		{
+			return TypedResults.Ok(new TaxIdImportPreview(checkedRows));
 		}
 
 		if (errors.Count > 0)
@@ -609,3 +635,7 @@ public sealed record SaveTaxIdRequest(
 	DateOnly? IssuedOn, DateOnly? EffectiveOn, DateOnly? ExpiresOn);
 
 public sealed record TaxIdImportResponse(int Created);
+
+public sealed record TaxIdImportRow(int Row, string Code, string Title, string Kind, string? Problem);
+
+public sealed record TaxIdImportPreview(IReadOnlyList<TaxIdImportRow> Rows);
