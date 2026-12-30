@@ -401,6 +401,16 @@ export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: nu
   return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - h - 24)), w, h };
 }
 
+/**
+ * Where an element may sit on the sheet: the bounds follow the size it is really drawn at — a QR wider
+ * than the sheet is capped in `placed`, and its stored width would move it to the wrong corner.
+ */
+export function clampPosition(element: PrintElement, doc: PrintDoc, x: number, y: number): { x: number; y: number } {
+  const { width, height } = pageSize(doc);
+  const at = placed(element, doc);
+  return { x: Math.max(0, Math.min(width - at.w, Math.round(x))), y: Math.max(0, Math.min(height - 30, Math.round(y))) };
+}
+
 /** A printed record: its cells by column id, already in display form. */
 export type PrintCells = { id: string; statusId: CenterStatus; code: string; name: string; status: string; [column: string]: string };
 

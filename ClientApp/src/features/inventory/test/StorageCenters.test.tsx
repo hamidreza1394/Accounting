@@ -10,6 +10,7 @@ import { regionTree } from '../storage/regionTree';
 import { RegionsPage } from '../storage/RegionsPage';
 import { StorageCenterForm } from '../storage/StorageCenterForm';
 import { StorageCentersPage } from '../storage/StorageCentersPage';
+import { AppRouteDataContext, type AppRouteData } from '@/components/AppRoutes';
 import { PrintDesigner } from '../../print/PrintDesigner';
 import { code128, qrCode } from '../storage/codes';
 import { contextChangedMessage } from '../storage/api';
@@ -319,6 +320,31 @@ describe('PrintDesigner', () => {
     const copy = await screen.findByRole('option', { name: copiedName(long, 100) });
     expect((copy.textContent ?? '').length).toBe(100);
     expect(screen.queryByRole('option', { name: 'فهرست کامل (رسمی) (کپی)' })).toBeNull();
+  });
+
+  it('keeps the rows of another period out of the designer, even across a retry', async () => {
+    const session = { username: 'h', fullName: 'h', accountKind: 'User', isAdministrator: false };
+    const context = { company: { id: 'c1', name: 'شرکت آزمون', nationalId: null, roleName: 'م' }, fiscalPeriod: { id: 'p1', title: '۱۴۰۵', startDate: '', endDate: '', status: 'Open', isSelectable: true, accessMode: 'readWrite' } };
+    const routeData = { session, context, access: {}, refreshAccess: () => undefined, refreshContext: async () => true, onUnauthenticated: (): boolean => false } as unknown as AppRouteData;
+    stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: { ...list, periodId: 'p2' } },
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: null } },
+    });
+    inRouter(
+      <AppRouteDataContext.Provider value={routeData}>
+        <PrintDesigner companyId="c1" canEdit companyName="شرکت آزمون" periodTitle="۱۴۰۵" userName="کاربر آزمون" storageKey="test:period" onUnauthenticated={() => true} />
+      </AppRouteDataContext.Provider>,
+    );
+    // The templates pass their company check, but the records name another period: the editor is
+    // replaced whole and no row of the other company reaches the screen.
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('شرکت فعال تغییر کرده است');
+    expect(screen.queryByText('مرکز تهران')).toBeNull();
+    // A retry answers with the same foreign period: it stays blocked, with no row shown between reads.
+    await userEvent.click(within(alert).getByRole('button', { name: 'تلاش دوباره' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('مرکز تهران')).toBeNull();
   });
 
   it('says so when unsaved work keeps the requested copy from reaching this tab', async () => {

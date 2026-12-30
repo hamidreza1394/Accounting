@@ -12,6 +12,7 @@ import { useStorageChanges } from '../inventory/storage/changes';
 import { copiedName, fa } from '../inventory/storage/formModel';
 import { Icon, type IconName } from '../inventory/storage/icons';
 import {
+  clampPosition,
   placed,
   placementProblems,
   elementTypes,
@@ -250,7 +251,10 @@ function Designer({
       (loaded) => {
         if (controller.signal.aborted) return;
         if (wantedPeriod && loaded.periodId !== wantedPeriod) {
-          // The editor is replaced whole: rows of another company are not kept on screen.
+          // The editor is replaced whole and nothing of the other company stays on screen — not even
+          // across a retry: the old rows are dropped together with the error, so the cleared error can
+          // never show them again while the replacement read is in flight.
+          setData([]);
           setError(new PrintContextChangedError().message);
           return;
         }
@@ -390,10 +394,7 @@ function Designer({
     });
     setSelected(id);
   };
-  const clampAt = (element: PrintElement, x: number, y: number) => ({
-    x: Math.max(0, Math.min(width - element.w, Math.round(x))),
-    y: Math.max(0, Math.min(height - 30, Math.round(y))),
-  });
+  const clampAt = (element: PrintElement, x: number, y: number) => clampPosition(element, doc, x, y);
   const element = doc.extras.find((e) => e.id === selected) ?? null;
 
   const events = {

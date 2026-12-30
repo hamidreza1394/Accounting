@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { centersPrint } from '../../inventory/storage/centersPrint';
 import { csvText, docxFiles, htmlText, outFileName, outTable, pdfParts, xlsxFiles, zip } from '../exporters';
-import { placed, placementProblems, printLines, printPages, standardDoc, type PrintCells, type PrintDoc, type PrintElement } from '../printModel';
+import { clampPosition, placed, placementProblems, printLines, printPages, standardDoc, type PrintCells, type PrintDoc, type PrintElement } from '../printModel';
 
 const row = (n: number, statusId: PrintCells['statusId'] = 'active'): PrintCells => ({ id: `r${n}`, statusId, code: `${n}`, name: `مرکز ${n}`, status: 'فعال', region: '—', phone: '—', address: '—' });
 const who = { company: 'شرکت <الف>', period: '۱۴۰۵', date: '۱۴۰۵/۱۰/۰۷' };
@@ -129,6 +129,16 @@ describe('signature position', () => {
     const at = placed(element, doc);
     expect(at.h).toBe(at.w);
     expect(at.y + at.h).toBeLessThanOrEqual(420 - 24);
+  });
+
+  it('moves a capped QR by the size it is drawn at, not its stored width', () => {
+    // A 500-wide QR on A5 landscape draws 396 wide: its right bound is 199, not the 95 the stored
+    // width would give, and the other types keep their old bounds.
+    const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
+    const qr: PrintElement = { id: 2, type: 'qr', text: 'فارنا', x: 150, y: 10, w: 500, fs: 11, align: 'right', color: '#142f47', lock: false };
+    expect(clampPosition(qr, doc, 400, 10)).toEqual({ x: 199, y: 10 });
+    const sign: PrintElement = { id: 3, type: 'sign', text: 'امضا', x: 0, y: 10, w: 150, fs: 11, align: 'right', color: '#142f47', lock: false };
+    expect(clampPosition(sign, doc, 500, 10)).toEqual({ x: 445, y: 10 });
   });
 
   it('caps a QR wider than the sheet is high, so its square stays inside', () => {
