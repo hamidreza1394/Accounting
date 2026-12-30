@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
-using Faranou.AI.Host;
+using HostExecutionContext = Faranou.AI.Host.HostExecutionContext;
 using Faranou.AI.Tools;
 
 namespace Faranou.AI;
