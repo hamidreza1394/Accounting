@@ -62,6 +62,14 @@ public static class AiContractValidation
             ArgumentNullException.ThrowIfNull(field.AllowedValues);
             ArgumentNullException.ThrowIfNull(field.ValidationRules);
 
+            if (field.AllowedValues.Any(string.IsNullOrWhiteSpace) ||
+                field.ValidationRules.Any(string.IsNullOrWhiteSpace))
+            {
+                throw new ArgumentException(
+                    "Allowed values and validation rules cannot contain empty entries.",
+                    nameof(context));
+            }
+
             if (field.AllowedValues.Count > 0 &&
                 field.CurrentValue is not null &&
                 !field.AllowedValues.Contains(field.CurrentValue, StringComparer.Ordinal))
