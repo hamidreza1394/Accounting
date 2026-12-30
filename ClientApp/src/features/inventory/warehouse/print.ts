@@ -64,7 +64,7 @@ export const warehousesPrint: PrintProfile = {
   standardStore,
   async loadRecords(signal) {
     const data = await loadWarehouses(signal);
-    return data.items.map((item) => ({
+    const cells = data.items.map((item) => ({
       id: item.id,
       statusId: item.status,
       code: fa(item.code),
@@ -76,6 +76,8 @@ export const warehousesPrint: PrintProfile = {
       external: item.externalCode || '—',
       gln: item.gln ? fa(item.gln) : '—',
     }));
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const [detail, options] = await Promise.all([loadWarehouse(id, signal), loadWarehouseOptions(signal)]);

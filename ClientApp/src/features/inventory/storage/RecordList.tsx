@@ -240,13 +240,23 @@ export function RecordList<R extends RecordRow>({
   const open = (id: string) => openInNewTab(`${config.route}/${id}`);
   const create = () => openInNewTab(`${config.route}/new`);
   // «چاپ شناسنامه» of one row opens the same dialog with that row only; the print button offers the list.
-  const [printing, setPrinting] = useState<{ layoutId: string | null; rowId: string | null } | null>(null);
-  const openPrint = () => setPrinting({ layoutId: null, rowId: null });
-  const printRow = printing?.rowId ?? pickedRow?.id ?? null;
+  // The scopes are a snapshot of what the list showed when the dialog opened: the dialog keeps the records
+  // it loaded at that moment, so a reload that lands while it is open must not add ids its records never had.
+  const [printing, setPrinting] = useState<{ layoutId: string | null; rowId: string | null; listIds: string[]; listRecordId: string | null; checkedIds: string[] | null } | null>(null);
+  const snapshot = (layoutId: string | null, rowId: string | null) => ({
+    layoutId,
+    rowId,
+    listIds: shown.map((row) => row.id),
+    listRecordId: rowId ?? pickedRow?.id ?? null,
+    checkedIds: rowId === null ? checkedRows.map((row) => row.id) : null,
+  });
+  const openPrint = () => setPrinting(snapshot(null, null));
   const printScopes: PrintChoice[] = [
     ...(printing?.rowId ? [{ id: 'one', label: 'همین مورد', ids: [printing.rowId], recordId: printing.rowId }] : []),
-    { id: 'all', label: 'همهٔ فهرست', ids: shown.map((row) => row.id), recordId: printRow },
-    ...(checkedRows.length > 0 ? [{ id: 'checked', label: 'انتخاب‌شده‌ها', ids: checkedRows.map((row) => row.id), recordId: checkedRows[0]!.id }] : []),
+    { id: 'all', label: 'همهٔ فهرست', ids: printing?.listIds ?? [], recordId: printing?.listRecordId ?? null },
+    ...(printing?.checkedIds && printing.checkedIds.length > 0
+      ? [{ id: 'checked', label: 'انتخاب‌شده‌ها', ids: printing.checkedIds, recordId: printing.checkedIds[0]! }]
+      : []),
   ];
   const toPrint = (layoutId: string | null, recordId: string | null) => {
     requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
@@ -489,7 +499,7 @@ export function RecordList<R extends RecordRow>({
               {writes && canCreate ? menuItem('کپی', 'copy', () => copy(row)) : null}
               {config.rowActions?.(row, writes).map((action) => menuItem(action.label, action.icon, action.run))}
               {menuItem('خروجی Excel', 'export', () => exportRows([row]))}
-              {menuItem('چاپ شناسنامه', 'print', () => setPrinting({ layoutId: 'card', rowId: row.id }))}
+              {menuItem('چاپ شناسنامه', 'print', () => setPrinting(snapshot('card', row.id)))}
               {writes && canDeactivate
                 ? statusChoices
                     .filter((choice) => choice.value !== row.source.status)

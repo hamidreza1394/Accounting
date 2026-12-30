@@ -210,40 +210,45 @@ export function PrintPaper({
         <span>{doc.footer}</span>
         <span>{doc.pageNo ? pageText : ''}</span>
       </div>
-      {doc.extras.map((element) => (
-        <div
-          key={element.id}
-          className={`element${element.lock ? ' locked' : ''}${events?.selected === element.id ? ' selected' : ''}`}
-          style={{ ...position(element, doc), fontSize: element.fs, textAlign: element.align, fontWeight: element.bold ? 700 : 400, color: element.color }}
-          {...(events
-            ? {
-                role: 'button',
-                tabIndex: 0,
-                'aria-label': `${elementName(element)}؛ با کلیدهای جهت جابه‌جا می‌شود`,
-                onPointerDown: (event: PointerEvent<HTMLDivElement>) => events.onDown(event, element),
-                onPointerMove: (event: PointerEvent<HTMLDivElement>) => events.onMove(event, element),
-                onPointerUp: events.onUp,
-                onPointerCancel: events.onUp,
-                onLostPointerCapture: events.onUp,
-                onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => events.onKey(event, element),
-              }
-            : {})}
-        >
-          <ElementBody element={element} context={context} count={records.length} code={card?.code ?? ''} />
-        </div>
-      ))}
+      {doc.extras.map((element) => {
+        // A picture's natural height is only known once drawn: it scales into the space left under it —
+        // the paper edge and the foot kept out — instead of being cut off by the paper.
+        const fit = element.type === 'image' ? { maxHeight: Math.max(16, height - placed(element, doc).y - 24 - 8), objectFit: 'contain' } as CSSProperties : undefined;
+        return (
+          <div
+            key={element.id}
+            className={`element${element.lock ? ' locked' : ''}${events?.selected === element.id ? ' selected' : ''}`}
+            style={{ ...position(element, doc), fontSize: element.fs, textAlign: element.align, fontWeight: element.bold ? 700 : 400, color: element.color }}
+            {...(events
+              ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-label': `${elementName(element)}؛ با کلیدهای جهت جابه‌جا می‌شود`,
+                  onPointerDown: (event: PointerEvent<HTMLDivElement>) => events.onDown(event, element),
+                  onPointerMove: (event: PointerEvent<HTMLDivElement>) => events.onMove(event, element),
+                  onPointerUp: events.onUp,
+                  onPointerCancel: events.onUp,
+                  onLostPointerCapture: events.onUp,
+                  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => events.onKey(event, element),
+                }
+              : {})}
+          >
+            <ElementBody element={element} context={context} count={records.length} code={card?.code ?? ''} fit={fit} />
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function ElementBody({ element, context, count, code }: { element: PrintElement; context: PaperContext; count: number; code: string }) {
+function ElementBody({ element, context, count, code, fit }: { element: PrintElement; context: PaperContext; count: number; code: string; fit?: CSSProperties | undefined }) {
   switch (element.type) {
     case 'text':
       return <div className="pre">{element.text}</div>;
     case 'field':
       return <div className="pre">{fieldText(element, context, count)}</div>;
     case 'image':
-      return element.src ? <img src={element.src} alt="تصویر" draggable={false} /> : <div className="holder">تصویر (از پنل انتخاب کنید)</div>;
+      return element.src ? <img src={element.src} alt="تصویر" draggable={false} style={fit} /> : <div className="holder">تصویر (از پنل انتخاب کنید)</div>;
     case 'line':
       return <div className="shape-line" />;
     case 'rect':

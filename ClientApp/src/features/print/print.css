@@ -118,7 +118,7 @@
 .sc .po-item { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 0; background: none; text-align: start; padding: 10px 14px; border-radius: 12px; }
 .sc .po-item:hover { background: #f1f6fa; }
 .sc .po-item.on { background: var(--sc-tint); color: var(--sc-teal); font-weight: 700; }
-.sc .po-item b { color: #d9a24b; }
+.sc .po-item b { color: var(--sc-warn); }
 .sc .po-link { border: 0; background: none; color: var(--sc-teal); font-weight: 700; text-align: start; padding: 10px 14px; }
 .sc .po-preview { flex: 1; min-width: 0; background: #eef2f6; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
 .sc .po-view { flex: 1; min-height: 0; width: 100%; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; direction: ltr; }
@@ -130,7 +130,7 @@
 .sc .po-formats label { font-weight: 700; }
 .sc .po-hint { margin: 0; padding: 4px 14px; color: var(--sc-muted); font-size: 12px; }
 .sc .po-pages { flex: 1; min-height: 0; overflow: auto; background: #cfd8e0; display: flex; flex-direction: column; align-items: safe center; gap: 14px; padding: 16px; }
-.sc .btn.exit { background: #b3372f; border-color: #b3372f; color: #fff; font-weight: 700; }
+.sc .btn.exit { background: var(--sc-danger); border-color: var(--sc-danger); color: #fff; font-weight: 700; }
 .sc .btn.exit:hover:not(:disabled) { background: #952c25; border-color: #952c25; color: #fff; }
 @media (max-width: 700px) { .sc .po-body { flex-direction: column; overflow: auto; } .sc .po-list { width: auto; max-height: 180px; flex: none; } .sc .po-preview { min-height: 320px; flex: none; } }
 }

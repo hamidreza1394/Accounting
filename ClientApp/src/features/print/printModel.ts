@@ -63,7 +63,7 @@ export type PrintProfile = {
   groupOptions: readonly (readonly [string, string])[];
   signatures: readonly [string, string];
   standardStore: () => PrintStore;
-  loadRecords: (signal: AbortSignal) => Promise<PrintCells[]>;
+  loadRecords: (signal: AbortSignal) => Promise<PrintLoaded>;
   loadCard: (id: string, signal: AbortSignal) => Promise<CardData>;
   errors: (reason: unknown, writing: boolean) => string[];
 };
@@ -378,16 +378,36 @@ export function pageSize(doc: PrintDoc): { width: number; height: number } {
   return doc.orient === 'p' ? { width: a, height: b } : { width: b, height: a };
 }
 
-/** An element placed for a portrait A4 sheet stays on a shorter or narrower one (landscape, A5). */
-export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: number; w: number } {
+/** Rows begin under the paper head and are drawn between the margins; the head is 84px in every theme. */
+const rowsStart = (doc: PrintDoc): number => Math.round(doc.margin * 2.83) + 84;
+
+/**
+ * An element placed for a portrait A4 sheet stays on a shorter or narrower one (landscape, A5). The height
+ * each kind draws with is known: a QR is a square at its width and the rest are set by the stylesheet; a
+ * picture keeps its estimate because its natural height is only known once drawn.
+ */
+export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: number; w: number; h: number } {
   const { width, height } = pageSize(doc);
   const w = Math.min(element.w, width);
-  const tall = element.type === 'stamp' || element.type === 'qr' ? 84 : element.type === 'sign' || element.type === 'rect' || element.type === 'bar' ? 64 : element.type === 'image' ? 80 : 28;
-  return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - tall - 24)), w };
+  const h = element.type === 'qr' ? w
+    : element.type === 'stamp' ? 88
+    : element.type === 'rect' ? 72
+    : element.type === 'bar' ? 70
+    : element.type === 'sign' ? 66
+    : element.type === 'image' ? 80
+    : 28;
+  return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - h - 24)), w, h };
 }
 
 /** A printed record: its cells by column id, already in display form. */
 export type PrintCells = { id: string; statusId: CenterStatus; code: string; name: string; status: string; [column: string]: string };
+
+/**
+ * What a profile loads for a print: the records and the fiscal period they were answered for. The period
+ * identifies the company the server saw, so a work context that another browser tab changed while the
+ * request was in flight is caught before another company's rows are printed or exported.
+ */
+export type PrintLoaded = { cells: PrintCells[]; periodId: string };
 export type PrintLine = { group: string } | (PrintCells & { row: string });
 
 const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 2 };
@@ -414,21 +434,40 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
 }
 
 export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLine[][] {
-  const rowH = Math.max(1, doc.rowH);
+  // Every drawn row adds its 1px bottom border to the line height it is set to.
+  const row = Math.max(1, doc.rowH) + 1;
   const { height } = pageSize(doc);
   const margin = Math.round(doc.margin * 2.83);
-  const whole = Math.floor((height - margin * 2 - 150) / rowH) - 1;
-  // Signatures and stamps near the bottom are drawn on every sheet, so on every sheet the rows end above them.
+  const start = rowsStart(doc);
+  const whole = Math.floor((height - margin * 2 - 150) / row) - 1;
+  // Signatures and stamps are drawn on every sheet, so on every sheet the rows end above the lowest one
+  // that reaches the rows band — whatever half of the page it sits in; a mark that lies entirely in the
+  // head is crossed by no row and holds none back.
   const marks = doc.extras
     .filter((e) => e.type === 'sign' || e.type === 'stamp')
-    .map((e) => placed(e, doc).y)
-    .filter((y) => y > height / 2);
-  const above = marks.length ? Math.floor((Math.min(...marks) - margin - 80) / rowH) - 1 : whole;
+    .map((e) => placed(e, doc))
+    .filter((at) => at.y + at.h > start);
+  const above = marks.length ? Math.floor((Math.min(...marks.map((at) => at.y)) - start) / row) : whole;
   const perPage = Math.max(1, Math.min(whole, above));
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
   const below = (doc.total ? doc.font * 1.7 + 6 : 0) + (doc.summary ? doc.font * 1.7 + 18 : 0);
-  const free = Math.max(0, perPage - Math.ceil(below / rowH));
+  const free = Math.max(0, perPage - Math.ceil(below / row));
   if (pages[pages.length - 1]!.length > free) pages.push([]);
   return doc.kind === 'card' ? [[]] : pages;
+}
+
+/**
+ * What the designer must fix before a layout prints cleanly: a signature or stamp that the first row of
+ * every sheet crosses. Pagination ends the rows above the lowest mark, but no row fits above a mark that
+ * sits inside the head, so such a position is reported instead of being silently printed over.
+ */
+export function placementProblems(doc: PrintDoc): string[] {
+  const start = rowsStart(doc);
+  const row = Math.max(1, doc.rowH) + 1;
+  const crossed = doc.extras
+    .filter((e) => e.type === 'sign' || e.type === 'stamp')
+    .map((e) => placed(e, doc))
+    .some((at) => at.y + at.h > start && at.y < start + row);
+  return crossed ? ['امضا یا مهر جای یک ردیف بالای خود را ندارد؛ ردیف‌ها روی آن می‌روند. آن را بالای جدول یا پایین‌تر از ردیف‌ها ببرید.'] : [];
 }

@@ -85,7 +85,7 @@ export const centersPrint: PrintProfile = {
   async loadRecords(signal) {
     const data = await loadCenters(signal);
     const paths = new Map(regionTree(data.regions).map((node) => [node.id, node.path]));
-    return data.items.map((item) => ({
+    const cells = data.items.map((item) => ({
       id: item.id,
       statusId: item.status,
       code: fa(item.code),
@@ -95,6 +95,8 @@ export const centersPrint: PrintProfile = {
       phone: item.phone ? fa(item.phone) : '—',
       address: item.address || '—',
     }));
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const [detail, list, options] = await Promise.all([loadCenter(id, signal), loadCenters(signal), loadOptions(signal)]);

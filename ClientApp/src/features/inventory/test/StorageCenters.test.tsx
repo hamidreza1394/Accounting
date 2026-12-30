@@ -163,6 +163,31 @@ describe('StorageCentersPage', () => {
     expect(rowNames()).toEqual(['مرکز شیراز']);
   });
 
+  it('prints what the list showed when the dialog opened, though the list reloads under it', async () => {
+    // The dialog reads its records once, at opening; its scopes are the snapshot of that moment, so a
+    // reload that lands while it is open never puts ids in the scope that its records do not have.
+    let reads = 0;
+    const grown = { ...list, items: [...list.items, { id: 'c3', code: '03', name: 'مرکز اصفهان', status: 'active', regionId: 'r2', keeperName: '', phone: '', warehouseCount: 0, updatedAtUtc: '2026-12-02T08:00:00Z', statusReason: '', defaultDock: '', rowVersion: 'v9', address: '' }] };
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': () => ({ status: 200, body: (reads += 1) === 1 ? list : grown }),
+      'GET /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: null } },
+      'POST /api/v1/inventory/storage-centers/c1/status': { status: 200, body: {} },
+    });
+    inRouter(<StorageCentersPage companyId="c1" canCreate canDeactivate canDelete onUnauthenticated={() => true} />);
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'چاپ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'چاپ' });
+    // While the dialog is open another tab's import lands: the list reloads and grows by one row.
+    act(() => storageChanged());
+    await waitFor(() => expect(api.mock.calls.filter(([url]) => String(url) === '/api/v1/inventory/storage-centers').length).toBeGreaterThanOrEqual(3));
+    // The scope stays the snapshot of the opening moment, so the new row is not printed (the standard
+    // layout also hides the inactive one, hence the count).
+    await waitFor(() => expect(dialog.querySelector('.paper-total')?.textContent).toBe('تعداد کل: ۱'));
+    expect(within(dialog).getByText('مرکز تهران')).toBeTruthy();
+    expect(within(dialog).queryByText('مرکز اصفهان')).toBeNull();
+  });
+
   it('remembers the chosen columns in this browser', async () => {
     await page({ storageKey: 'test:list' });
     await userEvent.click(screen.getByRole('button', { name: 'ستون‌ها' }));
@@ -258,7 +283,53 @@ describe('PrintDesigner', () => {
     );
     await screen.findByRole('heading', { name: 'طراحی چاپ' });
   };
+  /** The designer over a template store that the test can change between the reads. */
+  const refreshableDesigner = async () => {
+    let content: unknown = null;
+    const api = stubApi({
+      ...routes,
+      'GET /api/v1/inventory/storage-centers': { status: 200, body: list },
+      'GET /api/v1/inventory/storage-centers/print-templates': () => ({ status: 200, body: { companyId: 'c1', content, rowVersion: 'AAAAAAAAB1E=' } }),
+      'PUT /api/v1/inventory/storage-centers/print-templates': { status: 200, body: { companyId: 'c1', content: null, rowVersion: 'AAAAAAAAB9E=' } },
+    });
+    inRouter(
+      <PrintDesigner
+        companyId="c1"
+        canEdit
+        companyName="شرکت آزمون"
+        periodTitle="۱۴۰۵"
+        userName="کاربر آزمون"
+        storageKey="test:copy"
+        onUnauthenticated={() => true}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'طراحی چاپ' });
+    return { api, setContent: (next: unknown) => (content = next) };
+  };
   afterEach(() => window.localStorage.clear());
+
+  it('copies the layout the dialog asked for once it has reached this tab, within the name limit', async () => {
+    const { setContent } = await refreshableDesigner();
+    // Another browser saved the layout while this tab was open; the dialog asks for a copy of exactly it.
+    const long = 'ط'.repeat(95);
+    setContent({ layouts: [{ id: 'new-one', name: long, doc: { title: 'قالب تازه' } }], defaultId: 'new-one', logo: '' });
+    act(() => requestPrint({ kind: 'centers', ids: null, layoutId: 'new-one', recordId: null, action: 'copy' }));
+    // The copy is made of the requested layout — never of the one that happened to be open here —
+    // and its name stays inside the 100 characters the server accepts.
+    const copy = await screen.findByRole('option', { name: copiedName(long, 100) });
+    expect((copy.textContent ?? '').length).toBe(100);
+    expect(screen.queryByRole('option', { name: 'فهرست کامل (رسمی) (کپی)' })).toBeNull();
+  });
+
+  it('says so when unsaved work keeps the requested copy from reaching this tab', async () => {
+    const { setContent } = await refreshableDesigner();
+    await userEvent.click(screen.getByRole('tab', { name: 'صفحه' }));
+    await userEvent.type(screen.getByLabelText('عنوان چاپ'), 'تازه');
+    setContent({ layouts: [{ id: 'absent', name: 'چاپ دیگر', doc: { title: 'چاپ دیگر' } }], defaultId: 'absent', logo: '' });
+    act(() => requestPrint({ kind: 'centers', ids: null, layoutId: 'absent', recordId: null, action: 'copy' }));
+    expect(await screen.findByText(/برای کپی قالب درخواستی/)).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /کپی/ })).toBeNull();
+  });
 
   it('prints real centers, adds a movable text and keeps the layout when saved', async () => {
     await designer();

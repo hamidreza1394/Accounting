@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { centersPrint } from '../../inventory/storage/centersPrint';
 import { csvText, docxFiles, htmlText, outFileName, outTable, pdfParts, xlsxFiles, zip } from '../exporters';
-import { placed, printLines, printPages, standardDoc, type PrintCells } from '../printModel';
+import { placed, placementProblems, printLines, printPages, standardDoc, type PrintCells, type PrintDoc, type PrintElement } from '../printModel';
 
 const row = (n: number, statusId: PrintCells['statusId'] = 'active'): PrintCells => ({ id: `r${n}`, statusId, code: `${n}`, name: `مرکز ${n}`, status: 'فعال', region: '—', phone: '—', address: '—' });
 const who = { company: 'شرکت <الف>', period: '۱۴۰۵', date: '۱۴۰۵/۱۰/۰۷' };
 const parses = (text: string) => new DOMParser().parseFromString(text, 'application/xml').getElementsByTagName('parsererror').length === 0;
+const named = (cell: string) => outTable(centersPrint, standardDoc(centersPrint), [{ ...row(1), name: cell }], null, who);
+const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1));
+/** The standard layout with its first signature moved to the given top edge. */
+const signAt = (doc: PrintDoc, y: number): PrintDoc => ({ ...doc, extras: [{ ...doc.extras[0]!, y }, ...doc.extras.slice(1)] });
 
 describe('print exports', () => {
   const doc = standardDoc(centersPrint);
@@ -26,6 +30,17 @@ describe('print exports', () => {
     expect(htmlText(table)).toContain('شرکت &lt;الف&gt;');
   });
 
+  it('keeps a formula as text however whitespace or control characters hide it', () => {
+    // A spreadsheet importer that trims leading blanks must not read what it trims off as a formula either.
+    for (const hidden of [' =1+1', '\n=1+1', '\t=1', '\r@SUM(A1)', '\u000b+3', '\u200b=cmd', ' \u0001-3']) {
+      expect(csvText(named(hidden)), JSON.stringify(hidden)).toContain(`"'${hidden}"`);
+    }
+  });
+
+  it('leaves ordinary CSV values alone', () => {
+    for (const plain of ['3-2', 'سلام', 'a=b', '']) expect(csvText(named(plain)), JSON.stringify(plain)).toContain(`"${plain}"`);
+  });
+
   it('builds a zip and a PDF with their markers', () => {
     const bytes = zip([['a.xml', '<a/>']]);
     expect([...bytes[0]!.slice(0, 4)]).toEqual([0x50, 0x4b, 3, 4]);
@@ -41,9 +56,12 @@ describe('print exports', () => {
 });
 
 describe('signature position', () => {
+  /** Where the rows begin: the paper margin plus the head the rows sit under. */
+  const startOf = (doc: PrintDoc) => Math.round(doc.margin * 2.83) + 84;
+
   it('adds no sheet when the rows already end above the signatures', () => {
     const doc = { ...standardDoc(centersPrint), rowH: 31, total: false, summary: false };
-    const pages = printPages(printLines(Array.from({ length: 16 }, (_, i) => row(i + 1)), doc).lines, doc);
+    const pages = printPages(printLines(rows(16), doc).lines, doc);
     expect(pages.map((p) => p.length)).toEqual([16]);
   });
 
@@ -51,11 +69,39 @@ describe('signature position', () => {
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
     const at = placed(doc.extras[0]!, doc);
     expect(at.x + at.w).toBeLessThanOrEqual(595);
-    expect(at.y + 64).toBeLessThanOrEqual(420);
-    const pages = printPages(printLines(Array.from({ length: 9 }, (_, i) => row(i + 1)), doc).lines, doc);
+    expect(at.y + at.h).toBeLessThanOrEqual(420);
+    const pages = printPages(printLines(rows(9), doc).lines, doc);
     expect(pages.flat()).toHaveLength(9);
     for (const sheet of pages) {
-      expect(Math.round(doc.margin * 2.83) + 80 + (sheet.length + 1) * doc.rowH).toBeLessThanOrEqual(at.y);
+      expect(startOf(doc) + (sheet.length + 1) * (doc.rowH + 1)).toBeLessThanOrEqual(at.y);
     }
+  });
+
+  it('ends the rows above a signature in the upper half of the page too', () => {
+    // Every sheet draws all the extras, so a mark the pagination would rather forget still holds the rows back.
+    const doc = signAt({ ...standardDoc(centersPrint), total: false, summary: false }, 300);
+    const at = placed(doc.extras[0]!, doc);
+    const pages = printPages(printLines(rows(40), doc).lines, doc);
+    expect(pages.map((p) => p.length)).toEqual([6, 6, 6, 6, 6, 6, 4]);
+    for (const sheet of pages) {
+      expect(startOf(doc) + sheet.length * (doc.rowH + 1)).toBeLessThanOrEqual(at.y);
+    }
+  });
+
+  it('keeps a QR square at its width inside the sheet', () => {
+    const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };
+    const element: PrintElement = { id: 1, type: 'qr', text: 'فارنا', x: 60, y: 660, w: 160, fs: 11, align: 'right', color: '#142f47', lock: false };
+    const at = placed(element, doc);
+    expect(at.h).toBe(at.w);
+    expect(at.y + at.h).toBeLessThanOrEqual(420 - 24);
+  });
+
+  it('names a signature that no row can clear, and keeps the one-row floor', () => {
+    // A5 landscape with a wide margin: the mark sits where the first row of every sheet would be.
+    const doc = signAt({ ...standardDoc(centersPrint), margin: 30, rowH: 44, size: 'A5' as const, orient: 'l' as const, total: false, summary: false }, 212);
+    expect(placementProblems(doc)).toHaveLength(1);
+    expect(placementProblems(standardDoc(centersPrint))).toEqual([]);
+    const pages = printPages(printLines(rows(5), doc).lines, doc);
+    expect(pages.map((p) => p.length)).toEqual([1, 1, 1, 1, 1]);
   });
 });

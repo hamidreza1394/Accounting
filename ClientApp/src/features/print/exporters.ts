@@ -154,7 +154,14 @@ export function docxFiles(table: OutTable): [string, string][] {
 
 /** A value that a spreadsheet would read as a formula is kept as text. */
 export function csvText(table: OutTable): string {
-  const quote = (value: string) => `"${value.replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  const quote = (value: string) => {
+    // Importers trim leading whitespace and control characters before reading a formula, so the first
+    // significant character decides (OWASP lists tab, LF and CR among the triggers too); the apostrophe
+    // keeps the whole value, including that whitespace, intact as text.
+    const significant = value.replace(/^[\s\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u2060]+/, '');
+    const kept = /^[=+\-@\t\r\n]/.test(significant) ? `'${value}` : value;
+    return `"${kept.replace(/"/g, '""')}"`;
+  };
   return `\ufeff${[table.headers, ...table.rows].map((line) => line.map(quote).join(',')).join('\r\n')}`;
 }
 

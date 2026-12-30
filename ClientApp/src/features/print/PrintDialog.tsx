@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { UnauthenticatedError } from '@/api/client';
 import { AppRouteDataContext } from '@/components/AppRoutes';
+import { PaneTabKeyContext, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { formatDate } from '@/lib/format';
 import { useNavigate } from '@/lib/router';
 import { fa } from '../inventory/storage/formModel';
@@ -51,6 +52,11 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const dialog = useRef<HTMLDivElement>(null);
   const companyId = givenCompany ?? session?.context.company.id ?? '';
   const storageKey = given ?? `${browserKeys[profile.kind]}:${companyId}`;
+  // The dialog hangs from <body>, outside its pane: while its own workspace tab is hidden it must not
+  // cover the active tab's page or keep answering its keys.
+  const tabs = useOptionalWorkspaceTabs();
+  const paneKey = useContext(PaneTabKeyContext);
+  const tabActive = !tabs || paneKey === null || tabs.state.activeKey === paneKey;
 
   const fail = (reason: unknown, show = setError) => {
     if (reason instanceof UnauthenticatedError && session?.onUnauthenticated(reason)) return;
@@ -59,16 +65,23 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([loadSharedPrintStore(storageKey, profile, companyId, controller.signal), profile.loadRecords(controller.signal)]).then(
-      ([shared, loaded]) => {
+    // The period the page was opened for decides here: a response that names another period was answered
+    // for another company, whatever its templates passed.
+    const wantedPeriod = session?.context.fiscalPeriod.id ?? null;
+    Promise.all([loadSharedPrintStore(storageKey, profile, companyId, controller.signal), profile.loadRecords(controller.signal)])
+      .then(([shared, loaded]) => {
         if (controller.signal.aborted) return;
+        if (wantedPeriod && loaded.periodId !== wantedPeriod) throw new PrintContextChangedError();
         setStore(shared.store);
-        setRecords(loaded);
-      },
-      (reason: unknown) => !controller.signal.aborted && fail(reason),
-    );
+        setRecords(loaded.cells);
+      })
+      // The refusal of the records' period arrives here like any other failure of the two reads.
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) fail(reason);
+      });
     return () => controller.abort();
     // Loaded once per opening; the callbacks of a render must not reload it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey, profile, companyId]);
 
   const layout = store ? (store.layouts.find((l) => l.id === (current ?? layoutId ?? store.defaultId)) ?? store.layouts[0]!) : null;
@@ -97,6 +110,13 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     return () => opener?.focus?.();
   }, []);
   useEffect(() => {
+    // Switching modes replaces every control of the dialog: focus returns to its container instead of
+    // falling to the body when the button that opened the new mode unmounts.
+    dialog.current?.focus();
+  }, [mode]);
+  useEffect(() => {
+    // A hidden tab's dialog answers no keys; its pane is not on screen.
+    if (!tabActive) return;
     const key = (event: KeyboardEvent) => {
       // Tab stays inside the modal.
       if (event.key === 'Tab' && dialog.current) {
@@ -114,7 +134,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [onClose]);
+  }, [onClose, tabActive]);
 
   const context: PaperContext = {
     company: session?.context.company.name ?? '',
@@ -173,13 +193,15 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
       </div>
     );
   };
+  // The overview draws its preview at half scale; the label names the scale that is really on screen.
+  const drawn = mode === 'pick' ? 0.5 * zoom : zoom;
   const zoomTools = (
     <>
       <button type="button" className="tb" aria-label="کوچک‌نمایی" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
         −
       </button>
       <button type="button" className="tb zoom" aria-label="اندازهٔ صفحه" onClick={() => setZoom(1)}>
-        {fa(Math.round(zoom * 100))}٪
+        {fa(Math.round(drawn * 100))}٪
       </button>
       <button type="button" className="tb" aria-label="بزرگ‌نمایی" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
         +
@@ -205,7 +227,8 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   ) : null;
 
   return createPortal(
-    <div className="sc po">
+    tabActive ? (
+      <div className="sc po">
       <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={mode === 'pick' ? 'چاپ' : 'چاپ و خروجی'} className={mode === 'pick' ? 'po-pick' : 'po-out'}>
         {mode === 'pick' ? (
           <>
@@ -232,7 +255,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
                 </button>
               </nav>
               <section className="po-preview" aria-label="پیش‌نمایش">
-                <div className="po-view">{status ?? scaled(shown - 1, 0.5 * zoom)}</div>
+                <div className="po-view">{status ?? scaled(shown - 1, drawn)}</div>
                 <div className="po-tools">
                   {zoomTools}
                   {sheets.length > 1 ? (
@@ -310,7 +333,8 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
       {printing && usable ? (
         <PrintSheets profile={profile} layouts={[layout!]} copies={1} cells={cells} card={cardData} context={context} onDone={() => setPrinting(false)} />
       ) : null}
-    </div>,
+      </div>
+    ) : null,
     document.body,
   );
 }
