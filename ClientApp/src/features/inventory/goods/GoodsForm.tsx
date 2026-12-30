@@ -44,7 +44,7 @@ import {
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { LinkCombo, type ComboItem } from './LinkCombo';
-import { ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
+import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
 import { VariantsSection } from './variants';
 import '../storage/storage.css';
@@ -62,7 +62,7 @@ export type GoodsFormProps = {
 
 type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
-type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'desc';
+type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -76,7 +76,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -169,7 +169,11 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           if (!replace || !source) return;
           if (goodsId) adopt(source);
           // A copy is a new item: what must be unique is typed again.
-          else setDraft({ ...draftOf(source), serial: '', title: '', latinTitle: '', externalCode: '' });
+          else {
+            // Barcodes belong to one item, so a copy starts without them.
+            const copy = draftOf(source);
+            setDraft({ ...copy, serial: '', title: '', latinTitle: '', externalCode: '', stock: { ...copy.stock, barcodes: [] } });
+          }
         },
         (error: unknown) => {
           if (!signal?.aborted && !failed(error)) setLoadError(goodsErrors(error, false)[0] ?? 'خطا در دریافت اطلاعات.');
@@ -493,7 +497,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
         <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
@@ -522,6 +526,12 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               onChange={(variants) => change({ variants, stock: { ...draft.stock, factors: linkFactors(draft.stock.factors, draft.variants, variants) } })}
               code={code} separator={groups.separator} units={data.units} unitId={draft.unitId}
               onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
+          </div>
+        ) : null}
+        {sub === 'barcodes' ? (
+          <div className="p-3">
+            <Barcodes rows={draft.stock.barcodes} onChange={(barcodes) => changeStock({ barcodes })} readOnly={readOnly} units={data.units}
+              mainUnitId={draft.unitId} subUnits={draft.stock.units} attributes={data.attributes} variants={draft.variants} />
           </div>
         ) : null}
         {sub === 'units' ? (

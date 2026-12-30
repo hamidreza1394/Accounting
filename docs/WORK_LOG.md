@@ -6244,3 +6244,8 @@ origin/main
 
 - جدول `InventoryGoodsFiles` و Migration `AddInventoryGoodsFiles`، API بارگذاری، دانلود، تصویر اصلی، تعویض و حذف؛ زبانه‌های «تصاویر» و «پیوست‌ها» در فرم کالا.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-files.md`.
+
+## 2026-12-30 — طرح کالا: بارکد کالا و ترکیب‌ها (مرحلهٔ ۸، بخش دوم، D-188)
+
+- ثبت و ساخت بارکد برای کالا و ترکیب‌های ویژگی، یکتایی در سرور و زبانهٔ «بارکد» در فرم کالا.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-barcodes.md`.

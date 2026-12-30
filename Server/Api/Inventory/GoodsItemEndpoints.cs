@@ -593,6 +593,7 @@ public static partial class StorageCenterEndpoints
 			("انبارهای کالا", x => GoodsWarehousesText(InventoryGoodsStock.Parse(x.Stock), warehouses)),
 			("عامل‌های کنترل موجودی", x => FactorsText(InventoryGoodsStock.Parse(x.Stock), factorTitles)),
 			("سیاست کنترل موجودی", x => PolicyText(InventoryGoodsStock.Parse(x.Stock).Policy)),
+			("بارکدها", x => BarcodesText(InventoryGoodsStock.Parse(x.Stock))),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.

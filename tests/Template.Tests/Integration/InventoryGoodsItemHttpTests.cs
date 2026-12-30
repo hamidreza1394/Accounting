@@ -347,6 +347,44 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task ABarcodeBelongsToOneItem_AndIsKeptByASenderThatSaysNothingAboutBarcodes()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        static JsonObject Stock(params (string Code, bool IsDefault)[] codes) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            barcodes = codes.Select(x => new { code = x.Code, isDefault = x.IsDefault, isActive = true }),
+        })!.AsObject();
+
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        item["stock"] = Stock(("626 1", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("a-1", false));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("B-2", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("B-2", false));
+        var list = await CreateAsync(client, item);
+        Assert.Equal(2, One(list, id).GetProperty("stock").GetProperty("barcodes").GetArrayLength());
+
+        var other = Item(data, "کفش", Guid.NewGuid());
+        other["stock"] = Stock(("a-1", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, other), HttpStatusCode.Conflict, "inventory_goods_barcode_taken");
+
+        var update = Item(data, "کیف چرم", rowVersion: One(list, id).GetProperty("rowVersion").GetString());
+        var stock = Stock();
+        stock.Remove("barcodes");
+        update["stock"] = stock;
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", update));
+        Assert.Equal(2, One(list, id).GetProperty("stock").GetProperty("barcodes").GetArrayLength());
+    }
+
+    [Fact]
     public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

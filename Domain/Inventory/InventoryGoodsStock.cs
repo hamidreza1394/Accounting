@@ -10,11 +10,14 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsUnit> Units,
 	IReadOnlyList<InventoryGoodsWarehouse> Warehouses,
 	IReadOnlyList<InventoryGoodsFactor> Factors,
-	InventoryGoodsPolicy? Policy)
+	InventoryGoodsPolicy? Policy,
+	IReadOnlyList<InventoryGoodsBarcode>? Barcodes = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
 	public const int MaxFactors = 20;
+	public const int MaxBarcodes = 500;
+	public const int MaxBarcodeLength = 64;
 
 	private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -24,7 +27,7 @@ public sealed record InventoryGoodsStock(
 		string.IsNullOrEmpty(text) ? Empty : JsonSerializer.Deserialize<InventoryGoodsStock>(text, Options)!;
 
 	/// <summary>Empty text for an item that says nothing.</summary>
-	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count == 0 && Policy is null
+	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) == 0 && Policy is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -85,11 +88,64 @@ public sealed record InventoryGoodsStock(
 			return "اولویت عامل بین ۱ و ۹۹۹ است.";
 		}
 
+		if (BarcodesInvalid(mainUnitId) is { } barcodeError)
+		{
+			return barcodeError;
+		}
+
 		return Policy is { } policy && (!Enum.IsDefined(policy.Negative) || !Enum.IsDefined(policy.BelowMinimum)
 			|| !Enum.IsDefined(policy.AboveMaximum) || !Enum.IsDefined(policy.Expired) || !Enum.IsDefined(policy.Level))
 			? "سیاست کنترل موجودی شناخته‌شده نیست."
 			: null;
 	}
+
+	/// <summary>Two barcodes are the same when they differ only in letter case.</summary>
+	private string? BarcodesInvalid(Guid mainUnitId)
+	{
+		if (Barcodes is not { Count: > 0 } barcodes)
+		{
+			return null;
+		}
+
+		if (barcodes.Count > MaxBarcodes || barcodes.Any(x => x is null))
+		{
+			return "تعداد بارکدها بیش از حد مجاز است.";
+		}
+
+		if (barcodes.Any(x => string.IsNullOrEmpty(x.Code) || x.Code.Length > MaxBarcodeLength
+			|| x.Code.Any(c => c is < '!' or > '~' or '"' or '\\')))
+		{
+			return "بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.";
+		}
+
+		if (barcodes.Select(x => x.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count() != barcodes.Count)
+		{
+			return "بارکد در همین کالا تکراری است.";
+		}
+
+		if (barcodes.Any(x => x.UnitId is { } unit && unit != mainUnitId && Units.All(u => u.UnitId != unit)))
+		{
+			return "واحد بارکد باید واحد اصلی یا یکی از واحدهای فرعی کالا باشد.";
+		}
+
+		if (barcodes.Any(x => x.Combination is { } values
+			&& (values.Count > 10 || values.Contains(Guid.Empty) || values.Distinct().Count() != values.Count)))
+		{
+			return "ترکیب ویژگی بارکد معتبر نیست.";
+		}
+
+		return barcodes.Where(x => x.IsDefault).GroupBy(x => x.CombinationKey).Any(x => x.Count() > 1)
+			? "برای کالا یا هر ترکیب فقط یک بارکد پیش‌فرض است."
+			: null;
+	}
+}
+
+/// <summary>A barcode of the item or, with a combination, of one of its combinations. A null unit is the main unit.</summary>
+public sealed record InventoryGoodsBarcode(
+	string Code, Guid? UnitId, bool IsDefault, bool IsActive, IReadOnlyList<Guid>? Combination)
+{
+	/// <summary>The same value ids in any order give the same key; empty for the item itself.</summary>
+	internal string CombinationKey => Combination is { Count: > 0 } ? string.Join(',', Combination.Order()) : string.Empty;
 }
 
 public sealed record InventoryGoodsUnit(

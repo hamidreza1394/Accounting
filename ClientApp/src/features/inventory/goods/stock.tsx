@@ -2,9 +2,14 @@ import { useState, type ReactNode } from 'react';
 import { faNumber } from '../model';
 import { latinNumber } from '../taxid/api';
 import {
+  combinationKey,
   combinationStatuses,
   defaultPolicy,
+  maxBarcodes,
+  newBarcode,
   unitNumbers,
+  type AttributeOption,
+  type Barcode,
   type Option,
   type StockFactor,
   type StockPolicy,
@@ -14,6 +19,7 @@ import {
   type WarehouseOption,
 } from './api';
 import { LinkCombo, type ComboItem } from './LinkCombo';
+import { combinations } from './variants';
 
 export const newFactor = (rows: readonly StockFactor[], factorId: string): StockFactor => ({
   factorId,
@@ -164,6 +170,90 @@ export function GoodsWarehouses({ rows, onChange, readOnly, warehouses, onOpen, 
         );
       })}
     </Rows>
+  );
+}
+
+/** The barcodes of the item and of its combinations. Each of them has at most one default. */
+export function Barcodes({ rows, onChange, readOnly, units, mainUnitId, subUnits, attributes, variants }: {
+  rows: readonly Barcode[];
+  onChange: (next: Barcode[]) => void;
+  readOnly: boolean;
+  units: readonly Option[];
+  mainUnitId: string;
+  subUnits: readonly SubUnit[];
+  attributes: readonly AttributeOption[];
+  variants: Variants;
+}) {
+  const [query, setQuery] = useState('');
+  const live = (combinations(attributes, variants).rows ?? []).filter((row) => {
+    const key = combinationKey(row.map((value) => value.id));
+    return variants.combinations.find((entry) => combinationKey(entry.values) === key)?.status !== 2;
+  });
+  const owners = live.map((row) => ({ id: combinationKey(row.map((value) => value.id)), title: row.map((value) => value.title).join(' / ') }));
+  const lost = rows.map((row) => combinationKey(row.combination)).filter((key) => key && !owners.some((owner) => owner.id === key));
+  const items = [{ id: 'item', title: 'عمومی کالا' }, ...owners, ...[...new Set(lost)].map((id) => ({ id, title: 'ترکیبِ تغییرکرده' }))];
+  const unitItems = units.filter((unit) => unit.id === mainUnitId || subUnits.some((row) => row.unitId === unit.id));
+  const bare = owners.filter((owner) => !rows.some((row) => combinationKey(row.combination) === owner.id));
+
+  const make = (taken: readonly Barcode[], key: string): Barcode => {
+    let code = newBarcode();
+    while (taken.some((row) => row.code === code)) code = newBarcode();
+    return {
+      code, unitId: '', isActive: true, combination: key ? key.split(',') : null,
+      isDefault: !taken.some((row) => row.isDefault && combinationKey(row.combination) === key),
+    };
+  };
+  const full = rows.length >= maxBarcodes;
+  const shown = rows.map((row, index) => [row, index] as const).filter(([row]) => !query || row.code.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <div className="flex flex-col gap-2">
+      {lost.length > 0 ? <p role="status" className="note">ترکیب برخی بارکدها تغییر کرده است؛ ترکیب درست آن‌ها را دوباره انتخاب کنید.</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="in" type="search" dir="ltr" aria-label="جستجوی بارکد" placeholder="جستجوی بارکد" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <button type="button" className="btn" disabled={readOnly || full} onClick={() => onChange([...rows, make(rows, '')])}>ساخت بارکد</button>
+        {owners.length > 0 ? (
+          <button type="button" className="btn" disabled={readOnly || bare.length === 0 || rows.length + bare.length > maxBarcodes}
+            onClick={() => onChange(bare.reduce<Barcode[]>((list, owner) => [...list, make(list, owner.id)], [...rows]))}>
+            ساخت برای ترکیب‌های بدون بارکد ({faNumber(bare.length)})
+          </button>
+        ) : null}
+      </div>
+      <Rows caption="بارکد" count={rows.length} readOnly={readOnly || full} empty="بارکدی ثبت نشده است."
+        heads={['بارکد', 'ترکیب ویژگی', 'واحد سنجش', 'پیش‌فرض', 'فعال']}
+        onAdd={() => onChange([...rows, { code: '', unitId: '', isDefault: rows.length === 0, isActive: true, combination: null }])}>
+        {shown.map(([row, index]) => {
+          const key = combinationKey(row.combination);
+          return (
+            <tr key={index}>
+              <td data-label="بارکد">
+                <input className="in min-w-[17ch]" dir="ltr" autoComplete="off" maxLength={64} aria-label={`بارکد ردیف ${faNumber(index + 1)}`} readOnly={readOnly}
+                  value={row.code} onChange={(event) => onChange(replace(rows, index, { code: event.target.value }))}
+                  onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
+              </td>
+              <td data-label="ترکیب ویژگی">
+                <LinkCombo label={`ترکیب بارکد ${faNumber(index + 1)}`} items={items} value={key || 'item'} noClear disabled={readOnly}
+                  onChange={(next) => onChange(replace(rows, index, { combination: next === 'item' ? null : next.split(','), isDefault: false }))} />
+              </td>
+              <td data-label="واحد سنجش">
+                <LinkCombo label={`واحد بارکد ${faNumber(index + 1)}`} items={unitItems} value={row.unitId || mainUnitId} noClear disabled={readOnly}
+                  onChange={(unitId) => onChange(replace(rows, index, { unitId: unitId === mainUnitId ? '' : unitId }))} />
+              </td>
+              <td data-label="پیش‌فرض">
+                <input type="checkbox" aria-label={`بارکد پیش‌فرض ردیف ${faNumber(index + 1)}`} checked={row.isDefault} disabled={readOnly}
+                  onChange={(event) => onChange(rows.map((entry, at) => (at === index ? { ...entry, isDefault: event.target.checked }
+                    : event.target.checked && combinationKey(entry.combination) === key ? { ...entry, isDefault: false } : entry)))} />
+              </td>
+              <td data-label="فعال">
+                <input type="checkbox" aria-label={`بارکد فعال ردیف ${faNumber(index + 1)}`} checked={row.isActive} disabled={readOnly}
+                  onChange={(event) => onChange(replace(rows, index, { isActive: event.target.checked }))} />
+              </td>
+              <Remove label={`حذف بارکد ردیف ${faNumber(index + 1)}`} disabled={readOnly} onClick={() => onChange(rows.filter((_, at) => at !== index))} />
+            </tr>
+          );
+        })}
+      </Rows>
+    </div>
   );
 }
 

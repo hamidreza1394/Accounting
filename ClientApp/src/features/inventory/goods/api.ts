@@ -57,7 +57,20 @@ export type StockWarehouse = { warehouseId: string; status: number };
 export type StockFactor = { factorId: string; priority: string; affectsPrice: boolean; inStocktaking: boolean; optionalInDraft: boolean };
 /** Rules and level are the server's numbers: 0 allow, 1 warn, 2 block; 0 company, 1 warehouse, 2 warehouse and combination. */
 export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum: number; expired: number; level: number; checkBackdated: boolean };
-export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null };
+/** An empty unit is the item's main unit; a null combination is the item itself. */
+export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
+export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[] };
+export const maxBarcodes = 500;
+/** The same value ids in any order give the same key; empty for the item itself. */
+export const combinationKey = (values: readonly string[] | null) => (values ? [...values].sort().join(',') : '');
+const barcodeText = (code: string) => latinNumber(code).trim();
+
+/** An EAN-13 with Iran's 626 prefix and a correct check digit. */
+export function newBarcode(random: () => number = Math.random): string {
+  const body = `626${String(Math.floor(random() * 1e9)).padStart(9, '0')}`;
+  const sum = [...body].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
+  return body + ((10 - (sum % 10)) % 10);
+}
 export const defaultPolicy: StockPolicy = { negative: 2, belowMinimum: 1, aboveMaximum: 1, expired: 2, level: 1, checkBackdated: true };
 export type WarehouseOption = Option & { center: string };
 /** `status` is the server's number: 0 active, 1 suspended, 2 inactive. A combination not listed is active with the item's unit. */
@@ -182,6 +195,16 @@ function parseStock(value: unknown): Stock {
         optionalInDraft: flag(row['optionalInDraft']),
       };
     }),
+    barcodes: list(body['barcodes'] ?? []).map((entry) => {
+      const row = record(entry);
+      return {
+        code: text(row['code']),
+        unitId: link(row['unitId'] ?? null),
+        isDefault: flag(row['isDefault']),
+        isActive: flag(row['isActive']),
+        combination: row['combination'] ? list(row['combination']).map(text) : null,
+      };
+    }),
     policy: policy && {
       negative: count(policy['negative']),
       belowMinimum: count(policy['belowMinimum']),
@@ -301,8 +324,9 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes }: Stock) {
   return {
+    barcodes: barcodes.map((row) => ({ ...row, code: barcodeText(row.code), unitId: orNull(row.unitId) })),
     units: units.map((row) => ({
       ...row,
       ...Object.fromEntries(unitNumbers.map((key) => [key, numberOrNull(row[key])])),
@@ -315,7 +339,10 @@ function stockBody({ units, warehouses, factors, policy }: Stock) {
 }
 
 /** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
-export function stockProblem({ units, warehouses, factors }: Stock): string | null {
+export function stockProblem({ units, warehouses, factors, barcodes }: Stock): string | null {
+  const codes = barcodes.map((row) => barcodeText(row.code));
+  if (codes.some((code) => !/^[!#-[\]-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
+  if (new Set(codes.map((code) => code.toLowerCase())).size !== codes.length) return 'بارکد در همین کالا تکراری است.';
   if (units.some((row) => !row.unitId) || warehouses.some((row) => !row.warehouseId) || factors.some((row) => !row.factorId))
     return 'ردیف‌های ناقصِ واحد، انبار یا عامل را کامل یا حذف کنید.';
   const typed = [...units.flatMap((row) => unitNumbers.map((key) => row[key])), ...factors.map((row) => row.priority)];

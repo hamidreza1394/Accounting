@@ -198,6 +198,28 @@ describe('goods stock details', () => {
     }));
   });
 
+  it('makes a valid default barcode and sends it with the item', async () => {
+    let sent: unknown;
+    stubApi({
+      ...reads,
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body;
+        return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ساخت بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent).toMatchObject({
+      stock: { barcodes: [{ unitId: null, isDefault: true, isActive: true, combination: null, code: expect.stringMatching(/^626\d{10}$/) }] },
+    }));
+    const { code } = (sent as { stock: { barcodes: { code: string }[] } }).stock.barcodes[0]!;
+    const sum = [...code].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
+    expect(sum % 10).toBe(0);
+  });
+
   it('keeps an unfinished row from being sent', async () => {
     const calls = stubApi(reads);
     inRouter(<GoodsForm goodsId="i1" {...rights} />);

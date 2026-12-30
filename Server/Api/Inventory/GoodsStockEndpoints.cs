@@ -30,7 +30,8 @@ public static partial class StorageCenterEndpoints
 		CancellationToken cancellationToken)
 	{
 		var before = InventoryGoodsStock.Parse(item.Stock);
-		var stock = sent ?? before;
+		// A sender that says nothing about barcodes keeps the stored ones.
+		var stock = sent is null ? before : sent.Barcodes is null ? sent with { Barcodes = before.Barcodes } : sent;
 		if (stock.Invalid(item.UnitId) is { } error)
 		{
 			return GoodsInvalid(error);
@@ -52,6 +53,11 @@ public static partial class StorageCenterEndpoints
 			{
 				return GoodsRule("inventory_goods_link_inactive", "واحد سنجش فرعی پیدا نشد یا فعال نیست.");
 			}
+		}
+
+		if (await TakenBarcodeAsync(database, scope, item, before, stock, cancellationToken) is { } taken)
+		{
+			return GoodsRule("inventory_goods_barcode_taken", taken);
 		}
 
 		var warehouses = stock.Warehouses.Select(x => x.WarehouseId)
@@ -83,6 +89,38 @@ public static partial class StorageCenterEndpoints
 		item.Stock = (stock with { Factors = stock.Factors.OrderBy(x => x.Priority).ToList() }).Serialize();
 		return null;
 	}
+
+	/// <summary>Why a barcode new to this item cannot be its barcode, or null: another item of the company has it.</summary>
+	private static async Task<string?> TakenBarcodeAsync(
+		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock before,
+		InventoryGoodsStock stock, CancellationToken cancellationToken)
+	{
+		var added = (stock.Barcodes ?? []).Select(x => x.Code)
+			.Except((before.Barcodes ?? []).Select(x => x.Code), StringComparer.OrdinalIgnoreCase)
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		if (added.Count == 0)
+		{
+			return null;
+		}
+
+		var others = await GoodsItemRows(database, scope)
+			.Where(x => !x.IsRemoved && x.StableKey != item.StableKey && x.Stock.Contains("\"code\""))
+			.Select(x => new { x.Title, x.Stock }).ToListAsync(cancellationToken);
+		foreach (var other in others)
+		{
+			if ((InventoryGoodsStock.Parse(other.Stock).Barcodes ?? []).FirstOrDefault(x => added.Contains(x.Code)) is { } same)
+			{
+				return $"بارکد «{same.Code}» قبلاً برای «{other.Title}» ثبت شده است.";
+			}
+		}
+
+		return null;
+	}
+
+	private static string BarcodesText(InventoryGoodsStock stock) =>
+		string.Join("؛ ", (stock.Barcodes ?? []).Select(x =>
+			x.Code + (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
+			+ (x.Combination is { Count: > 0 } ? " (ترکیب)" : string.Empty)));
 
 	private static string Number(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture) ?? "-";
 
