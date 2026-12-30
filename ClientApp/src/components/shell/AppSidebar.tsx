@@ -137,7 +137,7 @@ export const navigation: NavEntry[] = [
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
         { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
-        { label: 'کالا', icon: Package, ...inventoryLists },
+        { label: 'کالا', icon: Package, to: '/inventory/goods', ...inventoryLists },
         { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
         { label: 'ویژگی کالا', icon: Tags, to: '/inventory/attributes', ...inventoryLists },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
@@ -149,7 +149,8 @@ export const navigation: NavEntry[] = [
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryBase },
-        { label: 'معرفی کالا', icon: Package, ...inventoryBase },
+        { label: 'معرفی کالا', icon: Package, to: '/inventory/goods/new', ...inventoryBase },
+        { label: 'تعریف درختی کالا', icon: ListTree, to: '/inventory/goods/tree', ...inventoryBase },
         { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
         { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
         { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', ...inventoryBase },
@@ -512,6 +513,11 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return canAccess('inventory.attributes.create');
         case '/inventory/attributes':
           return canAccess('inventory.attributes.view');
+        case '/inventory/goods/new':
+          return canAccess('inventory.goods.create');
+        case '/inventory/goods':
+        case '/inventory/goods/tree':
+          return canAccess('inventory.goods.view');
         case '/inventory/tax-ids/new':
           return canAccess('inventory.tax-ids.create');
         case '/inventory/tax-ids':

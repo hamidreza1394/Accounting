@@ -6219,3 +6219,8 @@ origin/main
 
 - جدول‌های `InventoryGoodsItems` و `InventoryGoodsLookups`، API، کدگذاری، وضعیت، سوابق، انتقال دوره‌ای و قفل ساختار کدینگ. صفحه‌ها ساخته نشده‌اند.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods.md`.
+
+## 2026-12-30 — طرح کالا: صفحه‌های کالا (مرحلهٔ ۵)
+
+- فرم کالا با تعریف لایه داخل فرم، فهرست با طرح مشترک، درخت و مدیریت گروه، چاپ، چیدمان ستون و منو. ظاهر همهٔ بخش‌های طرح هنوز عیناً پیاده نشده است.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-screens.md`.
