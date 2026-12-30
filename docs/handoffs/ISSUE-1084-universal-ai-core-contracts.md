@@ -22,6 +22,7 @@
 - Form Context به snapshot پالایش‌شده فرم و field metadata محدود شد.
 - Tool contracts شامل capability و الزام تأیید صریح برای Commit هستند.
 - External API فقط با شناسه اتصال/عملیات ثبت‌شده تعریف شد؛ مقصد شبکه در قرارداد وجود ندارد.
+- قرارداد Provider از محل استقرار مستقل است؛ SaaS، سرور inference اختصاصی (OpenAI-compatible یا پروتکل اختصاصی) و runtime محلی بدون تغییر Core قابل پشتیبانی‌اند. مقصد و secret فقط در Host پیکربندی می‌شوند.
 - اعتبارسنجی Form Context، HostExecutionContext، Tool Definition و JSON Schemaهای operation اضافه شد.
 - خطاهای Provider با AiProviderException و AiFailure تایپ‌شده به caller منتقل می‌شوند؛ cancellation همچنان OperationCanceledException است.
 - CI test shard اکنون پروژه Ai.Core.Tests را اجرا و TRX آن را در identity baseline ثبت می‌کند.
