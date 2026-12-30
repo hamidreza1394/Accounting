@@ -13,7 +13,7 @@
 | [AGENT_SKILL_LIBRARY.md](AGENT_SKILL_LIBRARY.md) | کتابخانه مهارت‌های مشترک Agentها و قواعد استفاده از VoltAgent |
 | سند | کاربرد |
 |---|---|
-| [AI_ASSISTANT_ARCHITECTURE.md](AI_ASSISTANT_ARCHITECTURE.md) | معماری پیشنهادی دستیار سراسری و زمینه‌مند فرانو، Domain Intelligence، Provider Adapter، RAG، Tool Catalog، امنیت، Form Patch و ارزیابی؛ D-179..D-185 همگی Proposed |
+| [AI_ASSISTANT_ARCHITECTURE.md](AI_ASSISTANT_ARCHITECTURE.md) | معماری پیشنهادی دستیار سراسری و زمینه‌مند فرانو، Domain Intelligence، Provider Adapter، RAG، Tool Catalog، امنیت، Form Patch و ارزیابی؛ D-200..D-206 همگی Proposed |
 | [TRADE_MODULE.md](TRADE_MODULE.md) | معماری، امنیت چندشرکتی، استفاده مشترک از دوره‌های مالی، فرم‌ها، گزارش‌ها و مسیر استخراج ماژول بازرگانی (D-061/D-062) |
 | [TRADE_S3_ARCHITECTURE.md](TRADE_S3_ARCHITECTURE.md) | مبنای پذیرفته‌شده S3 در D-086 و قرارداد Tenant/Company و استقرار مشترک/اختصاصی در D-087 |
 | [DATABASE.md](DATABASE.md) و [database-migrations.md](database-migrations.md) | مدل منطقی و Schema فعلی/هدف، قواعد مالکیت پیش‌فرض Company-owned و اشتراک کنترل‌شده در D-105، قواعد Migration و انحراف پیاده‌سازی D-087 |
