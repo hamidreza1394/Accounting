@@ -126,6 +126,11 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   }, [mode]);
   useEffect(() => () => opener.current?.focus?.(), []);
   useEffect(() => {
+    // A natively disabled format button drops its focus to the body: the container takes it back so
+    // Tab keeps cycling inside the dialog while the export runs.
+    if (busy !== null) dialog.current?.focus();
+  }, [busy]);
+  useEffect(() => {
     // A hidden tab's dialog answers no keys; its pane is not on screen.
     if (!tabActive) return;
     const key = (event: KeyboardEvent) => {

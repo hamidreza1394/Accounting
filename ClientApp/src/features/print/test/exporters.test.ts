@@ -153,6 +153,18 @@ describe('signature position', () => {
     expect(at.y + at.h).toBeLessThanOrEqual(842 - 24);
   });
 
+  it('counts explicit line breaks and keeps a line rule font-independent', () => {
+    const doc = standardDoc(centersPrint);
+    const base: PrintElement = { id: 5, type: 'text', text: 'متن آزمون '.repeat(6), fs: 24, x: 10, y: 700, w: 160, align: 'right', color: '#142f47', lock: false };
+    const broken = { ...base, text: 'سطر\n'.repeat(12) };
+    // The same amount of text on twelve explicit lines draws taller than one wrapped line.
+    expect(placed(broken, doc).h).toBeGreaterThan(placed(base, doc).h);
+    // A rule draws the same height whatever its font: changing the font moves no line.
+    const rule: PrintElement = { id: 6, type: 'line', text: '', x: 10, y: 700, w: 160, fs: 12, align: 'right', color: '#142f47', lock: false };
+    expect(placed(rule, doc).h).toBe(placed({ ...rule, fs: 36 }, doc).h);
+    expect(placed(rule, doc).h).toBe(22);
+  });
+
   it('caps a QR wider than the sheet is high, so its square stays inside', () => {
     // A5 landscape holds 595 wide but only 396 under its foot: a 500-wide QR shrinks to fit.
     const doc = { ...standardDoc(centersPrint), size: 'A5' as const, orient: 'l' as const };

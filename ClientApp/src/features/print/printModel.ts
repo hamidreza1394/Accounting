@@ -386,8 +386,13 @@ export function pageSize(doc: PrintDoc): { width: number; height: number } {
  */
 const textHeight = (element: PrintElement, width: number): number => {
   const fs = Math.max(1, element.fs);
-  const perLine = Math.max(1, Math.ceil((element.text.length * fs * 0.62) / Math.max(1, width - 10)));
-  return perLine * fs * 1.7 + 8;
+  const perLine = Math.max(1, width - 10);
+  // `.pre` keeps explicit line breaks and wraps each one on its own. A field draws the field value —
+  // company, period, user, count — which `placed` never sees, so a long stand-in value is estimated
+  // for it instead of its empty text.
+  const parts = element.type === 'field' ? ['یک شرکت نمونه با نامی بلند برای آزمون'] : element.text.split('\n');
+  const lines = parts.reduce((n, part) => n + Math.max(1, Math.ceil((part.length * fs * 0.62) / perLine)), 0);
+  return Math.max(1, lines) * fs * 1.7 + 8;
 };
 
 /** Rows begin under the paper head and are drawn between the margins; the head is 84px in every theme. */
@@ -408,6 +413,7 @@ export function placed(element: PrintElement, doc: PrintDoc): { x: number; y: nu
     : element.type === 'rect' ? 72
     : element.type === 'bar' ? 70
     : element.type === 'sign' ? 66
+    : element.type === 'line' ? 22
     : element.type === 'image' ? 80
     : textHeight(element, w);
   return { x: Math.max(0, Math.min(element.x, width - w)), y: Math.max(0, Math.min(element.y, height - h - 24)), w, h };
