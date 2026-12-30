@@ -22,7 +22,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>The warehouse list, form, item assignment and Excel files over the real host, module gate and database provider.</summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+public sealed partial class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 {
     private const string Url = "/api/v1/inventory/warehouses";
     private static readonly string ProductView = TradePermissionCodes.FormView("product");
@@ -283,6 +283,16 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
             {
                 TenantId = TradeHttp.DeploymentTenantId,
                 CompanyId = setup.Company.Id,
+                WarehouseId = Guid.Parse(Id(warehouse)),
+                ProductId = product,
+                Location = "قفسه",
+            });
+            // The items of a year are their own rows; the warehouse was created in this one.
+            db.WarehouseItemPeriodSettings.Add(new WarehouseItemPeriodSettings
+            {
+                TenantId = TradeHttp.DeploymentTenantId,
+                CompanyId = setup.Company.Id,
+                FiscalPeriodId = setup.PeriodId,
                 WarehouseId = Guid.Parse(Id(warehouse)),
                 ProductId = product,
                 Location = "قفسه",

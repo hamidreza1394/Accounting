@@ -79,6 +79,12 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterNote> StorageCenterNotes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterMessage> StorageCenterMessages { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterAttachment> StorageCenterAttachments { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterPeriodSettings> StorageCenterPeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockPeriodSettings> StorageCenterDockPeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehousePeriodSettings> WarehousePeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseCenterPeriodAssignment> WarehouseCenterPeriodAssignments { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseItemPeriodSettings> WarehouseItemPeriodSettings { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDockWarehousePeriodLink> StorageCenterDockWarehousePeriodLinks { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryWarehouseType> InventoryWarehouseTypes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseItem> WarehouseItems { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseNote> WarehouseNotes { get; set; }
@@ -93,6 +99,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployee> CompanyEmployees { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeeAssignment> CompanyEmployeeAssignments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.StoredFile> StoredFiles { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UserSession> UserSessions { get; set; }
 
         private int _auditTenantBackfillDepth;

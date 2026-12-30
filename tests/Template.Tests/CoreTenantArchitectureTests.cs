@@ -531,7 +531,11 @@ public sealed class CoreTenantArchitectureTests
             CreatedAtUtc = DateTime.UtcNow,
         });
         db.SecurityAuditEvents.Add(audit1);
+        var photo = new CompanyEmployeePhoto { CompanyId = company1.Id, EmployeeId = Guid.NewGuid(), ContentType = "image/png", Content = [1] };
+        db.CompanyEmployeePhotos.Add(photo);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // The command runs on its own context, which tracks no photo.
+        db.Entry(photo).State = EntityState.Detached;
 
         var service = new TenantManifestBackfillService(db, TimeProvider.System);
 
@@ -662,6 +666,10 @@ public sealed class CoreTenantArchitectureTests
         Assert.Equal(targetTenantId, (await db.CompanyRoles.FindAsync([role1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.FiscalPeriods.FindAsync([period1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.SecurityAuditEvents.FindAsync([audit1.Id], TestContext.Current.CancellationToken))!.TenantId);
+
+        var stamped = await db.CompanyEmployeePhotos.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((photo.Id, targetTenantId), (stamped.Id, stamped.TenantId!.Value));
+        Assert.Equal([1], stamped.Content);
 
         var backfillAudit = await db.SecurityAuditEvents
             .SingleAsync(item => item.EventType == "TenantManifestBackfillApplied", TestContext.Current.CancellationToken);

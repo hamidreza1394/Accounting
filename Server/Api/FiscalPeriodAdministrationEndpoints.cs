@@ -266,6 +266,10 @@ public static class FiscalPeriodAdministrationEndpoints
         var now = timeProvider.GetUtcNow().UtcDateTime;
         await StorageCenterEndpoints.SnapshotUnitsAsync(
             database, httpContext, tenant, period.CompanyId, period.Id, userId, now, cancellationToken);
+        await StorageCenterEndpoints.SnapshotCentersAsync(
+            database, tenant, period.CompanyId, period.Id, userId, cancellationToken);
+        await StorageCenterEndpoints.SnapshotWarehousesAsync(
+            database, tenant, period.CompanyId, period.Id, userId, cancellationToken);
         await InventorySettingsEndpoints.SnapshotAsync(
             database, tenant, period.CompanyId, period.Id, period.StartDate, userId, now, cancellationToken);
     }

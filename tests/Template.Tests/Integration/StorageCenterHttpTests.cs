@@ -19,7 +19,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>Storage centers, regions and warehouses over the real host, module gate and database provider.</summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+public sealed partial class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 {
     private const string Url = "/api/v1/inventory/storage-centers";
     private const string Warehouses = "/api/v1/inventory/warehouses";
@@ -586,6 +586,13 @@ public sealed class StorageCenterHttpTests : IClassFixture<ModuleProbeApplicatio
             var sent = await TradeHttp.SendAsync(client, HttpMethod.Post, path, retried);
             Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
         }
+
+        // An accepted upload stays acknowledged even if the content rules would now refuse it; a new one is refused.
+        var program = Convert.ToBase64String("#!/"u8.ToArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await TradeHttp.SendAsync(client, HttpMethod.Post, path,
+            new { periodId = setup.PeriodId, retried.uploadId, name = "تکرار.txt", content = program })).StatusCode);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, path,
+            new { periodId = setup.PeriodId, uploadId = Guid.NewGuid(), name = "تازه.txt", content = program }), HttpStatusCode.BadRequest);
 
         var listed = (await ReadAsync(await client.GetAsync($"{Url}/{Id(center)}", Token))).GetProperty("attachments").EnumerateArray().ToList();
         var once = Assert.Single(listed, x => x.GetProperty("id").GetGuid() == retried.uploadId);

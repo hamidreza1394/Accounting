@@ -19,7 +19,8 @@
     which the running service reads.
 
 .PARAMETER BackupTo
-    Path on the SQL Server where a copy-only backup is taken before the first change.
+    Path on the SQL Server where a copy-only backup is taken before the first change. It does not include
+    the stored files folder (docs/FILE_STORAGE.md): copy that folder, with the service stopped, yourself.
 
 .PARAMETER BackupConfirmed
     The operator has taken and verified a backup.
