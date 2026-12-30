@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Faranou.AI;
 using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
 using Faranou.AI.Host;
