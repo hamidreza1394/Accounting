@@ -9,7 +9,6 @@ import {
   getSelectedState,
   type GridFilterChangeEvent,
   type GridPageChangeEvent,
-  type GridRowClickEvent,
   type GridSelectionChangeEvent,
   type GridSortChangeEvent,
 } from '@progress/kendo-react-grid';
@@ -85,20 +84,15 @@ export function KendoGridPilotPage() {
   };
 
   const handleSelectionChange = (event: GridSelectionChangeEvent) => {
+    // KendoReact 18 fires this event on row clicks as well, with the new selection already computed;
+    // a manual row-click toggle here would run after it and undo the selection, so `getSelectedState`
+    // is the single source of the selection state.
     const nextSelect = getSelectedState({
       event,
       selectedState: select,
       dataItemKey: 'id',
     });
     setSelect(nextSelect);
-  };
-
-  const handleRowClick = (event: GridRowClickEvent) => {
-    const clickedRow = event.dataItem as (typeof SAMPLE_PILOT_ROWS)[number] | undefined;
-    if (!clickedRow) {
-      return;
-    }
-    setSelect((prev) => (prev[clickedRow.id] ? {} : { [clickedRow.id]: true }));
   };
 
   const handleQuickStatusFilter = (status: 'all' | PilotStatusLabel) => {
@@ -266,7 +260,6 @@ export function KendoGridPilotPage() {
               }}
               select={select}
               onSelectionChange={handleSelectionChange}
-              onRowClick={handleRowClick}
               resizable={true}
               reorderable={true}
               scrollable="scrollable"
