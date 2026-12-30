@@ -12,6 +12,7 @@ export const lookupNames: Record<LookupKind, string> = {
   'tax-group': 'زیرگروه مالیاتی',
   'value-class': 'نوع ارزش',
   maker: 'سازنده',
+  'control-factor': 'عامل کنترل موجودی',
 };
 
 type Common = { periodId: string; onClose: () => void; onUnauthenticated: (error: unknown) => boolean };

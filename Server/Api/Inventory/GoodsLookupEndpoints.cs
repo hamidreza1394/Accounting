@@ -14,7 +14,7 @@ public static partial class StorageCenterEndpoints
 	private const string GoodsLookupEntity = "InventoryGoodsLookup";
 	private const int MaxGoodsLookups = 2000;
 
-	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker"];
+	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker", "control-factor"];
 
 	private static readonly IReadOnlyDictionary<InventoryGoodsLookupKind, string[]> DefaultLookups =
 		new Dictionary<InventoryGoodsLookupKind, string[]>

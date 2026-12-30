@@ -49,7 +49,17 @@ const linkKeys = ['groupId', 'unitId', 'natureId', 'valueClassId', 'taxId', 'tax
 
 /** What the user edits. An unset link or measure is an empty text. */
 export type GoodsDraft = Record<(typeof textKeys)[number] | (typeof linkKeys)[number] | (typeof measures)[number][0], string> &
-  Record<GoodsSwitch, boolean> & { variants: Variants };
+  Record<GoodsSwitch, boolean> & { variants: Variants; stock: Stock };
+/** Numbers are kept as typed text until they are sent. */
+export const unitNumbers = ['factor', 'tolerance', 'weight', 'length', 'width', 'height'] as const;
+export type SubUnit = { unitId: string; isDefault: boolean } & Record<(typeof unitNumbers)[number], string>;
+export type StockWarehouse = { warehouseId: string; status: number };
+export type StockFactor = { factorId: string; priority: string; affectsPrice: boolean; inStocktaking: boolean; optionalInDraft: boolean };
+/** Rules and level are the server's numbers: 0 allow, 1 warn, 2 block; 0 company, 1 warehouse, 2 warehouse and combination. */
+export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum: number; expired: number; level: number; checkBackdated: boolean };
+export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null };
+export const defaultPolicy: StockPolicy = { negative: 2, belowMinimum: 1, aboveMaximum: 1, expired: 2, level: 1, checkBackdated: true };
+export type WarehouseOption = Option & { center: string };
 /** `status` is the server's number: 0 active, 1 suspended, 2 inactive. A combination not listed is active with the item's unit. */
 export type Combination = { values: string[]; status: number; unitId: string | null };
 export type Variants = { attributes: { attributeId: string; values: string[] }[]; combinations: Combination[] };
@@ -76,6 +86,7 @@ export type GoodsData = {
   units: Option[];
   taxIds: Option[];
   attributes: AttributeOption[];
+  warehouses: WarehouseOption[];
 };
 export type GoodsGroup = {
   id: string;
@@ -97,7 +108,7 @@ export type GroupData = {
   layers: GoodsLayer[];
   groups: GoodsGroup[];
 };
-export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker';
+export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor';
 export type Lookup = Option & { kind: LookupKind; rowVersion: string };
 
 type Json = Record<string, unknown>;
@@ -147,6 +158,41 @@ function parseVariants(value: unknown): Variants {
   };
 }
 
+function parseStock(value: unknown): Stock {
+  const body = record(value);
+  const policy = body['policy'] === null ? null : record(body['policy']);
+  return {
+    units: list(body['units']).map((entry) => {
+      const unit = record(entry);
+      const row = { unitId: text(unit['unitId']), isDefault: flag(unit['isDefault']) } as SubUnit;
+      for (const key of unitNumbers) row[key] = measure(unit[key]);
+      return row;
+    }),
+    warehouses: list(body['warehouses']).map((entry) => {
+      const row = record(entry);
+      return { warehouseId: text(row['warehouseId']), status: count(row['status']) };
+    }),
+    factors: list(body['factors']).map((entry) => {
+      const row = record(entry);
+      return {
+        factorId: text(row['factorId']),
+        priority: String(count(row['priority'])),
+        affectsPrice: flag(row['affectsPrice']),
+        inStocktaking: flag(row['inStocktaking']),
+        optionalInDraft: flag(row['optionalInDraft']),
+      };
+    }),
+    policy: policy && {
+      negative: count(policy['negative']),
+      belowMinimum: count(policy['belowMinimum']),
+      aboveMaximum: count(policy['aboveMaximum']),
+      expired: count(policy['expired']),
+      level: count(policy['level']),
+      checkBackdated: flag(policy['checkBackdated']),
+    },
+  };
+}
+
 const parseAttribute = (value: unknown): AttributeOption => {
   const option = record(value);
   return {
@@ -176,6 +222,7 @@ function parseGoods(value: unknown): Goods {
   return {
     ...draft,
     variants: parseVariants(item['variants']),
+    stock: parseStock(item['stock']),
     id: text(item['id']),
     code: text(item['code']),
     status: parseStatus(item['status']),
@@ -202,6 +249,7 @@ function parseData(value: unknown): GoodsData {
     units: list(body['units']).map(parseOption),
     taxIds: list(body['taxIds']).map(parseOption),
     attributes: list(body['attributes']).map(parseAttribute),
+    warehouses: list(body['warehouses']).map((entry) => ({ ...parseOption(entry), center: text(record(entry)['center']) })),
   };
 }
 
@@ -237,7 +285,7 @@ function parseLookups(value: unknown): Lookup[] {
   return list(record(value)['items']).map((entry) => {
     const item = record(entry);
     const kind = text(item['kind']);
-    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker') throw new ContractError();
+    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor') throw new ContractError();
     return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']) };
   });
 }
@@ -253,6 +301,29 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
+function stockBody({ units, warehouses, factors, policy }: Stock) {
+  return {
+    units: units.map((row) => ({
+      ...row,
+      ...Object.fromEntries(unitNumbers.map((key) => [key, numberOrNull(row[key])])),
+      factor: numberOrNull(row.factor) ?? 0,
+    })),
+    warehouses,
+    factors: factors.map((row) => ({ ...row, priority: numberOrNull(row.priority) ?? 0 })),
+    policy,
+  };
+}
+
+/** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
+export function stockProblem({ units, warehouses, factors }: Stock): string | null {
+  if (units.some((row) => !row.unitId) || warehouses.some((row) => !row.warehouseId) || factors.some((row) => !row.factorId))
+    return 'ردیف‌های ناقصِ واحد، انبار یا عامل را کامل یا حذف کنید.';
+  const typed = [...units.flatMap((row) => unitNumbers.map((key) => row[key])), ...factors.map((row) => row.priority)];
+  if (typed.some((value) => value.trim() !== '' && !Number.isFinite(Number(latinNumber(value))))) return 'در واحدها و عامل‌ها فقط عدد بنویسید.';
+  if (factors.some((row) => !Number.isInteger(Number(latinNumber(row.priority))))) return 'اولویت عامل عدد صحیح است.';
+  return null;
+}
+
 /** `id` null creates the item under `createId`, so a repeated create cannot make a second one. */
 export async function saveGoods(id: string | null, periodId: string, rowVersion: string | null, draft: GoodsDraft, createId: string): Promise<GoodsData> {
   const body: Json = { periodId, id: id ? null : createId, rowVersion };
@@ -261,6 +332,7 @@ export async function saveGoods(id: string | null, periodId: string, rowVersion:
   for (const [key] of measures) body[key] = numberOrNull(draft[key]);
   for (const [key] of [...goodsTypes, ...goodsFlags]) body[key] = draft[key];
   body['variants'] = draft.variants;
+  body['stock'] = stockBody(draft.stock);
   return parseData(await (await sendJson(id ? 'PUT' : 'POST', id ? one(path, id) : path, body)).json());
 }
 

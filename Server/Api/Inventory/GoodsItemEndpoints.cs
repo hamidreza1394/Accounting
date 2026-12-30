@@ -203,13 +203,15 @@ public static partial class StorageCenterEndpoints
 				x.IsNonStock, x.HasSerialNumbers, x.HasExpiryDate, x.ReservesByFactor, x.HoldsOnReceipt, x.HoldsOnIssue,
 				x.TechnicalSpec, x.MakerId, x.OtherSpec, x.Length, x.Width, x.Height, x.Weight, x.Extra1, x.Extra2,
 				x.Description, GoodsStatusNames[(int)x.Status], x.StatusReason, x.UpdatedAtUtc,
-				Convert.ToBase64String(x.RowVersion), InventoryGoodsVariants.Parse(x.Variants)))
+				Convert.ToBase64String(x.RowVersion), InventoryGoodsVariants.Parse(x.Variants),
+				InventoryGoodsStock.Parse(x.Stock)))
 				.OrderBy(x => x.Code, StringComparer.Ordinal).ToList(),
 			units.Select(x => new GoodsOption(
 				x.UnitOfMeasureId, x.Name, x.Status == UnitOfMeasureStatus.Active)).ToList(),
 			taxes.Select(x => new GoodsOption(
 				x.Id, $"{x.Code} - {x.Title}", x.Status == InventoryTaxIdStatus.Active)).ToList(),
-			await GoodsAttributesAsync(database, scope, cancellationToken));
+			await GoodsAttributesAsync(database, scope, cancellationToken),
+			await GoodsWarehousesAsync(database, scope, cancellationToken));
 	}
 
 	private static async Task<IResult> GoodsListAsync(
@@ -459,6 +461,12 @@ public static partial class StorageCenterEndpoints
 			return broken;
 		}
 
+		// The main unit may have changed, so what is already stored is checked against it too.
+		if (await ApplyStockAsync(database, scope, item, request.Stock, cancellationToken) is { } unfit)
+		{
+			return unfit;
+		}
+
 		return await NumberGoodsAsync(database, scope, settings, item, request.Serial, isNew || before.Group != groupId,
 			cancellationToken);
 	}
@@ -535,6 +543,13 @@ public static partial class StorageCenterEndpoints
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId).ToListAsync(cancellationToken);
 		string UnitName(Guid id) => allUnits.FirstOrDefault(u => u.UnitOfMeasureId == id)?.Name ?? string.Empty;
 
+		var warehouses = (await GoodsWarehousesAsync(database, scope, cancellationToken)).ToDictionary(x => x.Id, x => x.Title);
+		var factorTitles = attributes.ToDictionary(x => x.Id, x => x.Title);
+		foreach (var (id, title) in lookups)
+		{
+			factorTitles[id] = title;
+		}
+
 		(string Label, Func<InventoryGoodsItem, string> Read)[] fields =
 		[
 			("طبقه کالا", x => groups.GetValueOrDefault(x.GroupKey, string.Empty)),
@@ -573,6 +588,10 @@ public static partial class StorageCenterEndpoints
 			("توضیحات", x => x.Description),
 			("ویژگی‌ها", x => VariantsText(InventoryGoodsVariants.Parse(x.Variants), attributes)),
 			("وضعیت و واحد ترکیب‌ها", x => CombinationsText(InventoryGoodsVariants.Parse(x.Variants), attributes, UnitName)),
+			("واحدهای فرعی", x => SubUnitsText(InventoryGoodsStock.Parse(x.Stock), UnitName)),
+			("انبارهای کالا", x => GoodsWarehousesText(InventoryGoodsStock.Parse(x.Stock), warehouses)),
+			("عامل‌های کنترل موجودی", x => FactorsText(InventoryGoodsStock.Parse(x.Stock), factorTitles)),
+			("سیاست کنترل موجودی", x => PolicyText(InventoryGoodsStock.Parse(x.Stock).Policy)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.
@@ -809,7 +828,9 @@ public sealed record SaveGoodsRequest(
 	bool HoldsOnIssue, string? TechnicalSpec, Guid? MakerId, string? OtherSpec, decimal? Length, decimal? Width,
 	decimal? Height, decimal? Weight, string? Extra1, string? Extra2, string? Description,
 	// Null leaves the attributes and combinations of the item as they are.
-	InventoryGoodsVariants? Variants = null);
+	InventoryGoodsVariants? Variants = null,
+	// Null leaves the units, warehouses, factors and policy as they are.
+	InventoryGoodsStock? Stock = null);
 
 public sealed record GoodsStatusRequest(Guid PeriodId, string? RowVersion, string? Status, string? Reason);
 
@@ -820,12 +841,14 @@ public sealed record GoodsRow(
 	bool IsNonStock, bool HasSerialNumbers, bool HasExpiryDate, bool ReservesByFactor, bool HoldsOnReceipt,
 	bool HoldsOnIssue, string TechnicalSpec, Guid? MakerId, string OtherSpec, decimal? Length, decimal? Width,
 	decimal? Height, decimal? Weight, string Extra1, string Extra2, string Description, string Status,
-	string StatusReason, DateTime UpdatedAtUtc, string RowVersion, InventoryGoodsVariants Variants);
+	string StatusReason, DateTime UpdatedAtUtc, string RowVersion, InventoryGoodsVariants Variants,
+	InventoryGoodsStock Stock);
 
 public sealed record GoodsListResponse(
 	Guid PeriodId, bool AllowsWrites, bool SettingsSaved, bool SerialEnabled, bool ManualCodeAllowed,
 	IReadOnlyList<GoodsRow> Items, IReadOnlyList<GoodsOption> Units, IReadOnlyList<GoodsOption> TaxIds,
-	IReadOnlyList<GoodsAttributeOption> Attributes);
+	IReadOnlyList<GoodsAttributeOption> Attributes, IReadOnlyList<GoodsWarehouseOption> Warehouses);
+public sealed record GoodsWarehouseOption(Guid Id, string Title, bool IsActive, string Center);
 
 /// <summary>An attribute of the period's coding settings; every id here is the stable key.</summary>
 public sealed record GoodsAttributeOption(Guid Id, string Title, IReadOnlyList<GoodsValueOption> Values);

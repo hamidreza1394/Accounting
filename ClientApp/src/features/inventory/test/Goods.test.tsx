@@ -18,7 +18,8 @@ const groups = {
 const item = {
   ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
   valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
-  status: 'active', statusReason: '', variants: { attributes: [], combinations: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+  status: 'active', statusReason: '', variants: { attributes: [], combinations: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
@@ -26,7 +27,7 @@ const data = {
     { id: 'w', parentId: null, code: '01', title: 'سفید', isActive: true, isGroup: false },
     { id: 'b', parentId: null, code: '02', title: 'مشکی', isActive: true, isGroup: false },
   ] }],
-  units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [],
+  units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [], warehouses: [{ id: 'w1', title: '10 - انبار مرکزی', isActive: true, center: 'مرکز تهران' }],
 };
 const lookups = { items: [{ id: 'n1', kind: 'nature', title: 'کالای تجاری', isActive: true, rowVersion: '' }] };
 const reads = {
@@ -161,5 +162,49 @@ describe('goods attributes', () => {
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3);
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await waitFor(() => expect(sent).toMatchObject({ variants: { attributes: [{ attributeId: 'a1', values: ['w', 'b'] }], combinations: [] } }));
+  });
+});
+
+describe('goods stock details', () => {
+  const saving = (keep: (body: Record<string, unknown>) => void) => ({
+    ...reads,
+    'PUT /api/v1/inventory/goods/i1': ({ body }: { body?: unknown }) => {
+      keep(body as Record<string, unknown>);
+      return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
+    },
+  });
+
+  it('sends a warehouse, the changed policy and the factor of a chosen attribute', async () => {
+    let sent: Record<string, unknown> | undefined;
+    stubApi(saving((body) => (sent = body)));
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'ویژگی کالا' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ رنگ' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'انبار' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ ردیف انبار کالا' }));
+    await userEvent.click(screen.getByRole('button', { name: 'فهرست انبار ۱' }));
+    await userEvent.click(screen.getByRole('option', { name: /انبار مرکزی/ }));
+    expect(screen.getByText('مرکز تهران')).toBeTruthy();
+    await userEvent.click(within(screen.getByRole('group', { name: 'موجودی منفی' })).getByRole('button', { name: 'هشدار' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent).toMatchObject({
+      stock: {
+        warehouses: [{ warehouseId: 'w1', status: 0 }],
+        factors: [{ factorId: 'a1', priority: 1 }],
+        policy: { negative: 1, expired: 2, level: 1 },
+      },
+    }));
+  });
+
+  it('keeps an unfinished row from being sent', async () => {
+    const calls = stubApi(reads);
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'واحدهای فرعی' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ ردیف واحد فرعی' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('ناقص');
+    expect(calls.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   });
 });

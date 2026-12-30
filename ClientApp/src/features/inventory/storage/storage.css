@@ -268,7 +268,7 @@
 .sc .rc-pop { top: calc(100% + 4px); inset-inline: 0; }
 .sc .rc-list { max-height: 260px; overflow: auto; }
 .sc .rc-list .mi[data-active] { background: #e8f4f5; }
-.sc .rc-foot { display: flex; gap: 6px; border-top: 1px solid var(--sc-line); margin-top: 5px; padding-top: 6px; }
+.sc .rc-foot { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--sc-line); margin-top: 5px; padding-top: 6px; }
 .sc .open-pop { top: calc(100% - 4px); inset-inline-start: 12px; width: min(500px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; }
 .sc .open-list { max-height: 320px; overflow: auto; }
 .sc .mi.open-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 80px; border-radius: 0; border-bottom: 1px solid var(--sc-soft); }
@@ -391,6 +391,7 @@
 /* Combinations of a goods item: a table that becomes one card per row on a narrow screen. */
 .sc .variants { width: 100%; border-collapse: collapse; }
 .sc .variants th, .sc .variants td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+.sc .variants td:has(.rc) { min-width: 180px; }
 @media (max-width: 720px) {
   .sc .variants thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .sc .variants, .sc .variants tbody, .sc .variants caption { display: block; }
@@ -400,5 +401,5 @@
 }
 @media (max-width: 720px) {
   /* A combobox gets the whole width under its label, so its value stays readable. */
-  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 }

@@ -31,6 +31,7 @@ import {
   measures,
   reserveLevels,
   saveGoods,
+  stockProblem,
   valuations,
   type Goods,
   type GoodsData,
@@ -39,9 +40,11 @@ import {
   type GroupData,
   type Lookup,
   type LookupKind,
+  type Stock,
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { LinkCombo, type ComboItem } from './LinkCombo';
+import { ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { VariantsSection } from './variants';
 import '../storage/storage.css';
 
@@ -57,8 +60,8 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'tax' | 'audit';
-type SubTab = 'tech' | 'attrs' | 'desc';
+type TabId = 'main' | 'stock' | 'tax' | 'audit';
+type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -72,6 +75,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -231,6 +235,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
     setDraft((current) => consistent({ ...current, ...patch }));
   };
 
+  const changeStock = (patch: Partial<Stock>) => change({ stock: { ...draft.stock, ...patch } });
+
   const chain = draft.groupId ? groupChain(groups.groups, draft.groupId) : [];
   const group = chain[chain.length - 1];
   const hasChildren = !!group && groups.groups.some((entry) => entry.parentId === group.id);
@@ -273,6 +279,11 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           setErrors([`این موارد را کامل کنید: ${missing.join('، ')}.`]);
           return;
         }
+      }
+      const problem = changed ? stockProblem(draft.stock) : null;
+      if (problem) {
+        setErrors([problem]);
+        return;
       }
       if (status.value !== 'active' && !status.reason.trim()) {
         setTab('main');
@@ -481,8 +492,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
-        <div className={sub === 'attrs' ? 'hidden' : 'fgrid'}>
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
               {measures.map(([key, label]) =>
@@ -494,7 +505,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               {input('technicalSpec', 'مشخصه فنی', 500)}
               {field('سازنده', lookupCombo('maker', 'makerId'))}
             </>
-          ) : sub === 'attrs' ? null : (
+          ) : sub !== 'desc' ? null : (
             <>
               {input('otherSpec', 'سایر مشخصات', 500)}
               {input('extra1', 'اختیاری ۱', 200)}
@@ -506,9 +517,23 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
         {sub === 'attrs' ? (
           <div className="p-3">
-            <VariantsSection attributes={data.attributes} value={draft.variants} onChange={(variants) => change({ variants })} readOnly={readOnly}
+            <VariantsSection attributes={data.attributes} value={draft.variants} readOnly={readOnly}
+              onChange={(variants) => change({ variants, stock: { ...draft.stock, factors: linkFactors(draft.stock.factors, draft.variants, variants) } })}
               code={code} separator={groups.separator} units={data.units} unitId={draft.unitId}
               onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
+          </div>
+        ) : null}
+        {sub === 'units' ? (
+          <div className="p-3">
+            <SubUnits rows={draft.stock.units} onChange={(units) => changeStock({ units })} readOnly={readOnly} units={data.units} mainUnitId={draft.unitId}
+              onNewUnit={() => openInNewTab('/inventory/units/new')} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'factors' ? (
+          <div className="p-3">
+            <ControlFactors rows={draft.stock.factors} onChange={(factors) => changeStock({ factors })} readOnly={readOnly}
+              items={[...lookupItems('control-factor'), ...data.attributes.filter((option) => draft.variants.attributes.some((entry) => entry.attributeId === option.id))]}
+              onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'control-factor', id: null }) : undefined} onReload={() => refresh(false)} />
           </div>
         ) : null}
       </section>
@@ -571,13 +596,22 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
         <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} className="px-[22px] py-[18px]">
           {tab === 'audit' ? (
             <AuditTab history={history} />
+          ) : tab === 'stock' ? (
+            <div className="flex flex-col gap-3">
+              <GoodsWarehouses rows={draft.stock.warehouses} onChange={(warehouses) => changeStock({ warehouses })} readOnly={readOnly}
+                warehouses={data.warehouses} onOpen={(id) => openInNewTab(id ? `/inventory/warehouses/${id}` : '/inventory/warehouses/new')} onReload={() => refresh(false)} />
+              {draft.kind === 'service' || draft.isNonStock ? null : (
+                <PolicySection policy={draft.stock.policy} onChange={(policy) => changeStock({ policy })} readOnly={readOnly}
+                  expiry={draft.hasExpiryDate} hasCombinations={draft.variants.attributes.some((entry) => entry.values.length > 0)} />
+              )}
+            </div>
           ) : tab === 'tax' ? (
             <div className="fgrid">
               {field('شناسه مالیاتی', (
@@ -619,8 +653,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           onClose={() => setDialog(null)}
           onSaved={(next, id) => {
             setLoaded({ ...loaded, lookups: next });
-            const key = ({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of];
-            if (dialog.id === null) change({ [key]: id });
+            if (dialog.id === null) {
+              if (dialog.of === 'control-factor') changeStock({ factors: [...draft.stock.factors, newFactor(draft.stock.factors, id)] });
+              else change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
+            }
             setDialog(null);
           }}
         />

@@ -6229,3 +6229,8 @@ origin/main
 
 - ستون `Variants` و Migration `AddInventoryGoodsVariants`، اعتبارسنجی سرور، منع حذف مقدار به‌کاررفته، زبانهٔ «ویژگی کالا» در فرم.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-variants.md`.
+
+## 2026-12-30 — طرح کالا: موجودی کالا (مرحلهٔ ۷، D-185)
+
+- ستون `Stock` و Migration `AddInventoryGoodsStock`، واحدهای فرعی، انبارهای کالا، عوامل کنترلی و سیاست کنترل موجودی در سرور و فرم.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-stock.md`.

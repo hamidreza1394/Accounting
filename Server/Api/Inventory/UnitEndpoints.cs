@@ -915,7 +915,9 @@ public static partial class StorageCenterEndpoints
 		}
 
 		if (await (await CurrentGoodsItemsAsync(database, scope, cancellationToken))
-			.AnyAsync(x => x.UnitId == unitId, cancellationToken))
+			// Further units and the units of combinations are written inside these two columns.
+			.AnyAsync(x => x.UnitId == unitId || x.Stock.Contains(unitId.ToString()) || x.Variants.Contains(unitId.ToString()),
+				cancellationToken))
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_unit_in_use",
 				"واحد سنجش در کالا به‌کار رفته و حذف نمی‌شود.");

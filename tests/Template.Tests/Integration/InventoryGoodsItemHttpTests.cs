@@ -32,6 +32,8 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         StorageCenterEndpoints.UnitDeletePermission, StorageCenterEndpoints.TaxIdViewPermission,
         StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdDeletePermission,
         StorageCenterEndpoints.AttributeViewPermission, StorageCenterEndpoints.AttributeDeletePermission,
+        StorageCenterEndpoints.WarehouseViewPermission, StorageCenterEndpoints.WarehouseCreatePermission,
+        StorageCenterEndpoints.WarehouseDeletePermission,
     ];
 
     private readonly ModuleProbeApplicationFactory factory;
@@ -275,6 +277,70 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
             settings = without,
         }), HttpStatusCode.Conflict, "inventory_attribute_locked");
     }
+
+    [Fact]
+    public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var box = await AddUnitAsync(client, data.Setup, "جعبه");
+        const string warehouses = "/api/v1/inventory/warehouses";
+        await ReadAsync(await PostAsync(client, warehouses, new { periodId = data.Setup.PeriodId, name = "انبار مرکزی" }));
+        var warehouse = (await GoodsAsync(client)).GetProperty("warehouses")[0].GetProperty("id").GetGuid();
+        var factor = (await ReadAsync(await PostAsync(client, LookupRoute, new
+        {
+            periodId = data.Setup.PeriodId, id = Guid.NewGuid(), rowVersion = "", kind = "control-factor", title = "سری ساخت", isActive = true,
+        }))).GetProperty("items").EnumerateArray().Single(x => x.GetProperty("kind").GetString() == "control-factor")
+            .GetProperty("id").GetGuid();
+
+        JsonObject Stock(object units, object? policy = null) => JsonSerializer.SerializeToNode(new
+        {
+            units,
+            warehouses = new[] { new { warehouseId = warehouse, status = 0 } },
+            factors = new[] { new { factorId = factor, priority = 1, affectsPrice = true, inStocktaking = false, optionalInDraft = false } },
+            policy,
+        })!.AsObject();
+        object Unit(Guid unit, decimal ratio) => new { unitId = unit, factor = ratio, weight = 1.5m, isDefault = true };
+
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        // The main unit is not its own further unit, and a ratio is more than zero.
+        item["stock"] = Stock(new[] { Unit(data.Unit, 12) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(new[] { Unit(box, 0) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(new[] { Unit(Guid.NewGuid(), 12) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+
+        item["stock"] = Stock(new[] { Unit(box, 12) },
+            new { negative = 1, belowMinimum = 1, aboveMaximum = 1, expired = 2, level = 1, checkBackdated = true });
+        var list = await CreateAsync(client, item);
+        var stored = One(list, id).GetProperty("stock");
+        Assert.Equal(12, stored.GetProperty("units")[0].GetProperty("factor").GetDecimal());
+        Assert.Equal(warehouse, stored.GetProperty("warehouses")[0].GetProperty("warehouseId").GetGuid());
+        Assert.Equal(1, stored.GetProperty("policy").GetProperty("negative").GetInt32());
+
+        // A save that says nothing about stock keeps it.
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}",
+            Item(data, "کیف نو", rowVersion: RowVersion(list, id))));
+        Assert.Equal(1, One(list, id).GetProperty("stock").GetProperty("units").GetArrayLength());
+
+        var history = (await ReadAsync(await client.GetAsync($"{GoodsRoute}/{id}/history", Token))).ToString();
+        Assert.Contains("واحدهای فرعی", history);
+
+        var units = await ReadAsync(await client.GetAsync("/api/v1/inventory/units", Token));
+        await RefusedAsync(await PostAsync(client, $"/api/v1/inventory/units/{box}/delete",
+            new { periodId = data.Setup.PeriodId, rowVersion = VersionOf(units, box) }),
+            HttpStatusCode.Conflict, "inventory_unit_in_use");
+        var warehouseList = await ReadAsync(await client.GetAsync(warehouses, Token));
+        await RefusedAsync(await PostAsync(client, $"{warehouses}/{warehouse}/delete",
+            new { periodId = data.Setup.PeriodId, rowVersion = VersionOf(warehouseList, warehouse) }),
+            HttpStatusCode.Conflict, "storage_warehouse_in_use");
+    }
+
+    private static string VersionOf(JsonElement list, Guid id) => list.GetProperty("items").EnumerateArray()
+        .Single(x => x.GetProperty("id").GetGuid() == id).GetProperty("rowVersion").GetString()!;
 
     [Fact]
     public async Task GoodsAreNumberedInTheirGroup_AndTheGroupAndUnitAreThenInUse()
