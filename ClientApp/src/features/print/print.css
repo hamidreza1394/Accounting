@@ -120,7 +120,7 @@
 .sc .po-item.on { background: var(--sc-tint); color: var(--sc-teal); font-weight: 700; }
 .sc .po-item b { color: var(--sc-warn); }
 .sc .po-link { border: 0; background: none; color: var(--sc-teal); font-weight: 700; text-align: start; padding: 10px 14px; }
-.sc .po-preview { flex: 1; min-width: 0; background: #eef2f6; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+.sc .po-preview { flex: 1; min-width: 0; background: var(--sc-soft); border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
 .sc .po-view { flex: 1; min-height: 0; width: 100%; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; direction: ltr; }
 .sc .po-view p { direction: rtl; }
 .sc .po-tools { display: flex; align-items: center; gap: 6px; }

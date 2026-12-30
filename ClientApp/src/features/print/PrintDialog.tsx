@@ -7,6 +7,7 @@ import { formatDate } from '@/lib/format';
 import { useNavigate } from '@/lib/router';
 import { fa } from '../inventory/storage/formModel';
 import { buildFile, download, outFileName, outFormats, outTable, type OutFormat } from './exporters';
+import { printText } from './text';
 import { PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import { PrintSheets } from './PrintSheets';
 import { loadSharedPrintStore, PrintContextChangedError, pageSize, printLines, printPages, requestPrint, type PrintCells, type PrintProfile, type PrintStore } from './printModel';
@@ -49,6 +50,8 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const [printing, setPrinting] = useState(false);
   const [busy, setBusy] = useState<OutFormat | null>(null);
   const [notice, setNotice] = useState('');
+  // A failed first read (or card) can be repeated without closing the dialog.
+  const [attempt, setAttempt] = useState(0);
   const dialog = useRef<HTMLDivElement>(null);
   const companyId = givenCompany ?? session?.context.company.id ?? '';
   const storageKey = given ?? `${browserKeys[profile.kind]}:${companyId}`;
@@ -60,7 +63,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
 
   const fail = (reason: unknown, show = setError) => {
     if (reason instanceof UnauthenticatedError && session?.onUnauthenticated(reason)) return;
-    show(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? 'دریافت اطلاعات چاپ انجام نشد.'));
+    show(reason instanceof PrintContextChangedError ? reason.message : (profile.errors(reason, false)[0] ?? printText.loadFailed));
   };
 
   useEffect(() => {
@@ -80,9 +83,9 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
         if (!controller.signal.aborted) fail(reason);
       });
     return () => controller.abort();
-    // Loaded once per opening; the callbacks of a render must not reload it.
+    // Loaded per opening and per explicit retry; the callbacks of a render must not reload it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey, profile, companyId]);
+  }, [storageKey, profile, companyId, attempt]);
 
   const layout = store ? (store.layouts.find((l) => l.id === (current ?? layoutId ?? store.defaultId)) ?? store.layouts[0]!) : null;
   const scope = scopes.find((s) => s.id === scopeId) ?? scopes[0]!;
@@ -102,13 +105,16 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
       (reason: unknown) => !controller.signal.aborted && fail(reason, setCardError),
     );
     return () => controller.abort();
-  }, [isCard, recordId, records, profile]);
+  }, [isCard, recordId, records, profile, attempt]);
 
   useEffect(() => {
+    // The dialog is (re)created when its tab becomes active again, so focus follows `tabActive`, not
+    // only the first mount; on the way out the opener takes its focus back.
+    if (!tabActive) return;
     const opener = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
     return () => opener?.focus?.();
-  }, []);
+  }, [tabActive]);
   useEffect(() => {
     // Switching modes replaces every control of the dialog: focus returns to its container instead of
     // falling to the body when the button that opened the new mode unmounts.
@@ -163,9 +169,9 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     try {
       const table = outTable(profile, layout!.doc, cells, cardData, context);
       download(outFileName(table.title, format), await buildFile(format, table));
-      setNotice('فایل آماده شد.');
+      setNotice(printText.fileReady);
     } catch {
-      setNotice('ساخت فایل انجام نشد؛ دوباره تلاش کنید.');
+      setNotice(printText.fileFailed);
     } finally {
       setBusy(null);
     }
@@ -197,19 +203,19 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
   const drawn = mode === 'pick' ? 0.5 * zoom : zoom;
   const zoomTools = (
     <>
-      <button type="button" className="tb" aria-label="کوچک‌نمایی" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+      <button type="button" className="tb" aria-label={printText.zoomOut} disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
         −
       </button>
-      <button type="button" className="tb zoom" aria-label="اندازهٔ صفحه" onClick={() => setZoom(1)}>
+      <button type="button" className="tb zoom" aria-label={printText.zoomSize} onClick={() => setZoom(1)}>
         {fa(Math.round(drawn * 100))}٪
       </button>
-      <button type="button" className="tb" aria-label="بزرگ‌نمایی" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+      <button type="button" className="tb" aria-label={printText.zoomIn} disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
         +
       </button>
     </>
   );
   const picker = (
-    <select className="in" aria-label="محدوده" value={scope.id} onChange={(event) => { setScopeId(event.target.value); setPage(1); }}>
+    <select className="in" aria-label={printText.scope} value={scope.id} onChange={(event) => { setScopeId(event.target.value); setPage(1); }}>
       {scopes.map((s) => (
         <option key={s.id} value={s.id}>
           {s.label}
@@ -218,71 +224,81 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
     </select>
   );
   const problem = error ?? (isCard ? cardError : null);
+  const retry = () => {
+    setError(null);
+    setCardError(null);
+    setAttempt((n) => n + 1);
+  };
   const status = problem ? (
-    <p role="alert">{problem}</p>
+    <>
+      <p role="alert">{problem}</p>
+      <button type="button" className="po-link" onClick={retry}>
+        {printText.retry}
+      </button>
+    </>
   ) : empty ? (
-    <p role="status">موردی برای چاپ وجود ندارد.</p>
+    <p role="status">{printText.nothingToPrint}</p>
   ) : !ready ? (
-    <p role="status">در حال آماده‌سازی چاپ…</p>
+    <p role="status">{printText.preparing}</p>
   ) : null;
 
   return createPortal(
     tabActive ? (
       <div className="sc po">
-      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={mode === 'pick' ? 'چاپ' : 'چاپ و خروجی'} className={mode === 'pick' ? 'po-pick' : 'po-out'}>
+      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" data-tab-dialog={paneKey ?? undefined} aria-label={mode === 'pick' ? printText.pickTitle : printText.outTitle} className={mode === 'pick' ? 'po-pick' : 'po-out'}>
         {mode === 'pick' ? (
           <>
             <header className="po-head">
-              <h2>چاپ</h2>
-              <button type="button" className="tb" aria-label="بستن" onClick={onClose}>
+              <h2>{printText.pickTitle}</h2>
+              <button type="button" className="tb" aria-label={printText.close} onClick={onClose}>
                 ✕
               </button>
             </header>
             <div className="po-body">
-              <nav className="po-list" aria-label="قالب‌های چاپ">
+              <nav className="po-list" aria-label={printText.layouts}>
                 <ul>
                   {store?.layouts.map((l) => (
                     <li key={l.id}>
                       <button type="button" className={l.id === layout?.id ? 'po-item on' : 'po-item'} aria-pressed={l.id === layout?.id} onClick={() => { setCurrent(l.id); setPage(1); }}>
                         <span>{l.name}</span>
-                        {l.id === store.defaultId ? <b aria-label="پیش‌فرض">★</b> : null}
+                        {l.id === store.defaultId ? <b aria-label={printText.defaultStar}>★</b> : null}
                       </button>
                     </li>
                   ))}
                 </ul>
                 <button type="button" className="po-link" disabled={!store} onClick={() => toDesigner('new')}>
-                  + چاپ جدید
+                  {printText.newPrint}
                 </button>
               </nav>
-              <section className="po-preview" aria-label="پیش‌نمایش">
+              <section className="po-preview" aria-label={printText.preview}>
                 <div className="po-view">{status ?? scaled(shown - 1, drawn)}</div>
                 <div className="po-tools">
                   {zoomTools}
                   {sheets.length > 1 ? (
                     <>
-                      <button type="button" className="tb" aria-label="صفحهٔ قبل" disabled={shown <= 1} onClick={() => setPage(shown - 1)}>
+                      <button type="button" className="tb" aria-label={printText.previousPage} disabled={shown <= 1} onClick={() => setPage(shown - 1)}>
                         ›
                       </button>
-                      <button type="button" className="tb" aria-label="صفحهٔ بعد" disabled={shown >= sheets.length} onClick={() => setPage(shown + 1)}>
+                      <button type="button" className="tb" aria-label={printText.nextPage} disabled={shown >= sheets.length} onClick={() => setPage(shown + 1)}>
                         ‹
                       </button>
                     </>
                   ) : null}
-                  {usable ? <small>صفحهٔ {fa(shown)} از {fa(sheets.length)}</small> : null}
+                  {usable ? <small>{printText.pageOf(shown, sheets.length)}</small> : null}
                 </div>
               </section>
             </div>
             <footer className="po-foot">
               <button type="button" className="po-link" disabled={!store} onClick={() => toDesigner('copy')}>
-                کپی از این چاپ
+                {printText.copyThis}
               </button>
               {scopes.length > 1 ? picker : null}
               <span className="grow" />
               <button type="button" className="btn" disabled={!store} onClick={() => toDesigner()}>
-                طراحی
+                {printText.design}
               </button>
               <button type="button" className="btn pri" disabled={!usable} onClick={() => { setMode('out'); setNotice(''); }}>
-                چاپ و خروجی
+                {printText.outTitle}
               </button>
             </footer>
           </>
@@ -290,12 +306,12 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
           <>
             <header className="po-bar">
               <button type="button" className="btn exit" onClick={onClose}>
-                ✕ بستن و خروج
+                {printText.closeAndExit}
               </button>
               <button type="button" className="btn" onClick={() => setMode('pick')}>
-                بازگشت
+                {printText.back}
               </button>
-              <select className="in" aria-label="قالب چاپ" value={layout!.id} onChange={(event) => { setCurrent(event.target.value); setPage(1); }}>
+              <select className="in" aria-label={printText.layoutSelect} value={layout!.id} onChange={(event) => { setCurrent(event.target.value); setPage(1); }}>
                 {store!.layouts.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
@@ -305,10 +321,10 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
               <span className="grow" />
               {zoomTools}
               <button type="button" className="btn" onClick={() => toDesigner()}>
-                طراحی چاپ
+                {printText.designPrint}
               </button>
               <button type="button" className="btn pri" disabled={!usable || printing} onClick={() => setPrinting(true)}>
-                چاپ روی چاپگر
+                {printText.printToPrinter}
               </button>
             </header>
             <div className="po-bar po-formats">
@@ -324,7 +340,7 @@ export function PrintDialog({ profile, storageKey: given, companyId: givenCompan
               </label>
             </div>
             <p className="po-hint" role="status">
-              {notice || 'چاپگر، تعداد نسخه و دورو در پنجرهٔ چاپ مرورگر انتخاب می‌شود. برای PDF دقیقاً مطابق قالب، در همان پنجره «ذخیره به‌صورت PDF» را بزنید.'}
+              {notice || printText.formatsHint}
             </p>
             <div className="po-pages">{status ?? sheets.map((_, index) => scaled(index, zoom))}</div>
           </>

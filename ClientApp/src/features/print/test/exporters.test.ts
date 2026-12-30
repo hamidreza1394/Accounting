@@ -78,14 +78,33 @@ describe('signature position', () => {
   });
 
   it('ends the rows above a signature in the upper half of the page too', () => {
-    // Every sheet draws all the extras, so a mark the pagination would rather forget still holds the rows back.
+    // Every sheet draws all the extras — the header row first — so the data rows end one row earlier
+    // than the naive division suggests, and never under the mark.
     const doc = signAt({ ...standardDoc(centersPrint), total: false, summary: false }, 300);
     const at = placed(doc.extras[0]!, doc);
     const pages = printPages(printLines(rows(40), doc).lines, doc);
-    expect(pages.map((p) => p.length)).toEqual([6, 6, 6, 6, 6, 6, 4]);
+    expect(pages.map((p) => p.length)).toEqual([5, 5, 5, 5, 5, 5, 5, 5]);
     for (const sheet of pages) {
-      expect(startOf(doc) + sheet.length * (doc.rowH + 1)).toBeLessThanOrEqual(at.y);
+      expect(startOf(doc) + (sheet.length + 1) * (doc.rowH + 1)).toBeLessThanOrEqual(at.y);
     }
+  });
+
+  it('ends the rows above a stamp that sits inside the rows band', () => {
+    // A stamp the designer drops at y=500 used to let the last data row cross it (the header row was
+    // not subtracted from the budget).
+    const doc = { ...standardDoc(centersPrint), total: false, summary: false, extras: [{ ...standardDoc(centersPrint).extras[0]!, type: 'stamp' as const, y: 500 }] };
+    const at = placed(doc.extras[0]!, doc);
+    const pages = printPages(printLines(rows(40), doc).lines, doc);
+    for (const sheet of pages) {
+      expect(startOf(doc) + (sheet.length + 1) * (doc.rowH + 1)).toBeLessThanOrEqual(at.y);
+    }
+  });
+
+  it('warns no row-overlap for a card, which draws no table rows', () => {
+    const card = { ...standardDoc(centersPrint), kind: 'card' as const, sec: { basic: false, place: false, docks: false, links: false, notes: false } };
+    const doc = signAt({ ...card }, 125);
+    expect(doc.kind).toBe('card');
+    expect(placementProblems(doc)).toEqual([]);
   });
 
   it('keeps a QR square at its width inside the sheet', () => {

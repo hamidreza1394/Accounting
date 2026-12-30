@@ -447,7 +447,9 @@ export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLin
     .filter((e) => e.type === 'sign' || e.type === 'stamp')
     .map((e) => placed(e, doc))
     .filter((at) => at.y + at.h > start);
-  const above = marks.length ? Math.floor((Math.min(...marks.map((at) => at.y)) - start) / row) : whole;
+  // The header row is drawn before the data rows, so of the band under the lowest mark one row is the
+  // header's and only the rest belong to the data rows.
+  const above = marks.length ? Math.floor((Math.min(...marks.map((at) => at.y)) - start) / row) - 1 : whole;
   const perPage = Math.max(1, Math.min(whole, above));
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / perPage)) }, (_, i) => lines.slice(i * perPage, (i + 1) * perPage));
   // The total and the status summary sit under the last sheet's rows; they move on if those leave no room.
@@ -463,11 +465,15 @@ export function printPages(lines: readonly PrintLine[], doc: PrintDoc): PrintLin
  * sits inside the head, so such a position is reported instead of being silently printed over.
  */
 export function placementProblems(doc: PrintDoc): string[] {
+  // A card draws no table rows, so the row-overlap question does not arise for it.
+  if (doc.kind === 'card') return [];
   const start = rowsStart(doc);
   const row = Math.max(1, doc.rowH) + 1;
+  // The header row is drawn first: a mark whose top lies inside the header's band or the first data
+  // row's band is crossed on every sheet, whatever the page budget does with the rows after them.
   const crossed = doc.extras
     .filter((e) => e.type === 'sign' || e.type === 'stamp')
     .map((e) => placed(e, doc))
-    .some((at) => at.y + at.h > start && at.y < start + row);
+    .some((at) => at.y + at.h > start && at.y < start + row * 2);
   return crossed ? ['امضا یا مهر جای یک ردیف بالای خود را ندارد؛ ردیف‌ها روی آن می‌روند. آن را بالای جدول یا پایین‌تر از ردیف‌ها ببرید.'] : [];
 }

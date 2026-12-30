@@ -153,10 +153,28 @@ describe('PrintDialog', () => {
     expect(screen.queryByRole('dialog', { name: 'چاپ' })).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
-    // Back on its own tab the dialog is there again, with what had been chosen.
+    // Back on its own tab the dialog is there again, with what had been chosen, and the keyboard focus
+    // comes back inside the modal instead of staying on the pane heading behind it.
     await user.click(screen.getByRole('button', { name: 'بازگشت به چاپ' }));
-    expect(await screen.findByRole('dialog', { name: 'چاپ' })).toBeTruthy();
+    const restored = await screen.findByRole('dialog', { name: 'چاپ' });
+    expect(document.activeElement).toBe(restored);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('offers a retry after a failed load and recovers with it', async () => {
+    let healthy = false;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (!healthy) return new Response(null, { status: 500 });
+      return templateAnswer('company-1');
+    }));
+    render(<RouterProvider routes={[]}><PrintDialog profile={profile} companyId="company-1" scopes={[{ id: 'all', label: 'همهٔ فهرست', ids: null, recordId: null }]} onClose={vi.fn()} /></RouterProvider>);
+    const dialog = screen.getByRole('dialog', { name: 'چاپ' });
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: /قالب شرکت/ })).not.toBeInTheDocument();
+    healthy = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'تلاش دوباره' }));
+    expect(await within(dialog).findByRole('button', { name: /قالب شرکت/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
   });
 });

@@ -1,0 +1,33 @@
+import { fa } from '../inventory/storage/formModel';
+
+/** The wording of the shared print dialog, in one place until the app has a translation layer (UI-02). */
+export const printText = {
+  pickTitle: 'چاپ',
+  outTitle: 'چاپ و خروجی',
+  close: 'بستن',
+  closeAndExit: '✕ بستن و خروج',
+  layouts: 'قالب‌های چاپ',
+  defaultStar: 'پیش‌فرض',
+  newPrint: '+ چاپ جدید',
+  copyThis: 'کپی از این چاپ',
+  design: 'طراحی',
+  preview: 'پیش‌نمایش',
+  scope: 'محدوده',
+  zoomOut: 'کوچک‌نمایی',
+  zoomSize: 'اندازهٔ صفحه',
+  zoomIn: 'بزرگ‌نمایی',
+  previousPage: 'صفحهٔ قبل',
+  nextPage: 'صفحهٔ بعد',
+  pageOf: (page: number, count: number) => `صفحهٔ ${fa(page)} از ${fa(count)}`,
+  layoutSelect: 'قالب چاپ',
+  back: 'بازگشت',
+  designPrint: 'طراحی چاپ',
+  printToPrinter: 'چاپ روی چاپگر',
+  formatsHint: 'چاپگر، تعداد نسخه و دورو در پنجرهٔ چاپ مرورگر انتخاب می‌شود. برای PDF دقیقاً مطابق قالب، در همان پنجره «ذخیره به‌صورت PDF» را بزنید.',
+  fileReady: 'فایل آماده شد.',
+  fileFailed: 'ساخت فایل انجام نشد؛ دوباره تلاش کنید.',
+  nothingToPrint: 'موردی برای چاپ وجود ندارد.',
+  preparing: 'در حال آماده‌سازی چاپ…',
+  loadFailed: 'دریافت اطلاعات چاپ انجام نشد.',
+  retry: 'تلاش دوباره',
+};
