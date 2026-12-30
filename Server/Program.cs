@@ -297,7 +297,7 @@ if (!setupRequired)
     builder.Services.AddTradePersistence(connectionString!);
 
     // Replaced by the real item store when item definition is built (D-155).
-    builder.Services.AddScoped<Infrastructure.Inventory.IInventoryItemRegistry, Infrastructure.Inventory.NoInventoryItemRegistry>();
+    builder.Services.AddScoped<Infrastructure.Inventory.IInventoryItemRegistry, Infrastructure.Inventory.InventoryItemRegistry>();
     builder.Services.AddScoped<Infrastructure.Inventory.IStorageUsageRegistry, Infrastructure.Inventory.NoStorageUsageRegistry>();
 
     // The single server-side decision point for company access. It reads the

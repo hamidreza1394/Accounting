@@ -274,6 +274,8 @@ public static class FiscalPeriodAdministrationEndpoints
             database, tenant, period.CompanyId, period.Id, period.StartDate, userId, now, cancellationToken);
         await StorageCenterEndpoints.SnapshotGoodsGroupsAsync(
             database, tenant, period.CompanyId, period.Id, userId, now, cancellationToken);
+        await StorageCenterEndpoints.SnapshotGoodsItemsAsync(
+            database, tenant, period.CompanyId, period.Id, userId, now, cancellationToken);
     }
 
     private static async Task<(IResult? Failure, Actor? Actor)> AuthorizeAsync(

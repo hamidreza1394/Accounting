@@ -914,6 +914,13 @@ public static partial class StorageCenterEndpoints
 				"واحد سنجش دارای سابقه (یادداشت، گفتگو یا پیوست) است و حذف نمی‌شود.");
 		}
 
+		if (await (await CurrentGoodsItemsAsync(database, scope, cancellationToken))
+			.AnyAsync(x => x.UnitId == unitId, cancellationToken))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_unit_in_use",
+				"واحد سنجش در کالا به‌کار رفته و حذف نمی‌شود.");
+		}
+
 		AddHistory(database, httpContext, scope, UnitEntity, unit.Id, "UnitDeleted", timeProvider.GetUtcNow().UtcDateTime,
 			[new FieldChange("واحد سنجش", $"{Fa(unit.Code)} - {unit.Name}", string.Empty)]);
 		// Only this period forgets the unit; its name becomes free again.

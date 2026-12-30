@@ -416,7 +416,14 @@ public static partial class StorageCenterEndpoints
 			return Conflict();
 		}
 
-		// Goods that use an identifier will refer to it with a restricting foreign key, which keeps it from being deleted.
+		// An identifier belongs to the company, so an item of any period keeps it from being deleted.
+		if (await database.InventoryGoodsItems.AnyAsync(
+			x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.TaxId == taxId && !x.IsRemoved,
+			cancellationToken))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_tax_id_in_use", "این شناسه به کالا وصل است و حذف نمی‌شود.");
+		}
+
 		database.InventoryTaxIds.Remove(row);
 		AddHistory(database, httpContext, scope, TaxIdEntity, row.Id, "TaxIdDeleted", timeProvider.GetUtcNow().UtcDateTime,
 			[new FieldChange("شناسه", row.Code, string.Empty)]);

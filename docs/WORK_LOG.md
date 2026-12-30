@@ -6214,3 +6214,8 @@ origin/main
 
 - جدول دوره‌ای گروه‌ها، API، مجوزهای `inventory.goods.*`، محافظ دورهٔ مالی و قفل ساختار لایهٔ دارای گروه. صفحه‌ها ساخته نشده‌اند.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-groups.md`.
+
+## 2026-12-30 — طرح کالا: سرور کالا و فهرست‌های انتخابی (D-183)
+
+- جدول‌های `InventoryGoodsItems` و `InventoryGoodsLookups`، API، کدگذاری، وضعیت، سوابق، انتقال دوره‌ای و قفل ساختار کدینگ. صفحه‌ها ساخته نشده‌اند.
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods.md`.
