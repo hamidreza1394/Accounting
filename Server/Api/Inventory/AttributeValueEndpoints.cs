@@ -26,7 +26,9 @@ public static partial class StorageCenterEndpoints
 	{
 		var attributes = api.MapGroup("/inventory/attributes");
 		attributes.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
-		Read(attributes.MapGet("", AttributeListAsync), AttributeCreatePermission);
+		// Every write needs the list for its row version.
+		Read(attributes.MapGet("", AttributeListAsync), AttributeCreatePermission, AttributeEditPermission,
+			AttributeDeactivatePermission, AttributeDeletePermission);
 		Read(attributes.MapGet("/values/{valueId:guid}/history", AttributeHistoryAsync));
 		Write(attributes.MapPost("/values", CreateAttributeValueAsync), AttributeCreatePermission);
 		Write(attributes.MapPut("/values/{valueId:guid}", UpdateAttributeValueAsync), AttributeEditPermission);
