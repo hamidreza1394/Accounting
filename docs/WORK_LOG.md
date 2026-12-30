@@ -6205,3 +6205,5 @@ origin/main
 - تست Fake API ورودی SKU را نیز بررسی می‌کند و مقدار externalCode را مطابق پاسخ Fake (EXT-100) انتظار دارد.
 - پروژه Ai.Core.Tests به allowlist اجرای shard و گزارش TRX به baseline اضافه شد؛ مستندات fenced code block نیز اصلاح شدند.
 - اعتبارسنجی Build/Test برای commit اصلاحی هنوز منتظر CI است؛ اجرای محلی در این نشست انجام نشده است.
+
+- قرارداد Provider از ابتدا محل استقرار را مستقل نگه می‌دارد: SaaS، سرور inference اختصاصی فرانو با پروتکل سازگار یا اختصاصی، و runtime محلی؛ endpoint و secret فقط در Host امن پیکربندی می‌شوند.
