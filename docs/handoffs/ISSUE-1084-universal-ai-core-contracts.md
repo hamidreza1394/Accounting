@@ -3,7 +3,7 @@
 - **Issue:** https://github.com/hamidreza1394/Accounting/issues/1084
 - **Agent/مسئول:** ChatGPT
 - **تاریخ:** 2026-12-30
-- **وضعیت:** پیاده‌سازی اولیه انجام شد؛ منتظر CI و بازبینی
+- **وضعیت:** اصلاح نظرهای CodeRabbit و CodeAnt انجام شد؛ منتظر CI تازه و بازبینی مجدد
 
 ## هدف و معیارهای پذیرش
 - [x] محل مستقل Core با شواهد معماری مخزن انتخاب شد؛ بدون وابستگی به Host/Domain/EF/Provider.
@@ -22,7 +22,9 @@
 - Form Context به snapshot پالایش‌شده فرم و field metadata محدود شد.
 - Tool contracts شامل capability و الزام تأیید صریح برای Commit هستند.
 - External API فقط با شناسه اتصال/عملیات ثبت‌شده تعریف شد؛ مقصد شبکه در قرارداد وجود ندارد.
-- اعتبارسنجی اولیه Form Context، Tool Definition و JSON Schemaهای operation اضافه شد.
+- اعتبارسنجی Form Context، HostExecutionContext، Tool Definition و JSON Schemaهای operation اضافه شد.
+- خطاهای Provider با AiProviderException و AiFailure تایپ‌شده به caller منتقل می‌شوند؛ cancellation همچنان OperationCanceledException است.
+- CI test shard اکنون پروژه Ai.Core.Tests را اجرا و TRX آن را در identity baseline ثبت می‌کند.
 
 ## فایل‌های مهم تغییرکرده
 - Ai.Core/** — هسته و قراردادهای مستقل
@@ -60,4 +62,4 @@
 ## شناسه‌های Git
 - **Branch:** feature/1084-universal-ai-core-contracts
 - **Commit head:** با هر اصلاح CI در PR قابل پیگیری است.
-- **Pull Request:** https://github.com/hamidreza1394/Accounting/pull/1088 (Draft)
+- **Pull Request:** https://github.com/hamidreza1394/Accounting/pull/1088 (Ready for review؛ هنوز merge نشده)
