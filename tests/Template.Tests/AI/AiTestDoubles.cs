@@ -19,7 +19,7 @@ internal static class AiTestData
 		"test.read", "1.0", "Read a test value", "Test", "TestResource",
 		[
 			new AiFieldDefinition("query", "Query", AiFieldType.String, true,
-				[new AiFieldRule(MaxLength = 20)]),
+				[new AiFieldRule(MaxLength: 20)]),
 		],
 		[new AiFieldDefinition("result", "Result", AiFieldType.String, true)],
 		["test.read"]);

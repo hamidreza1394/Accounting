@@ -60,6 +60,15 @@ public sealed class AiCoreArchitectureTests
 	private static bool IsGenerated(string path) =>
 		path.Replace('\\', '/').Split('/').Any(segment => segment is "bin" or "obj");
 
+	private static IReadOnlyList<string> ReadReferences(string projectPath)
+	{
+		var document = XDocument.Load(projectPath);
+		return document.Descendants()
+			.Where(element => element.Name.LocalName == "ProjectReference")
+			.Select(element => element.Attribute("Include")?.Value ?? string.Empty)
+			.ToList();
+	}
+
 	private static string CoreProjectPath() =>
 		Path.Combine(RepositoryRoot(), "Modules", "AI", "AI.Core", "AI.Core.csproj");
 
