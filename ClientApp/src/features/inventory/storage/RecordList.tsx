@@ -18,7 +18,7 @@ import {
   defaultPreferences,
   fold,
   liveConditions,
-  loadPreferences,
+  loadUserPreferences,
   operatorLabel,
   operators,
   savePreferences,
@@ -169,7 +169,7 @@ export function RecordList<R extends RecordRow>({
   const [deleting, setDeleting] = useState<R[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
-  const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences(storageKey, columnIds, config.defaultHidden));
+  const [preferences, setPreferences] = useState<Preferences>(() => loadUserPreferences(storageKey, userName, columnIds, config.defaultHidden));
   const dragged = useRef<string | null>(null);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
