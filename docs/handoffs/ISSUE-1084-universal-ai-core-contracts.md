@@ -40,6 +40,13 @@
 - Host موظف است هنگام اجرای واقعی Tool و API scope/permission/destination را دوباره بررسی کند؛ interface به‌تنهایی مجوز محسوب نمی‌شود.
 
 ## بررسی و آزمون
+
+- Build اولیه روی commit `8183813` شکست خورد: ابهام نام `HostExecutionContext` بین نوع فرانو و `System.Threading`. با alias صریح در قرارداد Tool، Validator و تست‌ها اصلاح شد.
+- Semgrep روی commit قبلی موفق بود؛ .NET CI آن commit پیش از پایان لغو شد.
+- HEAD فعلی `c7908fe` هنوز CI تازه ندارد؛ بنابراین Build/Test نهایی تأیید نشده و این PR آماده Merge نیست.
+- همه inline review threadها resolve شده‌اند؛ بازبینی مجدد CodeAnt برای HEAD فعلی درخواست شده است.
+
+
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
 | ممیزی ساختار و پروژه‌ها از GitHub | انجام شد | Application اسکلت است؛ Server composition root؛ Licensing.Contracts نمونه پروژه مستقل |
