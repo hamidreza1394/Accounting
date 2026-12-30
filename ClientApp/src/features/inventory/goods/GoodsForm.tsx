@@ -47,6 +47,7 @@ import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
 import { Formulas } from './bom';
 import { GoodsCurrencies } from './currency';
+import { Relations } from './relations';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -65,7 +66,7 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'photos' | 'files' | 'audit';
+type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'photos' | 'files' | 'relations' | 'audit';
 type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
@@ -631,7 +632,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'currency', label: 'اطلاعات ارزی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'relations' as const, label: 'ارتباط‌ها' }, { id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
@@ -660,6 +661,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             ) : (
               <GoodsAttachments goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated} />
             )
+          ) : tab === 'relations' ? (
+            record ? <Relations item={record} data={data} lookups={lookups} onOpen={openInNewTab} /> : null
           ) : tab === 'currency' ? (
             <GoodsCurrencies value={draft.stock.currency} onChange={(currency) => changeStock({ currency })} readOnly={readOnly}
               items={lookupItems('currency')} attributes={data.attributes} variants={draft.variants} canSell={draft.canSell}

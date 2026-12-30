@@ -6273,3 +6273,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: اطلاعات ارزی کالا (D-193)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-currency.md`.
+
+## 2026-12-30 — طرح کالا: زبانهٔ ارتباط‌های کالا (D-194)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-relations.md`.
