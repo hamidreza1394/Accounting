@@ -6249,3 +6249,9 @@ origin/main
 - گذر نهم بازبینی: تلاش دوباره بر اساس کدام خواندن روی صفحه است تصمیم می‌گیرد (مقایسهٔ متن خطاها حذف شد) و مرز y جابه‌جایی دقیقاً همان مرز `placed` است تا هیچ عنصری پس از کشیدن به عقب نپرد.
 - گذر دهم بازبینی (CodeAnt): بلندای متن و فیلد دیگر ثابت نیست؛ با اندازهٔ قلم، ارتفاع خط ۱٫۷ کاغذ و شکستن سطر روی پهنای عنصر تخمین زده می‌شود تا متن بلند زیر پاورقی نرود (تخمین است؛ بلندای دقیق فقط پس از رسم دانسته می‌شود).
 - گذر یازدهم بازبینی: تخمین متن، سطرهای شکستهٔ صریح را جدا جدا می‌سنجد؛ فیلد با یک مقدار نمونهٔ بلند تخمین زده می‌شود (متن واقعیِ فیلد به placed نمی‌رسد)؛ قاعدهٔ «خط» بلندای ثابت و مستقل از قلم گرفت و وقتی دکمهٔ خروجی در حال کار است، فوکوس به خود پنجره برمی‌گردد.
+
+## 2026-12-30 — PR #1086: رگرسیون timeout/cancellation برای provider ناهمکار
+
+- دو تست در `AiEngineTests` افزوده شد: `Provider_timeout_is_enforced_when_provider_ignores_cancellation` با `AiCoreOptions.DefaultProviderTimeout` برابر ۵۰ میلی‌ثانیه و `Caller_cancellation_is_enforced_when_provider_ignores_cancellation` با سیگنال invocation جداگانه؛ در هر دو، provider توکن را discard می‌کند و task معلق `TaskCompletionSource` برمی‌گرداند، و deadline مستقل ۵ ثانیه‌ای تست از hang جلوگیری می‌کند. کد production تغییر نکرد؛ `AiEngine` پیش‌تر با `WaitAsync(timeoutSource.Token)` همین رفتار را داشت.
+- `main` روی شاخه ادغام شد و تضاد `docs/WORK_LOG.md` با نگه‌داشتن هر دو مدخل حل شد؛ PR #1086 پیش از این `CONFLICTING` بود.
+- محلی: `scripts/dev/install-dotnet.sh` اجرا شد و به‌علت مسدود بودن `builds.dotnet.microsoft.com` در sandbox با خطای TLS/EOF متوقف شد؛ بنابراین `dotnet test/build` محلی ادعای موفقیت ندارد و اعتبار اجرا باید از CI روی head نهایی گرفته شود.

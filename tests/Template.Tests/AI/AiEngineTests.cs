@@ -86,6 +86,48 @@ public sealed class AiEngineTests
 	}
 
 	[Fact]
+	public async Task Provider_timeout_is_enforced_when_provider_ignores_cancellation()
+	{
+		var pending = new TaskCompletionSource<AiProviderResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+		// The cancellation token is deliberately discarded: only the engine's own bounded wait
+		// can settle this call, so removing it makes this test hit the deadline below and fail.
+		var provider = new FakeAiProvider(handler: (_, _) => pending.Task);
+		var engine = CreateEngine(provider, options: new AiCoreOptions
+		{
+			DefaultProviderTimeout = TimeSpan.FromMilliseconds(50),
+		});
+		var testDeadline = TimeSpan.FromSeconds(5);
+
+		await Assert.ThrowsAsync<AiProviderTimeoutException>(() =>
+			engine.SendAsync(AiTestData.EngineRequest()).WaitAsync(testDeadline));
+		Assert.False(pending.Task.IsCompleted);
+	}
+
+	[Fact]
+	public async Task Caller_cancellation_is_enforced_when_provider_ignores_cancellation()
+	{
+		var pending = new TaskCompletionSource<AiProviderResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var invoked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		// The cancellation token is deliberately discarded: only the engine's linked-token wait
+		// can observe the caller cancelling and settle this call while the provider stays pending.
+		var provider = new FakeAiProvider(handler: (_, _) =>
+		{
+			invoked.TrySetResult(true);
+			return pending.Task;
+		});
+		var engine = CreateEngine(provider);
+		using var cancellation = new CancellationTokenSource();
+		var testDeadline = TimeSpan.FromSeconds(5);
+
+		var sendTask = engine.SendAsync(AiTestData.EngineRequest(), cancellation.Token);
+		await invoked.Task.WaitAsync(testDeadline);
+		cancellation.Cancel();
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sendTask.WaitAsync(testDeadline));
+		Assert.False(pending.Task.IsCompleted);
+	}
+
+	[Fact]
 	public async Task Provider_exception_is_normalized_to_a_typed_failure()
 	{
 		var provider = new FakeAiProvider(handler: (_, _) => Task.FromException<AiProviderResponse>(
@@ -119,17 +161,21 @@ public sealed class AiEngineTests
 		Assert.DoesNotContain("example.invalid", error.Message, StringComparison.OrdinalIgnoreCase);
 	}
 
-	private static AiEngine CreateEngine(FakeAiProvider provider, bool includeTool = false)
+	private static AiEngine CreateEngine(
+		FakeAiProvider provider,
+		bool includeTool = false,
+		AiCoreOptions? options = null)
 	{
+		options ??= new AiCoreOptions();
 		var registry = new AiProviderRegistry();
 		registry.Register(new AiProviderRegistration(provider.ProviderId, provider.ModelId, provider.Capabilities), provider);
-		var resolver = new AiProviderResolver(registry, new AiCoreOptions());
+		var resolver = new AiProviderResolver(registry, options);
 		var host = new FakeHostConnector();
 		var catalog = new AiToolCatalog(host);
 		if (includeTool)
 		{
 			catalog.Register(AiTestData.ToolEntry(), new FakeToolExecutor());
 		}
-		return new AiEngine(resolver, catalog, new AiCoreOptions());
+		return new AiEngine(resolver, catalog, options);
 	}
 }

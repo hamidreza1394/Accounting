@@ -60,3 +60,11 @@
 - Branch: `arena/12653b05-accounting` (شاخهٔ ثابت جلسه؛ branch اختصاصی جدید ساخته نشد).
 - Commit کد و آزمون: `c2d00c10b3f15bbb04a90dd4737e0973b846dc5f`.
 - Pull Request: [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ merge نشده است.
+
+## پیگیری بازبینی PR #1086 — provider ناهمکار (2026-12-30)
+
+- یافته CodeRabbit روی `AiEngine.cs:67`: هر دو تست پیشین timeout/cancellation از `Task.Delay(..., cancellationToken)` استفاده می‌کردند و اگر bounded wait حذف می‌شد باز هم سبز می‌ماندند.
+- رفع: دو تست رگرسیون در `tests/Template.Tests/AI/AiEngineTests.cs` افزوده شد. هر دو provider، توکن لغو را discard می‌کنند و `TaskCompletionSource<AiProviderResponse>` معلق (`RunContinuationsAsynchronously`) برمی‌گردانند؛ تست timeout با `AiCoreOptions.DefaultProviderTimeout = 50ms` انتظار `AiProviderTimeoutException` دارد، تست cancellation پس از تأیید invocation با سیگنال جداگانه توکن caller را لغو می‌کند و انتظار `OperationCanceledException` دارد. هر دو با deadline مستقل ۵ ثانیه‌ای (`WaitAsync`) از hang شدن runner جلوگیری می‌کنند و ناتمام ماندن task provider را assert می‌کنند. تغییر production لازم نبود.
+- threadهای بازبینی: چهار thread outdated (CodeAnt روی `IsDateTime`، CodeRabbit روی زوج provider/model، default pair و دقت کران صحیح) در `c2d00c1` با کد و تست متناظر درست شده‌اند؛ thread سورسی درباره exception آداپتور نیز با تست‌های `Adapter_exception_is_normalized_to_a_typed_failure` و `Provider_exception_is_normalized_to_a_typed_failure` پوشش دارد.
+- عدم تطابق شاخه‌ها: head قبلی PR برابر `987d291400e3febe22ffcb7590b47d3f582a3bca` روی `arena/12653b05-accounting` بود و با `main` در `docs/WORK_LOG.md` تضاد داشت. ادغام `main` و این تست‌ها روی شاخه جلسه فعلی انجام شد تا commit نهایی descendant مستقیم head PR باشد و بدون force-push قابل انتقال به شاخه مبدأ PR باشد؛ PR #1086 merge نشده است.
+- آزمون محلی: `bash scripts/dev/install-dotnet.sh` به‌علت خطای TLS هنگام خواندن `https://builds.dotnet.microsoft.com/.../releases.json` متوقف شد. نتیجه Build/Test فقط از CI روی head نهایی معتبر است.
