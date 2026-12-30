@@ -24,13 +24,8 @@ public static class AiCoreServiceCollectionExtensions
 
 		services.AddOptions<AiCoreOptions>()
 			.Bind(configuration.GetSection(AiCoreOptions.SectionName))
-			.Validate(options =>
-			{
-				var errors = AiOptionsValidator.Validate(options);
-				return errors.Count == 0 || string.Join(Environment.NewLine,
-					errors.Select(error => $"{error.Property}: {error.Message}"));
-			})
 			.ValidateOnStart();
+		services.AddSingleton<IValidateOptions<AiCoreOptions>, AiCoreOptionsValidateOptions>();
 
 		services.TryAddSingleton<AiCoreOptions>(serviceProvider =>
 			serviceProvider.GetRequiredService<IOptions<AiCoreOptions>>().Value);
@@ -44,4 +39,15 @@ public static class AiCoreServiceCollectionExtensions
 		return services;
 	}
 
+	private sealed class AiCoreOptionsValidateOptions : IValidateOptions<AiCoreOptions>
+	{
+		public ValidateOptionsResult Validate(string? name, AiCoreOptions options)
+		{
+			var errors = AiOptionsValidator.Validate(options);
+			return errors.Count == 0
+				? ValidateOptionsResult.Success
+				: ValidateOptionsResult.Fail(string.Join(Environment.NewLine,
+					errors.Select(error => $"{error.Property}: {error.Message}")));
+		}
+	}
 }
