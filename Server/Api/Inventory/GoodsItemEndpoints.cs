@@ -520,7 +520,7 @@ public static partial class StorageCenterEndpoints
 		var groups = await GoodsGroupRows(database, scope).AsNoTracking()
 			.ToDictionaryAsync(x => x.StableKey, x => x.Title, cancellationToken);
 		var units = await database.UnitOfMeasureVersions.AsNoTracking()
-			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == scope.PeriodId
 				&& (x.UnitOfMeasureId == after.UnitId || (before != null && x.UnitOfMeasureId == before.UnitId)))
 			.ToListAsync(cancellationToken);
 		var lookups = (await GoodsLookups(database, scope).AsNoTracking().ToListAsync(cancellationToken))
@@ -537,7 +537,8 @@ public static partial class StorageCenterEndpoints
 
 		var attributes = await GoodsAttributesAsync(database, scope, cancellationToken);
 		var allUnits = await database.UnitOfMeasureVersions.AsNoTracking()
-			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId).ToListAsync(cancellationToken);
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == scope.PeriodId)
+			.ToListAsync(cancellationToken);
 		string UnitName(Guid id) => allUnits.FirstOrDefault(u => u.UnitOfMeasureId == id)?.Name ?? string.Empty;
 
 		(string Label, Func<InventoryGoodsItem, string> Read)[] fields =
