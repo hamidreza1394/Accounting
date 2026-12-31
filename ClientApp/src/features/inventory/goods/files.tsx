@@ -44,10 +44,16 @@ async function base64(file: Blob): Promise<string> {
 /** Draws a picture turned or mirrored, no side longer than the limit; null when the browser cannot draw it. */
 async function redraw(source: Blob, turns: number, mirror: boolean): Promise<Blob | null> {
   if (typeof createImageBitmap !== 'function') return null;
-  const image = await createImageBitmap(source);
+  const image = await createImageBitmap(source).catch(() => null);
+  if (!image) return null;
   const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
   const width = Math.round(image.width * scale);
   const height = Math.round(image.height * scale);
+  // A picture that already fits is kept as it is, with its format and transparency.
+  if (!turns && !mirror && scale === 1 && source.size <= maxBytes) {
+    image.close();
+    return null;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = turns % 2 ? height : width;
   canvas.height = turns % 2 ? width : height;

@@ -495,7 +495,10 @@ export function stockProblem({ units, warehouses, factors, barcodes, substitutes
     return 'ردیف‌های ناقصِ واحد، انبار یا عامل را کامل یا حذف کنید.';
   const typed = [...units.flatMap((row) => unitNumbers.map((key) => row[key])), ...factors.map((row) => row.priority)];
   if (typed.some((value) => value.trim() !== '' && !Number.isFinite(Number(latinNumber(value))))) return 'در واحدها و عامل‌ها فقط عدد بنویسید.';
-  if (factors.some((row) => !Number.isInteger(Number(latinNumber(row.priority))))) return 'اولویت عامل عدد صحیح است.';
+  if (units.some((row) => !(Number(latinNumber(row.factor)) > 0))) return 'ضریب واحد فرعی را بزرگ‌تر از صفر بنویسید.';
+  if (factors.some((row) => !Number.isInteger(Number(latinNumber(row.priority))) || !(Number(latinNumber(row.priority)) >= 1 && Number(latinNumber(row.priority)) <= 999))) {
+    return 'اولویت عامل عدد صحیح ۱ تا ۹۹۹ است.';
+  }
   return null;
 }
 
