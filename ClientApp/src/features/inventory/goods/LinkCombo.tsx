@@ -66,7 +66,7 @@ export function LinkCombo({
 
   const show = () => {
     setQuery('');
-    setActive(Math.max(0, items.filter((item) => item.isActive !== false || item.id === value).findIndex((item) => item.id === value)));
+    setActive(Math.max(0, items.filter((item) => showOff || item.isActive !== false || item.id === value).findIndex((item) => item.id === value)));
     setOpen(true);
   };
   const choose = (item: ComboItem | null) => {
