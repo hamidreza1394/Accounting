@@ -22,7 +22,7 @@ const item = {
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
-  units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [],
+  units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [], attributes: [],
 };
 const lookups = { items: [{ id: 'n1', kind: 'nature', title: 'کالای تجاری', isActive: true, rowVersion: '' }] };
 const reads = {
@@ -89,6 +89,35 @@ describe('GoodsForm', () => {
 
     await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', id: null, rowVersion: 'v1', title: 'کیف چرمی', groupId: 'g1', taxId: null, length: null, weight: 2 }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('edits attribute values and persists the generated combination', async () => {
+    let sent: Record<string, unknown> | undefined;
+    const attributeData = {
+      ...data,
+      attributes: [{ id: 'a1', title: 'رنگ', values: [
+        { id: 'v1', code: '01', title: 'سفید', isActive: true, isGroup: false },
+        { id: 'v2', code: '02', title: 'مشکی', isActive: true, isGroup: false },
+      ] }],
+    };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: attributeData },
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body as Record<string, unknown>;
+        return { status: 200, body: { ...attributeData, items: [{ ...item, variants: sent['variants'], rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: '+ رنگ' }));
+    await userEvent.click(screen.getByLabelText(/سفید/));
+    await userEvent.clear(screen.getByLabelText('عنوان'));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'کیف جدید');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(sent?.['variants']).toMatchObject({
+      attributes: [{ attributeId: 'a1', values: ['v1'] }],
+      combinations: [],
+    }));
   });
 
   it('does not let an inactive unit be chosen', async () => {

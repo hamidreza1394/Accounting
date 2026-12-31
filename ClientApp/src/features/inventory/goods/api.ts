@@ -41,6 +41,26 @@ export const measures = [
 ] as const;
 
 export type GoodsSwitch = (typeof goodsTypes)[number][0] | (typeof goodsFlags)[number][0];
+export const maxCombinations = 200;
+export const combinationStatuses = [{ id: '0', title: 'فعال' }, { id: '1', title: 'معلق' }, { id: '2', title: 'غیرفعال' }] as const;
+export type AttributeOption = { id: string; title: string; values: { id: string; code: string; title: string; isActive: boolean; isGroup: boolean }[] };
+export type Combination = { values: string[]; status: number; unitId: string | null };
+export type Variants = { attributes: { attributeId: string; values: string[] }[]; combinations: Combination[] };
+function parseVariants(value: unknown): Variants {
+  const item = record(value);
+  return {
+    attributes: list(item['attributes']).map((raw) => {
+      const entry = record(raw);
+      return { attributeId: text(entry['attributeId']), values: list(entry['values']).map(text) };
+    }),
+    combinations: list(item['combinations']).map((raw) => {
+      const entry = record(raw);
+      const status = count(entry['status']);
+      if (![0, 1, 2].includes(status)) throw new ContractError();
+      return { values: list(entry['values']).map(text), status, unitId: link(entry['unitId']) || null };
+    }),
+  };
+}
 const textKeys = [
   'serial', 'title', 'latinTitle', 'externalCode', 'technicalNumber', 'kind', 'valuation', 'reserveLevel', 'taxTitle',
   'technicalSpec', 'otherSpec', 'extra1', 'extra2', 'description',
@@ -49,7 +69,7 @@ const linkKeys = ['groupId', 'unitId', 'natureId', 'valueClassId', 'taxId', 'tax
 
 /** What the user edits. An unset link or measure is an empty text. */
 export type GoodsDraft = Record<(typeof textKeys)[number] | (typeof linkKeys)[number] | (typeof measures)[number][0], string> &
-  Record<GoodsSwitch, boolean>;
+  Record<GoodsSwitch, boolean> & { variants: Variants };
 export type Goods = GoodsDraft & {
   id: string;
   code: string;
@@ -57,9 +77,11 @@ export type Goods = GoodsDraft & {
   statusReason: string;
   updatedAtUtc: string;
   rowVersion: string;
+  variants: Variants;
 };
 export type Option = { id: string; title: string; isActive: boolean };
 export type GoodsData = {
+  attributes: AttributeOption[];
   periodId: string;
   allowsWrites: boolean;
   settingsSaved: boolean;
@@ -136,6 +158,7 @@ function parseGoods(value: unknown): Goods {
     statusReason: text(item['statusReason']),
     updatedAtUtc: text(item['updatedAtUtc']),
     rowVersion: text(item['rowVersion']),
+    variants: parseVariants(item['variants']),
   };
 }
 
@@ -155,6 +178,13 @@ function parseData(value: unknown): GoodsData {
     items: list(body['items']).map(parseGoods),
     units: list(body['units']).map(parseOption),
     taxIds: list(body['taxIds']).map(parseOption),
+    attributes: list(body['attributes']).map((raw) => {
+      const entry = record(raw);
+      return { id: text(entry['id']), title: text(entry['title']), values: list(entry['values']).map((rawValue) => {
+        const option = record(rawValue);
+        return { id: text(option['id']), code: text(option['code']), title: text(option['title']), isActive: flag(option['isActive']), isGroup: flag(option['isGroup']) };
+      }) };
+    }),
   };
 }
 
@@ -213,6 +243,7 @@ export async function saveGoods(id: string | null, periodId: string, rowVersion:
   for (const key of linkKeys) body[key] = orNull(draft[key]);
   for (const [key] of measures) body[key] = numberOrNull(draft[key]);
   for (const [key] of [...goodsTypes, ...goodsFlags]) body[key] = draft[key];
+  body['variants'] = draft.variants;
   return parseData(await (await sendJson(id ? 'PUT' : 'POST', id ? one(path, id) : path, body)).json());
 }
 

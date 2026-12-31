@@ -26,6 +26,7 @@ internal sealed class InventoryGoodsItemConfiguration : IEntityTypeConfiguration
 		builder.Property(x => x.Extra1).HasMaxLength(200).IsRequired();
 		builder.Property(x => x.Extra2).HasMaxLength(200).IsRequired();
 		builder.Property(x => x.Description).HasMaxLength(2000).IsRequired();
+		builder.Property(x => x.Variants).IsRequired();
 		builder.Property(x => x.StatusReason).HasMaxLength(500).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
 		builder.HasIndex(x => new { x.CompanyId, x.FiscalPeriodId, x.StableKey }).IsUnique();

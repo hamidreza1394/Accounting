@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Inventory;
 
@@ -26,7 +26,31 @@ public sealed class InventoryItemRegistry(Data.DatabaseContext database) : IInve
 			&& await items.AnyAsync(x => x.FiscalPeriodId == earlier && !x.IsRemoved, cancellationToken);
 	}
 
-	/// <summary>Attributes cannot be given to an item yet, so none is in use.</summary>
-	public Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
-		Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
+	public async Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
+		(await VariantsAsync(tenantId, companyId, fiscalPeriodId, cancellationToken))
+			.SelectMany(x => x.Attributes).Select(x => x.AttributeId).ToHashSet();
+
+	public async Task<IReadOnlySet<Guid>> GetUsedAttributeValueKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
+		(await VariantsAsync(tenantId, companyId, fiscalPeriodId, cancellationToken))
+			.SelectMany(x => x.Attributes).SelectMany(x => x.Values).ToHashSet();
+
+	/// <summary>What the items of the period, its own or the inherited ones, say about attributes.</summary>
+	private async Task<List<Domain.InventoryGoodsVariants>> VariantsAsync(
+		Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken)
+	{
+		var items = database.InventoryGoodsItems.Where(x => x.CompanyId == companyId && x.TenantId == tenantId);
+		var source = fiscalPeriodId;
+		if (!await items.AnyAsync(x => x.FiscalPeriodId == fiscalPeriodId, cancellationToken))
+		{
+			var start = await database.FiscalPeriods.Where(x => x.Id == fiscalPeriodId && x.CompanyId == companyId)
+				.Select(x => x.StartDate).SingleAsync(cancellationToken);
+			source = await database.FiscalPeriods
+				.Where(x => x.CompanyId == companyId && x.StartDate < start && items.Any(g => g.FiscalPeriodId == x.Id))
+				.OrderByDescending(x => x.StartDate).Select(x => x.Id).FirstOrDefaultAsync(cancellationToken);
+		}
+
+		return (await items.Where(x => x.FiscalPeriodId == source && !x.IsRemoved && x.Variants != "")
+			.Select(x => x.Variants).ToListAsync(cancellationToken))
+			.Select(Domain.InventoryGoodsVariants.Parse).ToList();
+	}
 }

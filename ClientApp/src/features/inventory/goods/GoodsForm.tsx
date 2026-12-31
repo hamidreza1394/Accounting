@@ -42,6 +42,7 @@ import {
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { LinkCombo, type ComboItem } from './LinkCombo';
+import { VariantsSection } from './variants';
 import '../storage/storage.css';
 
 export type GoodsFormProps = {
@@ -70,7 +71,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   valuation: 'average', valueClassId: '', reserveLevel: 'warehouse', taxId: '', taxTitle: '', taxGroupId: '', canBuy: false,
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
-  height: '', weight: '', extra1: '', extra2: '', description: '',
+  height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -478,6 +479,12 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           {field('نوع کالا', switches(goodsTypes), true)}
           {field('کنترل‌ها', switches(goodsFlags))}
         </div>
+      </section>
+      <section className="panel" aria-label="ویژگی‌ها و ترکیب‌ها">
+        <VariantsSection attributes={data.attributes} value={draft.variants}
+          onChange={(variants) => change({ variants })} readOnly={readOnly} code={code}
+          separator={groups.separator} units={data.units} unitId={draft.unitId}
+          onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
       </section>
       <section className="panel" aria-label="مشخصات">
         <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
