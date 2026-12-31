@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { latinNumber } from '../taxid/api';
 import { faNumber } from '../model';
 import type { Component, Formula, Goods, Option } from './api';
@@ -34,6 +34,8 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
   onReload: () => void;
 }) {
   const [need, setNeed] = useState('1');
+  // The items made from this one cannot be its components; found once, not for every box on every render.
+  const blocked = useMemo(() => new Set(goodsId ? items.filter((item) => madeFrom(items, item.id, goodsId)).map((item) => item.id) : []), [items, goodsId]);
   const usedIn = items.filter((item) => item.id !== goodsId && item.stock.formulas.some((formula) => formula.items.some((row) => row.goodsId === goodsId)));
   return (
     <div className="flex flex-col gap-3">
@@ -65,7 +67,7 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
               return (
                 <div key={at} className="flex flex-wrap items-center gap-2">
                   <LinkCombo label={`جزء ${line}`} required disabled={readOnly} value={row.goodsId}
-                    items={items.filter((item) => item.id === row.goodsId || (item.kind !== 'service' && !taken.includes(item.id) && !(goodsId && madeFrom(items, item.id, goodsId))))
+                    items={items.filter((item) => item.id === row.goodsId || (item.kind !== 'service' && !taken.includes(item.id) && !blocked.has(item.id)))
                       .map((item) => ({ id: item.id, title: item.title, code: item.code, isActive: item.status === 'active' }))}
                     onChange={(chosen) => part({ goodsId: chosen, unitId: '' })} onNew={() => onOpen(null)} onEdit={onOpen} onReload={onReload} />
                   <input className="in narrow" dir="ltr" inputMode="decimal" maxLength={15} placeholder="مقدار" aria-label={`مقدار جزء ${line}`} readOnly={readOnly}
