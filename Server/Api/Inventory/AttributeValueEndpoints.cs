@@ -30,6 +30,9 @@ public static partial class StorageCenterEndpoints
 		Read(attributes.MapGet("", AttributeListAsync), AttributeCreatePermission, AttributeEditPermission,
 			AttributeDeactivatePermission, AttributeDeletePermission);
 		Read(attributes.MapGet("/values/{valueId:guid}/history", AttributeHistoryAsync));
+		Read(attributes.MapGet("/export", AttributeExportAsync));
+		Read(attributes.MapGet("/import-template", AttributeImportTemplate));
+		Write(attributes.MapPost("/import", ImportAttributeValuesAsync), AttributeCreatePermission);
 		Write(attributes.MapPost("/values", CreateAttributeValueAsync), AttributeCreatePermission);
 		Write(attributes.MapPut("/values/{valueId:guid}", UpdateAttributeValueAsync), AttributeEditPermission);
 		Write(attributes.MapPost("/values/{valueId:guid}/status", ChangeAttributeStatusAsync), AttributeDeactivatePermission);
@@ -214,145 +217,160 @@ public static partial class StorageCenterEndpoints
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		return await WriteAttributesAsync(httpContext, database, scope, request.PeriodId, request.RowVersion, settings =>
 		{
-			InventoryAttributeDefinition? attribute;
-			InventoryAttributeValue? row = null;
-			if (valueId is { } id)
+			if (valueId is { } id && FindValue(settings, id).Value is null)
 			{
-				(attribute, row) = FindValue(settings, id);
-				if (row is null)
-				{
-					return NotFound();
-				}
-			}
-			else
-			{
-				attribute = settings.Attributes.SingleOrDefault(x => x.Id == request.AttributeId);
-				if (attribute is null)
-				{
-					return AttributeInvalid("«لایه کدینگ» را انتخاب کنید.");
-				}
+				return NotFound();
 			}
 
-			// The place of a saved value does not change; only a new one chooses its parent.
-			var parentId = row is null ? request.ParentId : row.ParentId;
-			var parent = parentId is { } p ? attribute!.Values.SingleOrDefault(x => x.Id == p) : null;
-			if (parentId is not null && (!attribute!.IsTree || parent is null))
-			{
-				return AttributeInvalid("«پیش کد» معتبر نیست.");
-			}
+			return ApplyValue(httpContext, database, scope, settings, valueId, request, now) is { } error
+				? AttributeInvalid(error)
+				: null;
+		}, cancellationToken);
+	}
 
-			var levels = attribute!.Levels.OrderBy(x => x.Ordinal).ToList();
-			var tree = attribute.IsTree && levels.Count > 0;
-			var depth = DepthOf(attribute, parentId);
-			if (depth > (tree ? levels.Count : 1))
-			{
-				return AttributeInvalid("برای این سطح در تنظیمات کدینگ لایه‌ای تعریف نشده است.");
-			}
-
-			var (kind, length) = tree ? (levels[depth - 1].Kind, levels[depth - 1].Length) : (attribute.Kind, attribute.Length);
-			var code = InventoryCodingRules.NormalizeCode(request.Code);
-			// An unchanged code stays valid: the settings screen keeps codes shorter than the length.
-			var fits = string.Equals(code, row?.Code, StringComparison.Ordinal) || (code.Length == length && kind switch
-			{
-				InventoryCodeKind.Numeric => code.All(char.IsAsciiDigit),
-				InventoryCodeKind.Alpha => code.All(char.IsAsciiLetter),
-				_ => code.All(char.IsAsciiLetterOrDigit),
-			});
-			if (!fits)
-			{
-				var kindTitle = kind switch { InventoryCodeKind.Numeric => "رقم", InventoryCodeKind.Alpha => "حرف لاتین", _ => "حرف لاتین یا رقم" };
-				return AttributeInvalid($"کد باید دقیقاً {Fa(length)} {kindTitle} باشد.");
-			}
-
-			var title = InventoryCodingRules.NormalizeTitle(request.Title);
-			if (title.Length is 0 or > InventoryCodingRules.MaxTitleLength)
-			{
-				return AttributeInvalid("«عنوان فارسی» را وارد کنید (حداکثر ۱۰۰ نویسه).");
-			}
-
-			var latin = StorageCenterRules.Clean(request.LatinTitle);
-			var external = StorageCenterRules.Clean(request.ExternalCode);
-			var note = (request.Note ?? string.Empty).Trim();
-			if (latin.Length > 100 || external.Length > 50 || note.Length > 1000)
-			{
-				return AttributeInvalid("عنوان انگلیسی، کد مرجع یا یادداشت بیش از حد بلند است.");
-			}
-
-			var others = attribute.Values.Where(x => x.Id != row?.Id).ToList();
-			var siblings = others.Where(x => x.ParentId == parentId).ToList();
-			if (siblings.Any(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)))
-			{
-				return AttributeInvalid("این کد در همین لایه تکراری است.");
-			}
-
-			if (siblings.Any(x => StorageCenterRules.NameKey(x.Title) == StorageCenterRules.NameKey(title)))
-			{
-				return AttributeInvalid("این عنوان در همین لایه تکراری است.");
-			}
-
-			if (external.Length > 0 && others.Any(x => string.Equals(x.ExternalCode, external, StringComparison.OrdinalIgnoreCase)))
-			{
-				return AttributeInvalid("این کد مرجع خارجی برای مقدار دیگری ثبت شده است.");
-			}
-
-			var hasChildren = row is not null && others.Any(x => x.ParentId == row.Id);
-			var deepest = !tree || depth == levels.Count;
-			var group = !deepest && (hasChildren || !request.IsLastLayer);
+	/// <summary>Adds or changes one value on the tracked settings; returns why it cannot be done, or null.</summary>
+	private static string? ApplyValue(
+		HttpContext httpContext, Data.DatabaseContext database, Scope scope, InventoryCodingSettings settings, Guid? valueId,
+		SaveAttributeValueRequest request, DateTime now)
+	{
+		InventoryAttributeDefinition? attribute;
+		InventoryAttributeValue? row = null;
+		if (valueId is { } id)
+		{
+			(attribute, row) = FindValue(settings, id);
 			if (row is null)
 			{
-				if (attribute.Values.Count >= (attribute.IsTree ? MaxTreeValues : InventoryCodingRules.MaxValues))
-				{
-					return AttributeInvalid("تعداد مقادیر این ویژگی از سقف مجاز بیشتر می‌شود.");
-				}
-
-				row = new InventoryAttributeValue
-				{
-					TenantId = scope.TenantId,
-					CompanyId = scope.CompanyId,
-					AttributeId = attribute.Id,
-					StableKey = Guid.NewGuid(),
-					Ordinal = attribute.Values.Count == 0 ? 1 : attribute.Values.Max(x => x.Ordinal) + 1,
-					ParentId = parentId,
-				};
-				attribute.Values.Add(row);
-				database.Entry(row).State = EntityState.Added;
-				AddHistory(database, httpContext, scope, AttributeEntity, row.StableKey, "AttributeValueCreated", now,
-					[new FieldChange("تعریف", string.Empty, title)]);
-				// A value that gets a child is a group from then on.
-				if (parent is { IsGroup: false })
-				{
-					parent.IsGroup = true;
-					AddHistory(database, httpContext, scope, AttributeEntity, parent.StableKey, "AttributeValueUpdated", now,
-						[new FieldChange("لایهٔ آخر", "بله", "خیر")]);
-				}
+				return "این مورد دیگر وجود ندارد.";
 			}
-			else
+		}
+		else
+		{
+			attribute = settings.Attributes.SingleOrDefault(x => x.Id == request.AttributeId);
+			if (attribute is null)
 			{
-				var changes = new[]
-				{
-					new FieldChange("کد", row.Code, code),
-					new FieldChange("عنوان فارسی", row.Title, title),
-					new FieldChange("عنوان انگلیسی", row.LatinTitle, latin),
-					new FieldChange("کد مرجع خارجی", row.ExternalCode, external),
-					new FieldChange("یادداشت", row.Note, note),
-					new FieldChange("لایهٔ آخر", row.IsGroup ? "خیر" : "بله", group ? "خیر" : "بله"),
-				}.Where(x => x.Old != x.New).ToList();
-				if (changes.Count > 0)
-				{
-					AddHistory(database, httpContext, scope, AttributeEntity, row.StableKey, "AttributeValueUpdated", now, changes);
-				}
+				return ("«لایه کدینگ» را انتخاب کنید.");
+			}
+		}
+
+		// The place of a saved value does not change; only a new one chooses its parent.
+		var parentId = row is null ? request.ParentId : row.ParentId;
+		var parent = parentId is { } p ? attribute!.Values.SingleOrDefault(x => x.Id == p) : null;
+		if (parentId is not null && (!attribute!.IsTree || parent is null))
+		{
+			return ("«پیش کد» معتبر نیست.");
+		}
+
+		var levels = attribute!.Levels.OrderBy(x => x.Ordinal).ToList();
+		var tree = attribute.IsTree && levels.Count > 0;
+		var depth = DepthOf(attribute, parentId);
+		if (depth > (tree ? levels.Count : 1))
+		{
+			return ("برای این سطح در تنظیمات کدینگ لایه‌ای تعریف نشده است.");
+		}
+
+		var (kind, length) = tree ? (levels[depth - 1].Kind, levels[depth - 1].Length) : (attribute.Kind, attribute.Length);
+		var code = InventoryCodingRules.NormalizeCode(request.Code);
+		// An unchanged code stays valid: the settings screen keeps codes shorter than the length.
+		var fits = string.Equals(code, row?.Code, StringComparison.Ordinal) || (code.Length == length && kind switch
+		{
+			InventoryCodeKind.Numeric => code.All(char.IsAsciiDigit),
+			InventoryCodeKind.Alpha => code.All(char.IsAsciiLetter),
+			_ => code.All(char.IsAsciiLetterOrDigit),
+		});
+		if (!fits)
+		{
+			var kindTitle = kind switch { InventoryCodeKind.Numeric => "رقم", InventoryCodeKind.Alpha => "حرف لاتین", _ => "حرف لاتین یا رقم" };
+			return ($"کد باید دقیقاً {Fa(length)} {kindTitle} باشد.");
+		}
+
+		var title = InventoryCodingRules.NormalizeTitle(request.Title);
+		if (title.Length is 0 or > InventoryCodingRules.MaxTitleLength)
+		{
+			return ("«عنوان فارسی» را وارد کنید (حداکثر ۱۰۰ نویسه).");
+		}
+
+		var latin = StorageCenterRules.Clean(request.LatinTitle);
+		var external = StorageCenterRules.Clean(request.ExternalCode);
+		var note = (request.Note ?? string.Empty).Trim();
+		if (latin.Length > 100 || external.Length > 50 || note.Length > 1000)
+		{
+			return ("عنوان انگلیسی، کد مرجع یا یادداشت بیش از حد بلند است.");
+		}
+
+		var others = attribute.Values.Where(x => x.Id != row?.Id).ToList();
+		var siblings = others.Where(x => x.ParentId == parentId).ToList();
+		if (siblings.Any(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)))
+		{
+			return ("این کد در همین لایه تکراری است.");
+		}
+
+		if (siblings.Any(x => StorageCenterRules.NameKey(x.Title) == StorageCenterRules.NameKey(title)))
+		{
+			return ("این عنوان در همین لایه تکراری است.");
+		}
+
+		if (external.Length > 0 && others.Any(x => string.Equals(x.ExternalCode, external, StringComparison.OrdinalIgnoreCase)))
+		{
+			return ("این کد مرجع خارجی برای مقدار دیگری ثبت شده است.");
+		}
+
+		var hasChildren = row is not null && others.Any(x => x.ParentId == row.Id);
+		var deepest = !tree || depth == levels.Count;
+		var group = !deepest && (hasChildren || !request.IsLastLayer);
+		if (row is null)
+		{
+			if (attribute.Values.Count >= (attribute.IsTree ? MaxTreeValues : InventoryCodingRules.MaxValues))
+			{
+				return ("تعداد مقادیر این ویژگی از سقف مجاز بیشتر می‌شود.");
 			}
 
-			row.Code = code;
-			row.Title = title;
-			row.LatinTitle = latin;
-			row.ExternalCode = external;
-			row.Note = note;
-			row.IsGroup = group;
-			// A mark the user set earlier stays while the value has children.
-			row.GroupByUser = group && (!hasChildren || row.GroupByUser);
-			return null;
-		}, cancellationToken);
+			row = new InventoryAttributeValue
+			{
+				TenantId = scope.TenantId,
+				CompanyId = scope.CompanyId,
+				AttributeId = attribute.Id,
+				StableKey = Guid.NewGuid(),
+				Ordinal = attribute.Values.Count == 0 ? 1 : attribute.Values.Max(x => x.Ordinal) + 1,
+				ParentId = parentId,
+			};
+			attribute.Values.Add(row);
+			database.Entry(row).State = EntityState.Added;
+			AddHistory(database, httpContext, scope, AttributeEntity, row.StableKey, "AttributeValueCreated", now,
+				[new FieldChange("تعریف", string.Empty, title)]);
+			// A value that gets a child is a group from then on.
+			if (parent is { IsGroup: false })
+			{
+				parent.IsGroup = true;
+				AddHistory(database, httpContext, scope, AttributeEntity, parent.StableKey, "AttributeValueUpdated", now,
+					[new FieldChange("لایهٔ آخر", "بله", "خیر")]);
+			}
+		}
+		else
+		{
+			var changes = new[]
+			{
+				new FieldChange("کد", row.Code, code),
+				new FieldChange("عنوان فارسی", row.Title, title),
+				new FieldChange("عنوان انگلیسی", row.LatinTitle, latin),
+				new FieldChange("کد مرجع خارجی", row.ExternalCode, external),
+				new FieldChange("یادداشت", row.Note, note),
+				new FieldChange("لایهٔ آخر", row.IsGroup ? "خیر" : "بله", group ? "خیر" : "بله"),
+			}.Where(x => x.Old != x.New).ToList();
+			if (changes.Count > 0)
+			{
+				AddHistory(database, httpContext, scope, AttributeEntity, row.StableKey, "AttributeValueUpdated", now, changes);
+			}
+		}
+
+		row.Code = code;
+		row.Title = title;
+		row.LatinTitle = latin;
+		row.ExternalCode = external;
+		row.Note = note;
+		row.IsGroup = group;
+		// A mark the user set earlier stays while the value has children.
+		row.GroupByUser = group && (!hasChildren || row.GroupByUser);
+		return null;
 	}
 
 	private static async Task<IResult> ChangeAttributeStatusAsync(
@@ -445,6 +463,129 @@ public static partial class StorageCenterEndpoints
 			return null;
 		}, cancellationToken);
 	}
+
+	private const char PathSeparator = '‹';
+
+	private static readonly string[] AttributeExcelHeaders =
+		["عنوان ویژگی", "مسیر والد", "کد", "عنوان فارسی", "عنوان انگلیسی", "کد مرجع خارجی", "وضعیت"];
+
+	/// <summary>The titles from the first level down to the parent of a value.</summary>
+	private static string ParentPath(InventoryAttributeDefinition attribute, InventoryAttributeValue value)
+	{
+		var titles = new List<string>();
+		for (var id = value.ParentId; id is not null && titles.Count < InventoryCodingRules.MaxTreeLevels;)
+		{
+			var parent = attribute.Values.Single(x => x.Id == id);
+			titles.Insert(0, parent.Title);
+			id = parent.ParentId;
+		}
+
+		return string.Join($" {PathSeparator} ", titles);
+	}
+
+	private static async Task<IResult> AttributeExportAsync(
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromQuery(Name = "id")] Guid[] ids,
+		CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var settings = await AttributeSettings(database, scope).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+		var rows = (settings?.Attributes ?? []).OrderBy(x => x.Ordinal)
+			.SelectMany(a => a.Values.OrderBy(v => ParentPath(a, v), StringComparer.Ordinal).ThenBy(v => v.Code, StringComparer.Ordinal)
+				.Where(v => ids.Length == 0 || ids.Contains(v.Id))
+				.Select(v => (IReadOnlyList<string>)
+					[a.Title, ParentPath(a, v), v.Code, v.Title, v.LatinTitle, v.ExternalCode, AttributeStatusTitle(v.Status)]));
+		return TypedResults.File(WarehouseWorkbook.Write("ویژگی‌ها", AttributeExcelHeaders, rows),
+			WarehouseWorkbook.ContentType, "attributes.xlsx");
+	}
+
+	private static IResult AttributeImportTemplate() =>
+		TypedResults.File(WarehouseWorkbook.Write("ویژگی‌ها", AttributeExcelHeaders,
+		[
+			["رنگ", "", "01", "نمونه: مشکی", "Black", "CLR-01", "فعال"],
+		]), WarehouseWorkbook.ContentType, "attributes-template.xlsx");
+
+	/// <summary>
+	/// All rows are stored, or none. A parent is named by its path and is either saved already or stands on an
+	/// earlier row. The status column is for reading only: a new value is always active.
+	/// </summary>
+	private static async Task<IResult> ImportAttributeValuesAsync(
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] ILoggerFactory loggerFactory,
+		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<ImportAttributeValuesRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		var sheet = WarehouseWorkbook.ReadTemplate(request.Content ?? [], AttributeExcelHeaders, out var wrongHeader,
+			failure => LogUnreadableWorkbook(loggerFactory, failure));
+		if (wrongHeader)
+		{
+			return AttributeInvalid("سرستون‌های فایل با الگو یکی نیست؛ فایل الگوی همین فهرست را دریافت و پر کنید.");
+		}
+
+		if (sheet is null || sheet.Count == 0)
+		{
+			return AttributeInvalid($"فایل Excel خوانده نشد؛ از فایل الگو استفاده کنید (حداکثر {Fa(WarehouseWorkbook.MaxRows)} ردیف).");
+		}
+
+		var now = timeProvider.GetUtcNow().UtcDateTime;
+		return await WriteAttributesAsync(httpContext, database, scope, request.PeriodId, request.RowVersion, settings =>
+		{
+			var errors = new List<string>();
+			foreach (var (line, cells) in sheet)
+			{
+				var error = ImportRow(httpContext, database, scope, settings, cells, now);
+				if (error is not null)
+				{
+					errors.Add($"ردیف {Fa(line)}: {error}");
+				}
+			}
+
+			return errors.Count == 0
+				? null
+				: TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["attributeValue"] = errors.Take(20).ToArray() });
+		}, cancellationToken);
+	}
+
+	private static string? ImportRow(
+		HttpContext httpContext, Data.DatabaseContext database, Scope scope, InventoryCodingSettings settings,
+		IReadOnlyList<string> cells, DateTime now)
+	{
+		var name = StorageCenterRules.NameKey(cells[0]);
+		var attribute = settings.Attributes.FirstOrDefault(x => StorageCenterRules.NameKey(x.Title) == name);
+		if (attribute is null)
+		{
+			return "این ویژگی در تنظیمات کدینگ نیست.";
+		}
+
+		Guid? parentId = null;
+		foreach (var title in cells[1].Split(PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		{
+			var key = StorageCenterRules.NameKey(title);
+			var parent = attribute.Values.FirstOrDefault(x => x.ParentId == parentId && StorageCenterRules.NameKey(x.Title) == key);
+			if (parent is null)
+			{
+				return $"والد «{title}» پیدا نشد؛ ردیف آن باید پیش از زیرمجموعه بیاید.";
+			}
+
+			parentId = parent.Id;
+		}
+
+		var request = new SaveAttributeValueRequest(
+			scope.PeriodId, null, attribute.Id, parentId, cells[2], cells[3], cells[4], cells[5], string.Empty);
+		return ApplyValue(httpContext, database, scope, settings, valueId: null, request, now);
+	}
 }
 
 public sealed record AttributeValueRow(
@@ -463,5 +604,7 @@ public sealed record AttributeListResponse(
 public sealed record SaveAttributeValueRequest(
 	Guid PeriodId, string? RowVersion, Guid? AttributeId, Guid? ParentId, string? Code, string? Title, string? LatinTitle,
 	string? ExternalCode, string? Note, bool IsLastLayer = true);
+
+public sealed record ImportAttributeValuesRequest(Guid PeriodId, string? RowVersion, byte[]? Content);
 
 public sealed record ChangeAttributeStatusRequest(Guid PeriodId, string? RowVersion, string? Status);

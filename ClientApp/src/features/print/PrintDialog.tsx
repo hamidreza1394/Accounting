@@ -30,7 +30,7 @@ type Props = {
   onClose: () => void;
 };
 
-const browserKeys = { centers: 'farano.storageCenters', warehouses: 'farano.warehouses', units: 'farano.units', 'tax-ids': 'farano.taxIds' } as const;
+const browserKeys = { centers: 'farano.storageCenters', warehouses: 'farano.warehouses', units: 'farano.units', 'tax-ids': 'farano.taxIds', attributes: 'farano.attributes' } as const;
 
 /** «چاپ» of every form and list: the overview of the approved design, then «چاپ و خروجی». */
 export function PrintDialog({ profile, storageKey: given, companyId: givenCompany, scopes, layoutId = null, onClose }: Props) {
