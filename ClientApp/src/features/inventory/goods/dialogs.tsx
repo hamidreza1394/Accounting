@@ -203,7 +203,7 @@ export function BulkGroupsDialog({
       <div className="sc flex flex-col gap-2">
         <label className="l" htmlFor={id}>
           عنوان‌ها
-          <textarea id={id} className="in" rows={6} value={text} onChange={(event) => setText(event.target.value)} />
+          <textarea id={id} className="in" rows={6} value={text} readOnly={busy} onChange={(event) => setText(event.target.value)} />
         </label>
         <p role="status">{done ? `${fa(done)} مورد ساخته شد.` : ''}</p>
         {canNumber ? null : <Alert tone="error">برای این لایه کد خودکار ساخته نمی‌شود؛ زیرگروه‌ها را تک‌تک و با کد دلخواه بسازید.</Alert>}
