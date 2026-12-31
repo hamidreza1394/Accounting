@@ -10,7 +10,7 @@ public sealed class InventoryListLayout : Seedwork.Entity
 	public Guid CompanyId { get; set; }
 	public Guid UserId { get; set; }
 
-	/// <summary>One of <c>storage-centers</c>, <c>warehouses</c> or <c>units</c>.</summary>
+	/// <summary>One of <c>storage-centers</c>, <c>warehouses</c>, <c>units</c> or <c>tax-ids</c>.</summary>
 	public string FormKey { get; set; } = string.Empty;
 
 	/// <summary>The order and the hidden columns, as JSON the server has checked.</summary>

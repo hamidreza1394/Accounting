@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261229095353"
-DELTA_MIGRATION_NAME = "AddWarehousePeriodSettings"
+DELTA_MIGRATION_ID = "20261230103332"
+DELTA_MIGRATION_NAME = "AddInventoryGoodsItems"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261230052746"
-CURRENT_MIGRATION_NAME = "AddInventoryListLayouts"
-CURRENT_MIGRATION_CLASS = "AddInventoryListLayouts"
+CURRENT_MIGRATION_ID = "20261230122446"
+CURRENT_MIGRATION_NAME = "AddInventoryGoodsVariants"
+CURRENT_MIGRATION_CLASS = "AddInventoryGoodsVariants"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -504,6 +504,52 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         ],
         [
             "DELETE FROM [PermissionDefinitions] WHERE (([Id] = 'f47a2026-1031-4d00-8000-000000000047' AND [Code] = 'trade.form.business-profile.view') OR ([Id] = 'f47a2026-1031-4d00-8000-000000000048' AND [Code] = 'trade.form.business-profile.create')) AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230064531": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000001', 'inventory.tax-ids.view', N'مشاهده شناسه‌های مالیاتی', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel شناسه‌های مالیاتی.', 30022, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000002', 'inventory.tax-ids.create', N'تعریف شناسه مالیاتی', N'اجازه تعریف شناسه مالیاتی و دریافت آن از Excel.', 30023, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000003', 'inventory.tax-ids.edit', N'ویرایش شناسه مالیاتی', N'اجازه ویرایش شناسه مالیاتی.', 30024, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000004', 'inventory.tax-ids.deactivate', N'تغییر وضعیت شناسه مالیاتی', N'اجازه فعال، معلق یا غیرفعال کردن شناسه مالیاتی.', 30025, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000005', 'inventory.tax-ids.delete', N'حذف شناسه مالیاتی', N'اجازه حذف شناسه مالیاتی استفاده‌نشده.', 30026, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000001', 'f47a2026-1230-4d00-8000-000000000002', 'f47a2026-1230-4d00-8000-000000000003', 'f47a2026-1230-4d00-8000-000000000004', 'f47a2026-1230-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230074033": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000011', 'inventory.attributes.view', N'مشاهده ویژگی‌های کالا', N'اجازه مشاهده مقدارهای ویژگی و سوابق آن‌ها.', 30027, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000012', 'inventory.attributes.create', N'تعریف ویژگی کالا', N'اجازه تعریف مقدار ویژگی.', 30028, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000013', 'inventory.attributes.edit', N'ویرایش ویژگی کالا', N'اجازه ویرایش مقدار ویژگی.', 30029, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000014', 'inventory.attributes.deactivate', N'تغییر وضعیت ویژگی کالا', N'اجازه فعال، معلق یا غیرفعال کردن مقدار ویژگی.', 30030, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.attributes.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000015', 'inventory.attributes.delete', N'حذف ویژگی کالا', N'اجازه حذف مقدار ویژگی استفاده‌نشده.', 30031, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000011', 'f47a2026-1230-4d00-8000-000000000012', 'f47a2026-1230-4d00-8000-000000000013', 'f47a2026-1230-4d00-8000-000000000014', 'f47a2026-1230-4d00-8000-000000000015') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230093612": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.goods.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000021', 'inventory.goods.view', N'مشاهده کالا', N'اجازه مشاهده کالاها، گروه‌های کالا و سوابق آن‌ها.', 30032, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.goods.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000022', 'inventory.goods.create', N'تعریف کالا', N'اجازه تعریف کالا و گروه کالا.', 30033, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.goods.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000023', 'inventory.goods.edit', N'ویرایش کالا', N'اجازه ویرایش کالا و گروه کالا.', 30034, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.goods.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000024', 'inventory.goods.deactivate', N'تغییر وضعیت کالا', N'اجازه فعال یا غیرفعال کردن کالا و گروه کالا.', 30035, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.goods.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000025', 'inventory.goods.delete', N'حذف کالا', N'اجازه حذف کالا و گروه کالای استفاده‌نشده.', 30036, SYSDATETIME());",
+            "EXEC(N'CREATE TRIGGER [TR_InventoryGoodsGroups_FiscalPeriodGuard] ON [InventoryGoodsGroups] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+        ],
+        [
+            "DROP TRIGGER IF EXISTS [TR_InventoryGoodsGroups_FiscalPeriodGuard];",
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000021', 'f47a2026-1230-4d00-8000-000000000022', 'f47a2026-1230-4d00-8000-000000000023', 'f47a2026-1230-4d00-8000-000000000024', 'f47a2026-1230-4d00-8000-000000000025') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230103332": (
+        [
+            "EXEC(N'CREATE TRIGGER [TR_InventoryGoodsItems_FiscalPeriodGuard] ON [InventoryGoodsItems] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+        ],
+        [
+            "DROP TRIGGER IF EXISTS [TR_InventoryGoodsItems_FiscalPeriodGuard];",
         ],
     ),
 }

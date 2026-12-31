@@ -369,3 +369,37 @@
   /* The rows whose content differs, under the stored value. */
   .sc .stale .stale-rows { margin: 4px 0 0; padding-inline-start: 16px; font-size: 12px; color: var(--sc-ink); }
 }
+
+/* The full tree of item attributes (CSP: indents are static classes). */
+.sc .att-tree { width: 100%; min-width: 640px; border-collapse: collapse; }
+.sc .att-tree th, .sc .att-tree td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+.sc .att-tree tbody tr[aria-selected="true"] { background: var(--sc-soft); }
+.sc .att-tree tr.off td { color: #5b6773; }
+.sc .att-tree tbody tr:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.sc .att-tree .att-head { background: var(--sc-soft); }
+.sc .att-indent { display: inline-flex; align-items: center; gap: 6px; }
+.sc .att-gap { display: inline-block; inline-size: 28px; }
+.sc .att-l1 { padding-inline-start: 22px; }
+.sc .att-l2 { padding-inline-start: 44px; }
+.sc .att-l3 { padding-inline-start: 66px; }
+.sc .att-l4 { padding-inline-start: 88px; }
+.sc .att-l5 { padding-inline-start: 110px; }
+.sc .att-l6 { padding-inline-start: 132px; }
+.sc .att-l7 { padding-inline-start: 154px; }
+.sc .att-l8 { padding-inline-start: 176px; }
+.sc .att-l9 { padding-inline-start: 198px; }
+.sc .att-l10 { padding-inline-start: 220px; }
+/* Combinations of a goods item: a table that becomes one card per row on a narrow screen. */
+.sc .variants { width: 100%; border-collapse: collapse; }
+.sc .variants th, .sc .variants td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+@media (max-width: 720px) {
+  .sc .variants thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sc .variants, .sc .variants tbody, .sc .variants caption { display: block; }
+  .sc .variants tr { display: block; margin-bottom: 8px; border: 1px solid var(--sc-line); border-radius: 10px; }
+  .sc .variants td { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .sc .variants td::before { content: attr(data-label); color: var(--sc-ink); font-weight: 600; }
+}
+@media (max-width: 720px) {
+  /* A combobox gets the whole width under its label, so its value stays readable. */
+  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

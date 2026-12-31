@@ -49,7 +49,7 @@ export type PrintElement = {
 export type PrintColumn = string;
 export type CardSection = string;
 export type CardData = { code: string; sections: Partial<Record<CardSection, [string, string][]>> };
-export type PrintKindId = 'centers' | 'warehouses' | 'units';
+export type PrintKindId = 'centers' | 'warehouses' | 'units' | 'tax-ids' | 'attributes' | 'goods';
 
 /** Everything the one print designer needs to know about a kind of record. Must be a stable object. */
 export type PrintProfile = {
@@ -287,6 +287,9 @@ const templatePaths: Record<PrintKindId, string> = {
   centers: '/inventory/storage-centers/print-templates',
   warehouses: '/inventory/warehouses/print-templates',
   units: '/inventory/units/print-templates',
+  'tax-ids': '/inventory/tax-ids/print-templates',
+  attributes: '/inventory/attributes/print-templates',
+  goods: '/inventory/goods/print-templates',
 };
 
 /** The layouts of a company, the version to save over, and what the browser had to leave out of them. */
@@ -371,6 +374,9 @@ export function scopePrintRequests(context: string): void {
   delete requests.centers;
   delete requests.warehouses;
   delete requests.units;
+  delete requests['tax-ids'];
+  delete requests.attributes;
+  delete requests.goods;
 }
 /** A new object per request, so a designer tab that is already open sees it. */
 export function requestPrint(next: PrintRequest): void {
@@ -451,6 +457,12 @@ export type PrintCells = { id: string; statusId: CenterStatus; code: string; nam
  */
 export type PrintLoaded = { cells: PrintCells[]; periodId: string };
 export type PrintLine = { group: string } | (PrintCells & { row: string });
+
+/**
+ * A heading line carries a group name and no row number. Record lines must not be told apart by the «group»
+ * key alone: a list whose cells have a «group» column (the goods list) keeps that key on every record.
+ */
+export const isHeadingLine = (line: PrintLine): line is { group: string } => 'group' in line && !('row' in line);
 
 const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 2 };
 // A stored sort or group key that names no column yields no text, never an object that would throw here.

@@ -72,6 +72,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryCodingSettings> InventoryCodingSettings { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryPrintTemplate> InventoryPrintTemplates { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryListLayout> InventoryListLayouts { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryTaxId> InventoryTaxIds { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryRegion> InventoryRegions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenter> StorageCenters { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.StorageCenterDock> StorageCenterDocks { get; set; }
@@ -93,6 +94,9 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.WarehouseAttachment> WarehouseAttachments { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasure> UnitsOfMeasure { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureVersion> UnitOfMeasureVersions { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsGroup> InventoryGoodsGroups { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsItem> InventoryGoodsItems { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.InventoryGoodsLookup> InventoryGoodsLookups { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureUpload> UnitOfMeasureUploads { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureNote> UnitOfMeasureNotes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UnitOfMeasureMessage> UnitOfMeasureMessages { get; set; }
