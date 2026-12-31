@@ -867,7 +867,8 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         var second = data with { Setup = data.Setup with { PeriodId = laterId } };
         using var next = await SignInAsync(second.Setup);
         await SaveSettingsAsync(next, second.Setup);
-        await GoodsAsync(next);
+        // A write, not a read, makes the later period's own copy of the goods.
+        await CreateAsync(next, Item(second, "دستکش", Guid.NewGuid()));
 
         // Given to the earlier period's item after the later period took its copy.
         static JsonObject Stock() => JsonSerializer.SerializeToNode(new
