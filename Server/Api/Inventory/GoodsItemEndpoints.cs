@@ -35,7 +35,9 @@ public static partial class StorageCenterEndpoints
 	{
 		var goods = api.MapGroup("/inventory/goods");
 		goods.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
-		Read(goods.MapGet("", GoodsListAsync), GoodsCreatePermission);
+		// Every write needs the list for its row version.
+		Read(goods.MapGet("", GoodsListAsync), GoodsCreatePermission, GoodsEditPermission, GoodsDeactivatePermission,
+			GoodsDeletePermission);
 		Read(goods.MapGet("/{goodsId:guid}/history", GoodsHistoryAsync));
 		Write(goods.MapPost("", CreateGoodsAsync), GoodsCreatePermission);
 		Write(goods.MapPut("/{goodsId:guid}", UpdateGoodsAsync), GoodsEditPermission);
@@ -159,13 +161,20 @@ public static partial class StorageCenterEndpoints
 	}
 
 	private static async Task<GoodsListResponse> GoodsResponseAsync(
-		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+		Data.DatabaseContext database, Scope scope, DateOnly today, CancellationToken cancellationToken)
 	{
 		var settings = await GoodsSettingsAsync(database, scope, cancellationToken);
 		var separator = settings?.Separator ?? string.Empty;
 		var groups = (await CurrentGoodsGroupsAsync(database, scope, cancellationToken)).ToDictionary(x => x.StableKey);
 		var items = await (await CurrentGoodsItemsAsync(database, scope, cancellationToken)).AsNoTracking()
 			.ToListAsync(cancellationToken);
+
+		// The names a row refers to, so a viewer of goods needs no permission of the unit or tax identifier screens.
+		var unitSource = await InheritedFromAsync(database, scope, cancellationToken) ?? scope.PeriodId;
+		var units = await database.UnitOfMeasureVersions.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == unitSource && !x.IsRemoved)
+			.OrderBy(x => x.Code).ToListAsync(cancellationToken);
+		var taxes = await TaxIds(database, scope).AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
 
 		string CodeOf(InventoryGoodsItem item)
 		{
@@ -197,13 +206,19 @@ public static partial class StorageCenterEndpoints
 				x.TechnicalSpec, x.MakerId, x.OtherSpec, x.Length, x.Width, x.Height, x.Weight, x.Extra1, x.Extra2,
 				x.Description, GoodsStatusNames[(int)x.Status], x.StatusReason, x.UpdatedAtUtc,
 				Convert.ToBase64String(x.RowVersion)))
-				.OrderBy(x => x.Code, StringComparer.Ordinal).ToList());
+				.OrderBy(x => x.Code, StringComparer.Ordinal).ToList(),
+			units.Select(x => new GoodsOption(
+				x.UnitOfMeasureId, x.Name, x.Status == UnitOfMeasureStatus.Active)).ToList(),
+			taxes.Select(x => new GoodsOption(
+				x.Id, $"{x.Code} - {x.Title}", x.Status == InventoryTaxIdStatus.Active && !(x.ExpiresOn < today))).ToList());
 	}
 
 	private static async Task<IResult> GoodsListAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		CancellationToken cancellationToken) =>
 		Verified(httpContext) is { } scope
-			? TypedResults.Ok(await GoodsResponseAsync(database, scope, cancellationToken))
+			? TypedResults.Ok(await GoodsResponseAsync(
+				database, scope, DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime), cancellationToken))
 			: ContextRequired();
 
 	private static async Task<IResult> GoodsHistoryAsync(
@@ -264,7 +279,8 @@ public static partial class StorageCenterEndpoints
 				await transaction.CommitAsync(cancellationToken);
 			}
 
-			return TypedResults.Ok(await GoodsResponseAsync(database, scope, cancellationToken));
+			return TypedResults.Ok(await GoodsResponseAsync(
+				database, scope, DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, TimeZoneInfo.Local)), cancellationToken));
 		}
 		catch (DbUpdateConcurrencyException)
 		{
@@ -797,4 +813,6 @@ public sealed record GoodsRow(
 
 public sealed record GoodsListResponse(
 	Guid PeriodId, bool AllowsWrites, bool SettingsSaved, bool SerialEnabled, bool ManualCodeAllowed,
-	IReadOnlyList<GoodsRow> Items);
+	IReadOnlyList<GoodsRow> Items, IReadOnlyList<GoodsOption> Units, IReadOnlyList<GoodsOption> TaxIds);
+
+public sealed record GoodsOption(Guid Id, string Title, bool IsActive);

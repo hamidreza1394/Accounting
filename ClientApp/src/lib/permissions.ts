@@ -58,6 +58,11 @@ export type Permission =
   | 'inventory.attributes.edit'
   | 'inventory.attributes.deactivate'
   | 'inventory.attributes.delete'
+  | 'inventory.goods.view'
+  | 'inventory.goods.create'
+  | 'inventory.goods.edit'
+  | 'inventory.goods.deactivate'
+  | 'inventory.goods.delete'
   | 'inventory.tax-ids.view'
   | 'inventory.tax-ids.create'
   | 'inventory.tax-ids.edit'
@@ -212,6 +217,14 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
         case 'inventory.attributes.edit':
         case 'inventory.attributes.deactivate':
         case 'inventory.attributes.delete':
+          return has(permission);
+        case 'inventory.goods.view':
+          // As on the server (GoodsItemEndpoints): whoever holds any goods code may read the list.
+          return ['view', 'create', 'edit', 'deactivate', 'delete'].some((action) => has(`inventory.goods.${action}`));
+        case 'inventory.goods.create':
+        case 'inventory.goods.edit':
+        case 'inventory.goods.deactivate':
+        case 'inventory.goods.delete':
           return has(permission);
         case 'inventory.tax-ids.view':
           // As on the server (TaxIdEndpoints): whoever holds any tax-id code may read the list.

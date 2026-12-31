@@ -237,6 +237,14 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         list = await ReadAsync(await PostAsync(client, $"{GoodsRoute}/{second}/delete",
             new { periodId = data.Setup.PeriodId, rowVersion = RowVersion(list, second) }));
         Assert.Equal(1, list.GetProperty("items").GetArrayLength());
+        // The names a row refers to come with the list, so no unit or tax permission is needed to read it.
+        Assert.Contains(list.GetProperty("units").EnumerateArray(), x => x.GetProperty("isActive").GetBoolean());
+        Assert.Equal(0, list.GetProperty("taxIds").GetArrayLength());
+        foreach (var screen in new[] { "list-layout", "print-templates" })
+        {
+            var response = await client.GetAsync($"{GoodsRoute}/{screen}", Token);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        }
         var third = Guid.NewGuid();
         Assert.Equal("01-0002", One(await CreateAsync(client, Item(data, "کیف پارچه‌ای", third)), third)
             .GetProperty("code").GetString());

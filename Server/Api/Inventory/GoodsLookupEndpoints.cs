@@ -30,7 +30,7 @@ public static partial class StorageCenterEndpoints
 		lookups.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		lookups.MapGet("", GoodsLookupListAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, GoodsViewPermission, CompanyModuleAccessIntent.Read,
-				alternativeReadPermissions: [GoodsCreatePermission])
+				alternativeReadPermissions: [GoodsCreatePermission, GoodsEditPermission])
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 		lookups.MapPost("", CreateGoodsLookupAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, GoodsCreatePermission, CompanyModuleAccessIntent.Write)
