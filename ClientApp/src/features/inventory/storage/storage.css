@@ -384,6 +384,10 @@
 .sc .guide.el::after { content: ''; position: absolute; inset-inline-start: 10px; inline-size: 12px; top: 50%; border-top: 1px solid #b7c4d1; }
 .sc .hd .seg button { color: #5b6b7b; }
 .sc .hd .seg button[aria-pressed="true"] { color: var(--sc-head); }
+.sc .gap-tag { border: 1px solid #d9a24b; border-radius: 999px; padding: 0 8px; font-size: 11px; color: #8a5a06; background: #fdf4dd; }
+.sc .gap-list, .gap-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 55vh; overflow-y: auto; }
+.gap-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid #e3e8ee; border-radius: 10px; padding: 8px 10px; }
+.gap-list li > span { display: flex; flex: 1 1 200px; flex-direction: column; }
 .sc .lay0 { --lb: #dbe8fb; --lc: #1d5a96; }
 .sc .lay1 { --lb: #dff3ee; --lc: #146a64; }
 .sc .lay2 { --lb: #efe6fb; --lc: #62439c; }

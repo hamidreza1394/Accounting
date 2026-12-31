@@ -6337,3 +6337,7 @@ origin/main
 ## 2026-12-31 — طرح کالا: دید معکوس الگوی بارکد (D-209)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-PATTERN-REVERSE.md`.
+
+## 2026-12-31 — طرح کالا: شاخه‌های ناتمام درخت کالا و کمبودهای کالا (D-210)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-GAPS.md`.

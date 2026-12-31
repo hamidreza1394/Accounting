@@ -23,6 +23,7 @@ import {
   type Goods,
   type WarehouseOption,
 } from './api';
+import { gapBranches } from './gaps';
 import { goodsPrint } from './print';
 import { goodsCells } from './rows';
 
@@ -155,6 +156,17 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
   /** Set when the list was opened from a branch of the tree. */
   const branch = new URLSearchParams(useLocation().search).get('group');
   const [branchPath, setBranchPath] = useState('');
+  const [unfinished, setUnfinished] = useState(0);
+  const { onUnauthenticated } = props;
+  useEffect(() => {
+    const control = new AbortController();
+    Promise.all([loadGoods(control.signal), loadGroups(control.signal)]).then(
+      ([goods, groups]) => !control.signal.aborted && setUnfinished(gapBranches(groups.groups, goods.items, groups.layers.length).length),
+      // The list itself reports a failed read.
+      (failure: unknown) => void (control.signal.aborted || onUnauthenticated(failure)),
+    );
+    return () => control.abort();
+  }, [onUnauthenticated]);
   const withTree = useMemo<RecordListConfig<ListRow>>(
     () => ({
       ...config,
@@ -192,6 +204,12 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         <div className="sc flex flex-wrap items-center gap-2 pb-2" role="status">
           <span>فقط کالاهای شاخهٔ «{branchPath}»</span>
           <button type="button" className="btn" onClick={() => navigate(goodsRoute)}>نمایش همهٔ کالاها</button>
+        </div>
+      ) : null}
+      {unfinished > 0 ? (
+        <div className="sc flex flex-wrap items-center gap-2 pb-2">
+          <button type="button" className="btn" onClick={() => openInNewTab(`${goodsTreeRoute}?gaps=1`)}>شاخه‌های ناتمام ({fa(unfinished)})</button>
+          <span>از این شاخه‌ها هنوز کالایی به فرم‌های ورود اطلاعات نمی‌رسد.</span>
         </div>
       ) : null}
       <RecordList config={withTree} storageKey={storageKey} {...props} />

@@ -6,6 +6,7 @@ import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
 import { GoodsImportPage } from '../goods/GoodsImportPage';
 import { componentNeed } from '../goods/bom';
+import { goodsGaps } from '../goods/gaps';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
 import { GoodsPage, inGoodsView } from '../goods/GoodsPage';
@@ -78,6 +79,31 @@ describe('GoodsForm', () => {
     expect(await screen.findByText('در این شاخه کالایی نیست.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'نمایش همهٔ کالاها' })).toBeTruthy();
     window.history.replaceState(null, '', '/app/');
+  });
+
+  it('lists the unfinished branches and makes one the last layer', async () => {
+    let sent: unknown;
+    const open_ = { ...group, id: 'g9', code: '09', title: 'ناتمام', isLastLayer: false };
+    stubApi({
+      ...reads,
+      // Read again after the write, which finishes the branch.
+      'GET /api/v1/inventory/goods-groups': () => ({ status: 200, body: sent ? groups : { ...groups, layers: [...groups.layers, { title: 'طبقه', kind: 'numeric', length: 2 }], groups: [group, open_] } }),
+      'PUT /api/v1/inventory/goods-groups/g9': ({ body }) => {
+        sent = body;
+        return { status: 200, body: groups };
+      },
+    });
+    inRouter(<GoodsTreePage {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'شاخه‌های ناتمام (۱)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'لایهٔ آخر شود' }));
+
+    await waitFor(() => expect(sent).toMatchObject({ code: '09', isLastLayer: true }));
+    expect(await screen.findByText('همهٔ شاخه‌های فعال کالا دارند.')).toBeTruthy();
+  });
+
+  it('says what a saved item still lacks', () => {
+    const saved = { ...item, canSell: true } as unknown as Parameters<typeof goodsGaps>[0];
+    expect(goodsGaps(saved)).toEqual(['بارکد ندارد', 'شناسه مالیاتی ندارد', 'به انباری وصل نیست']);
   });
 
   it('names what is missing and sends nothing', async () => {

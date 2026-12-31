@@ -43,6 +43,7 @@ import {
   type Stock,
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
+import { goodsGaps } from './gaps';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
 import { combinations } from './variants';
@@ -461,6 +462,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             <li key={label}>{done ? '✓' : '○'} {label}: <span className="muted">{text}</span></li>
           ))}
         </ol>
+        {stored && record && goodsGaps(record).length ? <p>کمبودهای این کالا: {goodsGaps(record).join('، ')}.</p> : null}
       </div>
       <section className="panel" aria-label="شناسه و عنوان">
         <div className="fgrid">

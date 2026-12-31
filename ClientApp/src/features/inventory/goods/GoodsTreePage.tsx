@@ -4,7 +4,7 @@ import { ErrorState, LoadingState } from '@/components/Feedback';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { useNavigate } from '@/lib/router';
+import { useLocation, useNavigate } from '@/lib/router';
 import { statusLabel } from '../storage/api';
 import { ContextMenu, menuPoint, type MenuItem, type MenuPoint } from '../storage/ContextMenu';
 import { Icon, type IconName } from '../storage/icons';
@@ -30,6 +30,7 @@ import {
   type Lookup,
 } from './api';
 import { BulkGroupsDialog, GroupDialog } from './dialogs';
+import { gapBranches, gapText } from './gaps';
 import { LinkCombo } from './LinkCombo';
 import '../storage/storage.css';
 
@@ -45,6 +46,7 @@ export type GoodsTreePageProps = {
 type Dialog =
   | { kind: 'group'; parentId: string | null; id: string | null }
   | { kind: 'bulk'; parentId: string }
+  | { kind: 'gaps' }
   | { kind: 'info' | 'delete'; group: GoodsGroup };
 
 /** The goods coding tree: groups are defined layer by layer and items sit under the last layer. */
@@ -61,7 +63,9 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const [picked, setPicked] = useState<string | null>(null);
   /** The layer the tree was last opened to; empty after a single branch was opened or closed by hand. */
   const [depth, setDepth] = useState('all');
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  /** The goods list opens the tree with `?gaps=1` to finish the branches. */
+  const askedGaps = new URLSearchParams(useLocation().search).get('gaps') === '1';
+  const [dialog, setDialog] = useState<Dialog | null>(askedGaps ? { kind: 'gaps' } : null);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -113,14 +117,14 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const newItem = (groupId: string) => openInNewTab(`${goodsRoute}/new?group=${groupId}`);
   const openItem = (id: string) => openInNewTab(`${goodsRoute}/${id}`);
 
-  const write = async (action: () => Promise<GroupData>) => {
+  const write = async (action: () => Promise<GroupData>, keepDialog = false) => {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
       const next = await action();
       setData({ goods, groups: next, lookups });
-      setDialog(null);
+      if (!keepDialog) setDialog(null);
       storageChanged();
     } catch (failure) {
       if (!(failure instanceof UnauthenticatedError && onUnauthenticated(failure))) setError(goodsErrors(failure, true)[0] ?? '');
@@ -170,6 +174,10 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       parent: kids.length > 0 || items.length > 0,
     };
   };
+  const gaps = gapBranches(groups.groups, goods.items, groups.layers.length);
+  const gapOf = new Map(gaps.map((entry) => [entry.group.id, entry.gap]));
+  const makeLast = (group: GoodsGroup) => void write(() => saveGroup(group.id, periodId, group.rowVersion, group.parentId,
+    { code: group.code, title: group.title, latinTitle: group.latinTitle, isLastLayer: true }, group.id), true);
   const unitTitle = (id: string) => goods.units.find((unit) => unit.id === id)?.title ?? '';
   const natureTitle = (id: string) => lookups.find((entry) => entry.id === id)?.title ?? '';
   /** The whole tree in the approved print window: the items in tree order, each under the path of its group. */
@@ -305,6 +313,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
             <span className="lay-icon"><Icon name={group.isLastLayer ? 'box' : 'folder'} size={17} /></span>
             <strong>{group.title}</strong>
             <span className="n" title={kids.length ? 'تعداد زیرگروه' : 'تعداد کالا'}>{fa(kids.length || items.length)}</span>
+            {gapOf.has(group.id) ? <span className="gap-tag" title={gapText[gapOf.get(group.id)!]}>ناتمام</span> : null}
           </span>
         </td>
         <td><bdi dir="ltr">{faCode(groupChain(groups.groups, group.id).map((entry) => entry.code).join(groups.separator))}</bdi></td>
@@ -353,6 +362,9 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
             ))}
             <button type="button" onClick={openAll}>همه</button>
           </div>
+          {gaps.length ? (
+            <button type="button" className="btn" onClick={() => { setError(''); setDialog({ kind: 'gaps' }); }}>شاخه‌های ناتمام ({fa(gaps.length)})</button>
+          ) : null}
           {writes && canCreate ? (
             <button type="button" className="btn pri" onClick={() => setDialog({ kind: 'group', parentId: null, id: null })}>
               {groups.layers[0]?.title ?? 'گروه'} جدید
@@ -403,6 +415,28 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           onSaved={(next) => setData({ goods, groups: next, lookups })}
         />
       ) : null}
+      <ConfirmDialog open={dialog?.kind === 'gaps'} title="شاخه‌های ناتمام درخت کالا" confirmLabel="بستن"
+        onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)}>
+        <p>{gaps.length ? `از این ${fa(gaps.length)} شاخه هنوز چیزی به فرم‌های ورود اطلاعات نمی‌رسد.` : 'همهٔ شاخه‌های فعال کالا دارند.'}</p>
+        {error ? <Alert tone="error">{error}</Alert> : null}
+        <ul className="gap-list">
+          {gaps.map(({ group, gap }) => {
+            const may = what(group);
+            const next = groups.layers[group.level]?.title;
+            return (
+              <li key={group.id}>
+                <span>
+                  <b>{group.title}</b>
+                  <small>{groupChain(groups.groups, group.id).map((entry) => entry.title).join(' ‹ ')} · <bdi dir="ltr">{faCode(fullCode(group))}</bdi> · {gapText[gap]}</small>
+                </span>
+                {gap === 'nolast' && may.edit ? <button type="button" className="btn" disabled={busy} onClick={() => makeLast(group)}>لایهٔ آخر شود</button> : null}
+                {gap === 'nogood' && may.item ? <button type="button" className="btn" onClick={() => newItem(group.id)}>تعریف کالا</button> : null}
+                {may.grow && next ? <button type="button" className="btn" onClick={() => setDialog({ kind: 'group', parentId: group.id, id: null })}>تعریف {next}</button> : null}
+              </li>
+            );
+          })}
+        </ul>
+      </ConfirmDialog>
       <ConfirmDialog open={dialog?.kind === 'info'} title={dialog?.kind === 'info' ? `اطلاعات «${dialog.group.title}»` : ''}
         confirmLabel="بستن" onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)}>
         {dialog?.kind === 'info' ? (
