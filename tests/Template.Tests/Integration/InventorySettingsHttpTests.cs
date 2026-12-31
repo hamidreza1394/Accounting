@@ -391,11 +391,15 @@ public sealed class InventorySettingsHttpTests : IClassFixture<ModuleProbeApplic
     {
         public bool HasItems { get; init; }
         public HashSet<Guid> UsedAttributes { get; } = [];
+        public HashSet<Guid> UsedValues { get; } = [];
         /// <summary>Runs once, inside the save, after the settings it compares with have been read.</summary>
         public Func<Task>? DuringSave { get; set; }
 
         public Task<bool> HasItemsAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
             Task.FromResult(HasItems);
+
+        public Task<IReadOnlySet<Guid>> GetUsedAttributeValueKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlySet<Guid>>(UsedValues);
 
         public async Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken)
         {

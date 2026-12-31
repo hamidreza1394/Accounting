@@ -26,6 +26,9 @@ public static class PrintTemplateEndpoints
 		Map("storage-centers", StorageCenterEndpoints.ViewPermission, StorageCenterEndpoints.EditPermission);
 		Map("warehouses", StorageCenterEndpoints.WarehouseViewPermission, StorageCenterEndpoints.WarehouseEditPermission);
 		Map("units", StorageCenterEndpoints.UnitViewPermission, StorageCenterEndpoints.UnitEditPermission);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, StorageCenterEndpoints.TaxIdEditPermission);
+		Map("goods", StorageCenterEndpoints.GoodsViewPermission, StorageCenterEndpoints.GoodsEditPermission);
+		Map("attributes", StorageCenterEndpoints.AttributeViewPermission, StorageCenterEndpoints.AttributeEditPermission);
 		return api;
 
 		void Map(string kind, string viewPermission, string editPermission)

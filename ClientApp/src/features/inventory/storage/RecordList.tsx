@@ -71,6 +71,10 @@ export type RecordListConfig<R extends RecordRow> = {
   /** Names this list on the server, where each user's column order and hidden columns are kept. */
   layoutForm: LayoutForm;
   quickReasons: Record<CenterStatus, string[]>;
+  /** The record keeps no reason for its status, so none is asked. */
+  noStatusReason?: boolean;
+  /** The view shown first and after clearing the filters; «all» when not set. */
+  defaultView?: string;
   load: (signal: AbortSignal) => Promise<RecordData<R>>;
   errors: (reason: unknown, writing: boolean) => string[];
   changeStatus: (id: string, periodId: string, rowVersion: string, status: CenterStatus, reason: string) => Promise<unknown>;
@@ -136,7 +140,7 @@ export function RecordList<R extends RecordRow>({
   const [data, setData] = useState<RecordData<R> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<string>('all');
+  const [view, setView] = useState<string>(config.defaultView ?? 'all');
   const [viewOpen, setViewOpen] = useState(false);
   const [status, setStatus] = useState<CenterStatus | ''>('');
   const [search, setSearch] = useState('');
@@ -315,8 +319,8 @@ export function RecordList<R extends RecordRow>({
     setMenuFor(null);
     const changing = rows.filter((row) => row.source.status !== next);
     if (!data || changing.length === 0) return;
-    if (next === 'active') {
-      void runEach(changing, (row) => config.changeStatus(row.id, data.periodId, row.source.rowVersion, next, ''), 'فعال شد');
+    if (next === 'active' || config.noStatusReason) {
+      void runEach(changing, (row) => config.changeStatus(row.id, data.periodId, row.source.rowVersion, next, ''), `${statusLabel[next]} شد`);
       return;
     }
     setReason('');
@@ -580,7 +584,7 @@ export function RecordList<R extends RecordRow>({
   const clearFilters = () => {
     setSearch('');
     setStatus('');
-    setView('all');
+    setView(config.defaultView ?? 'all');
     setColumnFilters({});
     setConditions([{ id: 1, field: config.filterFields[0]!, op: 'has', value: '' }]);
     setPage(1);

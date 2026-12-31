@@ -1,0 +1,169 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetFormsForTests } from '@/lib/formGuard';
+import { RouterProvider } from '@/lib/router';
+import { antiforgeryRoute, stubApi } from '@/test/api';
+import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
+import { GoodsPage } from '../goods/GoodsPage';
+import { GoodsTreePage } from '../goods/GoodsTreePage';
+
+const group = {
+  id: 'g1', parentId: null, level: 1, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'gv1',
+};
+const groups = {
+  periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-',
+  layers: [{ title: 'گروه اصلی', kind: 'numeric', length: 2 }], groups: [group],
+};
+const item = {
+  ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
+  valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
+  status: 'active', statusReason: '', updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+};
+const data = {
+  periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
+  units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [], attributes: [],
+};
+const lookups = { items: [{ id: 'n1', kind: 'nature', title: 'کالای تجاری', isActive: true, rowVersion: '' }] };
+const reads = {
+  ...antiforgeryRoute,
+  'GET /api/v1/inventory/goods': { status: 200, body: data },
+  'GET /api/v1/inventory/goods-groups': { status: 200, body: groups },
+  'GET /api/v1/inventory/goods-lookups': { status: 200, body: lookups },
+  'GET /api/v1/inventory/goods/i1/history': { status: 200, body: [] },
+};
+const rights = { canCreate: true, canEdit: true, canDeactivate: true, canDelete: true, onUnauthenticated: () => true };
+const inRouter = (node: React.ReactNode) => render(<RouterProvider routes={[]}>{node}</RouterProvider>);
+
+afterEach(() => {
+  cleanup();
+  resetFormsForTests();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe('goods choices', () => {
+  it('clears what cannot be true together', () => {
+    const service = consistent({ ...blankGoods(), kind: 'service', canMake: true, hasSerialNumbers: true, hasExpiryDate: true });
+    expect([service.canMake, service.hasSerialNumbers, service.hasExpiryDate]).toEqual([false, false, false]);
+    expect(consistent({ ...blankGoods(), reserveLevel: 'none', reservesByFactor: true }).reservesByFactor).toBe(false);
+  });
+});
+
+describe('GoodsPage', () => {
+  it('lists items with their group and unit names', async () => {
+    stubApi(reads);
+    inRouter(<GoodsPage companyId="c1" {...rights} />);
+
+    expect(await screen.findByRole('button', { name: 'کیف اداری' })).toBeTruthy();
+    expect(screen.getByText('لوازم اداری')).toBeTruthy();
+    expect(screen.getByText('عدد')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'درخت کالا' })).toBeTruthy();
+  });
+});
+
+describe('GoodsForm', () => {
+  it('names what is missing and sends nothing', async () => {
+    const calls = stubApi(reads);
+    inRouter(<GoodsForm goodsId={null} {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'ذخیره' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('عنوان');
+    expect(calls.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+  });
+
+  it('saves an edited item with empty links and measures as null', async () => {
+    let sent: Record<string, unknown> | undefined;
+    stubApi({
+      ...reads,
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body as Record<string, unknown>;
+        return { status: 200, body: { ...data, items: [{ ...item, title: 'کیف چرمی', rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    const title = await screen.findByLabelText('عنوان');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'کیف چرمی');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', id: null, rowVersion: 'v1', title: 'کیف چرمی', groupId: 'g1', taxId: null, length: null, weight: 2 }));
+    expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('edits attribute values and persists the generated combination', async () => {
+    let sent: Record<string, unknown> | undefined;
+    const attributeData = {
+      ...data,
+      attributes: [{ id: 'a1', title: 'رنگ', values: [
+        { id: 'v1', code: '01', title: 'سفید', isActive: true, isGroup: false },
+        { id: 'v2', code: '02', title: 'مشکی', isActive: true, isGroup: false },
+      ] }],
+    };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: attributeData },
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body as Record<string, unknown>;
+        return { status: 200, body: { ...attributeData, items: [{ ...item, variants: sent['variants'], rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: '+ رنگ' }));
+    await userEvent.click(screen.getByLabelText(/سفید/));
+    await userEvent.clear(screen.getByLabelText('عنوان'));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'کیف جدید');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(sent?.['variants']).toMatchObject({
+      attributes: [{ attributeId: 'a1', values: ['v1'] }],
+      combinations: [],
+    }));
+  });
+
+  it('does not let an inactive unit be chosen', async () => {
+    stubApi(reads);
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'فهرست واحد سنجش اصلی' }));
+
+    expect(screen.queryByRole('option', { name: /بسته/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'غیرفعال‌ها' }));
+    const off = screen.getByRole('option', { name: /بسته/ });
+    expect(off.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.click(off);
+    expect((screen.getByRole('combobox', { name: 'واحد سنجش اصلی' }) as HTMLInputElement).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('is read only in a closed period', async () => {
+    stubApi({ ...reads, 'GET /api/v1/inventory/goods': { status: 200, body: { ...data, allowsWrites: false } } });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+
+    expect(await screen.findByLabelText('عنوان')).toHaveAttribute('readonly');
+  });
+});
+
+describe('GoodsTreePage', () => {
+  it('shows groups with their items and defines a new root group', async () => {
+    let sent: unknown;
+    let current = groups;
+    stubApi({
+      ...reads,
+      // The tree reads again after a write, so the stored list must hold the new group.
+      'GET /api/v1/inventory/goods-groups': () => ({ status: 200, body: current }),
+      'POST /api/v1/inventory/goods-groups': ({ body }) => {
+        sent = body;
+        current = { ...groups, groups: [group, { ...group, id: 'g2', code: '02', title: 'خدمات' }] };
+        return { status: 200, body: current };
+      },
+    });
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    expect(within(tree).getByText('کیف اداری')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', parentId: null, code: '02', title: 'خدمات', isLastLayer: true }));
+    expect(await within(tree).findByText('خدمات')).toBeTruthy();
+  });
+});

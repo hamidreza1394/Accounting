@@ -13,6 +13,7 @@ import {
   FolderTree,
   LayoutTemplate,
   PackageCheck,
+  ReceiptText,
   Ruler,
   Tags,
   FileText,
@@ -131,21 +132,25 @@ export const navigation: NavEntry[] = [
         { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
         { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', ...inventoryLists },
         { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
+        { label: 'شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids', ...inventoryLists },
         { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
         { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
-        { label: 'کالا', icon: Package, ...inventoryLists },
+        { label: 'کالا', icon: Package, to: '/inventory/goods', ...inventoryLists },
         { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
-        { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
+        { label: 'ویژگی کالا', icon: Tags, to: '/inventory/attributes', ...inventoryLists },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
         { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
         { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
+        { label: 'معرفی شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids/new', ...inventoryBase },
+        { label: 'معرفی ویژگی کالا', icon: Tags, to: '/inventory/attributes/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryBase },
-        { label: 'معرفی کالا', icon: Package, ...inventoryBase },
+        { label: 'معرفی کالا', icon: Package, to: '/inventory/goods/new', ...inventoryBase },
+        { label: 'تعریف درختی کالا', icon: ListTree, to: '/inventory/goods/tree', ...inventoryBase },
         { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
         { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
         { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', ...inventoryBase },
@@ -504,6 +509,19 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/attributes/new':
+          return canAccess('inventory.attributes.create');
+        case '/inventory/attributes':
+          return canAccess('inventory.attributes.view');
+        case '/inventory/goods/new':
+          return canAccess('inventory.goods.create');
+        case '/inventory/goods':
+        case '/inventory/goods/tree':
+          return canAccess('inventory.goods.view');
+        case '/inventory/tax-ids/new':
+          return canAccess('inventory.tax-ids.create');
+        case '/inventory/tax-ids':
+          return canAccess('inventory.tax-ids.view');
         case '/inventory/units/new':
           return canAccess('inventory.units.create');
         case '/inventory/units':

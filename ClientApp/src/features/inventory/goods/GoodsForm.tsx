@@ -1,0 +1,637 @@
+import { useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { UnauthenticatedError } from '@/api/client';
+import { ErrorState, LoadingState } from '@/components/Feedback';
+import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
+import { Alert } from '@/components/ui/Alert';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useFormGuard } from '@/lib/formGuard';
+import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
+import { newUploadId, statusLabel } from '../storage/api';
+import { storageChanged, useStorageChanges } from '../storage/changes';
+import { TabList } from '../storage/formParts';
+import { AuditTab, type HistoryState } from '../storage/FormTabs';
+import { requestPrint } from '../../print/printModel';
+import { useShortcuts } from '../storage/shortcuts';
+import { statusActions, Toolbar } from '../storage/Toolbar';
+import { faCode } from '../taxid/text';
+import {
+  changeGoodsStatus,
+  deleteGoods,
+  goodsErrors,
+  goodsFlags,
+  goodsRoute,
+  goodsTreeRoute,
+  goodsTypes,
+  groupChain,
+  groupCode,
+  loadGoods,
+  loadGoodsHistory,
+  loadGroups,
+  loadLookups,
+  measures,
+  reserveLevels,
+  saveGoods,
+  valuations,
+  type Goods,
+  type GoodsData,
+  type GoodsDraft,
+  type GoodsSwitch,
+  type GroupData,
+  type Lookup,
+  type LookupKind,
+} from './api';
+import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
+import { LinkCombo, type ComboItem } from './LinkCombo';
+import { VariantsSection } from './variants';
+import '../storage/storage.css';
+
+export type GoodsFormProps = {
+  /** Null for a new item. */
+  goodsId: string | null;
+  /** UI hints; the server authorizes every request again. */
+  canCreate: boolean;
+  canEdit: boolean;
+  canDeactivate: boolean;
+  canDelete: boolean;
+  onUnauthenticated: (error: unknown) => boolean;
+};
+
+type After = 'stay' | 'new' | 'close';
+type TabId = 'main' | 'tax' | 'audit';
+type SubTab = 'tech' | 'desc';
+type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
+type Dialog =
+  | { kind: 'delete' | 'reload' }
+  | { kind: 'first'; after: After; title: string }
+  | { kind: 'group'; parentId: string | null; id: string | null }
+  | { kind: 'lookup'; of: LookupKind; id: string | null };
+
+export const blankGoods = (groupId = ''): GoodsDraft => ({
+  groupId, serial: '', title: '', latinTitle: '', externalCode: '', technicalNumber: '', kind: 'goods', unitId: '', natureId: '',
+  valuation: 'average', valueClassId: '', reserveLevel: 'warehouse', taxId: '', taxTitle: '', taxGroupId: '', canBuy: false,
+  canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
+  holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
+  height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
+});
+const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
+const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
+const fields = (draft: GoodsDraft) => JSON.stringify(draftKeys.map((key) => draft[key]));
+
+/** Choices that cannot be true together are cleared as the other one is made. */
+export function consistent(draft: GoodsDraft): GoodsDraft {
+  const next = { ...draft };
+  if (next.kind === 'service') Object.assign(next, { canMake: false, hasSerialNumbers: false, hasExpiryDate: false });
+  if (next.reserveLevel === 'none') next.reservesByFactor = false;
+  return next;
+}
+const blocked = (draft: GoodsDraft, key: GoodsSwitch) =>
+  (key === 'canMake' && (draft.kind === 'service' || draft.isNonStock)) ||
+  (key === 'isNonStock' && draft.canMake) ||
+  ((key === 'hasSerialNumbers' || key === 'hasExpiryDate') && draft.kind === 'service') ||
+  (key === 'reservesByFactor' && draft.reserveLevel === 'none');
+
+const fixedItems = (list: readonly (readonly [string, string])[]): ComboItem[] => list.map(([id, title]) => ({ id, title }));
+
+export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: GoodsFormProps) {
+  const navigate = useNavigate();
+  const openInNewTab = useOpenInNewTab();
+  const location = useLocation();
+  const tabs = useOptionalWorkspaceTabs();
+  const tabKey = useContext(PaneTabKeyContext);
+  const root = useRef<HTMLDivElement>(null);
+  useShortcuts(root);
+  const query = new URLSearchParams(location.search);
+  const copyFrom = query.get('from');
+  const startGroup = query.get('group') ?? '';
+  const deleteAsked = query.has('delete');
+
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [record, setRecord] = useState<Goods | null>(null);
+  const [draft, setDraft] = useState<GoodsDraft>(() => blankGoods(startGroup));
+  const [baseline, setBaseline] = useState<GoodsDraft>(draft);
+  const [status, setStatus] = useState<{ value: Goods['status']; reason: string }>({ value: 'active', reason: '' });
+  const [loadError, setLoadError] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<TabId>('main');
+  const [sub, setSub] = useState<SubTab>('tech');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });
+  const [closing, setClosing] = useState<'now' | 'whenHidden' | null>(null);
+  const ids = useId();
+  const createId = useRef(newUploadId());
+  const started = useRef(false);
+
+  const dirty = fields(draft) !== fields(baseline) || (record !== null && (status.value !== record.status || status.reason !== record.statusReason));
+  const title = goodsId ? `کالا ${record?.title ?? ''}`.trim() : 'کالای جدید';
+  useDocumentTitle(title);
+  const saveAndClose = useRef<() => void>(() => {});
+  const onSaveAndClose = useCallback(() => saveAndClose.current(), []);
+  useFormGuard({ dirty: dirty && closing === null, saving: busy, errorMessage: errors[0] ?? null, title, onSaveAndClose });
+
+  const failed = useCallback((error: unknown) => error instanceof UnauthenticatedError && onUnauthenticated(error), [onUnauthenticated]);
+
+  const adopt = useCallback((item: Goods) => {
+    const value = draftOf(item);
+    setRecord(item);
+    setDraft(value);
+    setBaseline(value);
+    setStatus({ value: item.status, reason: item.statusReason });
+  }, []);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const [data, groups, lookups] = await Promise.all([loadGoods(signal), loadGroups(signal), loadLookups(signal)]);
+      return { data, groups, lookups };
+    },
+    [],
+  );
+
+  /** `replace`: the record on screen is taken from the server again; otherwise only the lists are refreshed. */
+  const refresh = useCallback(
+    (replace: boolean, signal?: AbortSignal) => {
+      setLoadError('');
+      load(signal).then(
+        (next) => {
+          if (signal?.aborted) return;
+          setLoaded(next);
+          const source = next.data.items.find((item) => item.id === (goodsId ?? copyFrom));
+          if (goodsId && !source) {
+            setLoadError('این کالا پیدا نشد.');
+            return;
+          }
+          if (!replace || !source) return;
+          if (goodsId) adopt(source);
+          // A copy is a new item: what must be unique is typed again.
+          else setDraft({ ...draftOf(source), serial: '', title: '', latinTitle: '', externalCode: '' });
+        },
+        (error: unknown) => {
+          if (!signal?.aborted && !failed(error)) setLoadError(goodsErrors(error, false)[0] ?? 'خطا در دریافت اطلاعات.');
+        },
+      );
+    },
+    [load, goodsId, copyFrom, adopt, failed],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    refresh(true, controller.signal);
+    started.current = true;
+    return () => controller.abort();
+  }, [refresh]);
+  // Another tab wrote a unit, a group or an item: the lists follow, what the user typed stays.
+  useStorageChanges(useCallback(() => started.current && refresh(false), [refresh]));
+
+  const version = record?.rowVersion;
+  useEffect(() => {
+    if (!goodsId) return undefined;
+    const controller = new AbortController();
+    loadGoodsHistory(goodsId, controller.signal).then(
+      (entries) => !controller.signal.aborted && setHistory({ entries, error: null }),
+      (error: unknown) => {
+        if (!controller.signal.aborted && !failed(error)) setHistory({ entries: null, error: goodsErrors(error, false)[0] ?? null });
+      },
+    );
+    return () => controller.abort();
+  }, [goodsId, version, failed]);
+
+  const closeThisTab = useCallback(() => {
+    const own = tabs?.state.tabs.find((entry) => entry.key === tabKey);
+    if (tabs && own) tabs.forceClose(own);
+    else navigate(goodsRoute);
+  }, [tabs, tabKey, navigate]);
+  const activeKey = tabs?.state.activeKey;
+  useEffect(() => {
+    if (closing === null || busy) return;
+    if (closing === 'whenHidden' && tabs && activeKey === tabKey) return;
+    setClosing(null);
+    closeThisTab();
+  }, [closing, busy, activeKey, tabKey, tabs, closeThisTab]);
+
+  const isLoaded = record !== null;
+  const allowsWrites = loaded?.data.allowsWrites === true;
+  useEffect(() => {
+    if (tabs && tabKey !== null && activeKey !== tabKey) return;
+    if (!deleteAsked || !isLoaded) return;
+    if (canDelete && allowsWrites) setDialog({ kind: 'delete' });
+    navigate(location.pathname, { replace: true });
+  }, [deleteAsked, isLoaded, canDelete, allowsWrites, location.pathname, navigate, tabs, tabKey, activeKey]);
+
+  if (loadError && !record) return <ErrorState message={loadError} onRetry={() => refresh(true)} />;
+  if (!loaded || (goodsId && !record)) return <LoadingState label="در حال دریافت کالا…" />;
+
+  const { data, groups, lookups } = loaded;
+  const periodId = data.periodId;
+  const stored = record?.id ?? null;
+  const writable = allowsWrites && data.settingsSaved && (stored ? canEdit : canCreate);
+  const readOnly = !writable || busy;
+  const change = (patch: Partial<GoodsDraft>) => {
+    setMessage('');
+    setDraft((current) => consistent({ ...current, ...patch }));
+  };
+
+  const chain = draft.groupId ? groupChain(groups.groups, draft.groupId) : [];
+  const group = chain[chain.length - 1];
+  const hasChildren = !!group && groups.groups.some((entry) => entry.parentId === group.id);
+  const lastLayer = !!group && !hasChildren && (group.isLastLayer || group.level >= groups.layers.length || data.items.some((item) => item.groupId === group.id));
+  const deadGroup = chain.find((entry) => !entry.isActive);
+  const code = !group
+    ? ''
+    : record && record.groupId === draft.groupId && record.serial === draft.serial
+      ? record.code
+      : [groupCode(groups, group.id), draft.serial].filter(Boolean).join(groups.separator);
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setErrors([]);
+    setMessage('');
+    try {
+      await action();
+    } catch (error) {
+      if (!failed(error)) setErrors(goodsErrors(error, true));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = (after: After, confirmed = false) =>
+    run(async () => {
+      let current = record;
+      const changed = !current || fields(draft) !== fields(baseline);
+      if (changed) {
+        const missing = [
+          !draft.groupId && 'گروه کالا',
+          !draft.title.trim() && 'عنوان',
+          !draft.unitId && 'واحد سنجش اصلی',
+          !draft.natureId && 'ماهیت کالا',
+          !goodsTypes.some(([key]) => draft[key]) && 'نوع کالا',
+        ].filter(Boolean);
+        if (missing.length) {
+          setTab('main');
+          setErrors([`این موارد را کامل کنید: ${missing.join('، ')}.`]);
+          return;
+        }
+      }
+      if (status.value !== 'active' && !status.reason.trim()) {
+        setTab('main');
+        setErrors(['دلیل تغییر وضعیت را بنویسید.']);
+        return;
+      }
+      // The first item of a group that may still grow closes it to subgroups; the user agrees first.
+      if (!confirmed && changed && group && !group.isLastLayer && group.level < groups.layers.length && record?.groupId !== group.id
+        && !data.items.some((item) => item.groupId === group.id)) {
+        setDialog({ kind: 'first', after, title: group.title });
+        return;
+      }
+      let wrote = false;
+      if (changed) {
+        const id = current?.id ?? createId.current;
+        const next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
+        setLoaded({ ...loaded, data: next });
+        current = next.items.find((item) => item.id === id) ?? null;
+        if (!current) throw new Error('saved_item_missing');
+        wrote = true;
+        storageChanged();
+        setRecord(current);
+        setBaseline(draftOf(current));
+        setDraft(draftOf(current));
+      }
+      if (current && (status.value !== current.status || status.reason !== current.statusReason)) {
+        const id = current.id;
+        const next = await changeGoodsStatus(id, periodId, current.rowVersion, status.value, status.reason);
+        setLoaded({ ...loaded, data: next });
+        current = next.items.find((item) => item.id === id) ?? current;
+        wrote = true;
+        storageChanged();
+      }
+      if (!current) return;
+      adopt(current);
+      setMessage(wrote ? 'ذخیره شد.' : 'تغییری برای ذخیره نیست.');
+      if (after === 'new') {
+        if (!goodsId) {
+          createId.current = newUploadId();
+          const next = blankGoods(current.groupId);
+          setRecord(null);
+          setDraft(next);
+          setBaseline(next);
+          setStatus({ value: 'active', reason: '' });
+          return;
+        }
+        openInNewTab(`${goodsRoute}/new?group=${current.groupId}`);
+      } else if (after === 'close') {
+        setClosing('now');
+      } else if (!goodsId) {
+        navigate(`${goodsRoute}/${current.id}`);
+        if (tabs) setClosing('whenHidden');
+      }
+    });
+  saveAndClose.current = () => void save('close');
+
+  const remove = () =>
+    run(async () => {
+      if (!record) return;
+      await deleteGoods(record.id, periodId, record.rowVersion);
+      setDialog(null);
+      setBaseline(draft);
+      setStatus({ value: record.status, reason: record.statusReason });
+      storageChanged();
+      setClosing('now');
+    });
+
+  const reload = () => {
+    setDialog(null);
+    setErrors([]);
+    refresh(true);
+  };
+
+  const noWrite = !allowsWrites ? 'دورهٔ مالی بسته است و فقط خواندنی است.' : !writable ? 'دسترسی لازم را ندارید.' : undefined;
+  const stillNew = stored === null ? 'رکورد هنوز ذخیره نشده است.' : undefined;
+  const canSave = allowsWrites && !busy && (writable || (stored !== null && canDeactivate));
+
+  const lookupItems = (of: LookupKind) => lookups.filter((item) => item.kind === of);
+  const lookupCombo = (of: LookupKind, key: 'natureId' | 'taxGroupId' | 'valueClassId' | 'makerId', required = false) => (
+    <LinkCombo
+      label={lookupNames[of]}
+      items={lookupItems(of)}
+      value={draft[key]}
+      required={required}
+      disabled={readOnly}
+      onChange={(value) => change({ [key]: value })}
+      onNew={canCreate ? () => setDialog({ kind: 'lookup', of, id: null }) : undefined}
+      onEdit={canEdit ? (id) => setDialog({ kind: 'lookup', of, id }) : undefined}
+      onReload={() => refresh(false)}
+    />
+  );
+  const field = (label: string, body: ReactNode, required = false, htmlFor?: string) => (
+    <div className="fl">
+      {htmlFor ? <label className={required ? 'req' : undefined} htmlFor={htmlFor}>{label}</label> : <span className={required ? 'req' : undefined}>{label}</span>}
+      {body}
+    </div>
+  );
+  const input = (key: 'title' | 'latinTitle' | 'technicalNumber' | 'externalCode' | 'technicalSpec' | 'otherSpec' | 'extra1' | 'extra2' | 'taxTitle',
+    label: string, max: number, ltr = false, required = false) =>
+    field(label, (
+      <input id={`${ids}-${key}`} className="in" dir={ltr ? 'ltr' : undefined} maxLength={max} autoComplete="off" aria-required={required || undefined}
+        readOnly={readOnly} value={draft[key]} onChange={(event) => change({ [key]: event.target.value })} />
+    ), required, `${ids}-${key}`);
+  const switches = (list: readonly (readonly [GoodsSwitch, string])[]) => (
+    <div className="flex flex-wrap gap-2">
+      {list.map(([key, label]) => (
+        <label key={key} className="btn check-line">
+          <input type="checkbox" checked={draft[key]} disabled={readOnly || blocked(draft, key)} onChange={(event) => change({ [key]: event.target.checked })} />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+
+  /** One combobox per coding layer: the chosen chain, then the next layer while the group may still grow. */
+  const open = !group || (!group.isLastLayer && group.level < groups.layers.length);
+  const layerCount = Math.min(groups.layers.length, chain.length + (open ? 1 : 0));
+  const layerBar = (
+    <section className="panel" aria-label="لایه‌های کالا">
+      <div className="fgrid">
+        {Array.from({ length: layerCount }, (_, index) => {
+          const parent = index === 0 ? null : chain[index - 1]!.id;
+          const layer = groups.layers[index]!;
+          return (
+            <div className="fl" key={index}>
+              <span className={index === 0 ? 'req' : undefined}>{layer.title}</span>
+              <LinkCombo
+                label={layer.title}
+                items={groups.groups.filter((entry) => entry.parentId === parent).map((entry) => ({ id: entry.id, title: entry.title, code: faCode(entry.code), isActive: entry.isActive }))}
+                value={chain[index]?.id ?? ''}
+                disabled={readOnly}
+                onChange={(value) => change({ groupId: value || (parent ?? '') })}
+                onNew={canCreate ? () => setDialog({ kind: 'group', parentId: parent, id: null }) : undefined}
+                onEdit={canEdit ? (id) => setDialog({ kind: 'group', parentId: parent, id }) : undefined}
+                onReload={() => refresh(false)}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {groups.layers.length === 0 ? <div className="empty">ابتدا تنظیمات کدینگ کالا را ذخیره کنید.</div> : null}
+    </section>
+  );
+
+  const steps: [string, boolean, string][] = [
+    ['لایهٔ آخر', lastLayer, !group ? 'گروه کالا انتخاب نشده' : lastLayer ? `«${group.title}»` : `«${group.title}» هنوز لایهٔ آخر نیست`],
+    ['ثبت کالا', stored !== null, stored ? 'ذخیره شده' : 'هنوز ذخیره نشده'],
+    ['فعال بودن', stored !== null && record?.status === 'active' && !deadGroup,
+      !stored ? 'پس از ذخیره' : deadGroup ? `گروه «${deadGroup.title}» غیرفعال است` : record?.status === 'active' ? 'کالا و گروه‌ها فعال‌اند' : `وضعیت کالا «${statusLabel[record!.status]}» است`],
+  ];
+  const ready = steps.every((step) => step[1]);
+
+  const main = (
+    <div className="flex flex-col gap-3">
+      {layerBar}
+      <div role="status" className="note">
+        <strong>{ready ? 'در فرم‌های ورود اطلاعات دیده می‌شود' : 'هنوز در فرم‌های ورود اطلاعات دیده نمی‌شود'}</strong>
+        <ol className="flex flex-wrap gap-4">
+          {steps.map(([label, done, text]) => (
+            <li key={label}>{done ? '✓' : '○'} {label}: <span className="muted">{text}</span></li>
+          ))}
+        </ol>
+      </div>
+      <section className="panel" aria-label="شناسه و عنوان">
+        <div className="fgrid">
+          {field('کد', <input id={`${ids}-code`} className="in" dir="ltr" readOnly value={code ? faCode(code) : ''} placeholder="پس از انتخاب گروه" />, false, `${ids}-code`)}
+          {data.serialEnabled && data.manualCodeAllowed
+            ? field('ردیف کالا', <input id={`${ids}-serial`} className="in" dir="ltr" autoComplete="off" readOnly={readOnly} placeholder="خالی: خودکار" value={draft.serial}
+                onChange={(event) => change({ serial: event.target.value })} />, false, `${ids}-serial`)
+            : null}
+          {input('title', 'عنوان', 200, false, true)}
+          {input('latinTitle', 'عنوان انگلیسی', 200, true)}
+          {field('واحد سنجش اصلی', (
+            <LinkCombo label="واحد سنجش اصلی" items={data.units} value={draft.unitId} required disabled={readOnly} onChange={(unitId) => change({ unitId })}
+              onNew={() => openInNewTab('/inventory/units/new')} onEdit={(id) => openInNewTab(`/inventory/units/${id}`)} onReload={() => refresh(false)} />
+          ), true)}
+          {input('technicalNumber', 'شماره فنی', 50, true)}
+          {input('externalCode', 'کد مرجع خارجی', 40, true)}
+        </div>
+      </section>
+      <section className="panel" aria-label="ماهیت و ارزش‌گذاری">
+        <div className="fgrid">
+          {field('کالا / خدمت', (
+            <div className="seg" role="group" aria-label="کالا / خدمت">
+              {([['goods', 'کالا'], ['service', 'خدمت']] as const).map(([key, label]) => (
+                <button key={key} type="button" aria-pressed={draft.kind === key} disabled={readOnly} onClick={() => change({ kind: key })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
+          {field('ماهیت کالا', lookupCombo('nature', 'natureId', true), true)}
+          {field('روش قیمت‌گذاری', <LinkCombo label="روش قیمت‌گذاری" items={fixedItems(valuations)} value={draft.valuation} noClear disabled={readOnly} onChange={(valuation) => change({ valuation })} />)}
+          {field('نوع ارزش', lookupCombo('value-class', 'valueClassId'))}
+          {field('سطح رزرو', <LinkCombo label="سطح رزرو" items={fixedItems(reserveLevels)} value={draft.reserveLevel} noClear disabled={readOnly} onChange={(reserveLevel) => change({ reserveLevel })} />)}
+          {stored !== null && status.value !== 'active'
+            ? field('دلیل وضعیت', <input id={`${ids}-reason`} className="in" maxLength={500} aria-required disabled={!canDeactivate} value={status.reason}
+                onChange={(event) => setStatus({ ...status, reason: event.target.value })} />, true, `${ids}-reason`)
+            : null}
+        </div>
+      </section>
+      <section className="panel" aria-label="نوع کالا">
+        <div className="fgrid">
+          {field('نوع کالا', switches(goodsTypes), true)}
+          {field('کنترل‌ها', switches(goodsFlags))}
+        </div>
+      </section>
+      <section className="panel" aria-label="ویژگی‌ها و ترکیب‌ها">
+        <VariantsSection attributes={data.attributes} value={draft.variants}
+          onChange={(variants) => change({ variants })} readOnly={readOnly} code={code}
+          separator={groups.separator} units={data.units} unitId={draft.unitId}
+          onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
+      </section>
+      <section className="panel" aria-label="مشخصات">
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <div className="fgrid">
+          {sub === 'tech' ? (
+            <>
+              {measures.map(([key, label]) =>
+                <div className="fl" key={key}>
+                  <label htmlFor={`${ids}-${key}`}>{key === 'weight' ? `${label} (کیلوگرم)` : `${label} (سانتی‌متر)`}</label>
+                  <input id={`${ids}-${key}`} className="in" dir="ltr" inputMode="decimal" maxLength={15} readOnly={readOnly} value={draft[key]} onChange={(event) => change({ [key]: event.target.value })} />
+                </div>,
+              )}
+              {input('technicalSpec', 'مشخصه فنی', 500)}
+              {field('سازنده', lookupCombo('maker', 'makerId'))}
+            </>
+          ) : (
+            <>
+              {input('otherSpec', 'سایر مشخصات', 500)}
+              {input('extra1', 'اختیاری ۱', 200)}
+              {input('extra2', 'اختیاری ۲', 200)}
+              {field('شرح مشخصات', <textarea id={`${ids}-description`} className="in" rows={3} maxLength={2000} readOnly={readOnly} value={draft.description}
+                onChange={(event) => change({ description: event.target.value })} />, false, `${ids}-description`)}
+            </>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+
+  return (
+    <div className="sc" ref={root}>
+      {!allowsWrites ? <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">دورهٔ مالی بسته است و فقط خواندنی است.</div> : null}
+      {!data.settingsSaved ? <Alert tone="error">برای تعریف کالا ابتدا تنظیمات کدینگ کالا را ذخیره کنید.</Alert> : null}
+      {errors.length > 0 && dialog === null ? (
+        <Alert tone="error">
+          {errors.map((text) => (
+            <span key={text} className="block">{text}</span>
+          ))}
+        </Alert>
+      ) : null}
+      <div className="panel">
+        <div className="hd">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-[19px] font-bold">{draft.title || 'کالای جدید'}</h1>
+            <div className="hd-meta">
+              <span><bdi dir="ltr">{code ? faCode(code) : '—'}</bdi></span>
+              <span>{statusLabel[status.value]}</span>
+            </div>
+          </div>
+          <div className="flex-1" />
+          {dirty ? <span className="rounded-lg bg-[var(--sc-mark-soft)] px-2.5 py-1 text-xs text-[var(--sc-warn)]">ذخیره‌نشده</span> : null}
+          <button type="button" className="btn" onClick={() => openInNewTab(goodsTreeRoute)}>درخت کالا</button>
+        </div>
+        <div className="bar anchor">
+          <Toolbar
+            kind="form"
+            label="فرمان‌های کالا"
+            actions={{
+              new: { run: () => openInNewTab(`${goodsRoute}/new`), disabled: stored === null || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              save: { run: () => void save('stay'), disabled: !canSave },
+              saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
+              saveClose: { run: () => void save('close'), disabled: !canSave },
+              copy: { run: () => openInNewTab(`${goodsRoute}/new?from=${stored}`), disabled: !stored || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
+              delete: { run: () => { setErrors([]); setDialog({ kind: 'delete' }); }, disabled: !stored || !canDelete || !allowsWrites || busy, reason: stillNew ?? noWrite },
+              print: { run: () => { requestPrint({ kind: 'goods', ids: null, layoutId: 'card', recordId: stored }); navigate(`${goodsRoute}/print`); }, disabled: !stored },
+              reload: { run: () => (dirty ? setDialog({ kind: 'reload' }) : reload()), disabled: busy },
+              back: { run: () => navigate(goodsRoute) },
+              ...statusActions({
+                stored: stored !== null,
+                current: status.value,
+                locked: !allowsWrites || busy,
+                allowed: (value) => canDeactivate || value === (record?.status ?? 'active'),
+                choose: (value) => {
+                  setTab('main');
+                  setStatus({ value, reason: value === 'active' ? '' : status.reason });
+                },
+              }),
+            }}
+          />
+        </div>
+      </div>
+      <section className="panel min-h-[360px] min-w-0">
+        <TabList<TabId>
+          idBase={ids}
+          label="بخش‌های کالا"
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          value={tab}
+          onSelect={setTab}
+        />
+        <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} className="px-[22px] py-[18px]">
+          {tab === 'audit' ? (
+            <AuditTab history={history} />
+          ) : tab === 'tax' ? (
+            <div className="fgrid">
+              {field('شناسه مالیاتی', (
+                <LinkCombo label="شناسه مالیاتی" items={data.taxIds} value={draft.taxId} disabled={readOnly} onChange={(taxId) => change({ taxId })}
+                  onNew={() => openInNewTab('/inventory/tax-ids/new')} onEdit={(id) => openInNewTab(`/inventory/tax-ids/${id}`)} onReload={() => refresh(false)} />
+              ))}
+              {input('taxTitle', 'عنوان مالیاتی کالا', 300)}
+              {field('زیرگروه مالیاتی', lookupCombo('tax-group', 'taxGroupId'))}
+            </div>
+          ) : (
+            main
+          )}
+        </div>
+      </section>
+      <p role="status" className={message ? 'font-semibold text-[var(--sc-ok)]' : 'sr-only'}>{message}</p>
+
+      {dialog?.kind === 'group' ? (
+        <GroupDialog
+          data={groups}
+          group={groups.groups.find((entry) => entry.id === dialog.id) ?? null}
+          parentId={dialog.parentId}
+          periodId={periodId}
+          onUnauthenticated={onUnauthenticated}
+          onClose={() => setDialog(null)}
+          onSaved={(next, id) => {
+            setLoaded({ ...loaded, groups: next });
+            if (dialog.id === null) change({ groupId: id });
+            setDialog(null);
+            storageChanged();
+          }}
+        />
+      ) : null}
+      {dialog?.kind === 'lookup' ? (
+        <LookupDialog
+          kind={dialog.of}
+          item={lookups.find((entry) => entry.id === dialog.id) ?? null}
+          periodId={periodId}
+          onUnauthenticated={onUnauthenticated}
+          onClose={() => setDialog(null)}
+          onSaved={(next, id) => {
+            setLoaded({ ...loaded, lookups: next });
+            const key = ({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of];
+            if (dialog.id === null) change({ [key]: id });
+            setDialog(null);
+          }}
+        />
+      ) : null}
+      <ConfirmDialog open={dialog?.kind === 'first'} title="اولین کالای این گروه"
+        description={dialog?.kind === 'first' ? `با ثبت این کالا، گروه «${dialog.title}» دیگر زیرگروه نمی‌گیرد. ادامه می‌دهید؟` : ''}
+        confirmLabel="ثبت کالا" onCancel={() => setDialog(null)}
+        onConfirm={() => { if (dialog?.kind === 'first') { setDialog(null); void save(dialog.after, true); } }} />
+      <ConfirmDialog open={dialog?.kind === 'reload'} tone="danger" title="بارگذاری مجدد" description="تغییرات ذخیره‌نشدهٔ این تب از بین می‌رود." confirmLabel="بارگذاری مجدد" cancelLabel="انصراف" onConfirm={reload} onCancel={() => setDialog(null)} />
+      <ConfirmDialog open={dialog?.kind === 'delete'} tone="danger" title={`حذف کالای «${record?.title ?? ''}»`} description="این کار برگشت ندارد." confirmLabel="حذف" busy={busy} onConfirm={remove} onCancel={() => setDialog(null)}>
+        {errors.length > 0 ? <Alert tone="error">{errors.join(' ')}</Alert> : null}
+      </ConfirmDialog>
+    </div>
+  );
+}
