@@ -10,7 +10,7 @@ import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { faCode } from '../taxid/text';

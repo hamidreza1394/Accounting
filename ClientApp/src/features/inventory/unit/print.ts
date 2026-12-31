@@ -1,6 +1,6 @@
 import { statusLabel } from '../storage/api';
 import { fa } from '../storage/formModel';
-import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { loadUnit, loadUnitOptions, loadUnits, unitErrors, unitsRoute } from './api';
 
 const signatures = ['امضای انباردار', 'تأیید مدیر'] as const;
@@ -50,7 +50,7 @@ export const unitsPrint: PrintProfile = {
   standardStore,
   async loadRecords(signal) {
     const data = await loadUnits(signal);
-    return data.items.map((item) => ({
+    const cells = data.items.map((item) => ({
       id: item.id,
       statusId: item.status,
       code: fa(item.code),
@@ -59,6 +59,8 @@ export const unitsPrint: PrintProfile = {
       shortName: item.shortName || '—',
       status: statusLabel[item.status],
     }));
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const [detail, options] = await Promise.all([loadUnit(id, signal), loadUnitOptions(signal)]);
