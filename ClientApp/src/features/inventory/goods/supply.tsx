@@ -1,12 +1,14 @@
 import { faNumber } from '../model';
-import { reorderNumbers, reorderTexts, type Goods, type GoodsNote, type Option, type Reorder, type Substitute } from './api';
+import { combinationKey, reorderNumbers, reorderTexts, type Goods, type GoodsNote, type Option, type Reorder, type Substitute } from './api';
 import { LinkCombo } from './LinkCombo';
 
 const replace = <Row,>(rows: readonly Row[], index: number, patch: Partial<Row>) =>
   rows.map((row, at) => (at === index ? { ...row, ...patch } : row));
 
 /** The items that may replace this one, and the items that name this one as their replacement. */
-export function Substitutes({ rows, onChange, readOnly, items, goodsId, onOpen, onReload }: {
+export function Substitutes({ rows, onChange, readOnly, items, goodsId, onOpen, onReload, combos = [] }: {
+  /** The attribute combinations of this item; a substitute can be for one of them. */
+  combos?: readonly { ids: string[]; title: string }[];
   rows: readonly Substitute[];
   onChange: (next: Substitute[]) => void;
   readOnly: boolean;
@@ -15,15 +17,22 @@ export function Substitutes({ rows, onChange, readOnly, items, goodsId, onOpen, 
   onOpen: (id: string | null) => void;
   onReload: () => void;
 }) {
-  const taken = rows.map((row) => row.goodsId);
   const usedBy = items.filter((item) => item.id !== goodsId && item.stock.substitutes.some((row) => row.goodsId === goodsId));
   return (
     <div className="flex flex-col gap-2">
       {rows.length === 0 ? <div className="empty">کالای جایگزینی ثبت نشده است.</div> : null}
       {rows.map((row, index) => {
         const number = faNumber(index + 1);
+        const scope = combinationKey(row.combination ?? null);
+        // One item once per combination.
+        const taken = rows.filter((entry) => combinationKey(entry.combination ?? null) === scope).map((entry) => entry.goodsId);
         return (
           <div key={index} className="flex flex-wrap items-center gap-2">
+            {combos.length > 0 ? (
+              <LinkCombo label={`ترکیب جایگزین ${number}`} disabled={readOnly} value={scope}
+                items={combos.map((combo) => ({ id: combinationKey(combo.ids), title: combo.title }))}
+                onChange={(key) => onChange(replace(rows, index, { combination: combos.find((combo) => combinationKey(combo.ids) === key)?.ids ?? null }))} />
+            ) : null}
             <label className="l">اولویت
               <input className="in narrow" dir="ltr" inputMode="numeric" maxLength={3} aria-label={`اولویت جایگزین ${number}`} readOnly={readOnly}
                 value={row.priority} onChange={(event) => onChange(replace(rows, index, { priority: event.target.value }))} />

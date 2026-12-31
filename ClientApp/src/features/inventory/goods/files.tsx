@@ -5,6 +5,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { newUploadId } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { LinkCombo } from './LinkCombo';
+import { PictureEditor } from './PictureEditor';
+import { drawPicture, noEdit } from './pictureEdit';
 import { combinations } from './variants';
 import { goodsErrors, type AttributeOption, type Variants } from './api';
 
@@ -41,33 +43,20 @@ async function base64(file: Blob): Promise<string> {
   return btoa(text);
 }
 
-/** Draws a picture turned or mirrored, no side longer than the limit; null when the browser cannot draw it. */
-async function redraw(source: Blob, turns: number, mirror: boolean): Promise<Blob | null> {
+/** A copy of a picture with no side longer than the limit; null when the browser cannot draw it. */
+async function redraw(source: Blob): Promise<Blob | null> {
   if (typeof createImageBitmap !== 'function') return null;
   const image = await createImageBitmap(source).catch(() => null);
   if (!image) return null;
-  const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
-  const width = Math.round(image.width * scale);
-  const height = Math.round(image.height * scale);
   // A picture that already fits is kept as it is, with its format and transparency.
-  if (!turns && !mirror && scale === 1 && source.size <= maxBytes) {
+  if (Math.max(image.width, image.height) <= maxSide && source.size <= maxBytes) {
     image.close();
     return null;
   }
   const canvas = document.createElement('canvas');
-  canvas.width = turns % 2 ? height : width;
-  canvas.height = turns % 2 ? width : height;
-  const context = canvas.getContext('2d');
-  if (!context) return null;
-  // A JPEG has no transparency, so the background is white rather than black.
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.translate(canvas.width / 2, canvas.height / 2);
-  context.rotate((turns * Math.PI) / 2);
-  if (mirror) context.scale(-1, 1);
-  context.drawImage(image, -width / 2, -height / 2, width, height);
+  const drawn = drawPicture(canvas, image, noEdit, maxSide);
   image.close();
-  return new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
+  return drawn ? new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.9)) : null;
 }
 
 type Props = {
@@ -135,7 +124,7 @@ export function GoodsImages({ attributes, variants, ...props }: Props & { attrib
   const [picked, setPicked] = useState<string | null>(null);
   const [big, setBig] = useState(false);
   const [removing, setRemoving] = useState<GoodsFile | null>(null);
-  const [edit, setEdit] = useState<{ turns: number; mirror: boolean } | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const { rows } = combinations(attributes, variants);
   const targets = [
@@ -158,19 +147,16 @@ export function GoodsImages({ attributes, variants, ...props }: Props & { attrib
     void run(async () => {
       for (const file of list) {
         // A large camera picture is made smaller first, so that it is not refused.
-        const small = await redraw(file, 0, false);
+        const small = await redraw(file);
         await upload(small ?? file, small ? file.name.replace(/\.\w+$/, '.jpg') : file.name, true, combination, replaces);
       }
     });
   };
-  const saveEdit = () => {
-    if (!current || !edit) return;
+  const saveEdit = (picture: Blob) => {
+    if (!current) return;
     void run(async () => {
-      const response = await fetch(goodsFileUrl(props.goodsId, current.id), { credentials: 'same-origin' });
-      const turned = response.ok ? await redraw(await response.blob(), edit.turns, edit.mirror) : null;
-      if (!turned) throw new ApiError(500, 'invalid_response');
-      await upload(turned, current.name.replace(/\.\w+$/, '.jpg'), true, combination, current.id);
-      setEdit(null);
+      await upload(picture, current.name.replace(/\.\w+$/, '.jpg'), true, combination, current.id);
+      setEditing(false);
     });
   };
   const drop = (event: DragEvent) => {
@@ -196,44 +182,39 @@ export function GoodsImages({ attributes, variants, ...props }: Props & { attrib
           onChange={(value) => {
             setCombination(value);
             setPicked(null);
-            setEdit(null);
+            setEditing(false);
           }} />
       ) : null}
       {error ? <Alert tone="error">{error}</Alert> : null}
       {current ? (
         <>
-          <div className="photo-frame">
-            <img src={goodsFileUrl(props.goodsId, current.id)} alt={`تصویر ${current.name}`}
-              className={edit ? `turn-${edit.turns}${edit.mirror ? ' mirror' : ''}` : undefined} />
-            {current.isPrimary ? <span className="tag">تصویر اصلی</span> : null}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {edit ? (
-              <>
-                <button type="button" className="btn" disabled={!may} onClick={() => setEdit({ ...edit, turns: (edit.turns + 1) % 4 })}>چرخش</button>
-                <button type="button" className="btn" disabled={!may} onClick={() => setEdit({ ...edit, mirror: !edit.mirror })}>آینه</button>
-                <button type="button" className="btn pri" disabled={!may || (edit.turns === 0 && !edit.mirror)} onClick={saveEdit}>ذخیرهٔ تغییر</button>
-                <button type="button" className="btn" onClick={() => setEdit(null)}>انصراف از ویرایش</button>
-              </>
-            ) : (
-              <>
+          {editing ? (
+            <PictureEditor key={current.id} url={goodsFileUrl(props.goodsId, current.id)} busy={!may} onSave={saveEdit}
+              onCancel={() => setEditing(false)} onError={() => setError('تصویر برای ویرایش خوانده نشد.')} />
+          ) : (
+            <>
+              <div className="photo-frame">
+                <img src={goodsFileUrl(props.goodsId, current.id)} alt={`تصویر ${current.name}`} />
+                {current.isPrimary ? <span className="tag">تصویر اصلی</span> : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn" onClick={() => setBig(true)}>نمایش بزرگ</button>
-                <button type="button" className="btn" disabled={!may} onClick={() => setEdit({ turns: 0, mirror: false })}>ویرایش تصویر</button>
+                <button type="button" className="btn" disabled={!may} onClick={() => setEditing(true)}>ویرایش تصویر</button>
                 {chooser('تعویض تصویر', false, current.id)}
                 <button type="button" className="btn" disabled={!may || current.isPrimary} onClick={() => void act(current.id, 'primary')}>تصویر اصلی شود</button>
                 <a className="btn" href={goodsFileUrl(props.goodsId, current.id)} download={current.name}>دانلود</a>
                 <button type="button" className="btn text-[var(--sc-danger)]" disabled={!may} onClick={() => setRemoving(current)}>حذف تصویر</button>
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
           <div className="thumbs">
             {images.map((image, at) => (
               <button key={image.id} type="button" aria-label={`تصویر ${fa(at + 1)}`} aria-pressed={image.id === current.id}
                 onClick={() => {
                   setPicked(image.id);
-                  setEdit(null);
+                  setEditing(false);
                 }}>
-                <img src={goodsFileUrl(props.goodsId, image.id)} alt="" />
+                <img src={`${goodsFileUrl(props.goodsId, image.id)}?thumb=true`} alt="" loading="lazy" />
               </button>
             ))}
           </div>

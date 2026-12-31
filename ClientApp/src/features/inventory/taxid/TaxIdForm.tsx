@@ -10,6 +10,7 @@ import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
+import { RelatedGoods, taxRole } from '../goods/RelatedGoods';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
 import { requestPrint } from '../../print/printModel';
@@ -30,6 +31,7 @@ import {
   type TaxIdDraft,
 } from './api';
 import { faCode, today } from './text';
+import { LinkCombo } from '../goods/LinkCombo';
 import '../storage/storage.css';
 
 export type TaxIdFormProps = {
@@ -44,7 +46,7 @@ export type TaxIdFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'audit';
+type TabId = 'main' | 'audit' | 'goods';
 
 const blank = (): TaxIdDraft => ({
   code: '', title: '', kind: '', vatRate: '', issuedOn: today(), effectiveOn: '', expiresOn: '', status: 'active', statusReason: '',
@@ -366,12 +368,14 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های شناسه مالیاتی"
-          items={stored ? [{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'audit', label: 'سوابق تغییرات' }] : [{ id: 'main', label: 'اطلاعات اصلی' }]}
+          items={stored ? [{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'audit', label: 'سوابق تغییرات' }, { id: 'goods', label: 'کالاهای مرتبط' }] : [{ id: 'main', label: 'اطلاعات اصلی' }]}
           value={tab}
           onSelect={setTab}
         />
         <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} className="px-[22px] py-[18px]">
-          {tab === 'audit' ? (
+          {tab === 'goods' && stored ? (
+            <RelatedGoods match={taxRole(stored)} roleTitle="محل ارتباط" name="tax-id-goods" empty="این شناسه به کالایی وصل نشده است." onUnauthenticated={onUnauthenticated} />
+          ) : tab === 'audit' ? (
             <AuditTab history={history} />
           ) : (
             <div className="fgrid">
@@ -386,29 +390,22 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
                 <input id={`${ids}-title`} className="in" maxLength={300} aria-required readOnly={readOnlyFields} value={draft.title} onChange={(event) => change({ title: event.target.value })} />
               </div>
               <div className="fl">
-                <label className="req" htmlFor={`${ids}-kind`}>نوع</label>
-                <select id={`${ids}-kind`} className="in" aria-required disabled={readOnlyFields} value={draft.kind} onChange={(event) => change({ kind: event.target.value })}>
-                  <option value="">انتخاب کنید</option>
-                  {taxKinds.map(([key, label]) => (
-                    <option key={key} value={key}>{label}</option>
-                  ))}
-                </select>
+                <span className="req">نوع</span>
+                <LinkCombo label="نوع" required disabled={readOnlyFields} items={taxKinds.map(([id, title]) => ({ id, title }))}
+                  value={draft.kind} onChange={(kind) => change({ kind })} />
               </div>
               <div className="fl">
                 <label className="req" htmlFor={`${ids}-vat`}>ارزش افزوده (٪)</label>
                 <input id={`${ids}-vat`} className="in" dir="ltr" inputMode="decimal" maxLength={6} aria-required readOnly={readOnlyFields} value={draft.vatRate} onChange={(event) => change({ vatRate: event.target.value })} />
               </div>
               <div className="fl">
-                <label htmlFor={`${ids}-status`}>وضعیت</label>
-                <select id={`${ids}-status`} className="in" disabled={!allowsWrites || busy || !canDeactivate || stored === null} value={draft.status}
-                  onChange={(event) => {
-                    const value = statusChoices.find((choice) => choice.value === event.target.value)!.value;
+                <span>وضعیت</span>
+                <LinkCombo label="وضعیت" noClear disabled={!allowsWrites || busy || !canDeactivate || stored === null}
+                  items={statusChoices.map((choice) => ({ id: choice.value, title: statusLabel[choice.value] }))} value={draft.status}
+                  onChange={(id) => {
+                    const value = statusChoices.find((choice) => choice.value === id)!.value;
                     change({ status: value, ...(value === 'active' ? { statusReason: '' } : {}) });
-                  }}>
-                  {statusChoices.map((choice) => (
-                    <option key={choice.value} value={choice.value}>{statusLabel[choice.value]}</option>
-                  ))}
-                </select>
+                  }} />
               </div>
               {draft.status !== 'active' ? (
                 <div className="fl">

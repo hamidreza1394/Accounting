@@ -46,7 +46,8 @@ afterEach(() => {
 const fillDraft = async (title: string) => {
   await userEvent.type(screen.getByLabelText('شناسه'), '4110000000001');
   await userEvent.type(screen.getByLabelText('نام کالا و خدمات'), title);
-  await userEvent.selectOptions(screen.getByLabelText('نوع'), 'privateDomestic');
+  await userEvent.click(screen.getByRole('combobox', { name: 'نوع' }));
+  await userEvent.click(screen.getByRole('option', { name: 'اختصاصی داخل' }));
   await userEvent.type(screen.getByLabelText('ارزش افزوده (٪)'), '9');
 };
 

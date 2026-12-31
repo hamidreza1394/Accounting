@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi, type RouteHandler } from '@/test/api';
+import { GoodsImportPage } from '../goods/GoodsImportPage';
 import { componentNeed } from '../goods/bom';
 import { suggestCode } from '../goods/dialogs';
+import { goodsGaps } from '../goods/gaps';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
-import { GoodsPage } from '../goods/GoodsPage';
+import { GoodsPage, inGoodsView } from '../goods/GoodsPage';
 import { GoodsTreePage } from '../goods/GoodsTreePage';
 
 const group = {
@@ -71,6 +73,40 @@ describe('GoodsPage', () => {
 });
 
 describe('GoodsForm', () => {
+  it('shows only the branch it was opened for', async () => {
+    window.history.replaceState(null, '', '/app/inventory/goods?group=other');
+    stubApi(reads);
+    inRouter(<GoodsPage canCreate companyId="c1" onUnauthenticated={() => true} />);
+    expect(await screen.findByText('در این شاخه کالایی نیست.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'نمایش همهٔ کالاها' })).toBeTruthy();
+    window.history.replaceState(null, '', '/app/');
+  });
+
+  it('lists the unfinished branches and makes one the last layer', async () => {
+    let sent: unknown;
+    const open_ = { ...group, id: 'g9', code: '09', title: 'ناتمام', isLastLayer: false };
+    stubApi({
+      ...reads,
+      // Read again after the write, which finishes the branch.
+      'GET /api/v1/inventory/goods-groups': () => ({ status: 200, body: sent ? groups : { ...groups, layers: [...groups.layers, { title: 'طبقه', kind: 'numeric', length: 2 }], groups: [group, open_] } }),
+      'PUT /api/v1/inventory/goods-groups/g9': ({ body }) => {
+        sent = body;
+        return { status: 200, body: groups };
+      },
+    });
+    inRouter(<GoodsTreePage {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'شاخه‌های ناتمام (۱)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'لایهٔ آخر شود' }));
+
+    await waitFor(() => expect(sent).toMatchObject({ code: '09', isLastLayer: true }));
+    expect(await screen.findByText('همهٔ شاخه‌های فعال کالا دارند.')).toBeTruthy();
+  });
+
+  it('says what a saved item still lacks', () => {
+    const saved = { ...item, canSell: true } as unknown as Parameters<typeof goodsGaps>[0];
+    expect(goodsGaps(saved)).toEqual(['بارکد ندارد', 'شناسه مالیاتی ندارد', 'به انباری وصل نیست']);
+  });
+
   it('names what is missing and sends nothing', async () => {
     const calls = stubApi(reads);
     inRouter(<GoodsForm goodsId={null} {...rights} />);
@@ -378,6 +414,21 @@ describe('goods stock details', () => {
     await waitFor(() => expect(item_).toMatchObject({ stock: { patterns: [(pattern as { id: string }).id] } }));
   });
 
+  it('lists the items of a saved barcode pattern', async () => {
+    const used = { ...item, stock: { ...item.stock, patterns: ['bp1'] } };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [used] } },
+      'GET /api/v1/inventory/goods-lookups': { status: 200, body: { items: [...lookups.items, { id: 'bp1', kind: 'barcode-pattern', title: 'داخلی', isActive: true, rowVersion: 'v1', pattern: { code: '001', once: false, note: '', parts: [], values: [] } }] } },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ویرایش الگوی بارکد ۱' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'ویرایش الگوی بارکد' })).getByRole('button', { name: 'کالاهای این الگو' }));
+
+    expect(await screen.findByRole('button', { name: 'کیف اداری' })).toBeTruthy();
+  });
+
   it('sends a pinned note and keeps an unfinished substitute back', async () => {
     let sent: unknown;
     stubApi({
@@ -530,5 +581,48 @@ describe('goods pictures and attachments', () => {
     expect(await screen.findByRole('link', { name: 'manual.txt' })).toBeTruthy();
     await userEvent.upload(screen.getByLabelText('افزودن پیوست'), new File(['ab'], 'note.txt', { type: 'text/plain' }));
     await waitFor(() => expect(sent).toMatchObject([{ periodId: 'period', name: 'note.txt', content: btoa('ab'), isImage: false, combination: [] }]));
+  });
+});
+
+describe('goods Excel import', () => {
+  it('checks every row first and creates only the chosen good ones', async () => {
+    const sent: { preview?: boolean; skip?: number[] }[] = [];
+    stubApi({
+      ...antiforgeryRoute,
+      'POST /api/v1/inventory/goods/import': ({ body }) => {
+        const request = body as { preview?: boolean; skip?: number[] };
+        sent.push(request);
+        return {
+          status: 200,
+          body: request.preview
+            ? { rows: [
+                { line: 2, group: '01', title: 'پیچ', unit: 'عدد', problem: null },
+                { line: 3, group: '99', title: 'مهره', unit: 'عدد', problem: 'گروه کالا با این کد پیدا نشد.' },
+                { line: 4, group: '01', title: 'واشر', unit: 'عدد', problem: null },
+              ] }
+            : {},
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<GoodsImportPage periodId="p1" canCreate onUnauthenticated={() => false} />);
+
+    await user.upload(screen.getByLabelText('انتخاب فایل Excel'), new File(['x'], 'goods.xlsx'));
+    expect(await screen.findByText('گروه کالا با این کد پیدا نشد.')).toBeTruthy();
+    expect((screen.getByLabelText('ورود ردیف ۳') as HTMLInputElement).disabled).toBe(true);
+    await user.click(screen.getByLabelText('ورود ردیف ۴'));
+    await user.click(screen.getByRole('button', { name: 'ورود ۱ کالا' }));
+
+    expect(await screen.findByText('۱ کالا وارد شد.')).toBeTruthy();
+    expect(sent.map((request) => request.preview)).toEqual([true, false]);
+    expect(sent[1]!.skip).toEqual([3, 4]);
+  });
+});
+
+describe('goods list reports', () => {
+  it('picks the items each report asks for', () => {
+    const item = { ...blankGoods(), status: 'suspended', stock: blankGoods().stock } as unknown as Parameters<typeof inGoodsView>[0];
+    expect(['off', 'nobar', 'notax'].every((view) => inGoodsView(item, view))).toBe(true);
+    expect(['active', 'factor', 'service', 'fx'].some((view) => inGoodsView(item, view))).toBe(false);
   });
 });

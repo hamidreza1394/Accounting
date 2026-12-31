@@ -1,7 +1,8 @@
 import { formatDateTime } from '@/lib/format';
+import { dateToIso } from '@/components/ui/JalaliDateField';
 import { statusLabel } from '../storage/api';
 import { faCode } from '../taxid/text';
-import { goodsTypes, groupPathText, reserveLevels, valuations, type Goods, type GoodsData, type GroupData, type Lookup } from './api';
+import { goodsTypes, groupPathText, reserveLevels, valuations, type Goods, type GoodsData, type GroupData, type Lookup, saleStopped } from './api';
 
 const named = (list: readonly (readonly [string, string])[], key: string) => list.find(([id]) => id === key)?.[1] ?? '';
 const titled = (list: readonly { id: string; title: string }[], id: string) => list.find((item) => item.id === id)?.title ?? '';
@@ -23,6 +24,7 @@ export function goodsCells(item: Goods, data: GoodsData, groups: GroupData, look
     technical: item.technicalNumber,
     external: item.externalCode,
     status: statusLabel[item.status],
+    stop: saleStopped(item.stock.saleStop, dateToIso(new Date())) ? 'متوقف' : '',
     mod: formatDateTime(item.updatedAtUtc),
   };
 }

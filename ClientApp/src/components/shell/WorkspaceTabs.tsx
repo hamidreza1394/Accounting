@@ -1,5 +1,6 @@
-import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
-import { Plus, X } from 'lucide-react';
+import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, CopyMinus, CopyX, Plus, X } from 'lucide-react';
+import { tabFullName, tabNumber } from '@/lib/tabMeta';
 import { ParamsScope, TabLocationScope, matchPath, setTabTitleSink, titleSuffix, useRouterContext, type Route } from '@/lib/router';
 import type { AccessStatus, Permission } from '@/lib/permissions';
 import { formStatusLabel, problemSummary, tabBlockedMessage, tabSaveAndClose, tabStatus } from '@/lib/formGuard';
@@ -300,7 +301,28 @@ function TabCloseDialog({ tab, onDismiss, onConfirmClose, onSaveAndClose }: { ta
 export function WorkspaceTabsBar() {
   const { state, activate, close, closeMany, openHome } = useWorkspaceTabs();
   const active = state.activeKey;
-  const tablistRef = useRef<HTMLDivElement>(null);
+  const tablistRef = useRef<HTMLElement>(null);
+  const { overflow, scrollPage } = useRailScroll(tablistRef, state.tabs.length);
+  const [listOpen, setListOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!listOpen) return undefined;
+    const close = (event: Event) => {
+      if (event instanceof globalThis.KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        // The focused entry goes away with the menu, so the focus returns to its button.
+        if (listRef.current?.contains(document.activeElement)) listRef.current.querySelector<HTMLButtonElement>('.faranou-tabbar-list')?.focus();
+        setListOpen(false);
+      } else if (!listRef.current?.contains(event.target as Node)) setListOpen(false);
+    };
+    document.addEventListener('keydown', close);
+    document.addEventListener('pointerdown', close);
+    return () => {
+      document.removeEventListener('keydown', close);
+      document.removeEventListener('pointerdown', close);
+    };
+  }, [listOpen]);
+  const count = state.tabs.length.toLocaleString('fa-IR');
 
   // Roving arrow-key navigation (RTL: ArrowLeft moves visually left = the next tab in DOM order).
   function onKeyDown(event: KeyboardEvent) {
@@ -323,6 +345,12 @@ export function WorkspaceTabsBar() {
 
   return (
     <div className="faranou-tabbar">
+      {overflow ? (
+        <button type="button" className="faranou-tabbar-scroll" aria-label="تب‌های قبلی" title="تب‌های قبلی" disabled={overflow.atStart} onClick={() => scrollPage(1)}>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      ) : null}
+      <span className="faranou-tabbar-caption" aria-hidden="true">فرم‌های باز<em>{count}</em></span>
       {/* A navigation of open pages, not a WAI-ARIA tablist: each entry pairs an activation
          button with its own close button, and a `tablist` would require bare `tab` children
          while a close button inside a `tab` trips the nested-interactive rule. `aria-current`
@@ -332,7 +360,7 @@ export function WorkspaceTabsBar() {
           const isActive = tab.key === active;
           return (
             <div key={tab.key} className={'faranou-tab' + (isActive ? ' faranou-tab--active' : '')}>
-              <WorkspaceTabEntry tab={tab} isActive={isActive} onActivate={() => (isActive ? undefined : activate(tab))} />
+              <WorkspaceTabEntry tab={tab} number={tabNumber(state.tabs, tab)} isActive={isActive} onActivate={() => (isActive ? undefined : activate(tab))} />
               <button
                 type="button"
                 className="faranou-tab-close"
@@ -346,21 +374,86 @@ export function WorkspaceTabsBar() {
           );
         })}
       </nav>
+      {overflow ? (
+        <button type="button" className="faranou-tabbar-scroll" aria-label="تب‌های بعدی" title="تب‌های بعدی" disabled={overflow.atEnd} onClick={() => scrollPage(-1)}>
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+      ) : null}
+      <div ref={listRef} className="faranou-tabbar-listbox">
+        <button type="button" className="faranou-tabbar-list" aria-label="فهرست تب‌های باز" title="فهرست تب‌های باز" aria-expanded={listOpen} onClick={() => setListOpen((open) => !open)}>
+          <ChevronDown size={14} aria-hidden="true" />
+          <em aria-hidden="true">{count}</em>
+        </button>
+        {listOpen ? (
+          <ul className="faranou-tabbar-menu" aria-label="همهٔ تب‌های باز">
+            {state.tabs.map((tab) => (
+              <li key={tab.key} className={tab.key === active ? 'on' : undefined}>
+                <button type="button" aria-current={tab.key === active ? 'page' : undefined} onClick={() => {
+                  listRef.current?.querySelector<HTMLButtonElement>('.faranou-tabbar-list')?.focus();
+                  setListOpen(false);
+                  if (tab.key !== active) activate(tab);
+                }}>
+                  {tabFullName(tab)}
+                </button>
+                <button type="button" aria-label={`بستن ${tabFullName(tab)}`} onClick={() => close(tab)}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
       <button type="button" className="faranou-tabbar-new" aria-label="بازکردن تب جدید" title="بازکردن تب جدید" onClick={openHome}>
         <Plus size={16} aria-hidden="true" />
       </button>
       {state.tabs.length > 1 ? (
         <>
-          <button type="button" className="faranou-tabbar-bulk" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== active))}>
-            بستن بقیه
+          <button type="button" className="faranou-tabbar-bulk" title="بستن بقیه" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== active))}>
+            <CopyMinus size={17} aria-hidden="true" />
+            <span className="sr-only">بستن بقیه</span>
           </button>
-          <button type="button" className="faranou-tabbar-bulk" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== '/'))}>
-            بستن همهٔ تب‌ها
+          <button type="button" className="faranou-tabbar-bulk" title="بستن همهٔ تب‌ها" onClick={() => closeMany(state.tabs.filter((tab) => tab.key !== '/'))}>
+            <CopyX size={17} aria-hidden="true" />
+            <span className="sr-only">بستن همهٔ تب‌ها</span>
           </button>
         </>
       ) : null}
     </div>
   );
+}
+
+/** Whether the strip is wider than its place, and how to move along it. Right to left: forward is negative. */
+function useRailScroll(ref: RefObject<HTMLElement | null>, tabCount: number) {
+  const [overflow, setOverflow] = useState<{ atStart: boolean; atEnd: boolean } | null>(null);
+  useEffect(() => {
+    const rail = ref.current;
+    if (!rail) return undefined;
+    const measure = () => {
+      const max = rail.scrollWidth - rail.clientWidth;
+      const at = Math.abs(rail.scrollLeft);
+      const next = max > 1 ? { atStart: at < 2, atEnd: at > max - 2 } : null;
+      setOverflow((before) => (before?.atStart === next?.atStart && before?.atEnd === next?.atEnd ? before : next));
+    };
+    const wheel = (event: WheelEvent) => {
+      if (rail.scrollWidth <= rail.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      // At an end of the strip the wheel is left to the page.
+      const at = Math.abs(rail.scrollLeft);
+      if (event.deltaY > 0 ? at >= rail.scrollWidth - rail.clientWidth - 1 : at <= 0) return;
+      event.preventDefault();
+      rail.scrollLeft -= event.deltaY;
+    };
+    measure();
+    rail.addEventListener('scroll', measure);
+    rail.addEventListener('wheel', wheel, { passive: false });
+    window.addEventListener('resize', measure);
+    return () => {
+      rail.removeEventListener('scroll', measure);
+      rail.removeEventListener('wheel', wheel);
+      window.removeEventListener('resize', measure);
+    };
+  }, [ref, tabCount]);
+  const scrollPage = (direction: 1 | -1) => ref.current?.scrollBy?.({ left: direction * Math.max(200, ref.current.clientWidth * 0.7), behavior: 'smooth' });
+  return { overflow, scrollPage };
 }
 
 /**

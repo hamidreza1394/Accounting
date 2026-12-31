@@ -1,4 +1,4 @@
-import { ApiError, getJson, sendJson } from '@/api/client';
+import { ApiError, getJson, sendJson, apiUrl } from '@/api/client';
 import { ContractError } from '../api';
 import { parseHistory, storageErrors, type CenterStatus, type HistoryEntry } from '../storage/api';
 import { latinNumber } from '../taxid/api';
@@ -60,12 +60,19 @@ export type StockPolicy = { negative: number; belowMinimum: number; aboveMaximum
 /** An empty unit is the item's main unit; a null combination is the item itself. */
 export type Barcode = { code: string; unitId: string; isDefault: boolean; isActive: boolean; combination: string[] | null };
 export type Stock = { units: SubUnit[]; warehouses: StockWarehouse[]; factors: StockFactor[]; policy: StockPolicy | null; barcodes: Barcode[]; patterns: string[];
-  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[];
+  substitutes: Substitute[]; reorders: Reorder[]; notes: GoodsNote[]; formulas: Formula[]; currency: Currencies | null; saleStop: SaleStop | null; combinationTaxes: CombinationTaxes | null; subsidiary: Subsidiary | null; groupings: string[];
 };
+export type Subsidiary = { code: string; title: string };
+/** An empty date lasts until it is lifted by hand; no combinations means the whole item. */
+export type SaleStop = { on: boolean; reason: string; until: string; combinations: string[][] };
+export type CurrencyRow = { currencyId: string; isDefault: boolean; isActive: boolean; warehouse: boolean; sale: boolean };
+/** Null rows follow the item's own currencies. */
+export type CombinationCurrency = { combination: string[]; isActive: boolean; rows: CurrencyRow[] | null };
+export type Currencies = { enabled: boolean; perCombination: boolean; rows: CurrencyRow[]; combinations: CombinationCurrency[] };
 /** An empty unit is the component's main unit. */
 export type Component = { goodsId: string; quantity: string; unitId: string; waste: string };
 export type Formula = { code: string; title: string; base: string; note: string; items: Component[] };
-export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean };
+export type Substitute = { goodsId: string; priority: string; ratio: string; reverse: boolean; combination?: string[] | null };
 export const reorderNumbers = [
   ['safety', 'ذخیرهٔ احتیاطی'], ['minimum', 'حداقل موجودی'], ['maximum', 'حداکثر موجودی'], ['point', 'نقطهٔ سفارش'],
   ['economicQuantity', 'مقدار اقتصادی سفارش'], ['orderable', 'مقدار قابل سفارش'], ['leadDays', 'زمان پیشرو (روز)'], ['monthlyUse', 'متوسط مصرف ماهانه'],
@@ -116,7 +123,12 @@ export type GoodsData = {
   attributes: AttributeOption[];
   warehouses: WarehouseOption[];
   centers: Option[];
+  taxDetails: TaxDetail[];
 };
+/** `kind` is the server's number, the position in the tax identifier kinds; dates are ISO or empty. */
+export type TaxDetail = { id: string; vatRate: number; kind: number; effectiveOn: string; expiresOn: string };
+/** Switched off, the item's identifier counts for every combination. */
+export type CombinationTaxes = { enabled: boolean; rows: { combination: string[]; taxId: string }[] };
 export type GoodsGroup = {
   id: string;
   parentId: string | null;
@@ -137,7 +149,7 @@ export type GroupData = {
   layers: GoodsLayer[];
   groups: GoodsGroup[];
 };
-export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern';
+export type LookupKind = 'nature' | 'tax-group' | 'value-class' | 'maker' | 'control-factor' | 'barcode-pattern' | 'currency' | 'grouping';
 export type Lookup = Option & { kind: LookupKind; rowVersion: string; pattern: BarcodePattern | null };
 
 export const patternKinds = [
@@ -274,7 +286,7 @@ function parseStock(value: unknown): Stock {
     patterns: list(body['patterns'] ?? []).map(text),
     substitutes: list(body['substitutes'] ?? []).map((entry) => {
       const row = record(entry);
-      return { goodsId: text(row['goodsId']), priority: String(count(row['priority'])), ratio: String(count(row['ratio'])), reverse: flag(row['reverse']) };
+      return { goodsId: text(row['goodsId']), priority: String(count(row['priority'])), ratio: String(count(row['ratio'])), reverse: flag(row['reverse']), ...(row['combination'] ? { combination: list(row['combination']).map(text) } : {}) };
     }),
     reorders: list(body['reorders'] ?? []).map((entry) => {
       const source = record(entry);
@@ -283,6 +295,11 @@ function parseStock(value: unknown): Stock {
       for (const [key] of reorderTexts) row[key] = link(source[key] ?? null);
       return row;
     }),
+    currency: body['currency'] ? parseCurrencies(record(body['currency'])) : null,
+    saleStop: body['saleStop'] ? parseSaleStop(record(body['saleStop'])) : null,
+    combinationTaxes: body['combinationTaxes'] ? parseCombinationTaxes(record(body['combinationTaxes'])) : null,
+    groupings: list(body['groupings'] ?? []).map(text),
+    subsidiary: body['subsidiary'] ? { code: text(record(body['subsidiary'])['code']), title: text(record(body['subsidiary'])['title']) } : null,
     formulas: list(body['formulas'] ?? []).map((entry) => {
       const row = record(entry);
       return {
@@ -366,6 +383,10 @@ function parseData(value: unknown): GoodsData {
     attributes: list(body['attributes']).map(parseAttribute),
     warehouses: list(body['warehouses']).map((entry) => ({ ...parseOption(entry), center: text(record(entry)['center']) })),
     centers: list(body['centers'] ?? []).map(parseOption),
+    taxDetails: list(body['taxDetails'] ?? []).map((entry) => {
+      const row = record(entry);
+      return { id: text(row['id']), vatRate: count(row['vatRate']), kind: count(row['kind']), effectiveOn: link(row['effectiveOn'] ?? null), expiresOn: link(row['expiresOn'] ?? null) };
+    }),
   };
 }
 
@@ -422,7 +443,7 @@ function parseLookups(value: unknown): Lookup[] {
   return list(record(value)['items']).map((entry) => {
     const item = record(entry);
     const kind = text(item['kind']);
-    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern') {
+    if (kind !== 'nature' && kind !== 'tax-group' && kind !== 'value-class' && kind !== 'maker' && kind !== 'control-factor' && kind !== 'barcode-pattern' && kind !== 'currency' && kind !== 'grouping') {
       throw new ContractError();
     }
     return { ...parseOption(entry), kind, rowVersion: text(item['rowVersion']), pattern: item['pattern'] ? parsePattern(item['pattern']) : null };
@@ -432,6 +453,12 @@ function parseLookups(value: unknown): Lookup[] {
 const one = (base: string, id: string) => `${base}/${encodeURIComponent(id)}`;
 
 export const loadGoods = async (signal?: AbortSignal) => parseData(await getJson(path, signal));
+export const loadStatusHistory = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
+  parseHistory(await getJson(`${one(path, id)}/status-history`, signal));
+export const loadMessages = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
+  parseHistory(await getJson(`${one(path, id)}/messages`, signal));
+export const sendMessage = async (id: string, periodId: string, message: string): Promise<HistoryEntry[]> =>
+  parseHistory(await (await sendJson('POST', `${one(path, id)}/messages`, { periodId, text: message })).json());
 export const loadGroups = async (signal?: AbortSignal) => parseGroups(await getJson(groupPath, signal));
 export const loadLookups = async (signal?: AbortSignal) => parseLookups(await getJson(lookupPath, signal));
 export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promise<HistoryEntry[]> =>
@@ -440,8 +467,13 @@ export const loadGoodsHistory = async (id: string, signal?: AbortSignal): Promis
 const orNull = (value: string) => value || null;
 const numberOrNull = (value: string) => (value.trim() === '' ? null : Number(latinNumber(value)));
 
-function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas }: Stock) {
+function stockBody({ units, warehouses, factors, policy, barcodes, patterns, substitutes, reorders, notes, formulas, currency, saleStop, combinationTaxes, subsidiary, groupings }: Stock) {
   return {
+    combinationTaxes,
+    subsidiary,
+    groupings,
+    currency,
+    saleStop: saleStop ? { ...saleStop, until: saleStop.until || null } : null,
     formulas: formulas.map((formula) => ({
       ...formula,
       base: numberOrNull(formula.base) ?? 0,
@@ -464,7 +496,8 @@ function stockBody({ units, warehouses, factors, policy, barcodes, patterns, sub
 }
 
 /** What the server cannot read at all is caught here: a row without its record, or a text where a number belongs. */
-export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes, formulas }: Stock): string | null {
+export function stockProblem({ units, warehouses, factors, barcodes, substitutes, reorders, notes, formulas, saleStop }: Stock): string | null {
+  if (saleStop?.on && !saleStop.reason.trim()) return 'دلیل توقف فروش را بنویسید.';
   if (formulas.some((formula) => !formula.code.trim() || !formula.title.trim())) return 'کد و عنوان هر فرمول اجزا را وارد کنید.';
   const positive = (value: string) => Number(latinNumber(value)) > 0;
   if (formulas.some((formula) => !positive(formula.base) || formula.items.some((row) => !row.goodsId || !positive(row.quantity)
@@ -578,4 +611,68 @@ export function goodsErrors(reason: unknown, writing: boolean): string[] {
     if (reason.problemCode?.startsWith('inventory_goods_')) return [reason.message];
   }
   return storageErrors(reason, writing);
+}
+
+export type GoodsImportRow = { line: number; group: string; title: string; unit: string; problem: string };
+
+export const goodsTemplateUrl = () => apiUrl('/inventory/goods/import-template');
+
+/** Every row of the sheet is tried on the server and nothing is kept. */
+export async function checkGoodsImport(periodId: string, content: string): Promise<GoodsImportRow[]> {
+  const response = await sendJson('POST', '/inventory/goods/import', { periodId, content, preview: true });
+  const rows = ((await response.json()) as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) throw new ApiError(500, 'invalid_response');
+  return rows.map((entry) => {
+    const row = entry as Partial<GoodsImportRow>;
+    if (typeof row.line !== 'number') throw new ApiError(500, 'invalid_response');
+    return {
+      line: row.line, group: row.group ?? '', title: row.title ?? '', unit: row.unit ?? '', problem: row.problem ?? '',
+    };
+  });
+}
+
+export async function importGoods(periodId: string, content: string, skip: readonly number[]): Promise<void> {
+  await sendJson('POST', '/inventory/goods/import', { periodId, content, preview: false, skip });
+}
+
+function parseCurrencies(body: Record<string, unknown>): Currencies {
+  const rows = (value: unknown) => list(value).map((entry) => {
+    const row = record(entry);
+    return { currencyId: text(row['currencyId']), isDefault: flag(row['isDefault']), isActive: flag(row['isActive']), warehouse: flag(row['warehouse']), sale: flag(row['sale']) };
+  });
+  return {
+    enabled: flag(body['enabled']),
+    perCombination: flag(body['perCombination']),
+    rows: rows(body['rows']),
+    combinations: list(body['combinations']).map((entry) => {
+      const row = record(entry);
+      return { combination: list(row['combination']).map(text), isActive: flag(row['isActive']), rows: row['rows'] ? rows(row['rows']) : null };
+    }),
+  };
+}
+
+function parseSaleStop(body: Record<string, unknown>): SaleStop {
+  return {
+    on: flag(body['on']),
+    reason: text(body['reason']),
+    until: link(body['until'] ?? null),
+    combinations: list(body['combinations'] ?? []).map((entry) => list(entry).map(text)),
+  };
+}
+
+/** A stop whose last day has passed no longer applies. `today` is an ISO date. */
+export const saleStopped = (stop: SaleStop | null, today: string) => Boolean(stop?.on && (!stop.until || stop.until >= today));
+
+function parseCombinationTaxes(body: Record<string, unknown>): CombinationTaxes {
+  return {
+    enabled: flag(body['enabled']),
+    rows: list(body['rows']).map((entry) => {
+      const row = record(entry);
+      return { combination: list(row['combination']).map(text), taxId: text(row['taxId']) };
+    }),
+  };
+}
+
+export async function allocateWarehouses(periodId: string, goodsIds: readonly string[], warehouseIds: readonly string[]): Promise<void> {
+  await sendJson('POST', '/inventory/goods/allocate-warehouses', { periodId, goodsIds, warehouseIds });
 }

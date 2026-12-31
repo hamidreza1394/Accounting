@@ -26,8 +26,56 @@ function madeFrom(items: readonly Goods[], target: string): Set<string> {
 
 /** How much of a component making `need` units takes, waste included. */
 export function componentNeed(formula: Formula, row: Component, need: string): string {
-  const result = value(row.quantity) * (value(need) / value(formula.base)) * (1 + value(row.waste) / 100);
-  return Number.isFinite(result) && result > 0 ? faNumber(Math.round(result * 10000) / 10000) : '—';
+  return amountText(componentAmount(formula, row, value(need)));
+}
+
+const componentAmount = (formula: Formula, row: Component, need: number) =>
+  value(row.quantity) * (need / value(formula.base)) * (1 + value(row.waste) / 100);
+const amountText = (result: number) => (Number.isFinite(result) && result > 0 ? faNumber(Math.round(result * 10000) / 10000) : '—');
+
+export type TreeNode = { id: string; title: string; unit: string; amount: string; note: string; children: TreeNode[] };
+
+/**
+ * The components of a formula and, under each made component, those of its first formula. A line in a further unit
+ * is not expanded, since the formula below is written in the main unit.
+ */
+export function componentTree(formula: Formula, need: number, items: readonly Goods[], units: readonly Option[], path: ReadonlySet<string> = new Set()): TreeNode[] {
+  return formula.items.filter((row) => row.goodsId).map((row) => {
+    const item = items.find((entry) => entry.id === row.goodsId);
+    const amount = componentAmount(formula, row, need);
+    const below = item?.stock.formulas[0];
+    const main = !row.unitId || row.unitId === item?.unitId;
+    const expand = Boolean(below) && main && Number.isFinite(amount) && !path.has(row.goodsId);
+    return {
+      id: row.goodsId,
+      title: item?.title ?? '—',
+      unit: units.find((unit) => unit.id === (row.unitId || item?.unitId))?.title ?? '',
+      amount: amountText(amount),
+      note: below && !main ? 'واحد فرعی است؛ سطح بعد محاسبه نشد.' : '',
+      children: expand ? componentTree(below!, amount, items, units, new Set([...path, row.goodsId])) : [],
+    };
+  });
+}
+
+function Tree({ nodes, onOpen }: { nodes: readonly TreeNode[]; onOpen: (id: string) => void }) {
+  return (
+    <ul className="flex flex-col gap-1 border-s border-line ps-4">
+      {nodes.map((node) => (
+        <li key={node.id}>
+          {node.children.length > 0 ? (
+            <details open>
+              <summary><button type="button" className="underline" onClick={() => onOpen(node.id)}>{node.title}</button> <span className="muted">{node.amount} {node.unit}</span></summary>
+              <Tree nodes={node.children} onOpen={onOpen} />
+            </details>
+          ) : (
+            <>
+              <button type="button" className="underline" onClick={() => onOpen(node.id)}>{node.title}</button> <span className="muted">{node.amount} {node.unit} {node.note}</span>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** The formulas that make the item, and the items whose formulas use it. */
@@ -97,6 +145,17 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
         <button type="button" className="btn" disabled={readOnly}
           onClick={() => onChange([...rows, { code: String(Math.max(0, ...rows.map((row) => Number(row.code)).filter(Number.isInteger)) + 1), title: '', base: '1', note: '', items: [] }])}>+ فرمول</button>
       </div>
+      {rows.some((formula) => formula.items.some((row) => row.goodsId)) ? (
+        <section className="panel flex flex-col gap-2 p-3" aria-label="درخت چندسطحی اجزا">
+          <h3 className="font-bold">درخت چندسطحی اجزا</h3>
+          {rows.map((formula, index) => (
+            <div key={index}>
+              <p className="muted">{formula.title || `فرمول ${faNumber(index + 1)}`}</p>
+              <Tree nodes={componentTree(formula, value(need), items, units, new Set(goodsId ? [goodsId] : []))} onOpen={onOpen} />
+            </div>
+          ))}
+        </section>
+      ) : null}
       {usedIn.length > 0 ? (
         <div className="note">
           <strong>این کالا جزءِ:</strong>

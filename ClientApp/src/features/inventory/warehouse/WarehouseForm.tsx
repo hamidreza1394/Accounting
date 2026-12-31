@@ -14,6 +14,7 @@ import { useDocumentTitle, useLocation, useNavigate } from '@/lib/router';
 import { contextChangedMessage, newUploadId, statusLabel, type HistoryEntry } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { copiedName, fa, reassignedCode, statusChoices } from '../storage/formModel';
+import { RelatedGoods, warehouseRole } from '../goods/RelatedGoods';
 import { GridTable, TabList } from '../storage/formParts';
 import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
@@ -591,6 +592,7 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
     { id: 'files', label: 'پیوست‌ها', ...(savedAttachments.length + pending.length ? { count: savedAttachments.length + pending.length } : {}) },
     { id: 'proc', label: 'فرآیندهای مرتبط' },
     { id: 'links', label: 'تفصیلی‌های مرتبط' },
+    { id: 'goods', label: 'کالاهای تخصیص‌یافته' },
   ];
   // A record that is not stored yet shows only what can be filled in for it (and its goods).
   const shownTabs = warehouseId || detail ? tabItems : tabItems.filter((item) => item.id === 'main' || item.id === 'items' || item.id === 'notes' || item.id === 'links');
@@ -729,6 +731,9 @@ export function WarehouseForm({ warehouseId, periodId: shellPeriodId, canCreate,
           {section !== null && tab !== 'main' ? <LockBar title={section === 'files' ? 'پیوست‌ها' : section === 'notes' ? 'یادداشت‌ها' : 'اقلام'} locked={locked(section)} disabled={readOnly} onToggle={() => toggleLock(section)} /> : null}
           {tab === 'items' ? (
             <ItemsTab items={draft.items} change={(items) => change({ items })} readOnly={readOnly || busy || locked('items')} openBulk={openBulk} print={print} notify={setMessage} canChooseProducts={options.canChooseProducts} />
+          ) : null}
+          {tab === 'goods' && warehouseId ? (
+            <RelatedGoods match={warehouseRole(warehouseId)} roleTitle="وضعیت در انبار" name="warehouse-goods" empty="کالایی به این انبار تخصیص داده نشده است." onUnauthenticated={onUnauthenticated} />
           ) : null}
           <fieldset disabled={readOnly || busy}>
             {tab === 'main' ? (

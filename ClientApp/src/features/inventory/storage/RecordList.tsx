@@ -82,6 +82,8 @@ export type RecordListConfig<R extends RecordRow> = {
   remove: (id: string, periodId: string, rowVersion: string) => Promise<unknown>;
   exportRows: (rows: readonly R[], visible: readonly string[], all: readonly R[], periodId: string) => string | Promise<string>;
   importFile?: (file: File, periodId: string) => Promise<string>;
+  /** An import with its own page; the toolbar opens it in a new tab. */
+  importPage?: string;
   headerActions?: (writes: boolean) => ReactNode;
   rowActions?: (row: R, writes: boolean) => RowAction[];
   selectionActions?: (rows: R[], writes: boolean) => RowAction[];
@@ -663,7 +665,9 @@ export function RecordList<R extends RecordRow>({
     cards: { run: () => setCardMode(!cardMode), pressed: cardMode },
     selectAll: { run: () => setChecked(new Set(shown.map((row) => row.id))) },
     count: { run: () => setToast(`${fa(shown.length)} رکورد در ${fa(pages)} صفحه (از ${fa(all.length)} رکورد).`) },
-    import: when(writes && canCreate && config.importFile, () => fileInput.current?.click()),
+    import: when(writes && canCreate && (config.importPage || config.importFile), () =>
+      config.importPage ? openInNewTab(config.importPage) : fileInput.current?.click(),
+    ),
     // Ticked rows export exactly themselves; a row that only has the focus does not narrow the export.
     export: { run: () => exportRows(checkedRows.length > 0 ? checkedRows : shown) },
     design: { run: () => toPrint(null, null) },

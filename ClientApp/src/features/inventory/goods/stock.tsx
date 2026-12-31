@@ -1,3 +1,4 @@
+import { WarehouseAllocationDialog } from './allocation';
 import { useState, type ReactNode } from 'react';
 import { faNumber } from '../model';
 import { latinNumber } from '../taxid/api';
@@ -145,7 +146,19 @@ export function GoodsWarehouses({ rows, onChange, readOnly, warehouses, onOpen, 
   onReload: () => void;
 }) {
   const taken = rows.map((row) => row.warehouseId);
+  const [bulk, setBulk] = useState(false);
   return (
+    <>
+    {readOnly ? null : (
+      <button type="button" className="btn self-start" onClick={() => setBulk(true)}>تخصیص گروهی انبار</button>
+    )}
+    {bulk ? (
+      <WarehouseAllocationDialog warehouses={warehouses} have={taken} onClose={() => setBulk(false)}
+        onConfirm={(ids) => {
+          onChange([...rows.filter((row) => row.warehouseId), ...ids.map((warehouseId) => ({ warehouseId, status: 0 }))]);
+          setBulk(false);
+        }} />
+    ) : null}
     <Rows caption="انبار کالا" count={rows.length} readOnly={readOnly} empty="انباری به این کالا تخصیص داده نشده است."
       heads={['انبار', 'مرکز نگهداری', 'وضعیت']} onAdd={() => onChange([...rows, { warehouseId: '', status: 0 }])}>
       {rows.map((row, index) => {
@@ -170,6 +183,7 @@ export function GoodsWarehouses({ rows, onChange, readOnly, warehouses, onOpen, 
         );
       })}
     </Rows>
+    </>
   );
 }
 

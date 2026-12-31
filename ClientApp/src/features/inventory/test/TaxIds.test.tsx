@@ -61,7 +61,8 @@ describe('TaxIdForm', () => {
       },
     });
     inRouter(<TaxIdForm taxId="t1" {...rights} />);
-    await userEvent.selectOptions(await screen.findByLabelText('وضعیت'), 'suspended');
+    await userEvent.click(await screen.findByRole('combobox', { name: 'وضعیت' }));
+    await userEvent.click(screen.getByRole('option', { name: 'معلق' }));
     await userEvent.type(screen.getByLabelText('دلیل وضعیت'), 'بررسی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
@@ -101,7 +102,8 @@ describe('TaxIdForm after a lost create answer', () => {
     inRouter(<TaxIdForm taxId={null} {...rights} />);
     await userEvent.type(await screen.findByLabelText('شناسه'), item.code);
     await userEvent.type(screen.getByLabelText('نام کالا و خدمات'), 'عنوان تازه');
-    await userEvent.selectOptions(screen.getByLabelText('نوع'), 'publicDomestic');
+    await userEvent.click(screen.getByRole('combobox', { name: 'نوع' }));
+    await userEvent.click(screen.getByRole('option', { name: 'عمومی داخل' }));
     await userEvent.type(screen.getByLabelText('ارزش افزوده (٪)'), '10');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 

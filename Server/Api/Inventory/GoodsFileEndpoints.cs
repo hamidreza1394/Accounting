@@ -9,6 +9,7 @@ namespace Server.Api.Inventory;
 public static partial class StorageCenterEndpoints
 {
 	private const int MaxGoodsImages = 5;
+	private const int GoodsThumbnailSide = 160;
 
 	private static void MapGoodsFileEndpoints(RouteGroupBuilder goods)
 	{
@@ -60,7 +61,7 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> DownloadGoodsFileAsync(
 		Guid goodsId, Guid fileId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromServices] Infrastructure.Files.FileService files, CancellationToken cancellationToken)
+		[FromServices] Infrastructure.Files.FileService files, CancellationToken cancellationToken, bool thumb = false)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -86,6 +87,12 @@ public static partial class StorageCenterEndpoints
 		}
 
 		httpContext.Response.Headers.XContentTypeOptions = "nosniff";
+		// A small copy for the picture strip; a picture that cannot be read goes out as it is.
+		if (thumb && file.IsImage && Infrastructure.Files.EmployeePhotoCompressor.Compress(content, GoodsThumbnailSide) is { } small)
+		{
+			return TypedResults.File(small.Content, small.ContentType);
+		}
+
 		// A picture is shown in the page, so it goes out as what its bytes are; anything else is only downloaded.
 		return file.IsImage
 			? TypedResults.File(content, Infrastructure.Files.FileContentRules.Detect(content))

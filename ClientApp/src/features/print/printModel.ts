@@ -49,7 +49,7 @@ export type PrintElement = {
 export type PrintColumn = string;
 export type CardSection = string;
 export type CardData = { code: string; sections: Partial<Record<CardSection, [string, string][]>> };
-export type PrintKindId = 'centers' | 'warehouses' | 'units' | 'tax-ids' | 'attributes' | 'goods';
+export type PrintKindId = 'centers' | 'warehouses' | 'units' | 'tax-ids' | 'attributes' | 'goods' | 'goods-relations' | 'goods-currencies';
 
 /** Everything the one print designer needs to know about a kind of record. Must be a stable object. */
 export type PrintProfile = {
@@ -290,6 +290,8 @@ const templatePaths: Record<PrintKindId, string> = {
   'tax-ids': '/inventory/tax-ids/print-templates',
   attributes: '/inventory/attributes/print-templates',
   goods: '/inventory/goods/print-templates',
+  'goods-relations': '/inventory/goods-relations/print-templates',
+  'goods-currencies': '/inventory/goods-currencies/print-templates',
 };
 
 /** The layouts of a company, the version to save over, and what the browser had to leave out of them. */
@@ -377,6 +379,8 @@ export function scopePrintRequests(context: string): void {
   delete requests['tax-ids'];
   delete requests.attributes;
   delete requests.goods;
+  delete requests['goods-relations'];
+  delete requests['goods-currencies'];
 }
 /** A new object per request, so a designer tab that is already open sees it. */
 export function requestPrint(next: PrintRequest): void {

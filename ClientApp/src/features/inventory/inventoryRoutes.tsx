@@ -8,6 +8,7 @@ import { warehousesPrint } from './warehouse/print';
 import { unitsPrint } from './unit/print';
 import { taxIdsPrint } from './taxid/print';
 import { goodsPrint } from './goods/print';
+import { currenciesPrint, relationsPrint } from './goods/reportPrint';
 import { attributesPrint } from './attribute/print';
 
 const LazyInventorySettingsPage = lazy(() =>
@@ -43,6 +44,8 @@ const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ de
 const LazyTaxIdsPage = lazy(() => import('./taxid/TaxIdsPage').then((module) => ({ default: module.TaxIdsPage })));
 const LazyTaxIdForm = lazy(() => import('./taxid/TaxIdForm').then((module) => ({ default: module.TaxIdForm })));
 const LazyGoodsPage = lazy(() => import('./goods/GoodsPage').then((module) => ({ default: module.GoodsPage })));
+const LazyTaxIdImportPage = lazy(() => import('./taxid/TaxIdImportPage').then((module) => ({ default: module.TaxIdImportPage })));
+const LazyGoodsImportPage = lazy(() => import('./goods/GoodsImportPage').then((module) => ({ default: module.GoodsImportPage })));
 const LazyGoodsForm = lazy(() => import('./goods/GoodsForm').then((module) => ({ default: module.GoodsForm })));
 const LazyGoodsTreePage = lazy(() => import('./goods/GoodsTreePage').then((module) => ({ default: module.GoodsTreePage })));
 const LazyAttributesPage = lazy(() => import('./attribute/AttributesPage').then((module) => ({ default: module.AttributesPage })));
@@ -81,6 +84,19 @@ function GoodsItemRoute() {
   const { contextKey, ...props } = useGoodsRoute();
   const goodsId = useParams()['goodsId'] ?? '';
   return <LazyGoodsForm key={`${contextKey}:${goodsId}`} goodsId={goodsId} {...props} />;
+}
+
+function GoodsImportRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, canCreate, onUnauthenticated } = useGoodsRoute();
+  return (
+    <LazyGoodsImportPage
+      key={contextKey}
+      periodId={data!.context.fiscalPeriod.id}
+      canCreate={canCreate}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
 }
 
 function GoodsTreeRoute() {
@@ -260,6 +276,14 @@ function TaxIdRoute() {
   return <LazyTaxIdForm key={`${contextKey}:${taxId}`} taxId={taxId} {...props} />;
 }
 
+function TaxIdImportRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, canCreate, onUnauthenticated } = useTaxIdRoute();
+  return (
+    <LazyTaxIdImportPage key={contextKey} periodId={data!.context.fiscalPeriod.id} canCreate={canCreate} onUnauthenticated={onUnauthenticated} />
+  );
+}
+
 function TaxIdPrintRoute() {
   const data = useContext(AppRouteDataContext);
   const { contextKey, onUnauthenticated } = useTaxIdRoute();
@@ -278,23 +302,27 @@ function TaxIdPrintRoute() {
   );
 }
 
-function GoodsPrintRoute() {
+function GoodsPrintRoute({ profile = goodsPrint }: { profile?: typeof goodsPrint }) {
   const data = useContext(AppRouteDataContext);
   const { contextKey, onUnauthenticated } = useGoodsRoute();
   return (
     <LazyPrintDesigner
-      key={contextKey}
-      profile={goodsPrint}
+      key={`${contextKey}:${profile.kind}`}
+      profile={profile}
       companyId={data!.context.company.id}
       canEdit={can(data!.access, 'inventory.goods.edit', data!.context.company.id)}
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}
-      storageKey={`farano.goods:${data!.context.company.id}`}
+      // Each report keeps its own layouts; one shared key would hand it the goods list's.
+      storageKey={`farano.${{ goods: 'goods', 'goods-relations': 'goodsRelations', 'goods-currencies': 'goodsCurrencies' }[profile.kind as 'goods' | 'goods-relations' | 'goods-currencies']}:${data!.context.company.id}`}
       onUnauthenticated={onUnauthenticated}
     />
   );
 }
+
+const GoodsRelationsPrintRoute = () => <GoodsPrintRoute profile={relationsPrint} />;
+const GoodsCurrenciesPrintRoute = () => <GoodsPrintRoute profile={currenciesPrint} />;
 
 /** The center form can also create a warehouse, which needs the warehouse permission. */
 function useCanAddWarehouse() {
@@ -394,10 +422,14 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/goods', element: GoodsRoute, title: 'کالا و خدمات', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/new', element: NewGoodsRoute, title: 'کالای جدید', permission: 'inventory.goods.create' },
   { path: '/inventory/goods/tree', element: GoodsTreeRoute, title: 'درخت کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/import', element: GoodsImportRoute, title: 'دریافت کالا از Excel', permission: 'inventory.goods.create' },
   { path: '/inventory/goods/print', element: GoodsPrintRoute, title: 'طراحی چاپ کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/relations-print', element: GoodsRelationsPrintRoute, title: 'چاپ ارتباط‌های کالا', permission: 'inventory.goods.view' },
+  { path: '/inventory/goods/currencies-print', element: GoodsCurrenciesPrintRoute, title: 'چاپ ارزهای کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/goods/:goodsId', element: GoodsItemRoute, title: 'کالا', permission: 'inventory.goods.view' },
   { path: '/inventory/tax-ids', element: TaxIdsRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/tax-ids/new', element: NewTaxIdRoute, title: 'شناسه مالیاتی جدید', permission: 'inventory.tax-ids.create' },
+  { path: '/inventory/tax-ids/import', element: TaxIdImportRoute, title: 'دریافت شناسه مالیاتی از Excel', permission: 'inventory.tax-ids.create' },
   { path: '/inventory/tax-ids/print', element: TaxIdPrintRoute, title: 'طراحی چاپ شناسه‌های مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/tax-ids/:taxId', element: TaxIdRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },

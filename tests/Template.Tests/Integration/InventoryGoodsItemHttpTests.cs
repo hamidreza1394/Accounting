@@ -375,6 +375,16 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         var shown = await client.GetAsync($"{files}/{first}", Token);
         Assert.Equal("image/png", shown.Content.Headers.ContentType?.MediaType);
         Assert.Equal(picture, await shown.Content.ReadAsByteArrayAsync(Token));
+        // The picture strip asks for a small copy; its longest side is at most 160 pixels.
+        var wide = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("wide.png", Picture(640, 320), true, wide)));
+        var thumbnail = await (await client.GetAsync($"{files}/{wide}?thumb=true", Token)).Content.ReadAsByteArrayAsync(Token);
+        using (var small = SkiaSharp.SKBitmap.Decode(thumbnail))
+        {
+            Assert.Equal((160, 80), (small.Width, small.Height));
+        }
+
+        await ReadAsync(await PostAsync(client, $"{files}/{wide}/delete", new { periodId = data.Setup.PeriodId }));
         await factory.WithDatabaseAsync(async db =>
             Assert.NotNull((await db.InventoryGoodsFiles.SingleAsync(x => x.Id == first, Token)).StoredFileId));
 
@@ -405,9 +415,9 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         await RefusedAsync(await stranger.GetAsync($"{files}/{first}", Token), HttpStatusCode.NotFound);
     }
 
-    private static byte[] Picture()
+    private static byte[] Picture(int width = 4, int height = 4)
     {
-        using var bitmap = new SkiaSharp.SKBitmap(4, 4);
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
         bitmap.Erase(SkiaSharp.SKColors.Teal);
         using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
@@ -543,6 +553,18 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public void ASubstituteMayRepeatOnlyForAnotherCombination()
+    {
+        var (item, red) = (Guid.NewGuid(), Guid.NewGuid());
+        string? Check(params Guid[]?[] combinations) => new Domain.InventoryGoodsStock([], [], [], null,
+            Substitutes: combinations.Select(x => new Domain.InventoryGoodsSubstitute(item, 1, 1, false, x)).ToList()).Invalid(Guid.NewGuid());
+
+        Assert.Null(Check(null, [red]));
+        Assert.NotNull(Check([red], [red]));
+        Assert.NotNull(Check(Array.Empty<Guid>()));
+    }
+
+    [Fact]
     public async Task AFormulaNeverMakesAnItemFromItself()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
@@ -569,6 +591,243 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         update["stock"] = Stock(made);
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{part}", update),
             HttpStatusCode.Conflict, "inventory_goods_formula_cycle");
+    }
+
+    [Fact]
+    public async Task CurrenciesAreKeptAndNeedOneActiveDefault()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای ارزی", id));
+        var lookups = await ReadAsync(await client.GetAsync("/api/v1/inventory/goods-lookups", TestContext.Current.CancellationToken));
+        var currency = lookups.GetProperty("items").EnumerateArray()
+            .First(x => x.GetProperty("kind").GetString() == "currency").GetProperty("id").GetGuid();
+
+        JsonObject Body(bool isDefault, Guid currencyId)
+        {
+            var body = Item(data, "کالای ارزی", id);
+            body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+            body["stock"] = JsonSerializer.SerializeToNode(new
+            {
+                units = Array.Empty<object>(),
+                warehouses = Array.Empty<object>(),
+                factors = Array.Empty<object>(),
+                currency = new
+                {
+                    enabled = true,
+                    perCombination = false,
+                    rows = new[] { new { currencyId, isDefault, isActive = true, warehouse = true, sale = false } },
+                    combinations = Array.Empty<object>(),
+                },
+            });
+            return body;
+        }
+
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(false, currency)), HttpStatusCode.BadRequest);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, Guid.NewGuid())), HttpStatusCode.Conflict);
+        var saved = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, currency)));
+        Assert.Equal(currency, One(saved, id).GetProperty("stock").GetProperty("currency").GetProperty("rows")[0].GetProperty("currencyId").GetGuid());
+
+        // Changing only the currencies is still a change someone made.
+        var history = await ReadAsync(await client.GetAsync($"{GoodsRoute}/{id}/history", TestContext.Current.CancellationToken));
+        Assert.Contains("ارزها", history.GetRawText());
+    }
+
+    [Fact]
+    public async Task WarehousesAreAllocatedToSeveralItemsAtOnce()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var (first, second, warehouse) = (Guid.NewGuid(), Guid.NewGuid(), Guid.Empty);
+        await CreateAsync(client, Item(data, "کالای یک", first));
+        await CreateAsync(client, Item(data, "کالای دو", second));
+        await factory.WithDatabaseAsync(async db =>
+        {
+            var row = new Domain.Warehouse
+            {
+                TenantId = db.InventoryGoodsItems.Where(x => x.CompanyId == data.Setup.Company.Id).Select(x => x.TenantId).First(),
+                CompanyId = data.Setup.Company.Id,
+                Code = "1",
+                Name = "مرکزی",
+                NormalizedName = "مرکزی",
+            };
+            db.Warehouses.Add(row);
+            await db.SaveChangesAsync();
+            warehouse = row.Id;
+        });
+
+        Task<HttpResponseMessage> Allocate(Guid id) => TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/allocate-warehouses",
+            new { periodId = data.Setup.PeriodId, goodsIds = new[] { first, second }, warehouseIds = new[] { id } });
+
+        await RefusedAsync(await Allocate(Guid.NewGuid()), HttpStatusCode.Conflict);
+        await ReadAsync(await Allocate(warehouse));
+        var list = await ReadAsync(await Allocate(warehouse));
+
+        foreach (var id in new[] { first, second })
+        {
+            Assert.Equal(warehouse, One(list, id).GetProperty("stock").GetProperty("warehouses").EnumerateArray().Single()
+                .GetProperty("warehouseId").GetGuid());
+        }
+    }
+
+    [Fact]
+    public async Task ASaleStopNeedsAReasonAndIsLiftedWhenSwitchedOff()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var current = await CreateAsync(client, Item(data, "کالای متوقف", id));
+
+        JsonObject Body(bool on, string reason, string? until)
+        {
+            var body = Item(data, "کالای متوقف", id);
+            body["rowVersion"] = One(current, id).GetProperty("rowVersion").GetString();
+            body["stock"] = JsonSerializer.SerializeToNode(new
+            {
+                units = Array.Empty<object>(),
+                warehouses = Array.Empty<object>(),
+                factors = Array.Empty<object>(),
+                saleStop = new { on, reason, until },
+            });
+            return body;
+        }
+
+        Task<HttpResponseMessage> PutAsync(JsonObject body) => TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body);
+
+        await RefusedAsync(await PutAsync(Body(true, "", null)), HttpStatusCode.BadRequest);
+        await RefusedAsync(await PutAsync(Body(true, "مشکل کیفی", "2000-01-01")), HttpStatusCode.BadRequest);
+        current = await ReadAsync(await PutAsync(Body(true, "مشکل کیفی", null)));
+        Assert.Equal("مشکل کیفی", One(current, id).GetProperty("stock").GetProperty("saleStop").GetProperty("reason").GetString());
+        current = await ReadAsync(await PutAsync(Body(false, "", null)));
+        Assert.Equal(JsonValueKind.Null, One(current, id).GetProperty("stock").GetProperty("saleStop").ValueKind);
+    }
+
+    [Fact]
+    public async Task ACombinationTaxIdMustExist()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای مالیاتی", id));
+        var body = Item(data, "کالای مالیاتی", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        body["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            combinationTaxes = new { enabled = true, rows = new[] { new { combination = new[] { Guid.NewGuid() }, taxId = Guid.NewGuid() } } },
+        });
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task TheSubsidiaryAccountIsKeptAndItsCodeIsDigits()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای تفصیلی", id));
+        var body = Item(data, "کالای تفصیلی", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        JsonNode? Stock(string code) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            subsidiary = new { code, title = "حساب کالا" },
+        });
+        body["stock"] = Stock("12a");
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.BadRequest);
+        body["stock"] = Stock("1204");
+        using var saved = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("1204", await saved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task MessagesAreKeptWithTheirWriterAndGroupingsMustExist()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        var created = await CreateAsync(client, Item(data, "کالای گفتگو", id));
+        var period = Item(data, "کالای گفتگو", id)["periodId"]!.GetValue<Guid>();
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/{id}/messages",
+            new JsonObject { ["periodId"] = period, ["text"] = " " }), HttpStatusCode.BadRequest);
+        using var sent = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{GoodsRoute}/{id}/messages",
+            new JsonObject { ["periodId"] = period, ["text"] = "لطفاً موجودی بررسی شود" });
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        Assert.Contains("لطفاً موجودی بررسی شود", JsonDocument.Parse(await sent.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.EnumerateArray().Single()
+            .GetProperty("changes")[0].GetProperty("new").GetString());
+
+        var body = Item(data, "کالای گفتگو", id);
+        body["rowVersion"] = One(created, id).GetProperty("rowVersion").GetString();
+        body["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            groupings = new[] { Guid.NewGuid() },
+        });
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", body), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task AnExcelFileCreatesAllItsItemsOrNone()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var seed = Guid.NewGuid();
+        var list = await CreateAsync(client, Item(data, "نمونه", seed));
+        var code = One(list, seed).GetProperty("code").GetString()!;
+        // The template takes the group's code; an item's code is the group's followed by its serial.
+        var groupCode = code[..^One(list, seed).GetProperty("serial").GetString()!.Length].TrimEnd('-', '.', '/', ' ');
+        var unit = list.GetProperty("units").EnumerateArray()
+            .Single(x => x.GetProperty("id").GetGuid() == One(list, seed).GetProperty("unitId").GetGuid()).GetProperty("title").GetString()!;
+
+        using var template = await client.GetAsync($"{GoodsRoute}/import-template", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, template.StatusCode);
+        var bytes = await template.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
+        var headers = new[]
+        {
+            "کد گروه (لایهٔ آخر)", "عنوان", "عنوان انگلیسی", "واحد سنجش", "ماهیت کالا", "کالا یا خدمت",
+            "خریدنی (بله/خیر)", "فروختنی (بله/خیر)", "ساختنی (بله/خیر)", "کد مرجع خارجی", "شماره فنی", "شرح",
+            "بارکد", "کد مالیاتی",
+        };
+        Assert.NotNull(Infrastructure.Inventory.WarehouseWorkbook.ReadTemplate(bytes, headers, out var wrong));
+        Assert.False(wrong);
+
+        object Body(params string[][] rows) => Request(false, [], rows);
+        object Request(bool preview, int[] skip, params string[][] rows) => new
+        {
+            periodId = Item(data, "x")["periodId"]!.GetValue<Guid>(),
+            content = Infrastructure.Inventory.WarehouseWorkbook.Write("کالاها", headers, rows),
+            preview,
+            skip,
+        };
+        string[] Row(string title, string group) => [group, title, "", unit, "ماده اولیه", "", "بله", "", "", "", "", "", "", ""];
+
+        await RefusedAsync(await PostAsync(client, $"{GoodsRoute}/import", Body(Row("یک", groupCode), Row("دو", "999999"))), HttpStatusCode.BadRequest);
+        var preview = await ReadAsync(await PostAsync(client, $"{GoodsRoute}/import",
+            Request(true, [], Row("یک", groupCode), Row("یک", "999999"), Row("دو", groupCode))));
+        var problems = preview.GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("problem").GetString()).ToList();
+        Assert.Equal([true, false, true], problems.Select(x => x is null));
+
+        var barcoded = Row("دو", groupCode);
+        barcoded[12] = "6260000000017";
+        var imported = await ReadAsync(await PostAsync(client, $"{GoodsRoute}/import",
+            Request(false, [3], Row("یک", groupCode), Row("خراب", "999999"), barcoded)));
+        // The preview kept nothing, and the skipped row is not created.
+        Assert.Equal(3, imported.GetProperty("items").GetArrayLength());
     }
 
     [Fact]
@@ -673,6 +932,11 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         foreach (var screen in new[] { "list-layout", "print-templates" })
         {
             var response = await client.GetAsync($"{GoodsRoute}/{screen}", Token);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        }
+        foreach (var report in new[] { "goods-relations", "goods-currencies" })
+        {
+            var response = await client.GetAsync($"/api/v1/inventory/{report}/print-templates", Token);
             Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         }
         var third = Guid.NewGuid();

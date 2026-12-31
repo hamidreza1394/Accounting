@@ -239,6 +239,19 @@ public sealed class InventoryTaxIdHttpTests : IClassFixture<ModuleProbeApplicati
         Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
         Assert.Equal(0, await StoredCountAsync(setup.Company.Id));
 
+        // A preview reports each row and stores nothing.
+        var preview = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Route}/import", new
+        {
+            periodId = setup.PeriodId,
+            preview = true,
+            content = File([Code, "کیف", "عمومی داخل", "10", "", "", ""], ["2720000276349", "چمدان", "ناشناخته", "10", "", "", ""]),
+        }));
+        var rows = preview.GetProperty("rows");
+        Assert.Equal(2, rows.GetArrayLength());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, rows[0].GetProperty("problem").ValueKind);
+        Assert.False(string.IsNullOrEmpty(rows[1].GetProperty("problem").GetString()));
+        Assert.Equal(0, await StoredCountAsync(setup.Company.Id));
+
         var right = await ReadAsync(await Import(File(
             [Code, "کیف", "عمومی داخل", "10", "۱۴۰۴/۰۶/۰۵", "", ""],
             ["2720000276349", "چمدان", "عمومی وارداتی", "۹", "", "", ""])));

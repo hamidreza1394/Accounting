@@ -5,6 +5,7 @@ import './styles/index.css';
 import './styles/premium-dashboard.css';
 import './styles/dashboard-reference.css';
 import './styles/sidebar.css';
+import './styles/workspace-tabs.css';
 
 const container = document.getElementById('root');
 

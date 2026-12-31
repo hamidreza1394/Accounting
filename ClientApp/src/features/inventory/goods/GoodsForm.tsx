@@ -43,9 +43,17 @@ import {
   type Stock,
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
+import { goodsGaps } from './gaps';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
+import { combinations } from './variants';
 import { Formulas } from './bom';
+import { GoodsCurrencies } from './currency';
+import { Relations } from './relations';
+import { SaleStopCard } from './saleStop';
+import { CombinationTaxIds, TaxSummary } from './tax';
+import { SubsidiaryCard } from './subsidiary';
+import { Conversation, Groupings, StatusHistory } from './talk';
 import { LinkCombo, type ComboItem } from './LinkCombo';
 import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
 import { GoodsAttachments, GoodsImages } from './files';
@@ -64,7 +72,7 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
+type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'subsidiary' | 'photos' | 'files' | 'relations' | 'audit' | 'groupings' | 'status' | 'chat' | 'processes';
 type SubTab = 'tech' | 'units' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
@@ -79,7 +87,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
-  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [], currency: null, saleStop: null, combinationTaxes: null, subsidiary: null, groupings: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -498,6 +506,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             <li key={label}>{done ? '✓' : '○'} {label}: <span className="muted">{text}</span></li>
           ))}
         </ol>
+        {stored && record && goodsGaps(record).length ? <p>کمبودهای این کالا: {goodsGaps(record).join('، ')}.</p> : null}
       </div>
       <section className="panel" aria-label="شناسه و عنوان">
         <div className="fgrid">
@@ -537,6 +546,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             : null}
         </div>
       </section>
+      {draft.canSell || draft.stock.saleStop?.on ? (
+        <SaleStopCard value={draft.stock.saleStop} onChange={(saleStop) => changeStock({ saleStop })} disabled={readOnly || !canDeactivate}
+          attributes={data.attributes} variants={draft.variants} />
+      ) : null}
       <section className="panel" aria-label="نوع کالا">
         <div className="fgrid">
           {field('نوع کالا', switches(goodsTypes), true)}
@@ -585,7 +598,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         {sub === 'subs' ? (
           <div className="p-3">
             <Substitutes rows={draft.stock.substitutes} onChange={(substitutes) => changeStock({ substitutes })} readOnly={readOnly} items={data.items}
-              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)}
+              combos={(combinations(data.attributes, draft.variants).rows ?? []).map((row) => ({ ids: row.map((entry) => entry.id), title: row.map((entry) => entry.title).join(' / ') }))} />
           </div>
         ) : null}
         {sub === 'bom' ? (
@@ -672,7 +686,18 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          pill
+          items={([
+            ['main', 'اطلاعات اصلی', 'info', false],
+            ['stock', 'انبار', 'warehouse', draft.stock.warehouses.length + draft.stock.units.length > 0],
+            ['tax', 'اطلاعات مالیاتی', 'ledger', Boolean(draft.taxId)],
+            ['currency', 'اطلاعات ارزی', 'tag', Boolean(draft.stock.currency)],
+            ['subsidiary', 'اطلاعات تفصیلی', 'note', Boolean(draft.stock.subsidiary?.code || draft.stock.subsidiary?.title)],
+            ['groupings', 'گروه‌بندی‌ها', 'tags', draft.stock.groupings.length > 0],
+            ['photos', 'تصاویر', 'eye', false],
+            ['files', 'پیوست‌ها', 'clip', false],
+            ...(stored ? [['relations', 'ارتباط‌ها', 'link', false], ['audit', 'سوابق تغییرات', 'clock', false], ['status', 'تاریخچه وضعیت', 'check', false], ['chat', 'مکالمات', 'chat', false], ['processes', 'فرآیندهای مرتبط', 'flow', false]] as const : []),
+          ] as const).map(([id, label, icon, dot]) => ({ id, label, icon, dot }))}
           value={tab}
           onSelect={setTab}
         />
@@ -702,7 +727,29 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             ) : (
               <GoodsAttachments goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated} />
             )
+          ) : tab === 'relations' ? (
+            record ? <Relations item={record} data={data} lookups={lookups} onOpen={openInNewTab} /> : null
+          ) : tab === 'currency' ? (
+            <GoodsCurrencies unsaved={JSON.stringify(draft.stock.currency) !== JSON.stringify(baseline.stock.currency)} goodsId={stored} onOpen={openInNewTab} value={draft.stock.currency} onChange={(currency) => changeStock({ currency })} readOnly={readOnly}
+              items={lookupItems('currency')} attributes={data.attributes} variants={draft.variants} canSell={draft.canSell}
+              stockless={draft.kind === 'service' || draft.isNonStock}
+              onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'currency', id: null }) : undefined}
+              onEdit={canEdit ? (id) => setDialog({ kind: 'lookup', of: 'currency', id }) : undefined}
+              onReload={() => refresh(false)} />
+          ) : tab === 'groupings' ? (
+            <Groupings items={lookupItems('grouping') as Lookup[]} value={draft.stock.groupings} onChange={(groupings) => changeStock({ groupings })}
+              readOnly={readOnly} onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'grouping', id: null }) : undefined} />
+          ) : tab === 'status' && stored ? (
+            <StatusHistory goodsId={stored} onUnauthenticated={onUnauthenticated} />
+          ) : tab === 'chat' && stored ? (
+            <Conversation goodsId={stored} periodId={periodId} readOnly={readOnly} onUnauthenticated={onUnauthenticated} />
+          ) : tab === 'processes' ? (
+            <p className="muted">فرآیندی به این کالا مرتبط نیست.</p>
+          ) : tab === 'subsidiary' ? (
+            <SubsidiaryCard value={draft.stock.subsidiary} onChange={(subsidiary) => changeStock({ subsidiary })} readOnly={readOnly} />
           ) : tab === 'tax' ? (
+            <div className="flex flex-col gap-3">
+            <TaxSummary taxId={draft.taxId} taxIds={data.taxIds} details={data.taxDetails} />
             <div className="fgrid">
               {field('شناسه مالیاتی', (
                 <LinkCombo label="شناسه مالیاتی" items={data.taxIds} value={draft.taxId} disabled={readOnly} onChange={(taxId) => change({ taxId })}
@@ -710,6 +757,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               ))}
               {input('taxTitle', 'عنوان مالیاتی کالا', 300)}
               {field('زیرگروه مالیاتی', lookupCombo('tax-group', 'taxGroupId'))}
+            </div>
+            <CombinationTaxIds value={draft.stock.combinationTaxes} onChange={(combinationTaxes) => changeStock({ combinationTaxes })}
+              readOnly={readOnly} taxId={draft.taxId} taxIds={data.taxIds} details={data.taxDetails} attributes={data.attributes}
+              variants={draft.variants} onReload={() => refresh(false)} />
             </div>
           ) : (
             main
@@ -745,7 +796,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             setLoaded({ ...loaded, lookups: next });
             if (dialog.id === null) {
               if (dialog.of === 'control-factor') changeStock({ factors: [...draft.stock.factors, newFactor(draft.stock.factors, id)] });
-              else change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
+              else if (dialog.of === 'grouping') changeStock({ groupings: [...draft.stock.groupings, id] });
+              else if (dialog.of !== 'currency') change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
             }
             setDialog(null);
           }}

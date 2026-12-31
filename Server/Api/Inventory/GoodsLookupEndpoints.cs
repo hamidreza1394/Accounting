@@ -14,7 +14,7 @@ public static partial class StorageCenterEndpoints
 	private const string GoodsLookupEntity = "InventoryGoodsLookup";
 	private const int MaxGoodsLookups = 2000;
 
-	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker", "control-factor", "barcode-pattern"];
+	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker", "control-factor", "barcode-pattern", "currency", "grouping"];
 
 	private static readonly IReadOnlyDictionary<InventoryGoodsLookupKind, string[]> DefaultLookups =
 		new Dictionary<InventoryGoodsLookupKind, string[]>
@@ -22,6 +22,9 @@ public static partial class StorageCenterEndpoints
 			[InventoryGoodsLookupKind.Nature] = ["ماده اولیه", "نیمه‌ساخته", "محصول نهایی", "ملزومات", "دارایی", "خدمت"],
 			[InventoryGoodsLookupKind.TaxGroup] = ["مشمول", "معاف", "مشمول نرخ ویژه"],
 			[InventoryGoodsLookupKind.ValueClass] = ["عادی", "باارزش", "استراتژیک"],
+			[InventoryGoodsLookupKind.Grouping] = ["کالای پرفروش", "کالای فصلی", "کالای وارداتی"],
+			[InventoryGoodsLookupKind.Currency] =
+				["دلار آمریکا (USD)", "یورو (EUR)", "درهم امارات (AED)", "یوان چین (CNY)", "لیر ترکیه (TRY)"],
 		};
 
 	private static void MapGoodsLookupEndpoints(RouteGroupBuilder api)

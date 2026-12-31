@@ -324,12 +324,13 @@ public static partial class StorageCenterEndpoints
 	}
 
 	private static async Task<List<HistoryEntry>> HistoryEntriesAsync(
-		Data.DatabaseContext database, Scope scope, string entity, Guid id, CancellationToken cancellationToken)
+		Data.DatabaseContext database, Scope scope, string entity, Guid id, CancellationToken cancellationToken,
+		string? only = null)
 	{
 		var entityId = id.ToString();
 		var events = await database.SecurityAuditEvents.AsNoTracking()
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
-				&& x.EntityType == entity && x.EntityId == entityId)
+				&& x.EntityType == entity && x.EntityId == entityId && (only == null || x.EventType == only))
 			.OrderByDescending(x => x.OccurredAtUtc)
 			.Take(HistoryLimit)
 			.ToListAsync(cancellationToken);

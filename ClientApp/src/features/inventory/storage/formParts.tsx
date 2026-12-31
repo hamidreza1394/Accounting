@@ -23,11 +23,15 @@ export function TabList<T extends string>({
   small,
   noShortcuts,
   idBase,
+  pill,
 }: {
   /** Ties each tab to the one panel `${idBase}-panel`. */
   idBase?: string;
   label: string;
-  items: { id: T; label: string; count?: number; icon?: IconName }[];
+  /** `dot` marks a section that already holds something. */
+  items: { id: T; label: string; count?: number; icon?: IconName; dot?: boolean }[];
+  /** The filled tabs of the goods form. */
+  pill?: boolean;
   value: T;
   onSelect: (id: T) => void;
   small?: boolean;
@@ -35,7 +39,7 @@ export function TabList<T extends string>({
   noShortcuts?: boolean;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="flex flex-wrap items-center border-b border-[var(--sc-line)] px-2.5">
+    <div role="tablist" aria-label={label} data-pill={pill || undefined} className="flex flex-wrap items-center border-b border-[var(--sc-line)] px-2.5">
       {items.map((item, index) => (
         <button
           key={item.id}
@@ -60,6 +64,7 @@ export function TabList<T extends string>({
         >
           {item.icon ? <Icon name={item.icon} size={15} /> : null}
           {item.label}
+          {item.dot ? <><span className="tabdot" aria-hidden="true" /><span className="sr-only">، دارای اطلاعات</span></> : null}
           {item.count === undefined ? null : <span className="n">{new Intl.NumberFormat('fa-IR').format(item.count)}</span>}
         </button>
       ))}

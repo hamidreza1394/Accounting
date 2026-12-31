@@ -16,7 +16,12 @@ public sealed record InventoryGoodsStock(
 	IReadOnlyList<InventoryGoodsSubstitute>? Substitutes = null,
 	IReadOnlyList<InventoryGoodsReorder>? Reorders = null,
 	IReadOnlyList<InventoryGoodsNote>? Notes = null,
-	IReadOnlyList<InventoryGoodsFormula>? Formulas = null)
+	IReadOnlyList<InventoryGoodsFormula>? Formulas = null,
+	InventoryGoodsCurrencies? Currency = null,
+	InventoryGoodsSaleStop? SaleStop = null,
+	InventoryGoodsCombinationTaxes? CombinationTaxes = null,
+	InventoryGoodsSubsidiary? Subsidiary = null,
+	IReadOnlyList<Guid>? Groupings = null)
 {
 	public const int MaxUnits = 20;
 	public const int MaxWarehouses = 200;
@@ -26,7 +31,9 @@ public sealed record InventoryGoodsStock(
 	public const int MaxSubstitutes = 50;
 	public const int MaxNotes = 100;
 	public const int MaxFormulas = 20;
+	public const int MaxCurrencies = 30;
 	public const int MaxComponents = 100;
+	public const int MaxGroupings = 50;
 
 	private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -37,7 +44,7 @@ public sealed record InventoryGoodsStock(
 
 	/// <summary>Empty text for an item that says nothing.</summary>
 	public string Serialize() => Units.Count + Warehouses.Count + Factors.Count + (Barcodes?.Count ?? 0) + (Patterns?.Count ?? 0) + (Substitutes?.Count ?? 0) + (Reorders?.Count ?? 0)
-		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) == 0 && Policy is null
+		+ (Notes?.Count ?? 0) + (Formulas?.Count ?? 0) + (Groupings?.Count ?? 0) == 0 && Policy is null && Currency is null && SaleStop is null && CombinationTaxes is null && Subsidiary is null
 		? string.Empty
 		: JsonSerializer.Serialize(this, Options);
 
@@ -108,6 +115,37 @@ public sealed record InventoryGoodsStock(
 			return supplyError;
 		}
 
+		if (SaleStop is { On: true } stop && (string.IsNullOrWhiteSpace(stop.Reason) || stop.Reason.Length > InventoryGoodsSaleStop.MaxReason
+			|| stop.Combinations is { Count: > InventoryGoodsVariants.MaxCombinations }
+			|| (stop.Combinations ?? []).Any(x => x is null || x.Count is 0 or > 10)))
+		{
+			return "دلیل توقف فروش را بنویسید (حداکثر ۸۰ نویسه) و ترکیب‌ها را درست انتخاب کنید.";
+		}
+
+		if (CombinationTaxes is { } taxes && (taxes.Rows is null || taxes.Rows.Count > InventoryGoodsVariants.MaxCombinations
+			|| taxes.Rows.Any(x => x?.Combination is null || x.Combination.Count is 0 or > 10)
+			|| taxes.Rows.Select(x => string.Join(',', x.Combination.Order())).Distinct().Count() != taxes.Rows.Count))
+		{
+			return "شناسهٔ مالیاتی ترکیب‌ها درست ارسال نشده است.";
+		}
+
+		if (Subsidiary is { } subsidiary && (subsidiary.Code is null || subsidiary.Title is null
+			|| subsidiary.Code.Length > InventoryGoodsSubsidiary.MaxCode || !subsidiary.Code.All(char.IsAsciiDigit)
+			|| subsidiary.Title.Length > InventoryGoodsSubsidiary.MaxTitle))
+		{
+			return "کد تفصیلی باید حداکثر ۲۰ رقم و عنوان آن حداکثر ۲۰۰ نویسه باشد.";
+		}
+
+		if (Groupings is { } groupings && (groupings.Count > MaxGroupings || groupings.Distinct().Count() != groupings.Count))
+		{
+			return "گروه‌بندی تکراری یا بیش از حد مجاز است.";
+		}
+
+		if (Currency?.Invalid() is { } currencyError)
+		{
+			return currencyError;
+		}
+
 		if (FormulasInvalid() is { } formulaError)
 		{
 			return formulaError;
@@ -127,7 +165,8 @@ public sealed record InventoryGoodsStock(
 	private string? SupplyInvalid()
 	{
 		if (Substitutes is { } substitutes && (substitutes.Count > MaxSubstitutes || substitutes.Any(x => x is null)
-			|| substitutes.Select(x => x.GoodsId).Distinct().Count() != substitutes.Count
+			|| substitutes.Any(x => x.Combination is { Count: 0 or > 10 })
+			|| substitutes.Select(x => (x.GoodsId, string.Join(',', (x.Combination ?? []).Order()))).Distinct().Count() != substitutes.Count
 			|| substitutes.Any(x => x.Priority is < 1 or > 999 || x.Ratio <= 0 || x.Ratio > InventoryGoodsItemRules.MaxMeasure)))
 		{
 			return "کالای جایگزین تکراری نیست؛ اولویت ۱ تا ۹۹۹ و نسبت مقداری بزرگ‌تر از صفر است.";
@@ -277,8 +316,80 @@ public enum InventoryPolicyLevel
 	Variant = 2,
 }
 
-/// <summary>Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds.</summary>
-public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse);
+/// <summary>
+/// Another item that can be issued instead of this one; <see cref="Reverse"/> says the opposite also holds. A
+/// <see cref="Combination"/> limits it to one attribute combination of this item; null means the whole item.
+/// </summary>
+public sealed record InventoryGoodsSubstitute(Guid GoodsId, int Priority, decimal Ratio, bool Reverse, IReadOnlyList<Guid>? Combination = null);
+
+/// <summary>New sales are stopped; stock and purchase go on. No combinations means the whole item.</summary>
+public sealed record InventoryGoodsSaleStop(
+	bool On, string Reason, DateOnly? Until, IReadOnlyList<IReadOnlyList<Guid>>? Combinations)
+{
+	public const int MaxReason = 80;
+}
+
+/// <summary>The item's subsidiary account; both empty means none.</summary>
+public sealed record InventoryGoodsSubsidiary(string Code, string Title)
+{
+	public const int MaxCode = 20;
+	public const int MaxTitle = 200;
+}
+
+/// <summary>A tax identifier of its own for one combination; the others use the item's.</summary>
+public sealed record InventoryGoodsCombinationTax(IReadOnlyList<Guid> Combination, Guid TaxId);
+
+/// <summary>Switched off, the rows are kept and the item's identifier counts for every combination.</summary>
+public sealed record InventoryGoodsCombinationTaxes(bool Enabled, IReadOnlyList<InventoryGoodsCombinationTax> Rows);
+
+/// <summary>One currency of the item or of one combination of it.</summary>
+public sealed record InventoryGoodsCurrency(Guid CurrencyId, bool IsDefault, bool IsActive, bool Warehouse, bool Sale);
+
+/// <summary>Null rows follow the item's own currencies.</summary>
+public sealed record InventoryGoodsCombinationCurrency(
+	IReadOnlyList<Guid> Combination, bool IsActive, IReadOnlyList<InventoryGoodsCurrency>? Rows);
+
+/// <summary>The currencies an item is handled in; no document reads them yet.</summary>
+public sealed record InventoryGoodsCurrencies(
+	bool Enabled, bool PerCombination, IReadOnlyList<InventoryGoodsCurrency> Rows,
+	IReadOnlyList<InventoryGoodsCombinationCurrency> Combinations)
+{
+	/// <summary>Every currency named anywhere in the structure.</summary>
+	public IEnumerable<Guid> Ids() => (Rows ?? [])
+		.Concat((Combinations ?? []).SelectMany(x => x.Rows ?? [])).Select(x => x.CurrencyId).Distinct();
+
+	internal string? Invalid()
+	{
+		if (Rows is null || Combinations is null || Combinations.Count > InventoryGoodsVariants.MaxCombinations
+			|| Combinations.Any(x => x?.Combination is null || x.Combination.Count is 0 or > 10)
+			|| Combinations.Select(x => string.Join(',', x.Combination.Order())).Distinct().Count() != Combinations.Count)
+		{
+			return "اطلاعات ارزی درست ارسال نشده است.";
+		}
+
+		foreach (var rows in Combinations.Select(x => x.Rows).Append(Rows))
+		{
+			if (rows is null)
+			{
+				continue;
+			}
+
+			if (rows.Count > InventoryGoodsStock.MaxCurrencies || rows.Any(x => x is null)
+				|| rows.Select(x => x.CurrencyId).Distinct().Count() != rows.Count)
+			{
+				return "یک ارز دو بار ثبت نمی‌شود.";
+			}
+
+			if (rows.Count(x => x.IsDefault) != (rows.Any(x => x.IsActive) ? 1 : 0)
+				|| rows.Any(x => x.IsDefault && !x.IsActive))
+			{
+				return "از ارزهای فعال هر بخش دقیقاً یکی باید پیش‌فرض باشد.";
+			}
+		}
+
+		return null;
+	}
+}
 
 /// <summary>What a storage center keeps of the item and when it orders more; no document reads it yet.</summary>
 public sealed record InventoryGoodsReorder(

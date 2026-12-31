@@ -39,7 +39,13 @@ public static partial class StorageCenterEndpoints
 		Read(goods.MapGet("", GoodsListAsync), GoodsCreatePermission, GoodsEditPermission, GoodsDeactivatePermission,
 			GoodsDeletePermission);
 		Read(goods.MapGet("/{goodsId:guid}/history", GoodsHistoryAsync));
+		Read(goods.MapGet("/{goodsId:guid}/status-history", GoodsStatusHistoryAsync));
+		Read(goods.MapGet("/{goodsId:guid}/messages", GoodsMessagesAsync));
+		Write(goods.MapPost("/{goodsId:guid}/messages", AddGoodsMessageAsync), GoodsEditPermission);
 		Write(goods.MapPost("", CreateGoodsAsync), GoodsCreatePermission);
+		Read(goods.MapGet("/import-template", GoodsImportTemplate), GoodsCreatePermission);
+		Write(goods.MapPost("/import", ImportGoodsAsync), GoodsCreatePermission);
+		Write(goods.MapPost("/allocate-warehouses", AllocateWarehousesAsync), GoodsEditPermission);
 		Write(goods.MapPut("/{goodsId:guid}", UpdateGoodsAsync), GoodsEditPermission);
 		Write(goods.MapPost("/{goodsId:guid}/status", ChangeGoodsStatusAsync), GoodsDeactivatePermission);
 		Write(goods.MapPost("/{goodsId:guid}/delete", DeleteGoodsAsync), GoodsDeletePermission);
@@ -215,7 +221,8 @@ public static partial class StorageCenterEndpoints
 				x.Id, $"{x.Code} - {x.Title}", x.Status == InventoryTaxIdStatus.Active && !(x.ExpiresOn < today))).ToList(),
 			await GoodsAttributesAsync(database, scope, cancellationToken),
 			await GoodsWarehousesAsync(database, scope, cancellationToken),
-			await GoodsCentersAsync(database, scope, cancellationToken));
+			await GoodsCentersAsync(database, scope, cancellationToken),
+			taxes.Select(x => new GoodsTaxDetail(x.Id, x.VatRate, (int)x.Kind, x.EffectiveOn, x.ExpiresOn)).ToList());
 	}
 
 	private static async Task<IResult> GoodsListAsync(
@@ -226,8 +233,23 @@ public static partial class StorageCenterEndpoints
 				database, scope, DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime), cancellationToken))
 			: ContextRequired();
 
-	private static async Task<IResult> GoodsHistoryAsync(
-		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken)
+	private const string GoodsMessageEvent = "GoodsMessage";
+	private const int MaxGoodsMessage = 250;
+
+	private static Task<IResult> GoodsHistoryAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, null, httpContext, database, cancellationToken);
+
+	private static Task<IResult> GoodsStatusHistoryAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, "GoodsStatusChanged", httpContext, database, cancellationToken);
+
+	private static Task<IResult> GoodsMessagesAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database, CancellationToken cancellationToken) =>
+		GoodsEventsAsync(goodsId, GoodsMessageEvent, httpContext, database, cancellationToken);
+
+	private static async Task<IResult> GoodsEventsAsync(
+		Guid goodsId, string? only, HttpContext httpContext, Data.DatabaseContext database, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -236,8 +258,47 @@ public static partial class StorageCenterEndpoints
 
 		var items = await CurrentGoodsItemsAsync(database, scope, cancellationToken);
 		return await items.AnyAsync(x => x.StableKey == goodsId, cancellationToken)
-			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken))
+			? TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken, only))
 			: NotFound();
+	}
+
+	/// <summary>A message is kept with the item's history: its writer and time are the server's and it cannot be edited.</summary>
+	private static async Task<IResult> AddGoodsMessageAsync(
+		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
+		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<GoodsMessageRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		if (request.PeriodId != scope.PeriodId)
+		{
+			return ContextChanged();
+		}
+
+		var text = StorageCenterRules.Clean(request.Text);
+		if (text.Length is 0 or > MaxGoodsMessage)
+		{
+			return GoodsInvalid("متن پیام را بنویسید (حداکثر ۲۵۰ نویسه).");
+		}
+
+		var items = await CurrentGoodsItemsAsync(database, scope, cancellationToken);
+		if (!await items.AnyAsync(x => x.StableKey == goodsId, cancellationToken))
+		{
+			return NotFound();
+		}
+
+		AddHistory(database, httpContext, scope, GoodsItemEntity, goodsId, GoodsMessageEvent,
+			timeProvider.GetUtcNow().UtcDateTime, [new FieldChange("پیام", string.Empty, text)]);
+		await database.SaveChangesAsync(cancellationToken);
+		return TypedResults.Ok(await HistoryEntriesAsync(database, scope, GoodsItemEntity, goodsId, cancellationToken, GoodsMessageEvent));
 	}
 
 	private static Microsoft.AspNetCore.Http.HttpResults.ValidationProblem GoodsInvalid(string error) =>
@@ -307,7 +368,7 @@ public static partial class StorageCenterEndpoints
 	/// </summary>
 	private static async Task<IResult?> ApplyGoodsAsync(
 		Data.DatabaseContext database, Scope scope, InventoryCodingSettings settings, InventoryGoodsItem item,
-		SaveGoodsRequest request, bool isNew, DateOnly today, CancellationToken cancellationToken)
+		SaveGoodsRequest request, bool isNew, DateOnly today, bool canStop, CancellationToken cancellationToken)
 	{
 		var kind = Array.IndexOf(GoodsKinds, request.Kind);
 		var valuation = Array.IndexOf(ValuationNames, request.Valuation);
@@ -469,7 +530,7 @@ public static partial class StorageCenterEndpoints
 		}
 
 		// The main unit may have changed, so what is already stored is checked against it too.
-		if (await ApplyStockAsync(database, scope, item, request.Stock, cancellationToken) is { } unfit)
+		if (await ApplyStockAsync(database, scope, item, request.Stock, canStop, today, cancellationToken) is { } unfit)
 		{
 			return unfit;
 		}
@@ -536,8 +597,10 @@ public static partial class StorageCenterEndpoints
 		var lookups = (await GoodsLookups(database, scope).AsNoTracking().ToListAsync(cancellationToken))
 			.Concat(database.InventoryGoodsLookups.Local)
 			.DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Title);
+		var combinationTaxes = (InventoryGoodsStock.Parse(after.Stock).CombinationTaxes?.Rows ?? [])
+			.Concat(InventoryGoodsStock.Parse(before?.Stock).CombinationTaxes?.Rows ?? []).Select(x => x.TaxId).ToList();
 		var taxes = await TaxIds(database, scope).AsNoTracking()
-			.Where(x => x.Id == after.TaxId || (before != null && x.Id == before.TaxId))
+			.Where(x => x.Id == after.TaxId || (before != null && x.Id == before.TaxId) || combinationTaxes.Contains(x.Id))
 			.ToDictionaryAsync(x => x.Id, x => x.Code, cancellationToken);
 
 		static string Text(decimal? value) =>
@@ -605,10 +668,19 @@ public static partial class StorageCenterEndpoints
 			("سیاست کنترل موجودی", x => PolicyText(InventoryGoodsStock.Parse(x.Stock).Policy)),
 			("بارکدها", x => BarcodesText(InventoryGoodsStock.Parse(x.Stock))),
 			("الگوی بارکد", x => PatternsText(InventoryGoodsStock.Parse(x.Stock), factorTitles)),
-			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles, attributes)),
 			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("شناسهٔ مالیاتی ترکیب‌ها", x => CombinationTaxText(InventoryGoodsStock.Parse(x.Stock).CombinationTaxes, taxes)),
+			("کد تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Code ?? string.Empty),
+			("عنوان تفصیلی", x => InventoryGoodsStock.Parse(x.Stock).Subsidiary?.Title ?? string.Empty),
+			("گروه‌بندی‌ها", x => string.Join("، ", (InventoryGoodsStock.Parse(x.Stock).Groupings ?? [])
+				.Select(id => factorTitles.GetValueOrDefault(id, string.Empty)))),
+			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
+			// On its own too: a typed reason may read like the date in the text above.
+			("پایان توقف فروش", x => InventoryGoodsStock.Parse(x.Stock).SaleStop?.Until?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty),
+			("ارزها", x => CurrencyText(InventoryGoodsStock.Parse(x.Stock).Currency, Lookup, attributes)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.
@@ -617,7 +689,7 @@ public static partial class StorageCenterEndpoints
 	}
 
 	private static async Task<IResult> CreateGoodsAsync(
-		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
+		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider, [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
 		CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
@@ -636,6 +708,7 @@ public static partial class StorageCenterEndpoints
 			return GoodsInvalid("شناسهٔ کالای تازه ارسال نشده است.");
 		}
 
+		var canStop = await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, GoodsDeactivatePermission, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async settings =>
@@ -663,7 +736,7 @@ public static partial class StorageCenterEndpoints
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
-			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: true, today, cancellationToken) is { } refusal)
+			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: true, today, canStop, cancellationToken) is { } refusal)
 			{
 				return refusal;
 			}
@@ -677,7 +750,7 @@ public static partial class StorageCenterEndpoints
 
 	private static async Task<IResult> UpdateGoodsAsync(
 		Guid goodsId, HttpContext httpContext, [FromServices] Data.DatabaseContext database,
-		[FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+		[FromServices] TimeProvider timeProvider, [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess, CancellationToken cancellationToken)
 	{
 		if (Verified(httpContext) is not { } scope)
 		{
@@ -690,6 +763,7 @@ public static partial class StorageCenterEndpoints
 			return bodyError!;
 		}
 
+		var canStop = await companyAccess.HasPermissionAsync(scope.UserId, scope.CompanyId, GoodsDeactivatePermission, cancellationToken);
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 		var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async settings =>
@@ -707,7 +781,7 @@ public static partial class StorageCenterEndpoints
 			}
 
 			var before = (InventoryGoodsItem)database.Entry(item).CurrentValues.ToObject();
-			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: false, today, cancellationToken) is { } refusal)
+			if (await ApplyGoodsAsync(database, scope, settings, item, request, isNew: false, today, canStop, cancellationToken) is { } refusal)
 			{
 				return refusal;
 			}
@@ -849,6 +923,7 @@ public sealed record SaveGoodsRequest(
 	// Null leaves the units, warehouses, factors and policy as they are.
 	InventoryGoodsStock? Stock = null);
 
+public sealed record GoodsMessageRequest(Guid PeriodId, string? Text);
 public sealed record GoodsStatusRequest(Guid PeriodId, string? RowVersion, string? Status, string? Reason);
 
 public sealed record GoodsRow(
@@ -865,7 +940,9 @@ public sealed record GoodsListResponse(
 	Guid PeriodId, bool AllowsWrites, bool SettingsSaved, bool SerialEnabled, bool ManualCodeAllowed,
 	IReadOnlyList<GoodsRow> Items, IReadOnlyList<GoodsOption> Units, IReadOnlyList<GoodsOption> TaxIds,
 	IReadOnlyList<GoodsAttributeOption> Attributes, IReadOnlyList<GoodsWarehouseOption> Warehouses,
-	IReadOnlyList<GoodsOption> Centers);
+	IReadOnlyList<GoodsOption> Centers, IReadOnlyList<GoodsTaxDetail> TaxDetails);
+
+public sealed record GoodsTaxDetail(Guid Id, decimal VatRate, int Kind, DateOnly? EffectiveOn, DateOnly? ExpiresOn);
 public sealed record GoodsWarehouseOption(Guid Id, string Title, bool IsActive, string Center);
 
 /// <summary>An attribute of the period's coding settings; every id here is the stable key.</summary>
