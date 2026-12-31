@@ -107,6 +107,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [record, setRecord] = useState<Goods | null>(null);
+  // The record on screen for callbacks that must stay identity-stable; a recovered create puts its
+  // record here, so a reload finds it without depending on the state in a callback's dependencies.
+  const recordRef = useRef<Goods | null>(null);
+  recordRef.current = record;
   const [draft, setDraft] = useState<GoodsDraft>(() => blankGoods(startGroup));
   const [baseline, setBaseline] = useState<GoodsDraft>(draft);
   const [status, setStatus] = useState<{ value: Goods['status']; reason: string }>({ value: 'active', reason: '' });
@@ -156,13 +160,16 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         (next) => {
           if (signal?.aborted) return;
           setLoaded(next);
-          const source = next.data.items.find((item) => item.id === (goodsId ?? copyFrom));
+          // A recovered create makes the recovered record the record on screen, so a reload reads it
+          // instead of the copy source the form started from. The record comes from a ref: putting it in
+          // the dependencies would re-run the mount effect and reload for ever.
+          const source = next.data.items.find((item) => item.id === (goodsId ?? recordRef.current?.id ?? copyFrom));
           if (goodsId && !source) {
             setLoadError('این کالا پیدا نشد.');
             return;
           }
           if (!replace || !source) return;
-          if (goodsId) adopt(source);
+          if (goodsId || recordRef.current?.id === source.id) adopt(source);
           // A copy is a new item: what must be unique is typed again.
           else setDraft({ ...draftOf(source), serial: '', title: '', latinTitle: '', externalCode: '' });
         },
