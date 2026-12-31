@@ -83,6 +83,14 @@ public static class ListLayoutEndpoints
 				detail: "inventory_list_layout_other_company", statusCode: StatusCodes.Status409Conflict);
 		}
 
+		// A save queued before another user signed in on this browser must not reach that user's row.
+		if (!string.IsNullOrEmpty(request.Account) &&
+			!string.Equals(request.Account, httpContext.User.Identity?.Name, StringComparison.OrdinalIgnoreCase))
+		{
+			return TypedResults.Problem(title: "کاربر عوض شده است؛ چیدمان ذخیره نشد.",
+				detail: "inventory_list_layout_other_user", statusCode: StatusCodes.Status409Conflict);
+		}
+
 		if (!IsColumnList(request.Order) || !IsColumnList(request.Hidden))
 		{
 			return TypedResults.Problem(title: "چیدمان ستون‌ها معتبر نیست.",
@@ -142,6 +150,6 @@ public static class ListLayoutEndpoints
 
 public sealed record ListLayout(IReadOnlyList<string> Order, IReadOnlyList<string> Hidden);
 
-public sealed record SaveListLayoutRequest(IReadOnlyList<string>? Order, IReadOnlyList<string>? Hidden, Guid? CompanyId);
+public sealed record SaveListLayoutRequest(IReadOnlyList<string>? Order, IReadOnlyList<string>? Hidden, Guid? CompanyId, string? Account = null);
 
 public sealed record ListLayoutResponse(Guid CompanyId, ListLayout? Layout);
