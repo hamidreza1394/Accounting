@@ -91,6 +91,17 @@ describe('KendoGridPilotPage (KendoReact Free pilot, ADR D-050)', () => {
   });
 
   it('supports quick filtering, global search, Persian empty state, and single-row selection', async () => {
+    // Install the PointerEvent polyfill before user-event initializes its pointer
+    // device; KendoReact 18 relies on pointer events for row selection in browsers.
+    vi.stubGlobal(
+      'PointerEvent',
+      class TestPointerEvent extends MouseEvent {
+        readonly pointerId = 1;
+        readonly pointerType = 'mouse';
+        readonly isPrimary = true;
+      },
+    );
+
     const user = userEvent.setup();
     const { container } = render(<KendoGridPilotPage />);
 
@@ -111,17 +122,6 @@ describe('KendoGridPilotPage (KendoReact Free pilot, ADR D-050)', () => {
     await user.type(searchInput, 'بارکدخوان');
     expect(screen.getByText('SMP-1405-006')).toBeInTheDocument();
     expect(screen.queryByText('SMP-1405-001')).not.toBeInTheDocument();
-
-    // jsdom does not expose PointerEvent by default. KendoReact 18 uses pointer events
-    // for row selection, so provide the small browser-compatible surface needed by this test.
-    vi.stubGlobal(
-      'PointerEvent',
-      class TestPointerEvent extends MouseEvent {
-        readonly pointerId = 1;
-        readonly pointerType = 'mouse';
-        readonly isPrimary = true;
-      },
-    );
 
     await user.click(screen.getByText('SMP-1405-006'));
     expect(screen.getByText('SMP-1405-006')).toBeInTheDocument();
