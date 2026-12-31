@@ -388,7 +388,11 @@ export function WorkspaceTabsBar() {
           <ul className="faranou-tabbar-menu" aria-label="همهٔ تب‌های باز">
             {state.tabs.map((tab) => (
               <li key={tab.key} className={tab.key === active ? 'on' : undefined}>
-                <button type="button" aria-current={tab.key === active ? 'page' : undefined} onClick={() => { setListOpen(false); if (tab.key !== active) activate(tab); }}>
+                <button type="button" aria-current={tab.key === active ? 'page' : undefined} onClick={() => {
+                  listRef.current?.querySelector<HTMLButtonElement>('.faranou-tabbar-list')?.focus();
+                  setListOpen(false);
+                  if (tab.key !== active) activate(tab);
+                }}>
                   {tabFullName(tab)}
                 </button>
                 <button type="button" aria-label={`بستن ${tabFullName(tab)}`} onClick={() => close(tab)}>

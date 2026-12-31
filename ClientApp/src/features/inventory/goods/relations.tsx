@@ -26,7 +26,11 @@ export function relationCards(item: Goods, data: GoodsData, lookups: readonly Lo
     ['واحدهای سنجش', [item.unitId, ...stock.units.map((row) => row.unitId)].map((id, index) => ({
       id, title: titleOf(data.units, id), note: index === 0 ? 'واحد اصلی' : 'واحد فرعی', to: `/inventory/units/${id}`,
     }))],
-    ['شناسه مالیاتی', item.taxId ? [{ id: item.taxId, title: titleOf(data.taxIds, item.taxId), to: `/inventory/tax-ids/${item.taxId}` }] : []],
+    // The item's own identifier and, while turned on, those of its combinations.
+    ['شناسه مالیاتی', [...new Set([item.taxId ?? '', ...(stock.combinationTaxes?.enabled ? stock.combinationTaxes.rows.map((row) => row.taxId) : [])])]
+      .filter(Boolean).map((id) => ({
+        id, title: titleOf(data.taxIds, id), ...(id === item.taxId ? {} : { note: 'ترکیب' }), to: `/inventory/tax-ids/${id}`,
+      }))],
     ['جایگزین‌های این کالا', byId(stock.substitutes.map((row) => row.goodsId)).map((entry) => goods(entry))],
     ['این کالا جایگزینِ', others.filter((entry) => entry.stock.substitutes.some((row) => row.goodsId === item.id)).map((entry) => goods(entry))],
     ['اجزای این کالا', byId(uses(item)).map((entry) => goods(entry))],
