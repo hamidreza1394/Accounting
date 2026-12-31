@@ -139,6 +139,10 @@ public sealed class InventoryListLayoutHttpTests : IClassFixture<ModuleProbeAppl
         var setup = await SeedAsync();
         using var client = await SignInAsync(setup);
 
+        // A save queued for the user who was signed in before this one.
+        var foreign = await TradeHttp.SendAsync(client, HttpMethod.Put, Layout,
+            new { order = new[] { "name" }, hidden = Array.Empty<string>(), companyId = setup.Company.Id, account = "someone-else" });
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, foreign.StatusCode);
         var moved = await SaveAsync(client, Guid.NewGuid(), ["name"], []);
         Assert.Equal(HttpStatusCode.Conflict, moved.StatusCode);
         Assert.Equal("inventory_list_layout_other_company", await TradeHttp.DetailAsync(moved));

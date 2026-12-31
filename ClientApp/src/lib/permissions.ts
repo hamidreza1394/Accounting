@@ -205,6 +205,22 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
         case 'inventory.units.deactivate':
         case 'inventory.units.delete':
           return has(permission);
+        case 'inventory.attributes.view':
+          // As on the server (AttributeValueEndpoints): whoever holds any attribute code may read the list.
+          return ['view', 'create', 'edit', 'deactivate', 'delete'].some((action) => has(`inventory.attributes.${action}`));
+        case 'inventory.attributes.create':
+        case 'inventory.attributes.edit':
+        case 'inventory.attributes.deactivate':
+        case 'inventory.attributes.delete':
+          return has(permission);
+        case 'inventory.tax-ids.view':
+          // As on the server (TaxIdEndpoints): whoever holds any tax-id code may read the list.
+          return ['view', 'create', 'edit', 'deactivate', 'delete'].some((action) => has(`inventory.tax-ids.${action}`));
+        case 'inventory.tax-ids.create':
+        case 'inventory.tax-ids.edit':
+        case 'inventory.tax-ids.deactivate':
+        case 'inventory.tax-ids.delete':
+          return has(permission);
         case 'inventory.settings.view':
           // As on the server: whoever may create or edit the settings may also read them.
           return ['inventory.settings.view', 'inventory.settings.create', 'inventory.settings.edit'].some(has);

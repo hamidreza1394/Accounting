@@ -265,7 +265,8 @@ public static class InventorySettingsEndpoints
 
 		// Stored goods groups must stay inside their coding layer (D-182).
 		if (!await StorageCenterEndpoints.GoodsGroupsFitAsync(database, tenantId, scope.CompanyId, periodId,
-			draft.Layers!.Select(x => (InventoryCodingRules.ParseKind(x.Kind)!.Value, x.Length)).ToList(), cancellationToken))
+			draft.Layers!.Select(x => (InventoryCodingRules.ParseKind(x.Kind)!.Value, x.Length)).ToList(),
+			baseline?.Layers.OrderBy(x => x.Ordinal).Select(x => (x.Kind, x.Length)).ToList(), cancellationToken))
 		{
 			return Problem(StatusCodes.Status409Conflict, "inventory_goods_groups_exist",
 				"گروه‌های کالا با این لایه‌ها ساخته شده‌اند؛ نوع و طول کد لایهٔ دارای گروه تغییر نمی‌کند و لایهٔ آن حذف نمی‌شود.");
@@ -312,10 +313,11 @@ public static class InventorySettingsEndpoints
 			foreach (var attribute in baseline.Attributes.Where(x => x.IsTree && x.Values.Count > 0))
 			{
 				var submitted = draft.Attributes!.FirstOrDefault(x => x.Id == attribute.Id);
-				if (submitted is not null && !KeepsTree(current.Attributes!.Single(x => x.Id == attribute.Id), submitted))
+				// Leaving the attribute out of an edit would delete its values; a new period loses nothing by it.
+				if (submitted is null ? !create : !KeepsTree(current.Attributes!.Single(x => x.Id == attribute.Id), submitted))
 				{
 					return Problem(StatusCodes.Status409Conflict, "inventory_attribute_has_values",
-						$"برای ویژگی درختی «{attribute.Title}» مقدار تعریف شده است؛ نوع، طول و سطح‌های آن تغییر نمی‌کند.");
+						$"برای ویژگی درختی «{attribute.Title}» مقدار تعریف شده است؛ نوع، طول و سطح‌های آن تغییر نمی‌کند و خود ویژگی حذف نمی‌شود.");
 				}
 			}
 		}

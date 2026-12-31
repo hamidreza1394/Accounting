@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
+import { AppRouteDataContext } from '@/components/AppRoutes';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/format';
 import { useFormGuard } from '@/lib/formGuard';
 import { useNavigate } from '@/lib/router';
-import { centersPrint } from './centersPrint';
-import { useStorageChanges } from './changes';
-import { copiedName, fa } from './formModel';
-import { Icon, type IconName } from './icons';
+import { centersPrint } from '../inventory/storage/centersPrint';
+import { useStorageChanges } from '../inventory/storage/changes';
+import { copiedName, fa } from '../inventory/storage/formModel';
+import { Icon, type IconName } from '../inventory/storage/icons';
 import {
+  clampPosition,
+  placed,
+  placementProblems,
   elementTypes,
   fieldKinds,
   inks,
@@ -37,9 +40,14 @@ import {
   type PrintStore,
   type SharedPrintStore,
 } from './printModel';
+import { PrintSheets } from './PrintSheets';
+import { printText } from './text';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
-import './storage.css';
+import '../inventory/storage/storage.css';
 import './print.css';
+
+/** One undo step: the document and whether the list grouping was dropped with it. */
+type Step = { doc: PrintDoc; dropped: object | null };
 
 export type PrintDesignerProps = {
   /** Which records are printed; centers when not given. */
@@ -138,12 +146,15 @@ function Designer({
   onRefresh,
 }: PrintDesignerProps & { profile: PrintProfile; shared: SharedPrintStore; refreshError: string | null; onRefresh: () => void }) {
   const navigate = useNavigate();
+  // The rows must still belong to the company this page was opened for: the session names the period it
+  // expects, and a response that names another one is refused like a template of another company.
+  const session = useContext(AppRouteDataContext);
   const [store, setStore] = useState<PrintStore>(shared.store);
   const version = useRef(shared.rowVersion);
   const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
-  const [past, setPast] = useState<PrintDoc[]>([]);
-  const [future, setFuture] = useState<PrintDoc[]>([]);
+  const [past, setPast] = useState<Step[]>([]);
+  const [future, setFuture] = useState<Step[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
@@ -182,7 +193,12 @@ function Designer({
   useEffect(() => {
     if (loaded.current === shared) return;
     loaded.current = shared;
-    if (JSON.stringify(store) !== kept) return;
+    if (JSON.stringify(store) !== kept) {
+      // The refreshed layouts cannot be adopted over unsaved work; a pending copy of a layout this tab
+      // has not seen must say so instead of silently waiting forever.
+      if (printScope(profile.kind).action === 'copy') setMessage('برای کپی قالب درخواستی، تغییرهای ذخیره‌نشده را ذخیره یا بازگرداندن و صفحه را تازه کنید.');
+      return;
+    }
     version.current = shared.rowVersion;
     setStore(shared.store);
     setKept(JSON.stringify(shared.store));
@@ -218,6 +234,13 @@ function Designer({
   const layout = store.layouts.find((l) => l.id === current) ?? store.layouts[0]!;
   const doc = layout.doc;
 
+  // A signature or stamp that the first row of every sheet crosses is a placement the pagination cannot
+  // dodge: it is named in the message area instead of being printed over silently.
+  useEffect(() => {
+    const problem = placementProblems(doc)[0];
+    if (problem) setMessage(problem);
+  }, [doc]);
+
   const fail = useCallback(
     (reason: unknown) => {
       if (reason instanceof UnauthenticatedError && onUnauthenticated(reason)) return;
@@ -229,15 +252,28 @@ function Designer({
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
+    // The period is read when the request leaves, not when its answer lands: an answer of another
+    // company must be refused even if the work context moved while it was in flight.
+    const wantedPeriod = session?.context.fiscalPeriod.id ?? null;
     profile.loadRecords(controller.signal).then(
-      (records) => {
+      (loaded) => {
         if (controller.signal.aborted) return;
-        setData(records);
-        setRecordId((id) => (records.some((item) => item.id === id) ? id : (records[0]?.id ?? null)));
+        if (wantedPeriod && loaded.periodId !== wantedPeriod) {
+          // The editor is replaced whole and nothing of the other company stays on screen — not even
+          // across a retry: the records leave entirely (`null`, not an empty list) so the loading guard
+          // applies and no row of the old period is drawn or printable while the read is in flight.
+          setData(null);
+          setError(new PrintContextChangedError().message);
+          return;
+        }
+        setData(loaded.cells);
+        setRecordId((id) => (loaded.cells.some((item) => item.id === id) ? id : (loaded.cells[0]?.id ?? null)));
       },
       (reason: unknown) => !controller.signal.aborted && fail(reason),
     );
     return () => controller.abort();
+    // The session callback is a new function on each render of the route and must not reload the records.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, fail, profile]);
 
   const needsCard = doc.kind === 'card' || job?.layouts.some((l) => l.doc.kind === 'card') === true;
@@ -257,18 +293,7 @@ function Designer({
     return (data ?? []).filter((item) => !scope || scope.has(item.id));
   }, [data, request]);
 
-  // The browser's own dialog chooses the printer or PDF; the sheets exist only while it is open.
   const ready = job !== null && data !== null && (!needsCard || card !== null);
-  useEffect(() => {
-    if (!ready) return;
-    const done = () => setJob(null);
-    window.addEventListener('afterprint', done);
-    const timer = window.setTimeout(() => window.print(), 50);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('afterprint', done);
-    };
-  }, [ready]);
 
   const context: PaperContext = {
     company: companyName,
@@ -281,7 +306,7 @@ function Designer({
   const setLayout = (patch: Partial<PrintDoc>) =>
     setStore((s) => ({ ...s, layouts: s.layouts.map((l) => (l.id === layout.id ? { ...l, doc: { ...l.doc, ...patch } } : l)) }));
   const commit = (patch: Partial<PrintDoc>) => {
-    setPast((p) => [...p, doc].slice(-30));
+    setPast((p) => [...p, { doc, dropped }].slice(-30));
     setFuture([]);
     setMessage('');
     setLayout(patch);
@@ -300,6 +325,24 @@ function Designer({
     setStore((s) => ({ ...s, layouts: [...s.layouts, { id: `u${n}`, name, doc: next }] }));
     open(`u${n}`);
   };
+  // «چاپ جدید» and «کپی از این چاپ» of the print dialog arrive here once, as an unsaved layout. A copy
+  // waits until the layout it names has reached this tab — the designer's own layouts may be older than
+  // the dialog's — so the open layout is never copied instead of the requested one.
+  useEffect(() => {
+    const action = request.action;
+    if (!action) return;
+    if (!request.layoutId) {
+      delete request.action;
+      return;
+    }
+    if (action === 'copy' && !store.layouts.some((l) => l.id === request.layoutId)) return;
+    delete request.action;
+    if (action === 'copy') {
+      const source = store.layouts.find((l) => l.id === request.layoutId)!;
+      create(copiedName(source.name, 100), structuredClone(source.doc));
+    } else create('چاپ جدید', { ...standardDoc(profile), title: 'چاپ جدید', extras: [] });
+  });
+
   const removeLayout = (id: string) => {
     const rest = store.layouts.filter((l) => l.id !== id);
     const removesCard = store.layouts.some((l) => l.id === id && l.doc.kind === 'card');
@@ -359,10 +402,7 @@ function Designer({
     });
     setSelected(id);
   };
-  const clampAt = (element: PrintElement, x: number, y: number) => ({
-    x: Math.max(0, Math.min(width - element.w, Math.round(x))),
-    y: Math.max(0, Math.min(height - 30, Math.round(y))),
-  });
+  const clampAt = (element: PrintElement, x: number, y: number) => clampPosition(element, doc, x, y);
   const element = doc.extras.find((e) => e.id === selected) ?? null;
 
   const events = {
@@ -374,7 +414,9 @@ function Designer({
       const node = event.currentTarget;
       node.setPointerCapture?.(event.pointerId);
       const scale = node.getBoundingClientRect().width / node.offsetWidth || 1;
-      drag.current = { id: target.id, cx: event.clientX, cy: event.clientY, x: target.x, y: target.y, scale, before: doc, moved: false };
+      // Moves start where the element is drawn, which on a smaller sheet is not where it is stored.
+      const at = placed(target, doc);
+      drag.current = { id: target.id, cx: event.clientX, cy: event.clientY, x: at.x, y: at.y, scale, before: doc, moved: false };
     },
     onMove: (event: PointerEvent<HTMLDivElement>, target: PrintElement) => {
       const from = drag.current;
@@ -388,7 +430,7 @@ function Designer({
       const from = drag.current;
       drag.current = null;
       if (from?.moved) {
-        setPast((p) => [...p, from.before].slice(-30));
+        setPast((p) => [...p, { doc: from.before, dropped }].slice(-30));
         setFuture([]);
       }
     },
@@ -397,7 +439,8 @@ function Designer({
       if (!step || target.lock) return;
       event.preventDefault();
       setSelected(target.id);
-      patchElement(target.id, clampAt(target, target.x + step[0]!, target.y + step[1]!));
+      const at = placed(target, doc);
+      patchElement(target.id, clampAt(target, at.x + step[0]!, at.y + step[1]!));
     },
   };
 
@@ -457,8 +500,8 @@ function Designer({
         </Alert>
       ) : null}
       <header className="pd-bar">
-        <button type="button" className="tb" onClick={() => navigate(profile.listRoute)}>
-          ‹ فهرست
+        <button type="button" className="btn exit" onClick={() => navigate(profile.listRoute)}>
+          ✕ بستن و خروج
         </button>
         <span className="sep" />
         <h1 tabIndex={-1}>طراحی چاپ</h1>
@@ -482,8 +525,10 @@ function Designer({
           'واگرد',
           'undo',
           () => {
-            setFuture((f) => [doc, ...f]);
-            setLayout(past[past.length - 1]!);
+            const step = past[past.length - 1]!;
+            setFuture((f) => [{ doc, dropped }, ...f]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setPast((p) => p.slice(0, -1));
           },
           past.length === 0,
@@ -492,8 +537,10 @@ function Designer({
           'انجام دوباره',
           'redo',
           () => {
-            setPast((p) => [...p, doc]);
-            setLayout(future[0]!);
+            const step = future[0]!;
+            setPast((p) => [...p, { doc, dropped }]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setFuture((f) => f.slice(1));
           },
           future.length === 0,
@@ -658,7 +705,7 @@ function Designer({
                     ))}
                     <label className="l">
                       مرتب‌سازی بر اساس
-                      <select className="in" value={doc.sortBy} onChange={(event) => commit({ sortBy: event.target.value })}>
+                      <select className="in" value={doc.sortBy} disabled={fromList !== undefined} title={fromList ? printText.orderFromList : undefined} onChange={(event) => commit({ sortBy: event.target.value })}>
                         {profile.sortOptions.map(([value, label]) => (
                           <option key={value} value={value}>
                             {label}
@@ -672,12 +719,16 @@ function Designer({
                         className="in"
                         value={fromList ? listGrouping : doc.groupBy}
                         onChange={(event) => {
-                          if (event.target.value === listGrouping) return setDropped(null);
+                          if (event.target.value === listGrouping) {
+                            setPast((p) => [...p, { doc, dropped }].slice(-30));
+                            setFuture([]);
+                            return setDropped(null);
+                          }
                           setDropped(request);
                           commit({ groupBy: event.target.value });
                         }}
                       >
-                        {request.groups ? <option value={listGrouping}>طبق گروه‌بندی فهرست</option> : null}
+                        {request.groups ? <option value={listGrouping}>{printText.followList}</option> : null}
                         <option value="">بدون گروه</option>
                         {profile.groupOptions.map(([value, label]) => (
                           <option key={value} value={value}>
@@ -1006,22 +1057,9 @@ function Designer({
         </div>
       ) : null}
 
-      {ready
-        ? createPortal(
-            <div className="print-root">
-              {Array.from({ length: job.copies }, (_, copy) =>
-                job.layouts.map((l) => {
-                  const printed = printLines(cells, l.doc, fromList);
-                  const all = printPages(printed.lines, l.doc);
-                  return all.map((rows, i) => (
-                    <PrintPaper profile={profile} key={`${copy}:${l.id}:${i}`} doc={l.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />
-                  ));
-                }),
-              )}
-            </div>,
-            document.body,
-          )
-        : null}
+      {ready ? (
+        <PrintSheets profile={profile} layouts={job.layouts} copies={job.copies} cells={cells} card={card} context={context} fromList={fromList} onDone={() => setJob(null)} />
+      ) : null}
     </div>
   );
 }
