@@ -167,6 +167,7 @@ export function BulkGroupsDialog({
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
   const titles = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const canNumber = suggestCode(data, parentId, level) !== '';
   return (
     <ConfirmDialog
       open
@@ -176,7 +177,7 @@ export function BulkGroupsDialog({
       busy={busy}
       onCancel={onClose}
       onConfirm={() => {
-        if (titles.length === 0) return;
+        if (titles.length === 0 || !canNumber) return;
         void run(async () => {
           let current = data;
           let saved = 0;
@@ -203,6 +204,7 @@ export function BulkGroupsDialog({
           <textarea id={id} className="in" rows={6} value={text} onChange={(event) => setText(event.target.value)} />
         </label>
         <p role="status">{done ? `${fa(done)} مورد ساخته شد.` : ''}</p>
+        {canNumber ? null : <Alert tone="error">برای این لایه کد خودکار ساخته نمی‌شود؛ زیرگروه‌ها را تک‌تک و با کد دلخواه بسازید.</Alert>}
         {error ? <Alert tone="error">{error}</Alert> : null}
       </div>
     </ConfirmDialog>

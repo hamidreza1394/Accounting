@@ -38,7 +38,8 @@ import { MainTab, type CenterSub } from './MainTab';
 import { OpenPicker } from './OpenPicker';
 import { regionTree } from './regionTree';
 import { centersRoute } from './StorageCentersPage';
-import { requestPrint } from './printModel';
+import { PrintDialog } from '../../print/PrintDialog';
+import { centersPrint } from './centersPrint';
 import { useShortcuts } from './shortcuts';
 import './storage.css';
 
@@ -75,6 +76,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
   // A copy is not editable before its source has arrived, or the answer would replace what was typed meanwhile.
   const [copying, setCopying] = useState(copyFrom !== null);
   const [confirmReload, setConfirmReload] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -679,7 +681,7 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
               save: { run: () => void save('stay'), disabled: !canSave },
               copy: { run: () => openInNewTab(`${centersRoute}/new?from=${centerId}`), disabled: !centerId || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
               delete: { run: askDelete, disabled: !centerId || !canDelete || !allowsWrites || busy || stale !== null, reason: stillNew ?? noWrite },
-              print: { run: () => { requestPrint({ kind: 'centers', ids: null, layoutId: 'card', recordId: centerId }); navigate(`${centersRoute}/print`); }, disabled: !centerId },
+              print: { run: () => setPrinting(true), disabled: !centerId, pressed: printing },
               reload: { run: () => (dirty || unsentChat || unsentNote ? setConfirmReload(true) : setAttempt((value) => value + 1)), disabled: !centerId || busy, reason: stillNew },
               changes: { run: () => setMessage('اعلان جدیدی نیست.') },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
@@ -779,6 +781,17 @@ export function StorageCenterForm({ centerId, periodId: shellPeriodId, canCreate
         onCancel={() => setDiscardFor(null)}
       />
 
+      {printing && centerId ? (
+        <PrintDialog
+          profile={centersPrint}
+          layoutId="card"
+          scopes={[
+            { id: 'one', label: `همین ${centersPrint.noun}`, ids: [centerId], recordId: centerId },
+            { id: 'all', label: 'همهٔ فهرست', ids: null, recordId: centerId },
+          ]}
+          onClose={() => setPrinting(false)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmReload}
         title="بارگذاری مجدد"

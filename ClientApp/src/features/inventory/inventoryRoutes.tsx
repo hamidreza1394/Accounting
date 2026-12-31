@@ -3,7 +3,7 @@ import { AppRouteDataContext } from '@/components/AppRoutes';
 import { can } from '@/lib/permissions';
 import { useLocation, useParams, type Route } from '@/lib/router';
 import { centersPrint } from './storage/centersPrint';
-import { scopePrintRequests } from './storage/printModel';
+import { scopePrintRequests } from '../print/printModel';
 import { warehousesPrint } from './warehouse/print';
 import { unitsPrint } from './unit/print';
 import { taxIdsPrint } from './taxid/print';
@@ -48,7 +48,7 @@ const LazyGoodsTreePage = lazy(() => import('./goods/GoodsTreePage').then((modul
 const LazyAttributesPage = lazy(() => import('./attribute/AttributesPage').then((module) => ({ default: module.AttributesPage })));
 const LazyAttributeForm = lazy(() => import('./attribute/AttributeForm').then((module) => ({ default: module.AttributeForm })));
 const LazyAttributeTreePage = lazy(() => import('./attribute/AttributeTreePage').then((module) => ({ default: module.AttributeTreePage })));
-const LazyPrintDesigner = lazy(() => import('./storage/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
+const LazyPrintDesigner = lazy(() => import('../print/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
 function useGoodsRoute() {
