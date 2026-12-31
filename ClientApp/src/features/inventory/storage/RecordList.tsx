@@ -180,6 +180,7 @@ export function RecordList<R extends RecordRow>({
   const saveLayout = useServerLayout(
     config.layoutForm,
     companyId,
+    userName,
     `${storageKey}.unsent:${userName}`,
     (layout) =>
       setPreferences((current) => {
