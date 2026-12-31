@@ -282,6 +282,12 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       const problem = changed ? stockProblem(draft.stock) : null;
       if (problem) {
+        // Open the section that holds the offending rows.
+        if (stockProblem({ ...draft.stock, units: [], factors: [] })) setTab('stock');
+        else {
+          setTab('main');
+          setSub(stockProblem({ ...draft.stock, warehouses: [], factors: [] }) ? 'units' : 'factors');
+        }
         setErrors([problem]);
         return;
       }
