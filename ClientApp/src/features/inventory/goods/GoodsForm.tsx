@@ -287,11 +287,16 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       const problem = changed ? stockProblem(draft.stock) : null;
       if (problem) {
-        // Open the section that holds the offending rows.
-        if (stockProblem({ ...draft.stock, units: [], factors: [] })) setTab('stock');
-        else {
+        // Open the section that holds the offending rows: the list that alone raises the same message.
+        const lists = Object.entries(draft.stock).filter(([, rows]) => Array.isArray(rows));
+        const none = Object.fromEntries(lists.map(([key]) => [key, []]));
+        const [at = ''] = lists.find(([key, rows]) => stockProblem({ ...draft.stock, ...none, [key]: rows }) === problem) ?? [];
+        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes' };
+        const place = places[at];
+        if (at === 'warehouses' || at === 'reorders') setTab('stock');
+        else if (place) {
           setTab('main');
-          setSub(stockProblem({ ...draft.stock, warehouses: [], factors: [] }) ? 'units' : 'factors');
+          setSub(place);
         }
         setErrors([problem]);
         return;
