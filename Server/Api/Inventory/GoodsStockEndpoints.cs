@@ -294,10 +294,15 @@ public static partial class StorageCenterEndpoints
 		.Select(x => new GoodsOption(x.Id, $"{x.Code} - {x.Name}", x.Status == StorageCenterStatus.Active))
 		.ToList();
 
-	private static string SubstitutesText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
-		string.Join("؛ ", (stock.Substitutes ?? []).Select(x =>
+	private static string SubstitutesText(
+		InventoryGoodsStock stock, Dictionary<Guid, string> titles, List<GoodsAttributeOption> attributes)
+	{
+		var values = ValueLabels(attributes);
+		return string.Join("؛ ", (stock.Substitutes ?? []).Select(x =>
 			$"{x.Priority}. {titles.GetValueOrDefault(x.GoodsId, "؟")}: نسبت {Number(x.Ratio)}"
-			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty) + (x.Combination is null ? string.Empty : "، ویژهٔ یک ترکیب")));
+			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty)
+			+ (x.Combination is null ? string.Empty : $"، ترکیب {CombinationLabel(x.Combination, values)}")));
+	}
 
 	private static string ReordersText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
 		string.Join("؛ ", (stock.Reorders ?? []).Select(x =>
@@ -319,6 +324,15 @@ public static partial class StorageCenterEndpoints
 				? $" (ترکیب‌ها: {string.Join("|", chosen.Select(x => string.Join(",", x.Order())).Order())})"
 				: string.Empty);
 
+	// Two attributes may share value titles, so a value is named together with its attribute.
+	private static Dictionary<Guid, string> ValueLabels(List<GoodsAttributeOption> attributes) =>
+		attributes.SelectMany(x => x.Values.Select(v => (v.Id, Label: $"{x.Title}={v.Title}")))
+			.DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Label);
+
+	// By id, so that the order a request listed the values in makes no difference.
+	private static string CombinationLabel(IEnumerable<Guid> combination, Dictionary<Guid, string> values) =>
+		string.Join(" / ", combination.Order().Select(id => values.GetValueOrDefault(id, "؟")));
+
 	/// <summary>The currency settings as the history keeps them; empty while the item never had any.</summary>
 	private static string CurrencyText(
 		InventoryGoodsCurrencies? currency, Func<Guid?, string> name, List<GoodsAttributeOption> attributes)
@@ -328,9 +342,7 @@ public static partial class StorageCenterEndpoints
 			return string.Empty;
 		}
 
-		// Two attributes may share value titles, so a value is named together with its attribute.
-		var values = attributes.SelectMany(x => x.Values.Select(v => (v.Id, Label: $"{x.Title}={v.Title}")))
-			.DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Label);
+		var values = ValueLabels(attributes);
 		string Rows(IEnumerable<InventoryGoodsCurrency> rows) => string.Join("، ", rows.Select(x =>
 			name(x.CurrencyId)
 			+ (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
@@ -344,16 +356,18 @@ public static partial class StorageCenterEndpoints
 		};
 		// The ids give one order whatever order the request listed them in.
 		parts.AddRange(currency.Combinations.OrderBy(x => string.Join(',', x.Combination.Order()), StringComparer.Ordinal).Select(x =>
-			$"{string.Join(" / ", x.Combination.Order().Select(id => values.GetValueOrDefault(id, "؟")))}: "
+			$"{CombinationLabel(x.Combination, values)}: "
 			+ (x.IsActive ? string.Empty : "غیرفعال، ") + (x.Rows is null ? "مانند کالا" : Rows(x.Rows))));
 		return string.Join("؛ ", parts.Where(x => x.Length > 0));
 	}
 
+	// The switch is part of the value: turning it on or off with no rows is a change too, and rows are kept while it is off.
 	private static string CombinationTaxText(InventoryGoodsCombinationTaxes? taxes, Dictionary<Guid, string> codes) =>
-		taxes is not { Enabled: true }
+		taxes is null || (!taxes.Enabled && taxes.Rows.Count == 0)
 			? string.Empty
 			: string.Join("؛ ", taxes.Rows.Select(x => $"{string.Join(",", x.Combination.Order())}: {codes.GetValueOrDefault(x.TaxId, "؟")}")
-				.Order(StringComparer.Ordinal));
+				.Order(StringComparer.Ordinal)
+				.Prepend(taxes.Enabled ? "روشن" : "خاموش"));
 
 	private static string NotesText(InventoryGoodsStock stock) =>
 		string.Join("؛ ", (stock.Notes ?? []).Select(x =>

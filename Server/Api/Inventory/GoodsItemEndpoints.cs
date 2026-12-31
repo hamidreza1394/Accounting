@@ -668,7 +668,7 @@ public static partial class StorageCenterEndpoints
 			("سیاست کنترل موجودی", x => PolicyText(InventoryGoodsStock.Parse(x.Stock).Policy)),
 			("بارکدها", x => BarcodesText(InventoryGoodsStock.Parse(x.Stock))),
 			("الگوی بارکد", x => PatternsText(InventoryGoodsStock.Parse(x.Stock), factorTitles)),
-			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
+			("کالاهای جایگزین", x => SubstitutesText(InventoryGoodsStock.Parse(x.Stock), goodsTitles, attributes)),
 			("اطلاعات سفارش‌گذاری", x => ReordersText(InventoryGoodsStock.Parse(x.Stock), centerTitles)),
 			("یادداشت‌ها", x => NotesText(InventoryGoodsStock.Parse(x.Stock))),
 			("اجزای کالا", x => FormulasText(InventoryGoodsStock.Parse(x.Stock), goodsTitles)),
