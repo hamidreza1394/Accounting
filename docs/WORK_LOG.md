@@ -6394,3 +6394,7 @@ origin/main
 
 - جدول `InventoryGoodsFiles` و Migration `AddInventoryGoodsFiles`، API بارگذاری، دانلود، تصویر اصلی، تعویض و حذف؛ زبانه‌های «تصاویر» و «پیوست‌ها» در فرم کالا.
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-goods-files.md`.
+
+## 2026-12-31 — نظرهای بازبینی تصویر کالا (#1099)
+
+- دکمه‌های انتخاب فایل نشانهٔ تمرکز دارند؛ تصویر چرخانده در قاب می‌ماند؛ نمایش بزرگ پنجرهٔ پهن دارد.

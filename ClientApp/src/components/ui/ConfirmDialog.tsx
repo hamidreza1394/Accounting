@@ -22,6 +22,8 @@ type ConfirmDialogProps = {
    * button — used when an action is blocked outright (a `Saving`/`Error` tab cannot close).
    */
   confirmVisible?: boolean;
+  /** A wider panel, for content such as a large picture. */
+  wide?: boolean;
   /** A further way out, shown beside the confirmation (for example saving instead of losing changes). */
   extraAction?: { label: string; onClick: () => void } | null;
   onConfirm: () => void | Promise<void>;
@@ -46,6 +48,7 @@ export function ConfirmDialog({
   tone = 'default',
   busy = false,
   confirmVisible = true,
+  wide = false,
   extraAction = null,
   onConfirm,
   onCancel,
@@ -134,7 +137,7 @@ export function ConfirmDialog({
         aria-describedby={description ? descriptionId : undefined}
         aria-busy={busy || undefined}
         onKeyDown={handleKeyDown}
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-xl border border-line bg-white shadow-xl"
+        className={`flex max-h-[calc(100dvh-2rem)] w-full ${wide ? 'max-w-4xl' : 'max-w-md'} flex-col rounded-xl border border-line bg-white shadow-xl`}
       >
         {/* Long bodies (a step-up form, a publish form) scroll inside the panel while the
             confirmation actions stay reachable without scrolling, so keyboard and touch
