@@ -126,7 +126,7 @@ describe('KendoGridPilotPage (KendoReact Free pilot, ADR D-050)', () => {
     await user.click(screen.getByText('SMP-1405-006'));
     expect(screen.getByText('SMP-1405-006')).toBeInTheDocument();
     expect(
-      screen.getByText('SMP-1405-006 — اسکنر بارکد دوبعدی انبار مرکزی'),
+      screen.getByText('SMP-1405-006 — خرید بارکدخوان بی‌سیم برای سکوی تحویل'),
     ).toBeInTheDocument();
     expect(container.querySelector('.k-watermark-overlay')).toBeNull();
 
