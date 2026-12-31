@@ -10,7 +10,7 @@ import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { faCode } from '../taxid/text';
@@ -290,6 +290,17 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       const problem = changed ? stockProblem(draft.stock) : null;
       if (problem) {
+        // Open the section that holds the offending rows: the list that alone raises the same message.
+        const lists = Object.entries(draft.stock).filter(([, rows]) => Array.isArray(rows));
+        const none = Object.fromEntries(lists.map(([key]) => [key, []]));
+        const [at = ''] = lists.find(([key, rows]) => stockProblem({ ...draft.stock, ...none, [key]: rows }) === problem) ?? [];
+        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes', substitutes: 'subs', notes: 'notes' };
+        const place = places[at];
+        if (at === 'warehouses' || at === 'reorders') setTab('stock');
+        else if (place) {
+          setTab('main');
+          setSub(place);
+        }
         setErrors([problem]);
         return;
       }

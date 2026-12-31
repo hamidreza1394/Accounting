@@ -37,7 +37,7 @@ export function Substitutes({ rows, onChange, readOnly, items, goodsId, onOpen, 
                 value={row.ratio} onChange={(event) => onChange(replace(rows, index, { ratio: event.target.value }))} />
             </label>
             <label className="check-line">
-              <input type="checkbox" checked={row.reverse} disabled={readOnly} onChange={(event) => onChange(replace(rows, index, { reverse: event.target.checked }))} />
+              <input type="checkbox" aria-label={`رابطهٔ عکس ردیف ${faNumber(index + 1)}`} checked={row.reverse} disabled={readOnly} onChange={(event) => onChange(replace(rows, index, { reverse: event.target.checked }))} />
               رابطهٔ عکس
             </label>
             <button type="button" className="btn" aria-label={`حذف جایگزین ${number}`} disabled={readOnly} onClick={() => onChange(rows.filter((_, at) => at !== index))}>حذف</button>
@@ -121,7 +121,7 @@ export function Notes({ rows, onChange, readOnly }: { rows: readonly GoodsNote[]
             <textarea className="in min-w-[16rem] flex-1" rows={2} maxLength={2000} placeholder="متن یادداشت" aria-label={`متن یادداشت ${number}`} readOnly={readOnly}
               value={row.text} onChange={(event) => onChange(replace(rows, index, { text: event.target.value }))} />
             <label className="check-line">
-              <input type="checkbox" checked={row.pinned} disabled={readOnly} onChange={(event) => onChange(replace(rows, index, { pinned: event.target.checked }))} />
+              <input type="checkbox" aria-label={`سنجاق یادداشت ${faNumber(index + 1)}`} checked={row.pinned} disabled={readOnly} onChange={(event) => onChange(replace(rows, index, { pinned: event.target.checked }))} />
               سنجاق
             </label>
             <button type="button" className="btn" aria-label={`حذف یادداشت ${number}`} disabled={readOnly} onClick={() => onChange(rows.filter((_, at) => at !== index))}>حذف</button>

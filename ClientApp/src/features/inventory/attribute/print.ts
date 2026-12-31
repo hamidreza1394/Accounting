@@ -1,5 +1,5 @@
 import { statusLabel } from '../storage/api';
-import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { faCode } from '../taxid/text';
 import { attributeErrors, attributesRoute, loadAttributes } from './api';
 import { chain, findValue, fullCode, levelOf, pathTitle } from './tree';
@@ -54,7 +54,7 @@ export const attributesPrint: PrintProfile = {
   standardStore,
   async loadRecords(signal) {
     const data = await loadAttributes(signal);
-    return data.attributes.flatMap((attribute) =>
+    const cells = data.attributes.flatMap((attribute) =>
       attribute.values.map((value) => ({
         id: value.id,
         statusId: value.status,
@@ -70,6 +70,8 @@ export const attributesPrint: PrintProfile = {
         status: statusLabel[value.status],
       })),
     );
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const found = findValue((await loadAttributes(signal)).attributes, id);
