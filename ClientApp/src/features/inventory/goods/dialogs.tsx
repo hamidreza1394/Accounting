@@ -167,7 +167,10 @@ export function BulkGroupsDialog({
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
   const titles = text.split('\n').map((line) => line.trim()).filter(Boolean);
-  const canNumber = suggestCode(data, parentId, level) !== '';
+  const first = suggestCode(data, parentId, level);
+  const canNumber = first !== '';
+  // Refused before the first write, so a long list is not left half made.
+  const tooMany = canNumber && String(Number(first) + titles.length - 1).length > first.length;
   return (
     <ConfirmDialog
       open
@@ -177,7 +180,7 @@ export function BulkGroupsDialog({
       busy={busy}
       onCancel={onClose}
       onConfirm={() => {
-        if (titles.length === 0 || !canNumber) return;
+        if (titles.length === 0 || !canNumber || tooMany) return;
         void run(async () => {
           let current = data;
           let saved = 0;
@@ -205,6 +208,7 @@ export function BulkGroupsDialog({
         </label>
         <p role="status">{done ? `${fa(done)} مورد ساخته شد.` : ''}</p>
         {canNumber ? null : <Alert tone="error">برای این لایه کد خودکار ساخته نمی‌شود؛ زیرگروه‌ها را تک‌تک و با کد دلخواه بسازید.</Alert>}
+        {tooMany ? <Alert tone="error">کدهای باقی‌ماندهٔ این لایه برای همهٔ سطرها کافی نیست.</Alert> : null}
         {error ? <Alert tone="error">{error}</Alert> : null}
       </div>
     </ConfirmDialog>
