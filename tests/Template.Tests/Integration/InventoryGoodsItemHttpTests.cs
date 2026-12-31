@@ -426,6 +426,14 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
             patterns = new[] { Guid.NewGuid() },
         });
         await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        var offId = Guid.NewGuid();
+        var added = await ReadAsync(await PostAsync(client, route, Pattern(offId, "خاموش", "002")));
+        var off = Pattern(offId, "خاموش", "002");
+        off["isActive"] = false;
+        off["rowVersion"] = added.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == offId).GetProperty("rowVersion").GetString();
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{route}/{offId}", off));
+        item["stock"]!["patterns"] = new JsonArray(offId.ToString());
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
         item["stock"]!["patterns"] = new JsonArray(id.ToString());
         var goods = await CreateAsync(client, item);
         Assert.Equal(id, One(goods, goodsId).GetProperty("stock").GetProperty("patterns")[0].GetGuid());
