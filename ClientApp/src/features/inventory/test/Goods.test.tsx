@@ -18,14 +18,10 @@ const groups = {
 const item = {
   ...blankGoods('g1'), id: 'i1', code: '01-001', serial: '001', title: 'کیف اداری', unitId: 'u1', natureId: 'n1', canBuy: true,
   valueClassId: null, taxId: null, taxGroupId: null, makerId: null, length: null, width: null, height: null, weight: 2,
-  status: 'active', statusReason: '', variants: { attributes: [], combinations: [] }, updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
+  status: 'active', statusReason: '', updatedAtUtc: '2026-12-01T08:00:00Z', rowVersion: 'v1',
 };
 const data = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, serialEnabled: true, manualCodeAllowed: false, items: [item],
-  attributes: [{ id: 'a1', title: 'رنگ', values: [
-    { id: 'w', parentId: null, code: '01', title: 'سفید', isActive: true, isGroup: false },
-    { id: 'b', parentId: null, code: '02', title: 'مشکی', isActive: true, isGroup: false },
-  ] }],
   units: [{ id: 'u1', title: 'عدد', isActive: true }, { id: 'u2', title: 'بسته', isActive: false }], taxIds: [],
 };
 const lookups = { items: [{ id: 'n1', kind: 'nature', title: 'کالای تجاری', isActive: true, rowVersion: '' }] };
@@ -140,26 +136,5 @@ describe('GoodsTreePage', () => {
 
     await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', parentId: null, code: '02', title: 'خدمات', isLastLayer: true }));
     expect(await within(tree).findByText('خدمات')).toBeTruthy();
-  });
-});
-
-describe('goods attributes', () => {
-  it('builds combinations from the chosen values and sends them', async () => {
-    let sent: Record<string, unknown> | undefined;
-    stubApi({
-      ...reads,
-      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
-        sent = body as Record<string, unknown>;
-        return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
-      },
-    });
-    inRouter(<GoodsForm goodsId="i1" {...rights} />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'ویژگی کالا' }));
-    await userEvent.click(screen.getByRole('button', { name: '+ رنگ' }));
-    await userEvent.click(screen.getByRole('button', { name: 'انتخاب همه' }));
-
-    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3);
-    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
-    await waitFor(() => expect(sent).toMatchObject({ variants: { attributes: [{ attributeId: 'a1', values: ['w', 'b'] }], combinations: [] } }));
   });
 });

@@ -49,14 +49,7 @@ const linkKeys = ['groupId', 'unitId', 'natureId', 'valueClassId', 'taxId', 'tax
 
 /** What the user edits. An unset link or measure is an empty text. */
 export type GoodsDraft = Record<(typeof textKeys)[number] | (typeof linkKeys)[number] | (typeof measures)[number][0], string> &
-  Record<GoodsSwitch, boolean> & { variants: Variants };
-/** `status` is the server's number: 0 active, 1 suspended, 2 inactive. A combination not listed is active with the item's unit. */
-export type Combination = { values: string[]; status: number; unitId: string | null };
-export type Variants = { attributes: { attributeId: string; values: string[] }[]; combinations: Combination[] };
-export type AttributeValue = { id: string; parentId: string | null; code: string; title: string; isActive: boolean; isGroup: boolean };
-export type AttributeOption = { id: string; title: string; values: AttributeValue[] };
-export const maxCombinations = 200;
-export const combinationStatuses = [{ id: '0', title: 'فعال' }, { id: '1', title: 'معلق' }, { id: '2', title: 'غیرفعال' }];
+  Record<GoodsSwitch, boolean>;
 export type Goods = GoodsDraft & {
   id: string;
   code: string;
@@ -75,7 +68,6 @@ export type GoodsData = {
   items: Goods[];
   units: Option[];
   taxIds: Option[];
-  attributes: AttributeOption[];
 };
 export type GoodsGroup = {
   id: string;
@@ -129,43 +121,6 @@ function parseStatus(value: unknown): CenterStatus {
   return value;
 }
 
-function parseVariants(value: unknown): Variants {
-  const body = record(value);
-  return {
-    attributes: list(body['attributes']).map((entry) => {
-      const chosen = record(entry);
-      return { attributeId: text(chosen['attributeId']), values: list(chosen['values']).map(text) };
-    }),
-    combinations: list(body['combinations']).map((entry) => {
-      const combination = record(entry);
-      return {
-        values: list(combination['values']).map(text),
-        status: count(combination['status']),
-        unitId: combination['unitId'] === null ? null : text(combination['unitId']),
-      };
-    }),
-  };
-}
-
-const parseAttribute = (value: unknown): AttributeOption => {
-  const option = record(value);
-  return {
-    id: text(option['id']),
-    title: text(option['title']),
-    values: list(option['values']).map((entry) => {
-      const item = record(entry);
-      return {
-        id: text(item['id']),
-        parentId: item['parentId'] === null ? null : text(item['parentId']),
-        code: text(item['code']),
-        title: text(item['title']),
-        isActive: flag(item['isActive']),
-        isGroup: flag(item['isGroup']),
-      };
-    }),
-  };
-};
-
 function parseGoods(value: unknown): Goods {
   const item = record(value);
   const draft = {} as GoodsDraft;
@@ -175,7 +130,6 @@ function parseGoods(value: unknown): Goods {
   for (const [key] of [...goodsTypes, ...goodsFlags]) draft[key] = flag(item[key]);
   return {
     ...draft,
-    variants: parseVariants(item['variants']),
     id: text(item['id']),
     code: text(item['code']),
     status: parseStatus(item['status']),
@@ -201,7 +155,6 @@ function parseData(value: unknown): GoodsData {
     items: list(body['items']).map(parseGoods),
     units: list(body['units']).map(parseOption),
     taxIds: list(body['taxIds']).map(parseOption),
-    attributes: list(body['attributes']).map(parseAttribute),
   };
 }
 
@@ -260,7 +213,6 @@ export async function saveGoods(id: string | null, periodId: string, rowVersion:
   for (const key of linkKeys) body[key] = orNull(draft[key]);
   for (const [key] of measures) body[key] = numberOrNull(draft[key]);
   for (const [key] of [...goodsTypes, ...goodsFlags]) body[key] = draft[key];
-  body['variants'] = draft.variants;
   return parseData(await (await sendJson(id ? 'PUT' : 'POST', id ? one(path, id) : path, body)).json());
 }
 
