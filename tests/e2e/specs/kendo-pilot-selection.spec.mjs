@@ -74,7 +74,7 @@ test.describe('kendo grid pilot row selection', () => {
     await expect(page.locator('.k-grid .k-table-tbody tr.k-selected')).toHaveCount(1);
 
     // The selection works under the global search filter too (row SMP-1405-006 is the barcode reader).
-    await page.getByPlaceholderText('جستجو در جدول...').fill('بارکدخوان');
+    await page.getByPlaceholder('جستجو در جدول...').fill('بارکدخوان');
     await expect(page.getByText('SMP-1405-006')).toBeVisible();
     await page.getByText('SMP-1405-006').click();
     await expect(page.getByText(SELECTED('SMP-1405-006', 'خرید بارکدخوان بی‌سیم برای سکوی تحویل'))).toBeVisible();
