@@ -34,7 +34,7 @@ npm run check:offline  # اطمینان از نبود منبع خارجی در �
 فونت محلی Vazirmatn / IRANSansX و تصاویر از `Server/wwwroot` خوانده می‌شوند و هیچ CDN استفاده نمی‌شود. اینترنت فقط برای `npm ci` در زمان Build لازم است، نه در زمان اجرا. خروجی Build در Git ثبت نمی‌شود؛ پیش از انتشار باید `npm run build` اجرا شود.
 
 ## پایلوت KendoReact Free (تصمیم D-050)
-بسته‌های رایگان `@progress/kendo-react-grid@17.0.0`، `@progress/kendo-react-intl@17.0.0` و `@progress/kendo-theme-default@14.10.1` به‌صورت ایزوله و بارگذاری تنبل (Lazy Chunk) پیکربندی شده‌اند:
+بسته‌های رایگان `@progress/kendo-react-grid@18.1.0`، `@progress/kendo-react-intl@18.1.0` و `@progress/kendo-theme-default@14.11.1` به‌صورت ایزوله و بارگذاری تنبل (Lazy Chunk) پیکربندی شده‌اند:
 - پیکربندی زبان فارسی (`fa-IR`) و CLDR محلی: `src/lib/kendo/kendoSetup.ts`
 - تم محلی و تطبیق با توکن‌های فرانو (بدون CDN): `src/styles/kendo-farano.css` و `src/components/kendo/FaranoKendoProvider.tsx`
 - صفحهٔ نمونهٔ عملی (صرفاً دادهٔ آزمایشی و بدون منطق حسابداری واقعی): مسیر `/app/ui/kendo-grid-pilot` در پوستهٔ اصلی، و `/app/dev/kendo-grid-pilot` در حالت `npm run dev`.
