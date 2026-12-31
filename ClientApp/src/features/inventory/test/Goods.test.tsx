@@ -71,6 +71,15 @@ describe('GoodsPage', () => {
 });
 
 describe('GoodsForm', () => {
+  it('shows only the branch it was opened for', async () => {
+    window.history.replaceState(null, '', '/app/inventory/goods?group=other');
+    stubApi(reads);
+    inRouter(<GoodsPage canCreate companyId="c1" onUnauthenticated={() => true} />);
+    expect(await screen.findByText('در این شاخه کالایی نیست.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'نمایش همهٔ کالاها' })).toBeTruthy();
+    window.history.replaceState(null, '', '/app/');
+  });
+
   it('names what is missing and sends nothing', async () => {
     const calls = stubApi(reads);
     inRouter(<GoodsForm goodsId={null} {...rights} />);

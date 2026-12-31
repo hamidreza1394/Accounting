@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
+import { useLocation, useNavigate } from '@/lib/router';
 import { storageChanged } from '../storage/changes';
 import { fa } from '../storage/formModel';
 import { Icon } from '../storage/icons';
@@ -14,6 +15,7 @@ import {
   goodsErrors,
   goodsRoute,
   goodsTreeRoute,
+  groupChain,
   loadGoods,
   loadGroups,
   loadLookups,
@@ -44,6 +46,16 @@ const columns: ColumnSpec = {
   mod: { label: 'آخرین تغییر', width: 1.1 },
   stop: { label: 'توقف فروش', width: 0.9 },
 };
+
+/** The group and every group under it. */
+export function branchIds(groups: readonly { id: string; parentId: string | null }[], id: string): Set<string> {
+  const ids = new Set([id]);
+  for (let size = 0; size !== ids.size; ) {
+    size = ids.size;
+    for (const group of groups) if (group.parentId && ids.has(group.parentId)) ids.add(group.id);
+  }
+  return ids;
+}
 
 /** The ready reports of the list; an unknown one shows everything. */
 export function inGoodsView(item: Goods, view: string): boolean {
@@ -139,9 +151,24 @@ export type GoodsPageProps = Omit<RecordListProps, 'storageKey'> & { storageKey?
 export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPageProps) {
   const openInNewTab = useOpenInNewTab();
   const [allocation, setAllocation] = useState<string[] | null>(null);
+  const navigate = useNavigate();
+  /** Set when the list was opened from a branch of the tree. */
+  const branch = new URLSearchParams(useLocation().search).get('group');
+  const [branchPath, setBranchPath] = useState('');
   const withTree = useMemo<RecordListConfig<ListRow>>(
     () => ({
       ...config,
+      ...(branch
+        ? {
+            emptyText: 'در این شاخه کالایی نیست.',
+            async load(signal: AbortSignal) {
+              const [all, groups] = await Promise.all([config.load(signal), loadGroups(signal)]);
+              const ids = branchIds(groups.groups, branch);
+              setBranchPath(groupChain(groups.groups, branch).map((group) => group.title).join(' ‹ '));
+              return { ...all, rows: all.rows.filter((row) => ids.has(row.source.groupId)) };
+            },
+          }
+        : {}),
       rowActions: (row, writes) =>
         writes && props.canCreate
           ? [{ label: 'کالای جدید در همین گروه', icon: 'new' as const, run: () => openInNewTab(`${goodsRoute}/new?group=${row.source.groupId}`) }]
@@ -157,10 +184,16 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         </button>
       ),
     }),
-    [openInNewTab, props.canCreate, props.canEdit],
+    [openInNewTab, props.canCreate, props.canEdit, branch],
   );
   return (
     <>
+      {branch ? (
+        <div className="sc flex flex-wrap items-center gap-2 pb-2" role="status">
+          <span>فقط کالاهای شاخهٔ «{branchPath}»</span>
+          <button type="button" className="btn" onClick={() => navigate(goodsRoute)}>نمایش همهٔ کالاها</button>
+        </div>
+      ) : null}
       <RecordList config={withTree} storageKey={storageKey} {...props} />
       {allocation ? <ListAllocation goodsIds={allocation} onClose={() => setAllocation(null)} onUnauthenticated={props.onUnauthenticated} /> : null}
     </>

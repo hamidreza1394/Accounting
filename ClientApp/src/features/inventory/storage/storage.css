@@ -378,6 +378,19 @@
 .sc .att-tree .att-head { background: var(--sc-soft); }
 .sc .att-indent { display: inline-flex; align-items: center; gap: 6px; }
 .sc .att-gap { display: inline-block; inline-size: 28px; }
+.sc .guide { position: relative; flex: none; inline-size: 22px; block-size: 44px; margin-block: -6px; }
+.sc .guide.v::before, .sc .guide.el::before { content: ''; position: absolute; inset-inline-start: 10px; top: -8px; bottom: -8px; border-inline-start: 1px solid #b7c4d1; }
+.sc .guide.el.end::before { bottom: 50%; }
+.sc .guide.el::after { content: ''; position: absolute; inset-inline-start: 10px; inline-size: 12px; top: 50%; border-top: 1px solid #b7c4d1; }
+.sc .hd .seg button { color: #5b6b7b; }
+.sc .hd .seg button[aria-pressed="true"] { color: var(--sc-head); }
+.sc .lay0 { --lb: #dbe8fb; --lc: #1d5a96; }
+.sc .lay1 { --lb: #dff3ee; --lc: #146a64; }
+.sc .lay2 { --lb: #efe6fb; --lc: #62439c; }
+.sc .lay3 { --lb: #fde7ea; --lc: #9a3448; }
+.sc .lay4 { --lb: #e6f0d8; --lc: #4c6b17; }
+.sc .lay-icon { display: inline-flex; color: var(--lc); }
+.sc .lay-chip { display: inline-block; border-radius: 999px; padding: 0 10px; background: var(--lb); color: var(--lc); }
 .sc .att-l1 { padding-inline-start: 22px; }
 .sc .att-l2 { padding-inline-start: 44px; }
 .sc .att-l3 { padding-inline-start: 66px; }

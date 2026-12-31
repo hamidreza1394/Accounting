@@ -6329,3 +6329,7 @@ origin/main
 ## 2026-12-31 — طرح کالا: برش، بزرگ‌نمایی و روشنایی تصویر کالا و نسخهٔ بندانگشتی (D-207)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-PICTURE-CROP.md`.
+
+## 2026-12-31 — طرح کالا: خطوط اتصال و رنگ لایه در درخت کالا، انتخاب عمق با نام لایه و فهرست کالاهای یک شاخه (D-208)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-TREE-VIEW.md`.

@@ -30,6 +30,7 @@ import {
   type Lookup,
 } from './api';
 import { BulkGroupsDialog, GroupDialog } from './dialogs';
+import { LinkCombo } from './LinkCombo';
 import '../storage/storage.css';
 
 export type GoodsTreePageProps = {
@@ -58,6 +59,8 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const [search, setSearch] = useState('');
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
+  /** The layer the tree was last opened to; empty after a single branch was opened or closed by hand. */
+  const [depth, setDepth] = useState('all');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -96,9 +99,17 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const next = new Set(closed);
     if (!next.delete(id)) next.add(id);
     setClosed(next);
+    setDepth('');
   };
   /** Groups above `depth` are open; 1 shows the roots only. */
-  const openTo = (depth: number) => setClosed(new Set(groups.groups.filter((group) => group.level >= depth).map((group) => group.id)));
+  const openTo = (level: number) => {
+    setClosed(new Set(groups.groups.filter((group) => group.level >= level).map((group) => group.id)));
+    setDepth(String(level));
+  };
+  const openAll = () => {
+    setClosed(new Set());
+    setDepth('all');
+  };
   const newItem = (groupId: string) => openInNewTab(`${goodsRoute}/new?group=${groupId}`);
   const openItem = (id: string) => openInNewTab(`${goodsRoute}/${id}`);
 
@@ -145,6 +156,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       else next.add(entry);
     }
     setClosed(next);
+    setDepth('');
   };
   const what = (group: GoodsGroup) => {
     const kids = childGroups(group.id);
@@ -201,6 +213,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       },
       { label: 'اطلاعات شاخه', icon: 'help', run: () => setDialog({ kind: 'info', group }) },
       { label: 'رونوشت کد', icon: 'clip', run: () => copyText(fullCode(group)) },
+      { label: 'نمایش کالاهای شاخه در فهرست', icon: 'rows', run: () => openInNewTab(`${goodsRoute}?group=${group.id}`) },
       {
         label: 'چاپ کالاهای شاخه', icon: 'print',
         run: () => (branchItems(group.id).length ? printItems(branchItems(group.id), null, null) : setNotice('در این شاخه کالایی برای چاپ نیست.')),
@@ -243,10 +256,16 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   });
 
   const rows: ReactNode[] = [];
-  const itemRow = (item: Goods, level: number) => (
+  /** The connector lines before a row: one column for each ancestor under the root, then the elbow of the row itself. */
+  const guides = (rails: readonly boolean[]) =>
+    rails.map((more, at) => (
+      <i key={at} aria-hidden="true" className={at < rails.length - 1 ? (more ? 'guide v' : 'guide') : more ? 'guide el' : 'guide el end'} />
+    ));
+  /** `rails` says, for every level under the root, whether that branch has another row further down. */
+  const itemRow = (item: Goods, level: number, rails: readonly boolean[]) => (
     <tr key={item.id} {...rowProps(item.id, level, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
       onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) openItem(item.id); }}>
-      <td><span className={`att-indent att-l${Math.min(level - 1, 10)}`}><span className="att-gap" /><Icon name="tag" size={15} />{item.title}</span></td>
+      <td><span className="att-indent">{guides(rails)}<span className="att-gap" /><Icon name="tag" size={15} />{item.title}</span></td>
       <td><bdi dir="ltr">{faCode(item.code)}</bdi></td>
       <td>{item.kind === 'service' ? 'خدمت' : 'کالا'}</td>
       <td>{unitTitle(item.unitId)}</td>
@@ -255,7 +274,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       <td />
     </tr>
   );
-  const walk = (group: GoodsGroup) => {
+  const walk = (group: GoodsGroup, rails: readonly boolean[]) => {
     if (needle && !seen(group)) return;
     const kids = childGroups(group.id);
     const items = itemsOf(group.id);
@@ -265,7 +284,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const may = what(group);
     rows.push(
       <tr key={group.id} {...rowProps(group.id, group.level, edit)} aria-expanded={kids.length || items.length ? open : undefined}
-        className={group.isActive ? undefined : 'off'}
+        className={`lay${(group.level - 1) % 5}${group.isActive ? '' : ' off'}`}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' && canEdit && writes) edit();
@@ -273,7 +292,8 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           if ((event.key === 'ArrowLeft' && !open) || (event.key === 'ArrowRight' && open)) toggle(group.id);
         }}>
         <td>
-          <span className={`att-indent att-l${Math.min(group.level - 1, 10)}`}>
+          <span className="att-indent">
+            {guides(rails)}
             {kids.length || items.length
               ? (
                 <button type="button" className="ib" aria-label={`${open ? 'بستن' : 'بازکردن'} ${group.title}`}
@@ -282,13 +302,13 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
                 </button>
               )
               : <span className="att-gap" />}
-            <Icon name={group.isLastLayer ? 'box' : 'folder'} size={17} />
+            <span className="lay-icon"><Icon name={group.isLastLayer ? 'box' : 'folder'} size={17} /></span>
             <strong>{group.title}</strong>
             <span className="n" title={kids.length ? 'تعداد زیرگروه' : 'تعداد کالا'}>{fa(kids.length || items.length)}</span>
           </span>
         </td>
         <td><bdi dir="ltr">{faCode(groupChain(groups.groups, group.id).map((entry) => entry.code).join(groups.separator))}</bdi></td>
-        <td>{layer}</td>
+        <td><span className="lay-chip">{layer}</span></td>
         <td />
         <td />
         <td>{group.isActive ? 'فعال' : 'غیرفعال'}</td>
@@ -302,10 +322,13 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       </tr>,
     );
     if (!open) return;
-    kids.forEach(walk);
-    items.filter((item) => hit(item.title, item.code, item.latinTitle)).forEach((item) => rows.push(itemRow(item, group.level + 1)));
+    const shownKids = needle ? kids.filter(seen) : kids;
+    const shownItems = items.filter((item) => hit(item.title, item.code, item.latinTitle));
+    const total = shownKids.length + shownItems.length;
+    shownKids.forEach((child, at) => walk(child, [...rails, at < total - 1]));
+    shownItems.forEach((item, at) => rows.push(itemRow(item, group.level + 1, [...rails, shownKids.length + at < total - 1])));
   };
-  childGroups(null).forEach(walk);
+  childGroups(null).forEach((group) => walk(group, []));
 
   return (
     <div className="sc ls" ref={root}>
@@ -319,13 +342,16 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           </div>
           <div className="grow" />
           <input className="in" aria-label="جستجو در درخت" placeholder="جستجوی نام یا کد" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <LinkCombo label="نمایش تا" noClear value={depth}
+            items={[{ id: 'all', title: 'همهٔ لایه‌ها و کالاها' }, ...groups.layers.map((layer, index) => ({ id: String(index + 1), title: layer.title }))]}
+            onChange={(value) => (value === 'all' ? openAll() : openTo(Number(value)))} />
           <div role="group" aria-label="نمایش تا لایه" className="seg">
             {groups.layers.map((layer, index) => (
               <button key={index} type="button" title={layer.title} aria-label={`نمایش تا ${layer.title}`} onClick={() => openTo(index + 1)}>
                 {fa(index + 1)}
               </button>
             ))}
-            <button type="button" onClick={() => setClosed(new Set())}>همه</button>
+            <button type="button" onClick={openAll}>همه</button>
           </div>
           {writes && canCreate ? (
             <button type="button" className="btn pri" onClick={() => setDialog({ kind: 'group', parentId: null, id: null })}>
