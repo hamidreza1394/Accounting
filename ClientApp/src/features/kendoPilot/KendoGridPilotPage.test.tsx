@@ -112,12 +112,22 @@ describe('KendoGridPilotPage (KendoReact Free pilot, ADR D-050)', () => {
     expect(screen.getByText('SMP-1405-006')).toBeInTheDocument();
     expect(screen.queryByText('SMP-1405-001')).not.toBeInTheDocument();
 
-    // Row-click selection (KendoReact 18 fires onSelectionChange through pointer events): jsdom has
-    // no PointerEvent implementation, so the click cannot drive the selection here — it is asserted
-    // in the browser validation of this upgrade. What jsdom can hold: the click does not crash the
-    // page and the placeholder stays until a real selection event arrives.
+    // jsdom does not expose PointerEvent by default. KendoReact 18 uses pointer events
+    // for row selection, so provide the small browser-compatible surface needed by this test.
+    vi.stubGlobal(
+      'PointerEvent',
+      class TestPointerEvent extends MouseEvent {
+        readonly pointerId = 1;
+        readonly pointerType = 'mouse';
+        readonly isPrimary = true;
+      },
+    );
+
     await user.click(screen.getByText('SMP-1405-006'));
     expect(screen.getByText('SMP-1405-006')).toBeInTheDocument();
+    expect(
+      screen.getByText('SMP-1405-006 — اسکنر بارکد دوبعدی انبار مرکزی'),
+    ).toBeInTheDocument();
     expect(container.querySelector('.k-watermark-overlay')).toBeNull();
 
     // Unmatched search shows localized Persian empty message
