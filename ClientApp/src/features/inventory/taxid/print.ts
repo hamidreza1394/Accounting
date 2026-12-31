@@ -1,5 +1,5 @@
 import { statusLabel } from '../storage/api';
-import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { loadTaxId, loadTaxIds, taxIdErrors, taxIdsRoute } from './api';
 import { faCode, jalali, vatText } from './text';
 
@@ -52,7 +52,7 @@ export const taxIdsPrint: PrintProfile = {
   standardStore,
   async loadRecords(signal) {
     const data = await loadTaxIds(signal);
-    return data.items.map((item) => ({
+    const cells = data.items.map((item) => ({
       id: item.id,
       statusId: item.status,
       code: faCode(item.code),
@@ -66,6 +66,8 @@ export const taxIdsPrint: PrintProfile = {
       end: jalali(item.expiresOn),
       status: statusLabel[item.status],
     }));
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const { item } = await loadTaxId(id, signal);

@@ -212,3 +212,8 @@ dotnet Server.dll --migrate --include-trade # پس از خرید، بدون نص
 - ستون `Sequence int NOT NULL`، شماره‌گذاری ردیف‌های موجود به ترتیب `ChangedAtUtc, Id` در هر Proforma و ایندکس یکتای `(TenantId, CompanyId, ProformaId, Sequence)`.
 - استقرار: نوشتن Proforma متوقف شود، Migration اعمال شود، سپس نسخهٔ جدید اجرا شود. `Down` فقط ایندکس و ستون را حذف می‌کند.
 - روی هیچ دیتابیس مشتری اعمال نشده است.
+
+## مرز Tenant در `InventoryListLayouts` (2026-12-31)
+- کلیدهای خارجی `TenantId` و `CompanyId` جدا هستند، چون `Companies` هنوز کلید یکتای `(Id, TenantId)` ندارد.
+- مرز Tenant در مسیر ذخیرهٔ `DatabaseContext` اعمال می‌شود و با آزمون `DatabaseContext_InventoryListLayout_FailsClosedOnTenantOfAnotherCompany` پوشش دارد.
+- کلید خارجی ترکیبی در سطح دیتابیس کار باقی‌مانده است و همراه `InventoryPrintTemplates` تصمیم‌گیری می‌شود.

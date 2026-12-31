@@ -531,6 +531,10 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         var maker = new { periodId = data.Setup.PeriodId, id = Guid.NewGuid(), kind = "maker", title = "سازندهٔ آزمایشی" };
         var items = (await ReadAsync(await PostAsync(client, LookupRoute, maker))).GetProperty("items");
         Assert.True(Lookup(items, "سازندهٔ آزمایشی").GetProperty("isActive").GetBoolean());
+        // A never-edited entry of a user still needs its row version.
+        var blind = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{LookupRoute}/{maker.id}",
+            new { periodId = data.Setup.PeriodId, rowVersion = "", title = "سازندهٔ دیگر", isActive = true });
+        Assert.Equal(HttpStatusCode.Conflict, blind.StatusCode);
         // The built-in entries were stored by that write and are not listed twice.
         Assert.Single(items.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
         await RefusedAsync(await PostAsync(client, LookupRoute, maker with { id = Guid.NewGuid() }),

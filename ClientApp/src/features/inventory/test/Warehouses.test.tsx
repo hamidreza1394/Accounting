@@ -8,7 +8,7 @@ import { antiforgeryRoute, stubApi } from '@/test/api';
 import { TabList } from '../storage/formParts';
 import { requestFormTab, useFormTab } from '../warehouse/formTab';
 import { storageChanged, useStorageChanges } from '../storage/changes';
-import { printScope, requestPrint, scopePrintRequests } from '../storage/printModel';
+import { printScope, requestPrint, scopePrintRequests } from '../../print/printModel';
 import { BulkAddDialog, parseCodeRows } from '../warehouse/BulkAddDialog';
 import { EditGrid } from '../storage/EditGrid';
 import { ExtraTool } from '../storage/Toolbar';
@@ -760,6 +760,16 @@ describe('print requests', () => {
 
     scopePrintRequests('b:1');
     expect(printScope('warehouses').ids).toBeNull();
+  });
+
+  it('forgets the tax-ids request when the company or period changes, and keeps it otherwise', () => {
+    scopePrintRequests('a:1');
+    requestPrint({ kind: 'tax-ids', ids: ['t1'], layoutId: 'card', recordId: 't1' });
+    scopePrintRequests('a:1');
+    expect(printScope('tax-ids').ids).toEqual(['t1']);
+
+    scopePrintRequests('b:1');
+    expect(printScope('tax-ids').ids).toBeNull();
   });
 });
 
