@@ -262,7 +262,7 @@ describe('right-click menus', () => {
 
 describe('bulk subgroups', () => {
   it('saves one group per line with its own code', async () => {
-    const empty = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'digits', length: 2 }] };
+    const empty = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'numeric', length: 2 }] };
     const saved: unknown[] = [];
     stubApi({
       ...reads,
@@ -282,6 +282,17 @@ describe('bulk subgroups', () => {
 
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'عنوان‌ها' })).toBeNull());
     expect(saved).toMatchObject([{ parentId: 'g1', title: 'قلم' }, { parentId: 'g1', title: 'کاغذ' }]);
+  });
+
+  it('explains that a layer without automatic codes is built one by one', async () => {
+    const manual = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'alpha', length: 2 }] };
+    stubApi({ ...reads, 'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } }, 'GET /api/v1/inventory/goods-groups': { status: 200, body: manual } });
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    fireEvent.contextMenu(within(tree).getByText('لوازم اداری'), { clientX: 100, clientY: 100 });
+    await userEvent.click(screen.getByRole('menuitem', { name: 'ساخت گروهی زیرگروه‌ها' }));
+
+    expect(screen.getByRole('alert').textContent).toContain('کد خودکار ساخته نمی‌شود');
   });
 });
 

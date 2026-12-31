@@ -21,13 +21,23 @@ public static class ListLayoutEndpoints
 	public static RouteGroupBuilder MapInventoryListLayoutEndpoints(this RouteGroupBuilder api)
 	{
 		Map("storage-centers", StorageCenterEndpoints.ViewPermission,
-			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission]);
+			[StorageCenterEndpoints.CreatePermission, StorageCenterEndpoints.EditPermission,
+				StorageCenterEndpoints.DeactivatePermission, StorageCenterEndpoints.DeletePermission]);
 		Map("warehouses", StorageCenterEndpoints.WarehouseViewPermission,
-			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission]);
-		Map("units", StorageCenterEndpoints.UnitViewPermission, []);
-		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission, []);
-		Map("goods", StorageCenterEndpoints.GoodsViewPermission, []);
-		Map("attributes", StorageCenterEndpoints.AttributeViewPermission, []);
+			[StorageCenterEndpoints.WarehouseCreatePermission, StorageCenterEndpoints.WarehouseEditPermission,
+				StorageCenterEndpoints.WarehouseDeactivatePermission, StorageCenterEndpoints.WarehouseDeletePermission]);
+		Map("units", StorageCenterEndpoints.UnitViewPermission,
+			[StorageCenterEndpoints.UnitCreatePermission, StorageCenterEndpoints.UnitEditPermission,
+				StorageCenterEndpoints.UnitDeactivatePermission, StorageCenterEndpoints.UnitDeletePermission]);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission,
+			[StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdEditPermission,
+				StorageCenterEndpoints.TaxIdDeactivatePermission, StorageCenterEndpoints.TaxIdDeletePermission]);
+		Map("goods", StorageCenterEndpoints.GoodsViewPermission,
+			[StorageCenterEndpoints.GoodsCreatePermission, StorageCenterEndpoints.GoodsEditPermission,
+				StorageCenterEndpoints.GoodsDeactivatePermission, StorageCenterEndpoints.GoodsDeletePermission]);
+		Map("attributes", StorageCenterEndpoints.AttributeViewPermission,
+			[StorageCenterEndpoints.AttributeCreatePermission, StorageCenterEndpoints.AttributeEditPermission,
+				StorageCenterEndpoints.AttributeDeactivatePermission, StorageCenterEndpoints.AttributeDeletePermission]);
 		return api;
 
 		void Map(string formKey, string viewPermission, string[] alternatives)
@@ -80,6 +90,14 @@ public static class ListLayoutEndpoints
 		{
 			return TypedResults.Problem(title: "شرکت فعال عوض شده است؛ چیدمان ذخیره نشد.",
 				detail: "inventory_list_layout_other_company", statusCode: StatusCodes.Status409Conflict);
+		}
+
+		// A save queued before another user signed in on this browser must not reach that user's row.
+		if (!string.IsNullOrEmpty(request.Account) &&
+			!string.Equals(request.Account, httpContext.User.Identity?.Name, StringComparison.OrdinalIgnoreCase))
+		{
+			return TypedResults.Problem(title: "کاربر عوض شده است؛ چیدمان ذخیره نشد.",
+				detail: "inventory_list_layout_other_user", statusCode: StatusCodes.Status409Conflict);
 		}
 
 		if (!IsColumnList(request.Order) || !IsColumnList(request.Hidden))
@@ -141,6 +159,6 @@ public static class ListLayoutEndpoints
 
 public sealed record ListLayout(IReadOnlyList<string> Order, IReadOnlyList<string> Hidden);
 
-public sealed record SaveListLayoutRequest(IReadOnlyList<string>? Order, IReadOnlyList<string>? Hidden, Guid? CompanyId);
+public sealed record SaveListLayoutRequest(IReadOnlyList<string>? Order, IReadOnlyList<string>? Hidden, Guid? CompanyId, string? Account = null);
 
 public sealed record ListLayoutResponse(Guid CompanyId, ListLayout? Layout);
