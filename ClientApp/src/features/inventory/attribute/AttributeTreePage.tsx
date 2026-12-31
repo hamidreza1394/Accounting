@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
@@ -28,6 +28,8 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  /** The one row that Tab reaches; the arrows move it. */
+  const [active, setActive] = useState<string | null>(null);
 
   useStorageChanges(useCallback(() => setAttempt((value) => value + 1), []));
   useEffect(() => {
@@ -70,8 +72,34 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
         ),
       ),
     );
+  // A row that filtering or closing hid gives its place to the first one.
+  const shownKeys = data.attributes.flatMap((attribute) => {
+    const keys: string[] = [];
+    const visit = (value: AttributeValue) => {
+      if (filtering && !seen(attribute, value)) return;
+      keys.push(value.id);
+      if (filtering || !closed.has(value.id)) children(attribute, value.id).forEach(visit);
+    };
+    const top = children(attribute, null).filter((value) => !filtering || seen(attribute, value));
+    if (filtering && top.length === 0) return keys;
+    keys.push(attribute.id);
+    if (filtering || !closed.has(attribute.id)) top.forEach(visit);
+    return keys;
+  });
+  const current = active !== null && shownKeys.includes(active) ? active : (shownKeys[0] ?? null);
+  const stop = (key: string) => (key === current ? 0 : -1);
+  /** Up and down move between rows; right to left, the left arrow opens and the right one closes. */
+  const rowKeys = (event: KeyboardEvent<HTMLTableRowElement>, key: string, expandable: boolean, open: boolean) => {
+    if (event.target !== event.currentTarget) return;
+    const next = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.key === 'ArrowUp' ? event.currentTarget.previousElementSibling : null;
+    if (next instanceof HTMLElement) {
+      event.preventDefault();
+      next.focus();
+    }
+    if (expandable && ((event.key === 'ArrowLeft' && !open) || (event.key === 'ArrowRight' && open))) toggle(key);
+  };
   const twist = (key: string, open: boolean, label: string) => (
-    <button type="button" className="ib" aria-label={`${open ? 'بستن' : 'بازکردن'} ${label}`} onClick={() => toggle(key)}>
+    <button type="button" className="ib" tabIndex={stop(key)} aria-label={`${open ? 'بستن' : 'بازکردن'} ${label}`} onClick={() => toggle(key)}>
       {open ? '−' : '+'}
     </button>
   );
@@ -88,7 +116,8 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
     rows.push(
       <tr
         key={value.id}
-        tabIndex={0}
+        tabIndex={stop(value.id)}
+        onFocus={() => setActive(value.id)}
         role="row"
         aria-level={level + 1}
         aria-selected={picked === value.id}
@@ -98,10 +127,8 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
         onClick={() => setPicked(value.id)}
         onDoubleClick={() => edit(value.id)}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key === 'Enter') edit(value.id);
-          // Right to left: the left arrow opens.
-          if (kids.length && ((event.key === 'ArrowLeft' && !open) || (event.key === 'ArrowRight' && open))) toggle(value.id);
+          if (event.target === event.currentTarget && event.key === 'Enter') edit(value.id);
+          rowKeys(event, value.id, kids.length > 0, open);
         }}
       >
         <td>
@@ -115,8 +142,11 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
         <td><bdi dir="ltr">{value.latinTitle || '—'}</bdi></td>
         <td>{statusLabel[value.status]}</td>
         <td>
+          <button type="button" className="ib" tabIndex={stop(value.id)} aria-label={`بازکردن رکورد ${value.title}`} title="بازکردن رکورد" onClick={(event) => { event.stopPropagation(); edit(value.id); }}>
+            ✎
+          </button>
           {writes && value.isGroup && level < depthCount(attribute) ? (
-            <button type="button" className="ib" aria-label={`زیرمجموعهٔ جدید ${value.title}`} title="زیرمجموعهٔ جدید" onClick={(event) => { event.stopPropagation(); create(attribute.id, value.id); }}>
+            <button type="button" className="ib" tabIndex={stop(value.id)} aria-label={`زیرمجموعهٔ جدید ${value.title}`} title="زیرمجموعهٔ جدید" onClick={(event) => { event.stopPropagation(); create(attribute.id, value.id); }}>
               ＋
             </button>
           ) : null}
@@ -130,7 +160,15 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
     if (filtering && top.length === 0) continue;
     const open = filtering || !closed.has(attribute.id);
     rows.push(
-      <tr key={attribute.id} className="att-head" aria-level={1} aria-expanded={open}>
+      <tr
+        key={attribute.id}
+        className="att-head"
+        aria-level={1}
+        aria-expanded={open}
+        tabIndex={stop(attribute.id)}
+        onFocus={() => setActive(attribute.id)}
+        onKeyDown={(event) => rowKeys(event, attribute.id, true, open)}
+      >
         <th scope="rowgroup" colSpan={5}>
           <span className="att-indent att-l0">
             {twist(attribute.id, open, attribute.title)}
@@ -140,7 +178,7 @@ export function AttributeTreePage({ canCreate, onUnauthenticated }: AttributeTre
         </th>
         <td>
           {writes ? (
-            <button type="button" className="ib" aria-label={`مقدار جدید ${attribute.title}`} title="مقدار جدید" onClick={() => create(attribute.id)}>
+            <button type="button" className="ib" tabIndex={stop(attribute.id)} aria-label={`مقدار جدید ${attribute.title}`} title="مقدار جدید" onClick={() => create(attribute.id)}>
               ＋
             </button>
           ) : null}

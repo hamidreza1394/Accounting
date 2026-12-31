@@ -374,7 +374,8 @@
 .sc .att-tree { width: 100%; min-width: 640px; border-collapse: collapse; }
 .sc .att-tree th, .sc .att-tree td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
 .sc .att-tree tbody tr[aria-selected="true"] { background: var(--sc-soft); }
-.sc .att-tree tr.off td { opacity: .6; }
+.sc .att-tree tr.off td { color: #5b6773; }
+.sc .att-tree tbody tr:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .sc .att-tree .att-head { background: var(--sc-soft); }
 .sc .att-indent { display: inline-flex; align-items: center; gap: 6px; }
 .sc .att-gap { display: inline-block; inline-size: 28px; }

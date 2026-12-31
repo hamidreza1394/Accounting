@@ -87,8 +87,12 @@ public static partial class StorageCenterEndpoints
 				}
 			}
 
-			attributes.Add(new InventoryGoodsAttribute(
-				option.Id, option.Values.Where(x => chosen.Values.Contains(x.Id)).Select(x => x.Id).ToList()));
+			// An attribute without a value is not stored: it would count as used and lock its coding settings.
+			var values = option.Values.Where(x => chosen.Values.Contains(x.Id)).Select(x => x.Id).ToList();
+			if (values.Count > 0)
+			{
+				attributes.Add(new InventoryGoodsAttribute(option.Id, values));
+			}
 		}
 
 		var variants = new InventoryGoodsVariants(attributes, []);

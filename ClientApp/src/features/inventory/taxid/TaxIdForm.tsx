@@ -12,7 +12,7 @@ import { storageChanged } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import {
@@ -56,6 +56,8 @@ const draftOf = (item: TaxId): TaxIdDraft => ({
 const fields = (draft: TaxIdDraft) =>
   JSON.stringify([draft.code.trim(), draft.title.trim(), draft.kind, latinNumber(draft.vatRate), draft.issuedOn, draft.effectiveOn, draft.expiresOn]);
 const sameStatus = (a: TaxIdDraft, b: TaxIdDraft) => a.status === b.status && a.statusReason.trim() === b.statusReason.trim();
+/** True when the two drafts hold anything different: fields or status/reason. */
+const differs = (a: TaxIdDraft, b: TaxIdDraft) => fields(a) !== fields(b) || !sameStatus(a, b);
 
 /** What is wrong with the code while it is typed; empty when nothing is. */
 function codeHint(code: string): string {
@@ -93,7 +95,7 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
   const ids = useId();
   const createId = useRef(newUploadId());
 
-  const dirty = fields(draft) !== fields(baseline) || !sameStatus(draft, baseline);
+  const dirty = differs(draft, baseline);
   const title = taxId ? `شناسه مالیاتی ${record?.title ?? ''}`.trim() : 'شناسه مالیاتی جدید';
   useDocumentTitle(title);
   const saveAndClose = useRef<() => void>(() => {});
@@ -217,13 +219,32 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
         return;
       }
       let wrote = false;
+      /** The record recovered after a create response was lost, if that happened in this call. */
+      let recovered: TaxId | null = null;
+      // Field changes take the create/update path; a status-only edit keeps writing to the status
+      // endpoint below, exactly as before.
       if (!current || fields(draft) !== fields(baseline)) {
         try {
           current = (await saveTaxId(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current)).item;
         } catch (error) {
-          // The create was stored but its answer was lost: the stored record is taken over.
+          // The create was stored but its answer was lost: the stored record is taken over by the
+          // request id, so no duplicate is ever created.
           if (!(error instanceof ApiError && error.problemCode === 'inventory_tax_id_already_created')) throw error;
-          current = (await loadTaxId(createId.current)).item;
+          try {
+            current = (await loadTaxId(createId.current)).item;
+            recovered = current;
+          } catch {
+            // The outcome is ambiguous (the record exists, the read failed): say so plainly — the
+            // request id keeps the next attempt idempotent.
+            setErrors(['این شناسه در تلاش قبل ساخته شده بود اما بازیابی آن ناموفق ماند؛ هیچ ردیف تکراری ساخته نشده است. دوباره تلاش کنید.']);
+            return;
+          }
+          // The user may have typed after the lost attempt: those newer edits are written over the
+          // recovered record right away — an update carrying its rowVersion, never a second create —
+          // so nothing typed is silently discarded by the recovery's own adopt below.
+          if (differs(draft, draftOf(recovered))) {
+            current = (await saveTaxId(recovered.id, periodId, recovered.rowVersion, draft, createId.current)).item;
+          }
         }
         wrote = true;
         storageChanged();
@@ -287,6 +308,13 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
   return (
     <div className="sc" ref={root}>
       {!allowsWrites ? <div role="status" className="rounded-[10px] bg-[var(--sc-soft)] px-3.5 py-2">دورهٔ مالی بسته است و فقط خواندنی است.</div> : null}
+      {loadError && record ? (
+        <Alert tone="error">
+          <span className="block">{loadError}</span>
+          <span className="block">رکورد بارگذاری‌شده حفظ شده است.</span>
+          <button type="button" className="btn" onClick={() => setAttempt((value) => value + 1)}>تلاش دوباره</button>
+        </Alert>
+      ) : null}
       {errors.length > 0 && dialog === null ? (
         <Alert tone="error">
           {errors.map((text) => (
@@ -385,7 +413,7 @@ export function TaxIdForm({ taxId, canCreate, canEdit, canDeactivate, canDelete,
               {draft.status !== 'active' ? (
                 <div className="fl">
                   <label className="req" htmlFor={`${ids}-reason`}>دلیل وضعیت</label>
-                  <input id={`${ids}-reason`} className="in" maxLength={500} aria-required disabled={!canDeactivate} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
+                  <input id={`${ids}-reason`} className="in" maxLength={500} aria-required disabled={!allowsWrites || busy || !canDeactivate || stored === null} value={draft.statusReason} onChange={(event) => change({ statusReason: event.target.value })} />
                 </div>
               ) : null}
               {(

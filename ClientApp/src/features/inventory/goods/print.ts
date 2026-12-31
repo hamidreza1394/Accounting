@@ -1,4 +1,4 @@
-import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, onlyColumns, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { goodsErrors, goodsRoute, loadGoods, loadGroups, loadLookups } from './api';
 import { goodsCells } from './rows';
 
@@ -58,11 +58,13 @@ export const goodsPrint: PrintProfile = {
   standardStore,
   async loadRecords(signal) {
     const { data, groups, lookups } = await loadAll(signal);
-    return data.items.map((item) => {
+    const cells = data.items.map((item) => {
       const cells = goodsCells(item, data, groups, lookups);
       // The designer sorts, searches and heads a row by «name».
       return { ...cells, id: item.id, statusId: item.status, title: item.title };
     });
+    // The list names its period, so a print never accepts rows of another company's work context.
+    return { cells, periodId: data.periodId };
   },
   async loadCard(id, signal) {
     const { data, groups, lookups } = await loadAll(signal);
