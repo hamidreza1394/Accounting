@@ -37,3 +37,12 @@
 
 ## شناسه‌های Git
 - Branch: `feature/inventory-tax-ids` (روی `feature/inventory-list-layouts`، PR #1082)
+
+## گذر رفع بازبینی‌ها (۲۰۲۶-۱۲-۳۱، PR #1085)
+- مجوزهای `inventory.tax-ids.*` در راه‌حل مرکزی `can` ادغام شدند (پیش از آن همه به default: false می‌رسیدند)؛ آزمون در `permissions.test`.
+- درخواست‌های چاپ `tax-ids` با تغییر Company/دوره پاک می‌شوند (`scopePrintRequests`)؛ آزمون در `Warehouses.test`.
+- شکست بارگذاری مجددِ رکورد بارگذاری‌شده اکنون Alert عملیاتی با «تلاش دوباره» است و رکورد حفظ می‌شود.
+- بازیابی `inventory_tax_id_already_created` دیگر ویرایش‌های پس از گم‌شدن پاسخ را با `adopt` بازنویسی نمی‌کند: رکورد بازیابی‌شده baseline می‌شود، پیش‌نویس جدیدتر حفظ می‌شود و پیام روشن می‌دهد؛ شکست بازیابی هم پیام صریح دارد. شناسه درخواست/idempotency دست‌نخورده.
+- فیلد «دلیل وضعیت» شرایط غیرفعالی «وضعیت» را رعایت می‌کند.
+- آزمون‌های رگرسیون: `permissions.test`، `Warehouses.test`، `TaxIdForm.test` (جدید، ۷ آزمون).
+- محدودیت: SQL Server/Docker محلی در دسترس نبود؛ آزمون HTTP `AStaleVersionNeitherChangesNorDeletes` محلی شکست می‌خورد (409 روی نگارش تازه) ولی همان کلاس در CI سبز است — مرجع CI است.

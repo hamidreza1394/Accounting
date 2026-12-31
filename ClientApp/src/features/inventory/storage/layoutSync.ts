@@ -8,6 +8,8 @@ export type ColumnLayout = { order: string[]; hidden: string[] };
 const path = (form: LayoutForm) => `/inventory/${form}/list-layout`;
 const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
 export const saveDelayMs = 600;
+/** One queue per browser key, so a reopened list writes after the one it replaced. */
+const queues = new Map<string, Promise<unknown>>();
 
 function readUnsent(key: string): string | null {
   try {
@@ -56,6 +58,8 @@ export function fitLayout(layout: ColumnLayout, ids: readonly string[]): ColumnL
 export function useServerLayout(
   form: LayoutForm,
   companyId: string,
+  /** The account that arranges the columns; the server refuses a queued save once another one is signed in. */
+  account: string,
   /** Where this browser keeps a change the server has not confirmed; apart for each company and user. */
   unsentKey: string,
   onLoaded: (layout: ColumnLayout) => void,
@@ -63,19 +67,22 @@ export function useServerLayout(
   onUnauthenticated: (error: unknown) => boolean,
 ) {
   const changed = useRef(false);
-  const pending = useRef<ColumnLayout | null>(null);
+  const pending = useRef<{ layout: ColumnLayout; mark: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** The last mark this list itself managed to store. */
+  const stored = useRef<string | null>(null);
   const handlers = useRef({ onLoaded, onFailed, onUnauthenticated });
   handlers.current = { onLoaded, onFailed, onUnauthenticated };
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
-    const layout = pending.current;
+    const change = pending.current;
     pending.current = null;
-    if (!layout) return;
-    queue.current = queue.current.then(async () => {
-      const send = () => sendJson('PUT', path(form), { ...layout, companyId });
+    if (!change) return;
+    // The mark of this change: another tab may have stored a newer one since.
+    const { layout, mark } = change;
+    queues.set(unsentKey, (queues.get(unsentKey) ?? Promise.resolve()).then(async () => {
+      const send = () => sendJson('PUT', path(form), { ...layout, companyId, ...(account ? { account } : {}) });
       try {
         // Two first saves at once answer 409; the same layout then updates the row that won.
         await send().catch((failure: unknown) => {
@@ -83,21 +90,23 @@ export function useServerLayout(
           throw failure;
         });
         // A newer change made while this one was on its way keeps its mark.
-        if (readUnsent(unsentKey) === JSON.stringify(layout)) writeUnsent(unsentKey, null);
+        if (readUnsent(unsentKey) === mark) writeUnsent(unsentKey, null);
       } catch (failure) {
         if (failure instanceof UnauthenticatedError && handlers.current.onUnauthenticated(failure)) return;
         handlers.current.onFailed();
       }
-    });
-  }, [form, companyId, unsentKey]);
+    }));
+  }, [form, companyId, account, unsentKey]);
 
   useEffect(() => {
     const controller = new AbortController();
     changed.current = false;
-    const unsent = parseLayout(readUnsent(unsentKey));
+    const stored = readUnsent(unsentKey);
+    const unsent = parseLayout(stored);
     if (unsent) {
       // The browser holds a newer layout than the server: send it instead of taking the older one.
-      pending.current = unsent;
+      pending.current = { layout: unsent, mark: stored };
+      handlers.current.onLoaded(unsent);
       flush();
       return flush;
     }
@@ -120,8 +129,12 @@ export function useServerLayout(
   return useCallback(
     (layout: ColumnLayout) => {
       changed.current = true;
-      pending.current = layout;
-      writeUnsent(unsentKey, JSON.stringify(layout));
+      const mark = JSON.stringify({ ...layout, edit: crypto.getRandomValues(new Uint32Array(1))[0] });
+      writeUnsent(unsentKey, mark);
+      // After a failed write the browser still holds this list's older mark, which this save then clears.
+      // Another tab's mark is never taken over.
+      if (readUnsent(unsentKey) === mark) stored.current = mark;
+      pending.current = { layout, mark: stored.current };
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, saveDelayMs);
     },
