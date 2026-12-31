@@ -476,7 +476,7 @@ export function RecordList<R extends RecordRow>({
     ...(config.rowActions?.(row, writes) ?? []),
     { label: 'رونوشت کد و عنوان', icon: 'clip', run: () => copyText(`${row.code}\t${row.name}`) },
     { label: 'خروجی Excel', icon: 'export', run: () => exportRows([row]) },
-    { label: 'چاپ شناسنامه', icon: 'print', run: () => toPrint('card', row.id) },
+    { label: 'چاپ شناسنامه', icon: 'print', run: () => setPrinting(snapshot('card', row.id)) },
     ...(writes && canDeactivate
       ? statusChoices
           .filter((choice) => choice.value !== row.source.status)

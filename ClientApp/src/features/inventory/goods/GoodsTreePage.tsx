@@ -9,7 +9,7 @@ import { statusLabel } from '../storage/api';
 import { ContextMenu, menuPoint, type MenuItem, type MenuPoint } from '../storage/ContextMenu';
 import { Icon, type IconName } from '../storage/icons';
 import { downloadCsv, fold, toCsv } from '../storage/listModel';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa } from '../storage/formModel';
 import { faCode } from '../taxid/text';
@@ -255,6 +255,14 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     },
   });
 
+  // Touch and keyboard users reach the right-click menu through this button.
+  const more = (id: string, title: string) => (
+    <button type="button" className="ib" aria-haspopup="menu" aria-label={`عملیات بیشتر ${title}`} title="عملیات بیشتر"
+      onClick={(event) => { event.stopPropagation(); setPicked(id); setMenu({ id, at: menuPoint(event) }); }}>
+      <Icon name="more" size={16} />
+    </button>
+  );
+
   const rows: ReactNode[] = [];
   const itemRow = (item: Goods, level: number) => (
     <tr key={item.id} {...rowProps(item.id, level, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
@@ -265,7 +273,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       <td>{unitTitle(item.unitId)}</td>
       <td>{natureTitle(item.natureId)}</td>
       <td>{statusLabel[item.status]}</td>
-      <td />
+      <td>{more(item.id, item.title)}</td>
     </tr>
   );
   const walk = (group: GoodsGroup) => {
@@ -311,6 +319,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           {may.edit ? act(`ویرایش ${group.title}`, 'edit', edit) : null}
           {may.status ? act(`${group.isActive ? 'غیرفعال' : 'فعال'} کردن ${group.title}`, group.isActive ? 'pause' : 'check', () => flip(group)) : null}
           {may.remove ? act(`حذف ${group.title}`, 'trash', () => askDelete(group)) : null}
+          {more(group.id, group.title)}
         </td>
       </tr>,
     );
