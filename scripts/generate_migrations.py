@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261229095353"
-DELTA_MIGRATION_NAME = "AddWarehousePeriodSettings"
+DELTA_MIGRATION_ID = "20261230052746"
+DELTA_MIGRATION_NAME = "AddInventoryListLayouts"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261230052746"
-CURRENT_MIGRATION_NAME = "AddInventoryListLayouts"
-CURRENT_MIGRATION_CLASS = "AddInventoryListLayouts"
+CURRENT_MIGRATION_ID = "20261230064531"
+CURRENT_MIGRATION_NAME = "AddInventoryTaxIds"
+CURRENT_MIGRATION_CLASS = "AddInventoryTaxIds"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -504,6 +504,18 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         ],
         [
             "DELETE FROM [PermissionDefinitions] WHERE (([Id] = 'f47a2026-1031-4d00-8000-000000000047' AND [Code] = 'trade.form.business-profile.view') OR ([Id] = 'f47a2026-1031-4d00-8000-000000000048' AND [Code] = 'trade.form.business-profile.create')) AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230064531": (
+        [
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.view') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000001', 'inventory.tax-ids.view', N'مشاهده شناسه‌های مالیاتی', N'اجازه مشاهده فهرست، جزئیات، سوابق و خروجی Excel شناسه‌های مالیاتی.', 30022, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.create') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000002', 'inventory.tax-ids.create', N'تعریف شناسه مالیاتی', N'اجازه تعریف شناسه مالیاتی و دریافت آن از Excel.', 30023, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.edit') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000003', 'inventory.tax-ids.edit', N'ویرایش شناسه مالیاتی', N'اجازه ویرایش شناسه مالیاتی.', 30024, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.deactivate') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000004', 'inventory.tax-ids.deactivate', N'تغییر وضعیت شناسه مالیاتی', N'اجازه فعال، معلق یا غیرفعال کردن شناسه مالیاتی.', 30025, SYSDATETIME());",
+            "IF NOT EXISTS (SELECT 1 FROM [PermissionDefinitions] WHERE [Code] = 'inventory.tax-ids.delete') INSERT INTO [PermissionDefinitions] ([Id], [Code], [Name], [Description], [Ordering], [InsertDateTime]) VALUES ('f47a2026-1230-4d00-8000-000000000005', 'inventory.tax-ids.delete', N'حذف شناسه مالیاتی', N'اجازه حذف شناسه مالیاتی استفاده‌نشده.', 30026, SYSDATETIME());",
+        ],
+        [
+            "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000001', 'f47a2026-1230-4d00-8000-000000000002', 'f47a2026-1230-4d00-8000-000000000003', 'f47a2026-1230-4d00-8000-000000000004', 'f47a2026-1230-4d00-8000-000000000005') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
         ],
     ),
 }

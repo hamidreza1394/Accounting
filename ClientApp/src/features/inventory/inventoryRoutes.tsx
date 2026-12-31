@@ -6,6 +6,7 @@ import { centersPrint } from './storage/centersPrint';
 import { scopePrintRequests } from '../print/printModel';
 import { warehousesPrint } from './warehouse/print';
 import { unitsPrint } from './unit/print';
+import { taxIdsPrint } from './taxid/print';
 
 const LazyInventorySettingsPage = lazy(() =>
   import('./pages/InventorySettingsPage').then((module) => ({ default: module.InventorySettingsPage })),
@@ -37,6 +38,8 @@ const LazyWarehousesPage = lazy(() => import('./warehouse/WarehousesPage').then(
 const LazyWarehouseForm = lazy(() => import('./warehouse/WarehouseForm').then((module) => ({ default: module.WarehouseForm })));
 const LazyUnitsPage = lazy(() => import('./unit/UnitsPage').then((module) => ({ default: module.UnitsPage })));
 const LazyUnitForm = lazy(() => import('./unit/UnitForm').then((module) => ({ default: module.UnitForm })));
+const LazyTaxIdsPage = lazy(() => import('./taxid/TaxIdsPage').then((module) => ({ default: module.TaxIdsPage })));
+const LazyTaxIdForm = lazy(() => import('./taxid/TaxIdForm').then((module) => ({ default: module.TaxIdForm })));
 const LazyPrintDesigner = lazy(() => import('../print/PrintDesigner').then((module) => ({ default: module.PrintDesigner })));
 const LazyRegionsPage = lazy(() => import('./storage/RegionsPage').then((module) => ({ default: module.RegionsPage })));
 
@@ -119,6 +122,56 @@ function UnitPrintRoute() {
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}
       storageKey={`farano.units:${data!.context.company.id}`}
+      onUnauthenticated={onUnauthenticated}
+    />
+  );
+}
+
+function useTaxIdRoute() {
+  const data = useContext(AppRouteDataContext);
+  if (!data) throw new Error('AppRouteDataContext is missing above the inventory routes.');
+  const companyId = data.context.company.id;
+  scopePrintRequests(`${companyId}:${data.context.fiscalPeriod.id}`);
+  return {
+    contextKey: `${companyId}:${data.context.fiscalPeriod.id}`,
+    canCreate: can(data.access, 'inventory.tax-ids.create', companyId),
+    canEdit: can(data.access, 'inventory.tax-ids.edit', companyId),
+    canDeactivate: can(data.access, 'inventory.tax-ids.deactivate', companyId),
+    canDelete: can(data.access, 'inventory.tax-ids.delete', companyId),
+    userName: data.session.username,
+    onUnauthenticated: data.onUnauthenticated,
+  };
+}
+
+function TaxIdsRoute() {
+  const { contextKey, ...props } = useTaxIdRoute();
+  return <LazyTaxIdsPage key={contextKey} companyId={contextKey.split(':')[0]!} storageKey={`farano.taxIds:${contextKey.split(':')[0]}`} {...props} />;
+}
+
+function NewTaxIdRoute() {
+  const { contextKey, ...props } = useTaxIdRoute();
+  return <LazyTaxIdForm key={contextKey} taxId={null} {...props} />;
+}
+
+function TaxIdRoute() {
+  const { contextKey, ...props } = useTaxIdRoute();
+  const taxId = useParams()['taxId'] ?? '';
+  return <LazyTaxIdForm key={`${contextKey}:${taxId}`} taxId={taxId} {...props} />;
+}
+
+function TaxIdPrintRoute() {
+  const data = useContext(AppRouteDataContext);
+  const { contextKey, onUnauthenticated } = useTaxIdRoute();
+  return (
+    <LazyPrintDesigner
+      key={contextKey}
+      profile={taxIdsPrint}
+      companyId={data!.context.company.id}
+      canEdit={can(data!.access, 'inventory.tax-ids.edit', data!.context.company.id)}
+      companyName={data!.context.company.name}
+      periodTitle={data!.context.fiscalPeriod.title}
+      userName={data!.session.fullName || data!.session.username}
+      storageKey={`farano.taxIds:${data!.context.company.id}`}
       onUnauthenticated={onUnauthenticated}
     />
   );
@@ -219,6 +272,10 @@ export const inventoryRoutes: readonly Route[] = [
   { path: '/inventory/units/new', element: NewUnitRoute, title: 'واحد سنجش جدید', permission: 'inventory.units.create' },
   { path: '/inventory/units/print', element: UnitPrintRoute, title: 'طراحی چاپ واحدهای سنجش', permission: 'inventory.units.view' },
   { path: '/inventory/units/:unitId', element: UnitRoute, title: 'واحد سنجش', permission: 'inventory.units.view' },
+  { path: '/inventory/tax-ids', element: TaxIdsRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
+  { path: '/inventory/tax-ids/new', element: NewTaxIdRoute, title: 'شناسه مالیاتی جدید', permission: 'inventory.tax-ids.create' },
+  { path: '/inventory/tax-ids/print', element: TaxIdPrintRoute, title: 'طراحی چاپ شناسه‌های مالیاتی', permission: 'inventory.tax-ids.view' },
+  { path: '/inventory/tax-ids/:taxId', element: TaxIdRoute, title: 'شناسه مالیاتی', permission: 'inventory.tax-ids.view' },
   { path: '/inventory/regions', element: RegionsRoute, title: 'بخش‌های انبار', permission: 'inventory.storage-centers.view' },
   { path: '/inventory/settings', element: InventorySettingsRoute, title: 'تنظیمات انبار، کالا و ویژگی', permission: 'inventory.settings.view' },
 ];

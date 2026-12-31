@@ -74,6 +74,7 @@ public static partial class StorageCenterEndpoints
 
 		MapWarehouseEndpoints(api);
 		MapUnitEndpoints(api);
+		MapTaxIdEndpoints(api);
 		return api;
 
 		static void Read(RouteHandlerBuilder route) => route

@@ -29,6 +29,9 @@ public static class ListLayoutEndpoints
 		Map("units", StorageCenterEndpoints.UnitViewPermission,
 			[StorageCenterEndpoints.UnitCreatePermission, StorageCenterEndpoints.UnitEditPermission,
 				StorageCenterEndpoints.UnitDeactivatePermission, StorageCenterEndpoints.UnitDeletePermission]);
+		Map("tax-ids", StorageCenterEndpoints.TaxIdViewPermission,
+			[StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdEditPermission,
+				StorageCenterEndpoints.TaxIdDeactivatePermission, StorageCenterEndpoints.TaxIdDeletePermission]);
 		return api;
 
 		void Map(string formKey, string viewPermission, string[] alternatives)
