@@ -124,13 +124,13 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       {mark}
     </button>
   );
-  const rowProps = (id: string, level: number, run: () => void) => ({
+  const rowProps = (id: string, level: number, run: () => void, canRun = true) => ({
     tabIndex: 0,
     'aria-level': level,
     'aria-selected': picked === id,
-    title: 'برای ویرایش دوبار کلیک کنید',
+    title: canRun ? 'برای ویرایش دوبار کلیک کنید' : undefined,
     onClick: () => setPicked(id),
-    onDoubleClick: run,
+    onDoubleClick: () => { if (canRun) run(); },
   });
 
   const rows: ReactNode[] = [];
@@ -154,7 +154,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const canGrow = !group.isLastLayer && items.length === 0 && group.level < groups.layers.length;
     const takesItems = kids.length === 0 && groupChain(groups.groups, group.id).every((entry) => entry.isActive);
     rows.push(
-      <tr key={group.id} {...rowProps(group.id, group.level, edit)} aria-expanded={kids.length || items.length ? open : undefined}
+      <tr key={group.id} {...rowProps(group.id, group.level, edit, canEdit && writes)} aria-expanded={kids.length || items.length ? open : undefined}
         className={group.isActive ? undefined : 'off'}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
