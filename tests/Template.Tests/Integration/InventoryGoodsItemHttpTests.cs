@@ -32,6 +32,8 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         StorageCenterEndpoints.UnitDeletePermission, StorageCenterEndpoints.TaxIdViewPermission,
         StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdDeletePermission,
         StorageCenterEndpoints.AttributeViewPermission, StorageCenterEndpoints.AttributeDeletePermission,
+        StorageCenterEndpoints.WarehouseViewPermission, StorageCenterEndpoints.WarehouseCreatePermission,
+        StorageCenterEndpoints.WarehouseDeletePermission,
     ];
 
     private readonly ModuleProbeApplicationFactory factory;
@@ -345,6 +347,295 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task PicturesAndAttachmentsLiveInTheFileStore_AndOneOfThePicturesIsTheMainOne()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", id));
+        var files = $"{GoodsRoute}/{id}/files";
+        var picture = Picture();
+        object Body(string name, byte[] content, bool isImage, Guid? upload = null) =>
+            new { periodId = data.Setup.PeriodId, name, content, isImage, uploadId = upload };
+        async Task<List<JsonElement>> ListAsync() =>
+            (await ReadAsync(await client.GetAsync(files, Token))).EnumerateArray().ToList();
+
+        // A picture must really be one; a text file may only be an attachment.
+        await RefusedAsync(await PostAsync(client, files, Body("a.txt", "متن"u8.ToArray(), true)), HttpStatusCode.BadRequest);
+        var first = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("front.png", picture, true, first)));
+        var second = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("back.png", picture, true, second)));
+        await ReadAsync(await PostAsync(client, files, Body("manual.txt", "متن"u8.ToArray(), false)));
+        var list = await ListAsync();
+        Assert.Equal(3, list.Count);
+        Assert.Equal(first, list.Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+
+        var shown = await client.GetAsync($"{files}/{first}", Token);
+        Assert.Equal("image/png", shown.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(picture, await shown.Content.ReadAsByteArrayAsync(Token));
+        await factory.WithDatabaseAsync(async db =>
+            Assert.NotNull((await db.InventoryGoodsFiles.SingleAsync(x => x.Id == first, Token)).StoredFileId));
+
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/primary", new { periodId = data.Setup.PeriodId }));
+        Assert.Equal(second, (await ListAsync()).Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+
+        // A replacement keeps the place and the main mark of the picture it replaces.
+        var edited = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files,
+            new { periodId = data.Setup.PeriodId, name = "back.png", content = picture, isImage = true, uploadId = edited, replaces = second }));
+        Assert.Equal(edited, (await ListAsync()).Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+        second = edited;
+
+        // Removing the main picture hands the mark on; sending the old upload again brings nothing back.
+        var delete = new { periodId = data.Setup.PeriodId };
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/delete", delete));
+        await ReadAsync(await PostAsync(client, $"{files}/{second}/delete", delete));
+        await ReadAsync(await PostAsync(client, files, Body("back.png", picture, true, second)));
+        list = await ListAsync();
+        Assert.Equal(2, list.Count);
+        Assert.Equal(first, list.Single(x => x.GetProperty("isPrimary").GetBoolean()).GetProperty("id").GetGuid());
+        await RefusedAsync(await client.GetAsync($"{files}/{second}", Token), HttpStatusCode.NotFound);
+        await RefusedAsync(await client.GetAsync($"{GoodsRoute}/{Guid.NewGuid()}/files", Token), HttpStatusCode.NotFound);
+
+        // Another company of the same deployment sees neither the item nor its files.
+        var other = await SeedAsync();
+        using var stranger = await SignInAsync(other);
+        await RefusedAsync(await stranger.GetAsync($"{files}/{first}", Token), HttpStatusCode.NotFound);
+    }
+
+    private static byte[] Picture()
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(4, 4);
+        bitmap.Erase(SkiaSharp.SKColors.Teal);
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+        return data.ToArray();
+    }
+
+    [Fact]
+    public async Task ABarcodeBelongsToOneItem_AndIsKeptByASenderThatSaysNothingAboutBarcodes()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        static JsonObject Stock(params (string Code, bool IsDefault)[] codes) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            barcodes = codes.Select(x => new { code = x.Code, isDefault = x.IsDefault, isActive = true }),
+        })!.AsObject();
+
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        item["stock"] = Stock(("626 1", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("a-1", false));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("B-2", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(("A-1", true), ("B-2", false));
+        var list = await CreateAsync(client, item);
+        Assert.Equal(2, One(list, id).GetProperty("stock").GetProperty("barcodes").GetArrayLength());
+
+        var other = Item(data, "کفش", Guid.NewGuid());
+        other["stock"] = Stock(("a-1", true));
+        await RefusedAsync(await PostAsync(client, GoodsRoute, other), HttpStatusCode.Conflict, "inventory_goods_barcode_taken");
+
+        var update = Item(data, "کیف چرم", rowVersion: One(list, id).GetProperty("rowVersion").GetString());
+        var stock = Stock();
+        stock.Remove("barcodes");
+        update["stock"] = stock;
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", update));
+        Assert.Equal(2, One(list, id).GetProperty("stock").GetProperty("barcodes").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ABarcodePatternIsCheckedAndKept_AndAnItemTakesOnlyAnActiveOne()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        const string route = "/api/v1/inventory/goods-lookups";
+        var periodId = Item(data, "کیف")["periodId"]!.DeepClone();
+        var id = Guid.NewGuid();
+        JsonObject Pattern(Guid entry, string title, string code, params (int From, int To)[] values) => new()
+        {
+            ["periodId"] = periodId.DeepClone(),
+            ["id"] = entry,
+            ["kind"] = "barcode-pattern",
+            ["title"] = title,
+            ["pattern"] = JsonSerializer.SerializeToNode(new
+            {
+                code,
+                once = false,
+                parts = new[] { new { length = 12, kind = "spec", spec = "کد کالا" } },
+                values = values.Select(x => new { type = "توضیحات", from = x.From, to = x.To }),
+            }),
+        };
+
+        await RefusedAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (1, 13))), HttpStatusCode.BadRequest);
+        await RefusedAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (1, 4), (4, 6))), HttpStatusCode.BadRequest);
+        var list = await ReadAsync(await PostAsync(client, route, Pattern(id, "اول", "001", (5, 6), (1, 4))));
+        var stored = list.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal("001", stored.GetProperty("pattern").GetProperty("code").GetString());
+        await RefusedAsync(await PostAsync(client, route, Pattern(Guid.NewGuid(), "دوم", "001")),
+            HttpStatusCode.Conflict, "inventory_goods_lookup_taken");
+
+        var goodsId = Guid.NewGuid();
+        var item = Item(data, "کیف", goodsId);
+        item["stock"] = JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            patterns = new[] { Guid.NewGuid() },
+        });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        var offId = Guid.NewGuid();
+        var added = await ReadAsync(await PostAsync(client, route, Pattern(offId, "خاموش", "002")));
+        var off = Pattern(offId, "خاموش", "002");
+        off["isActive"] = false;
+        off["rowVersion"] = added.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == offId).GetProperty("rowVersion").GetString();
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{route}/{offId}", off));
+        item["stock"]!["patterns"] = new JsonArray(offId.ToString());
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"]!["patterns"] = new JsonArray(id.ToString());
+        var goods = await CreateAsync(client, item);
+        Assert.Equal(id, One(goods, goodsId).GetProperty("stock").GetProperty("patterns")[0].GetGuid());
+    }
+
+    [Fact]
+    public async Task SubstitutesAndNotesAreCheckedAndKept()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var first = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", first));
+        var second = Guid.NewGuid();
+        var item = Item(data, "کوله", second);
+        JsonNode Stock(Guid substitute, decimal ratio, decimal? minimum = null) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            substitutes = new[] { new { goodsId = substitute, priority = 1, ratio, reverse = true } },
+            reorders = minimum is null ? [] : new[] { new { centerId = Guid.NewGuid(), minimum, maximum = 5m } },
+            notes = new[] { new { title = "بسته‌بندی", text = "خشک نگه دارید", pinned = true } },
+        })!;
+
+        item["stock"] = Stock(second, 1);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"] = Stock(first, 0);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(first, 1, minimum: 9);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(first, 1, minimum: 1);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        item["stock"] = Stock(first, 2);
+        var list = await CreateAsync(client, item);
+        var stock = One(list, second).GetProperty("stock");
+        Assert.Equal(first, stock.GetProperty("substitutes")[0].GetProperty("goodsId").GetGuid());
+        Assert.Equal("بسته‌بندی", stock.GetProperty("notes")[0].GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task AFormulaNeverMakesAnItemFromItself()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        static JsonNode Stock(Guid component) => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            formulas = new[] { new { code = "1", title = "اصلی", @base = 1, items = new[] { new { goodsId = component, quantity = 2 } } } },
+        })!;
+        var part = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "پارچه", part));
+        var made = Guid.NewGuid();
+        var item = Item(data, "کیف", made);
+        item["stock"] = Stock(made);
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_formula_cycle");
+        item["stock"] = Stock(part);
+        var list = await CreateAsync(client, item);
+        Assert.Equal(part, One(list, made).GetProperty("stock").GetProperty("formulas")[0].GetProperty("items")[0].GetProperty("goodsId").GetGuid());
+
+        var update = Item(data, "پارچه", rowVersion: One(list, part).GetProperty("rowVersion").GetString());
+        update["stock"] = Stock(made);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{part}", update),
+            HttpStatusCode.Conflict, "inventory_goods_formula_cycle");
+    }
+
+    [Fact]
+    public async Task StockDetailsAreKept_AndTheirUnitAndWarehouseAreThenInUse()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var box = await AddUnitAsync(client, data.Setup, "جعبه");
+        const string warehouses = "/api/v1/inventory/warehouses";
+        await ReadAsync(await PostAsync(client, warehouses, new { periodId = data.Setup.PeriodId, name = "انبار مرکزی" }));
+        var warehouse = (await GoodsAsync(client)).GetProperty("warehouses")[0].GetProperty("id").GetGuid();
+        var factor = (await ReadAsync(await PostAsync(client, LookupRoute, new
+        {
+            periodId = data.Setup.PeriodId, id = Guid.NewGuid(), rowVersion = "", kind = "control-factor", title = "سری ساخت", isActive = true,
+        }))).GetProperty("items").EnumerateArray().Single(x => x.GetProperty("kind").GetString() == "control-factor")
+            .GetProperty("id").GetGuid();
+
+        JsonObject Stock(object units, object? policy = null) => JsonSerializer.SerializeToNode(new
+        {
+            units,
+            warehouses = new[] { new { warehouseId = warehouse, status = 0 } },
+            factors = new[] { new { factorId = factor, priority = 1, affectsPrice = true, inStocktaking = false, optionalInDraft = false } },
+            policy,
+        })!.AsObject();
+        object Unit(Guid unit, decimal ratio) => new { unitId = unit, factor = ratio, weight = 1.5m, isDefault = true };
+
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        // The main unit is not its own further unit, and a ratio is more than zero.
+        item["stock"] = Stock(new[] { Unit(data.Unit, 12) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(new[] { Unit(box, 0) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.BadRequest);
+        item["stock"] = Stock(new[] { Unit(Guid.NewGuid(), 12) });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+
+        item["stock"] = Stock(new[] { Unit(box, 12) },
+            new { negative = 1, belowMinimum = 1, aboveMaximum = 1, expired = 2, level = 1, checkBackdated = true });
+        var list = await CreateAsync(client, item);
+        var stored = One(list, id).GetProperty("stock");
+        Assert.Equal(12, stored.GetProperty("units")[0].GetProperty("factor").GetDecimal());
+        Assert.Equal(warehouse, stored.GetProperty("warehouses")[0].GetProperty("warehouseId").GetGuid());
+        Assert.Equal(1, stored.GetProperty("policy").GetProperty("negative").GetInt32());
+
+        // A save that says nothing about stock keeps it.
+        list = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}",
+            Item(data, "کیف نو", rowVersion: RowVersion(list, id))));
+        Assert.Equal(1, One(list, id).GetProperty("stock").GetProperty("units").GetArrayLength());
+
+        var history = (await ReadAsync(await client.GetAsync($"{GoodsRoute}/{id}/history", Token))).ToString();
+        Assert.Contains("واحدهای فرعی", history);
+
+        var units = await ReadAsync(await client.GetAsync("/api/v1/inventory/units", Token));
+        await RefusedAsync(await PostAsync(client, $"/api/v1/inventory/units/{box}/delete",
+            new { periodId = data.Setup.PeriodId, rowVersion = VersionOf(units, box) }),
+            HttpStatusCode.Conflict, "inventory_unit_in_use");
+        var warehouseList = await ReadAsync(await client.GetAsync(warehouses, Token));
+        await RefusedAsync(await PostAsync(client, $"{warehouses}/{warehouse}/delete",
+            new { periodId = data.Setup.PeriodId, rowVersion = VersionOf(warehouseList, warehouse) }),
+            HttpStatusCode.Conflict, "storage_warehouse_in_use");
+    }
+
+    private static string VersionOf(JsonElement list, Guid id) => list.GetProperty("items").EnumerateArray()
+        .Single(x => x.GetProperty("id").GetGuid() == id).GetProperty("rowVersion").GetString()!;
+
+    [Fact]
     public async Task GoodsAreNumberedInTheirGroup_AndTheGroupAndUnitAreThenInUse()
     {
         var (data, client) = await BaseAsync();
@@ -548,6 +839,54 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
 
         using var back = await SignInAsync(data.Setup);
         Assert.Equal("کیف", One(await GoodsAsync(back), id).GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task ABarcodeHeldInAnotherFiscalPeriod_IsNotGivenToASecondItem()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", id));
+        var laterId = await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == data.Setup.PeriodId, Token);
+            var added = new FiscalPeriod
+            {
+                TenantId = period.TenantId,
+                CompanyId = data.Setup.Company.Id,
+                Title = "دورهٔ بعد",
+                StartDate = period.EndDate.AddDays(1),
+                EndDate = period.EndDate.AddDays(365),
+            };
+            db.FiscalPeriods.Add(added);
+            await db.SaveChangesAsync(Token);
+            return added.Id;
+        });
+        var second = data with { Setup = data.Setup with { PeriodId = laterId } };
+        using var next = await SignInAsync(second.Setup);
+        await SaveSettingsAsync(next, second.Setup);
+        // A write, not a read, makes the later period's own copy of the goods.
+        await CreateAsync(next, Item(second, "دستکش", Guid.NewGuid()));
+
+        // Given to the earlier period's item after the later period took its copy.
+        static JsonObject Stock() => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            barcodes = new[] { new { code = "X-1", isDefault = true, isActive = true } },
+        })!.AsObject();
+        using var back = await SignInAsync(data.Setup);
+        var update = Item(data, "کیف", rowVersion: RowVersion(await GoodsAsync(back), id));
+        update["stock"] = Stock();
+        await ReadAsync(await TradeHttp.SendAsync(back, HttpMethod.Put, $"{GoodsRoute}/{id}", update));
+
+        using var later = await SignInAsync(second.Setup);
+        var other = Item(second, "کفش", Guid.NewGuid());
+        other["stock"] = Stock();
+        await RefusedAsync(await PostAsync(later, GoodsRoute, other), HttpStatusCode.Conflict, "inventory_goods_barcode_taken");
     }
 
     [Fact]

@@ -268,7 +268,7 @@
 .sc .rc-pop { top: calc(100% + 4px); inset-inline: 0; }
 .sc .rc-list { max-height: 260px; overflow: auto; }
 .sc .rc-list .mi[data-active] { background: #e8f4f5; }
-.sc .rc-foot { display: flex; gap: 6px; border-top: 1px solid var(--sc-line); margin-top: 5px; padding-top: 6px; }
+.sc .rc-foot { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--sc-line); margin-top: 5px; padding-top: 6px; }
 .sc .open-pop { top: calc(100% - 4px); inset-inline-start: 12px; width: min(500px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; }
 .sc .open-list { max-height: 320px; overflow: auto; }
 .sc .mi.open-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 80px; border-radius: 0; border-bottom: 1px solid var(--sc-soft); }
@@ -392,6 +392,7 @@
 /* Combinations of a goods item: a table that becomes one card per row on a narrow screen. */
 .sc .variants { width: 100%; border-collapse: collapse; }
 .sc .variants th, .sc .variants td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+.sc .variants td:has(.rc) { min-width: 180px; }
 @media (max-width: 720px) {
   .sc .variants thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .sc .variants, .sc .variants tbody, .sc .variants caption { display: block; }
@@ -401,5 +402,40 @@
 }
 @media (max-width: 720px) {
   /* A combobox gets the whole width under its label, so its value stays readable. */
-  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 }
+
+/* Right-click menu of a row: placed at the pointer. */
+.sc .pop.ctx-menu { position: fixed; z-index: 60; width: 232px; max-height: calc(100vh - 12px); overflow-y: auto; }
+.sc .ctx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--sc-line); }
+.sc .ctx-head b { min-width: 0; overflow-wrap: anywhere; }
+
+/* The goods tree becomes cards on a narrow screen, so nothing is scrolled sideways. */
+@media (max-width: 720px) {
+  .sc .att-tree.att-stack { min-width: 0; }
+  .sc .att-tree.att-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sc .att-tree.att-stack, .sc .att-tree.att-stack tbody { display: block; }
+  .sc .att-tree.att-stack tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; border-bottom: 1px solid var(--sc-line); padding: 4px 0; }
+  .sc .att-tree.att-stack td { display: block; border: 0; padding: 2px 10px; }
+  .sc .att-tree.att-stack td:first-child { flex-basis: 100%; }
+}
+.branch-info { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; }
+.branch-info dt { font-weight: 700; }
+.sc .att-tree.att-stack td:last-child { white-space: nowrap; }
+.sc .att-tree.att-stack .att-indent { white-space: nowrap; }
+
+/* Pictures of a goods item. */
+.sc .photo-frame { container-type: size; position: relative; display: grid; place-items: center; height: 320px; border: 1px solid var(--sc-line); border-radius: 12px; background: var(--sc-soft); overflow: hidden; }
+.sc .photo-frame img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sc .photo-frame .tag { position: absolute; top: 8px; inset-inline-start: 8px; }
+.sc .photo-frame img.turn-1, .sc .photo-frame img.turn-3 { max-width: 100cqh; max-height: 100cqw; }
+.sc .photo-frame img.turn-1 { transform: rotate(90deg); }
+.sc .photo-frame img.turn-2 { transform: rotate(180deg); }
+.sc .photo-frame img.turn-3 { transform: rotate(270deg); }
+.sc .photo-frame img.mirror { scale: -1 1; }
+.sc label.btn:focus-within { outline: 2px solid var(--sc-ink); outline-offset: 2px; }
+.sc .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.sc .thumbs button { width: 64px; height: 64px; padding: 2px; border: 2px solid var(--sc-line); border-radius: 10px; background: #fff; }
+.sc .thumbs button[aria-pressed="true"] { border-color: var(--sc-ink); }
+.sc .thumbs img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+.photo-big { display: block; max-width: 100%; max-height: 70vh; margin-inline: auto; }

@@ -31,6 +31,7 @@ import {
   measures,
   reserveLevels,
   saveGoods,
+  stockProblem,
   valuations,
   type Goods,
   type GoodsData,
@@ -39,9 +40,15 @@ import {
   type GroupData,
   type Lookup,
   type LookupKind,
+  type Stock,
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
+import { BarcodePatterns } from './patterns';
+import { Notes, Reorders, Substitutes } from './supply';
+import { Formulas } from './bom';
 import { LinkCombo, type ComboItem } from './LinkCombo';
+import { Barcodes, ControlFactors, GoodsWarehouses, linkFactors, newFactor, PolicySection, SubUnits } from './stock';
+import { GoodsAttachments, GoodsImages } from './files';
 import { VariantsSection } from './variants';
 import '../storage/storage.css';
 
@@ -57,14 +64,14 @@ export type GoodsFormProps = {
 };
 
 type After = 'stay' | 'new' | 'close';
-type TabId = 'main' | 'tax' | 'audit';
-type SubTab = 'tech' | 'desc';
+type TabId = 'main' | 'stock' | 'tax' | 'photos' | 'files' | 'audit';
+type SubTab = 'tech' | 'units' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
   | { kind: 'first'; after: After; title: string }
   | { kind: 'group'; parentId: string | null; id: string | null }
-  | { kind: 'lookup'; of: LookupKind; id: string | null };
+  | { kind: 'lookup'; of: Exclude<LookupKind, 'barcode-pattern'>; id: string | null };
 
 export const blankGoods = (groupId = ''): GoodsDraft => ({
   groupId, serial: '', title: '', latinTitle: '', externalCode: '', technicalNumber: '', kind: 'goods', unitId: '', natureId: '',
@@ -72,6 +79,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
   height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
+  stock: { units: [], warehouses: [], factors: [], policy: null, barcodes: [], patterns: [], substitutes: [], reorders: [], notes: [], formulas: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -171,7 +179,11 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           if (!replace || !source) return;
           if (goodsId || recordRef.current?.id === source.id) adopt(source);
           // A copy is a new item: what must be unique is typed again.
-          else setDraft({ ...draftOf(source), serial: '', title: '', latinTitle: '', externalCode: '' });
+          else {
+            // Barcodes belong to one item, so a copy starts without them.
+            const copy = draftOf(source);
+            setDraft({ ...copy, serial: '', title: '', latinTitle: '', externalCode: '', stock: { ...copy.stock, barcodes: [] } });
+          }
         },
         (error: unknown) => {
           if (!signal?.aborted && !failed(error)) setLoadError(goodsErrors(error, false)[0] ?? 'خطا در دریافت اطلاعات.');
@@ -238,6 +250,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
     setDraft((current) => consistent({ ...current, ...patch }));
   };
 
+  const changeStock = (patch: Partial<Stock>) => change({ stock: { ...draft.stock, ...patch } });
+
   const chain = draft.groupId ? groupChain(groups.groups, draft.groupId) : [];
   const group = chain[chain.length - 1];
   const hasChildren = !!group && groups.groups.some((entry) => entry.parentId === group.id);
@@ -280,6 +294,22 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           setErrors([`این موارد را کامل کنید: ${missing.join('، ')}.`]);
           return;
         }
+      }
+      const problem = changed ? stockProblem(draft.stock) : null;
+      if (problem) {
+        // Open the section that holds the offending rows: the list that alone raises the same message.
+        const lists = Object.entries(draft.stock).filter(([, rows]) => Array.isArray(rows));
+        const none = Object.fromEntries(lists.map(([key]) => [key, []]));
+        const [at = ''] = lists.find(([key, rows]) => stockProblem({ ...draft.stock, ...none, [key]: rows }) === problem) ?? [];
+        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes', substitutes: 'subs', notes: 'notes' };
+        const place = places[at];
+        if (at === 'warehouses' || at === 'reorders') setTab('stock');
+        else if (place) {
+          setTab('main');
+          setSub(place);
+        }
+        setErrors([problem]);
+        return;
       }
       if (status.value !== 'active' && !status.reason.trim()) {
         setTab('main');
@@ -384,7 +414,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   const canSave = allowsWrites && !busy && (writable || (stored !== null && canDeactivate));
 
   const lookupItems = (of: LookupKind) => lookups.filter((item) => item.kind === of);
-  const lookupCombo = (of: LookupKind, key: 'natureId' | 'taxGroupId' | 'valueClassId' | 'makerId', required = false) => (
+  const lookupCombo = (of: Exclude<LookupKind, 'barcode-pattern'>, key: 'natureId' | 'taxGroupId' | 'valueClassId' | 'makerId', required = false) => (
     <LinkCombo
       label={lookupNames[of]}
       items={lookupItems(of)}
@@ -515,13 +545,13 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       </section>
       <section className="panel" aria-label="ویژگی‌ها و ترکیب‌ها">
         <VariantsSection attributes={data.attributes} value={draft.variants}
-          onChange={(variants) => change({ variants })} readOnly={readOnly} code={code}
+          onChange={(variants) => change({ variants, stock: { ...draft.stock, factors: linkFactors(draft.stock.factors, draft.variants, variants) } })} readOnly={readOnly} code={code}
           separator={groups.separator} units={data.units} unitId={draft.unitId}
           onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
-        <div className="fgrid">
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'bom', label: 'اجزای کالا' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
               {measures.map(([key, label]) =>
@@ -533,7 +563,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               {input('technicalSpec', 'مشخصه فنی', 500)}
               {field('سازنده', lookupCombo('maker', 'makerId'))}
             </>
-          ) : (
+          ) : sub !== 'desc' ? null : (
             <>
               {input('otherSpec', 'سایر مشخصات', 500)}
               {input('extra1', 'اختیاری ۱', 200)}
@@ -543,6 +573,45 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             </>
           )}
         </div>
+        {sub === 'barcodes' ? (
+          <div className="flex flex-col gap-4 p-3">
+            <BarcodePatterns value={draft.stock.patterns} onChange={(patterns) => changeStock({ patterns })} readOnly={readOnly}
+              patterns={lookupItems('barcode-pattern')} attributes={data.attributes} periodId={periodId} canCreate={canCreate} canEdit={canEdit}
+              onStored={(next) => setLoaded({ ...loaded, lookups: next })} onReload={() => refresh(false)} onUnauthenticated={onUnauthenticated} />
+            <Barcodes rows={draft.stock.barcodes} onChange={(barcodes) => changeStock({ barcodes })} readOnly={readOnly} units={data.units}
+              mainUnitId={draft.unitId} subUnits={draft.stock.units} attributes={data.attributes} variants={draft.variants} />
+          </div>
+        ) : null}
+        {sub === 'subs' ? (
+          <div className="p-3">
+            <Substitutes rows={draft.stock.substitutes} onChange={(substitutes) => changeStock({ substitutes })} readOnly={readOnly} items={data.items}
+              goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'bom' ? (
+          <div className="p-3">
+            <Formulas rows={draft.stock.formulas} onChange={(formulas) => changeStock({ formulas })} readOnly={readOnly} items={data.items}
+              units={data.units} goodsId={stored} onOpen={(id) => openInNewTab(id ? `${goodsRoute}/${id}` : `${goodsRoute}/new`)} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'notes' ? (
+          <div className="p-3">
+            <Notes rows={draft.stock.notes} onChange={(notes) => changeStock({ notes })} readOnly={readOnly} />
+          </div>
+        ) : null}
+        {sub === 'units' ? (
+          <div className="p-3">
+            <SubUnits rows={draft.stock.units} onChange={(units) => changeStock({ units })} readOnly={readOnly} units={data.units} mainUnitId={draft.unitId}
+              onNewUnit={() => openInNewTab('/inventory/units/new')} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
+        {sub === 'factors' ? (
+          <div className="p-3">
+            <ControlFactors rows={draft.stock.factors} onChange={(factors) => changeStock({ factors })} readOnly={readOnly}
+              items={[...lookupItems('control-factor'), ...data.attributes.filter((option) => draft.variants.attributes.some((entry) => entry.attributeId === option.id))]}
+              onNew={canCreate ? () => setDialog({ kind: 'lookup', of: 'control-factor', id: null }) : undefined} onReload={() => refresh(false)} />
+          </div>
+        ) : null}
       </section>
     </div>
   );
@@ -603,13 +672,36 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         <TabList<TabId>
           idBase={ids}
           label="بخش‌های کالا"
-          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
+          items={[{ id: 'main', label: 'اطلاعات اصلی' }, { id: 'stock', label: 'انبار' }, { id: 'tax', label: 'اطلاعات مالیاتی' }, { id: 'photos', label: 'تصاویر' }, { id: 'files', label: 'پیوست‌ها' }, ...(stored ? [{ id: 'audit' as const, label: 'سوابق تغییرات' }] : [])]}
           value={tab}
           onSelect={setTab}
         />
         <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} className="px-[22px] py-[18px]">
           {tab === 'audit' ? (
             <AuditTab history={history} />
+          ) : tab === 'stock' ? (
+            <div className="flex flex-col gap-3">
+              <GoodsWarehouses rows={draft.stock.warehouses} onChange={(warehouses) => changeStock({ warehouses })} readOnly={readOnly}
+                warehouses={data.warehouses} onOpen={(id) => openInNewTab(id ? `/inventory/warehouses/${id}` : '/inventory/warehouses/new')} onReload={() => refresh(false)} />
+              {/* A row entered before the item stopped holding stock stays reachable, so it can be removed. */}
+              {(draft.kind === 'service' || draft.isNonStock) && draft.stock.reorders.length === 0 ? null : (
+                <Reorders rows={draft.stock.reorders} onChange={(reorders) => changeStock({ reorders })} readOnly={readOnly} centers={data.centers}
+                  onReload={() => refresh(false)} />
+              )}
+              {draft.kind === 'service' || draft.isNonStock ? null : (
+                <PolicySection policy={draft.stock.policy} onChange={(policy) => changeStock({ policy })} readOnly={readOnly}
+                  expiry={draft.hasExpiryDate} hasCombinations={draft.variants.attributes.some((entry) => entry.values.length > 0)} />
+              )}
+            </div>
+          ) : tab === 'photos' || tab === 'files' ? (
+            !stored ? (
+              <div className="empty">برای افزودن تصویر و پیوست، ابتدا کالا را ذخیره کنید.</div>
+            ) : tab === 'photos' ? (
+              <GoodsImages goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated}
+                attributes={data.attributes} variants={record?.variants ?? draft.variants} />
+            ) : (
+              <GoodsAttachments goodsId={stored} periodId={periodId} canEdit={allowsWrites && canEdit} onUnauthenticated={onUnauthenticated} />
+            )
           ) : tab === 'tax' ? (
             <div className="fgrid">
               {field('شناسه مالیاتی', (
@@ -651,8 +743,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           onClose={() => setDialog(null)}
           onSaved={(next, id) => {
             setLoaded({ ...loaded, lookups: next });
-            const key = ({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of];
-            if (dialog.id === null) change({ [key]: id });
+            if (dialog.id === null) {
+              if (dialog.of === 'control-factor') changeStock({ factors: [...draft.stock.factors, newFactor(draft.stock.factors, id)] });
+              else change({ [({ nature: 'natureId', 'tax-group': 'taxGroupId', 'value-class': 'valueClassId', maker: 'makerId' } as const)[dialog.of]]: id });
+            }
             setDialog(null);
           }}
         />

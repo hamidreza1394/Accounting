@@ -14,7 +14,7 @@ public static partial class StorageCenterEndpoints
 	private const string GoodsLookupEntity = "InventoryGoodsLookup";
 	private const int MaxGoodsLookups = 2000;
 
-	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker"];
+	private static readonly string[] LookupKindNames = ["nature", "tax-group", "value-class", "maker", "control-factor", "barcode-pattern"];
 
 	private static readonly IReadOnlyDictionary<InventoryGoodsLookupKind, string[]> DefaultLookups =
 		new Dictionary<InventoryGoodsLookupKind, string[]>
@@ -95,7 +95,8 @@ public static partial class StorageCenterEndpoints
 		return new GoodsLookupListResponse(rows
 			.OrderBy(x => x.Kind).ThenBy(x => x.CreatedAtUtc).ThenBy(x => x.Title, StringComparer.Ordinal)
 			.Select(x => new GoodsLookupRow(
-				x.Id, LookupKindNames[(int)x.Kind], x.Title, x.IsActive, Convert.ToBase64String(x.RowVersion)))
+				x.Id, LookupKindNames[(int)x.Kind], x.Title, x.IsActive, Convert.ToBase64String(x.RowVersion),
+				InventoryBarcodePattern.Parse(x.Definition)))
 			.ToList());
 	}
 
@@ -161,6 +162,29 @@ public static partial class StorageCenterEndpoints
 			: null;
 	}
 
+	/// <summary>A barcode pattern entry needs a valid pattern whose code no other pattern has; others carry none.</summary>
+	private static async Task<IResult?> CheckPatternAsync(
+		Data.DatabaseContext database, Scope scope, Guid id, InventoryBarcodePattern? pattern,
+		CancellationToken cancellationToken)
+	{
+		if (pattern is null)
+		{
+			return GoodsInvalid("اجزای الگوی بارکد ارسال نشده است.");
+		}
+
+		if (pattern.Invalid() is { } error)
+		{
+			return GoodsInvalid(error);
+		}
+
+		var others = await GoodsLookups(database, scope)
+			.Where(x => x.Kind == InventoryGoodsLookupKind.BarcodePattern && x.Id != id)
+			.Select(x => x.Definition).ToListAsync(cancellationToken);
+		return others.Any(x => string.Equals(InventoryBarcodePattern.Parse(x)?.Code?.Trim(), pattern.Code.Trim(), StringComparison.OrdinalIgnoreCase))
+			? GoodsRule("inventory_goods_lookup_taken", "این کد الگو تکراری است.")
+			: null;
+	}
+
 	private static async Task<IResult> CreateGoodsLookupAsync(
 		HttpContext httpContext, [FromServices] Data.DatabaseContext database, [FromServices] TimeProvider timeProvider,
 		CancellationToken cancellationToken)
@@ -201,8 +225,15 @@ public static partial class StorageCenterEndpoints
 				return refusal;
 			}
 
+			var isPattern = (InventoryGoodsLookupKind)kind == InventoryGoodsLookupKind.BarcodePattern;
+			if (isPattern && await CheckPatternAsync(database, scope, id, request.Pattern, cancellationToken) is { } unfit)
+			{
+				return unfit;
+			}
+
 			var entry = new InventoryGoodsLookup
 			{
+				Definition = isPattern ? request.Pattern!.Serialize() : string.Empty,
 				TenantId = scope.TenantId,
 				CompanyId = scope.CompanyId,
 				Kind = (InventoryGoodsLookupKind)kind,
@@ -261,10 +292,23 @@ public static partial class StorageCenterEndpoints
 				return refusal;
 			}
 
+			var definition = entry.Definition;
+			if (entry.Kind == InventoryGoodsLookupKind.BarcodePattern && request.Pattern is not null)
+			{
+				if (await CheckPatternAsync(database, scope, entry.Id, request.Pattern, cancellationToken) is { } unfit)
+				{
+					return unfit;
+				}
+
+				definition = request.Pattern.Serialize();
+			}
+
 			var isActive = request.IsActive ?? entry.IsActive;
 			AddHistory(database, httpContext, scope, GoodsLookupEntity, lookupId, "GoodsLookupUpdated", now,
 				[new FieldChange("عنوان", entry.Title, title),
-					new FieldChange("وضعیت", entry.IsActive ? "فعال" : "غیرفعال", isActive ? "فعال" : "غیرفعال")]);
+					new FieldChange("وضعیت", entry.IsActive ? "فعال" : "غیرفعال", isActive ? "فعال" : "غیرفعال"),
+					new FieldChange("اجزای الگو", entry.Definition, definition)]);
+			entry.Definition = definition;
 			entry.Title = title;
 			entry.NormalizedTitle = StorageCenterRules.NameKey(title);
 			entry.IsActive = isActive;
@@ -276,8 +320,10 @@ public static partial class StorageCenterEndpoints
 }
 
 public sealed record SaveGoodsLookupRequest(
-	Guid PeriodId, Guid? Id, string? RowVersion, string? Kind, string? Title, bool? IsActive);
+	Guid PeriodId, Guid? Id, string? RowVersion, string? Kind, string? Title, bool? IsActive,
+	InventoryBarcodePattern? Pattern = null);
 
-public sealed record GoodsLookupRow(Guid Id, string Kind, string Title, bool IsActive, string RowVersion);
+public sealed record GoodsLookupRow(
+	Guid Id, string Kind, string Title, bool IsActive, string RowVersion, InventoryBarcodePattern? Pattern);
 
 public sealed record GoodsLookupListResponse(IReadOnlyList<GoodsLookupRow> Items);

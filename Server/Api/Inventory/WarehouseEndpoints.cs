@@ -964,7 +964,9 @@ public static partial class StorageCenterEndpoints
 			blockers.Add("موجودی یا سند");
 		}
 
-		if (current.Items.Count > 0)
+		if (current.Items.Count > 0 || await database.InventoryGoodsItems.AnyAsync(
+			x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && !x.IsRemoved
+				&& x.Stock.Contains(warehouseId.ToString()), cancellationToken))
 		{
 			blockers.Add("کالا");
 		}

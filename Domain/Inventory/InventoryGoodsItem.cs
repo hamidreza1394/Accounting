@@ -60,6 +60,9 @@ public sealed class InventoryGoodsItem : Seedwork.Entity
 	/// <summary>Attributes and combinations, as <see cref="InventoryGoodsVariants"/> writes them.</summary>
 	public string Variants { get; set; } = string.Empty;
 
+	/// <summary>Further units, warehouses, factors and policy, as <see cref="InventoryGoodsStock"/> writes them.</summary>
+	public string Stock { get; set; } = string.Empty;
+
 	public InventoryGoodsStatus Status { get; set; }
 	public string StatusReason { get; set; } = string.Empty;
 
@@ -83,6 +86,10 @@ public sealed class InventoryGoodsLookup : Seedwork.Entity
 	public InventoryGoodsLookupKind Kind { get; set; }
 	public string Title { get; set; } = string.Empty;
 	public string NormalizedTitle { get; set; } = string.Empty;
+
+	/// <summary>A barcode pattern, as <see cref="InventoryBarcodePattern"/> writes it; empty for other lists.</summary>
+	public string Definition { get; set; } = string.Empty;
+
 	public bool IsActive { get; set; }
 	public DateTime CreatedAtUtc { get; set; }
 	public Guid CreatedByUserId { get; set; }
@@ -125,4 +132,6 @@ public enum InventoryGoodsLookupKind
 	TaxGroup = 1,
 	ValueClass = 2,
 	Maker = 3,
+	ControlFactor = 4,
+	BarcodePattern = 5,
 }

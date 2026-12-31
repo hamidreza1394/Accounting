@@ -12,6 +12,8 @@ export const lookupNames: Record<LookupKind, string> = {
   'tax-group': 'زیرگروه مالیاتی',
   'value-class': 'نوع ارزش',
   maker: 'سازنده',
+  'control-factor': 'عامل کنترل موجودی',
+  'barcode-pattern': 'الگوی بارکد',
 };
 
 type Common = { periodId: string; onClose: () => void; onUnauthenticated: (error: unknown) => boolean };
@@ -194,6 +196,70 @@ export function GroupDialog({
         این لایهٔ آخر است
       </label>
       {error ? <Alert tone="error">{error}</Alert> : null}
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+/** Several subgroups of one group at once: one title per line, each saved on its own with the next free code. */
+export function BulkGroupsDialog({
+  data,
+  parentId,
+  periodId,
+  onSaved,
+  onClose,
+  onUnauthenticated,
+}: Common & { data: GroupData; parentId: string; onSaved: (data: GroupData) => void }) {
+  const level = (data.groups.find((group) => group.id === parentId)?.level ?? 0) + 1;
+  const layerName = data.layers[level - 1]?.title ?? `لایهٔ ${fa(level)}`;
+  const [text, setText] = useState('');
+  const [done, setDone] = useState(0);
+  const { busy, error, run } = useWrite(onUnauthenticated);
+  const id = useId();
+  const titles = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const first = suggestCode(data, parentId, level);
+  const canNumber = first !== '';
+  // Refused before the first write, so a long list is not left half made.
+  const tooMany = canNumber && String(Number(first) + titles.length - 1).length > first.length;
+  return (
+    <ConfirmDialog
+      open
+      title={`ساخت گروهی ${layerName}`}
+      description={`زیر «${groupPathText(data.groups, parentId)}»؛ هر عنوان در یک سطر.`}
+      confirmLabel={titles.length ? `ساخت ${fa(titles.length)} مورد` : 'ساخت'}
+      busy={busy}
+      onCancel={onClose}
+      onConfirm={() => {
+        if (titles.length === 0 || !canNumber || tooMany) return;
+        void run(async () => {
+          let current = data;
+          let saved = 0;
+          try {
+            for (const title of titles) {
+              current = await saveGroup(null, periodId, null, parentId,
+                { code: suggestCode(current, parentId, level), title, latinTitle: '', isLastLayer: level >= current.layers.length }, newUploadId());
+              saved += 1;
+              setDone((value) => value + 1);
+              onSaved(current);
+            }
+          } catch (failure) {
+            // The saved lines leave the box, so trying again does not add them twice.
+            setText(titles.slice(saved).join('\n'));
+            throw failure;
+          }
+          onClose();
+        });
+      }}
+    >
+      <div className="sc flex flex-col gap-2">
+        <label className="l" htmlFor={id}>
+          عنوان‌ها
+          <textarea id={id} className="in" rows={6} value={text} readOnly={busy} onChange={(event) => setText(event.target.value)} />
+        </label>
+        <p role="status">{done ? `${fa(done)} مورد ساخته شد.` : ''}</p>
+        {canNumber ? null : <Alert tone="error">برای این لایه کد خودکار ساخته نمی‌شود؛ زیرگروه‌ها را تک‌تک و با کد دلخواه بسازید.</Alert>}
+        {tooMany ? <Alert tone="error">کدهای باقی‌ماندهٔ این لایه برای همهٔ سطرها کافی نیست.</Alert> : null}
+        {error ? <Alert tone="error">{error}</Alert> : null}
       </div>
     </ConfirmDialog>
   );

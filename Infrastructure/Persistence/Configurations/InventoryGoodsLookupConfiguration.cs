@@ -12,6 +12,7 @@ internal sealed class InventoryGoodsLookupConfiguration : IEntityTypeConfigurati
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.Property(x => x.Title).HasMaxLength(100).IsRequired();
 		builder.Property(x => x.NormalizedTitle).HasMaxLength(100).IsRequired();
+		builder.Property(x => x.Definition).IsRequired();
 		builder.Property(x => x.RowVersion).IsRowVersion();
 		builder.HasIndex(x => new { x.CompanyId, x.Kind, x.NormalizedTitle }).IsUnique();
 		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
