@@ -3,6 +3,7 @@ using Faranou.AI;
 using Faranou.AI.ExternalApis;
 using Faranou.AI.Forms;
 using HostExecutionContext = Faranou.AI.Host.HostExecutionContext;
+using IHostContextConnector = Faranou.AI.Host.IHostContextConnector;
 using Faranou.AI.Providers;
 using Faranou.AI.Tools;
 using Xunit;
