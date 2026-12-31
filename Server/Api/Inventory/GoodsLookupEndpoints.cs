@@ -179,7 +179,7 @@ public static partial class StorageCenterEndpoints
 		var others = await GoodsLookups(database, scope)
 			.Where(x => x.Kind == InventoryGoodsLookupKind.BarcodePattern && x.Id != id)
 			.Select(x => x.Definition).ToListAsync(cancellationToken);
-		return others.Any(x => string.Equals(InventoryBarcodePattern.Parse(x)?.Code, pattern.Code, StringComparison.OrdinalIgnoreCase))
+		return others.Any(x => string.Equals(InventoryBarcodePattern.Parse(x)?.Code?.Trim(), pattern.Code.Trim(), StringComparison.OrdinalIgnoreCase))
 			? GoodsRule("inventory_goods_lookup_taken", "این کد الگو تکراری است.")
 			: null;
 	}
