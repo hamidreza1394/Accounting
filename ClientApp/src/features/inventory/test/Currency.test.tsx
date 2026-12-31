@@ -32,4 +32,16 @@ describe('goods currencies', () => {
     await user.click(screen.getByRole('button', { name: 'حذف ارز ۲ کالا' }));
     expect(last!.rows).toEqual([row('a', true)]);
   });
+
+  it('keeps the radio groups of two open editors apart', () => {
+    const editor = () => (
+      <GoodsCurrencies value={{ enabled: true, perCombination: false, rows: [row('a', true)], combinations: [] }} onChange={() => undefined}
+        readOnly={false} items={[{ id: 'a', title: 'دلار', isActive: true }]} attributes={[]}
+        variants={{ attributes: [], combinations: [] }} canSell stockless={false} onReload={() => undefined} />
+    );
+    render(<>{editor()}{editor()}</>);
+    const radios = screen.getAllByLabelText<HTMLInputElement>('پیش‌فرض ارز ۱ کالا');
+    expect(radios[0]!.name).not.toBe(radios[1]!.name);
+    expect(radios.map((radio) => radio.checked)).toEqual([true, true]);
+  });
 });

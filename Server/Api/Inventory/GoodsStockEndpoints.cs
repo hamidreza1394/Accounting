@@ -319,6 +319,34 @@ public static partial class StorageCenterEndpoints
 				? $" (ترکیب‌ها: {string.Join("|", chosen.Select(x => string.Join(",", x.Order())).Order())})"
 				: string.Empty);
 
+	/// <summary>The currency settings as the history keeps them; empty while the item never had any.</summary>
+	private static string CurrencyText(
+		InventoryGoodsCurrencies? currency, Func<Guid?, string> name, List<GoodsAttributeOption> attributes)
+	{
+		if (currency is null || (!currency.Enabled && currency.Rows.Count == 0 && currency.Combinations.Count == 0))
+		{
+			return string.Empty;
+		}
+
+		var values = attributes.SelectMany(x => x.Values).DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Title);
+		string Rows(IEnumerable<InventoryGoodsCurrency> rows) => string.Join("، ", rows.Select(x =>
+			name(x.CurrencyId)
+			+ (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
+			+ (x.Warehouse ? " (انبار)" : string.Empty) + (x.Sale ? " (فروش)" : string.Empty))
+			.Order(StringComparer.Ordinal));
+
+		var parts = new List<string>
+		{
+			(currency.Enabled ? "ارزی" : "غیرارزی") + (currency.PerCombination ? "، بر اساس ترکیب" : string.Empty),
+			Rows(currency.Rows),
+		};
+		parts.AddRange(currency.Combinations.Select(x =>
+			$"{string.Join(" / ", x.Combination.Select(id => values.GetValueOrDefault(id, "؟")).Order(StringComparer.Ordinal))}: "
+			+ (x.IsActive ? string.Empty : "غیرفعال، ") + (x.Rows is null ? "مانند کالا" : Rows(x.Rows)))
+			.Order(StringComparer.Ordinal));
+		return string.Join("؛ ", parts.Where(x => x.Length > 0));
+	}
+
 	private static string CombinationTaxText(InventoryGoodsCombinationTaxes? taxes, Dictionary<Guid, string> codes) =>
 		taxes is not { Enabled: true }
 			? string.Empty

@@ -678,6 +678,7 @@ public static partial class StorageCenterEndpoints
 			("گروه‌بندی‌ها", x => string.Join("، ", (InventoryGoodsStock.Parse(x.Stock).Groupings ?? [])
 				.Select(id => factorTitles.GetValueOrDefault(id, string.Empty)))),
 			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
+			("ارزها", x => CurrencyText(InventoryGoodsStock.Parse(x.Stock).Currency, Lookup, attributes)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))
 			// A new item records what it was given, not the switches that are simply off.

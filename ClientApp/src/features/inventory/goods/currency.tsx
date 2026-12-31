@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { faNumber } from '../model';
 import { combinations } from './variants';
 import { combinationKey, type AttributeOption, type CombinationCurrency, type Currencies, type CurrencyRow, type Option, type Variants } from './api';
@@ -52,6 +52,8 @@ type Props = {
 export function GoodsCurrencies(props: Props) {
   const { onChange, readOnly, items } = props;
   const value = props.value ?? blank;
+  // Forms in other workspace tabs stay mounted, so a radio group name has to be this editor's own.
+  const groupId = useId();
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const all = (combinations(props.attributes, props.variants).rows ?? []).map((row) => ({
@@ -74,7 +76,7 @@ export function GoodsCurrencies(props: Props) {
     onChange({ ...value, combinations: [...next.values()] });
   };
 
-  const list = (label: string, rows: readonly CurrencyRow[], write: (next: CurrencyRow[]) => void, locked: boolean) => {
+  const list = (group: string, label: string, rows: readonly CurrencyRow[], write: (next: CurrencyRow[]) => void, locked: boolean) => {
     const patch = (index: number, part: Partial<CurrencyRow>) =>
       write(withDefault(rows.map((row, at) => (at === index ? { ...row, ...part } : part.isDefault ? { ...row, isDefault: false } : row))));
     const tick = (index: number, text: string, checked: boolean, part: (next: boolean) => Partial<CurrencyRow>, blocked = false) => (
@@ -94,7 +96,7 @@ export function GoodsCurrencies(props: Props) {
             {tick(index, 'فروش', row.sale, (sale) => ({ sale }), !props.canSell)}
             {tick(index, 'فعال', row.isActive, (isActive) => ({ isActive }))}
             <label className="l">
-              <input type="radio" name={`default-${label}`} aria-label={`پیش‌فرض ارز ${faNumber(index + 1)} ${label}`} checked={row.isDefault}
+              <input type="radio" name={`${groupId}-default-${group}`} aria-label={`پیش‌فرض ارز ${faNumber(index + 1)} ${label}`} checked={row.isDefault}
                 disabled={locked || !row.isActive} onChange={() => patch(index, { isDefault: true })} />
               پیش‌فرض
             </label>
@@ -138,7 +140,7 @@ export function GoodsCurrencies(props: Props) {
             <div className="flex flex-wrap gap-3" role="radiogroup" aria-label="مبنای ارز">
               {([[false, 'بر اساس کالا'], [true, 'بر اساس ترکیب کالا و ویژگی']] as const).map(([basis, text]) => (
                 <label key={text} className="l">
-                  <input type="radio" name="currency-basis" checked={value.perCombination === basis} disabled={readOnly}
+                  <input type="radio" name={`${groupId}-basis`} checked={value.perCombination === basis} disabled={readOnly}
                     onChange={() => onChange({ ...value, perCombination: basis })} />
                   {text}
                 </label>
@@ -147,7 +149,7 @@ export function GoodsCurrencies(props: Props) {
           ) : null}
           <section className="rounded-xl border border-line p-3">
             <h3 className="mb-2 font-bold">{per ? 'ارزهای پایهٔ کالا' : 'ارزهای کالا'}</h3>
-            {list('کالا', value.rows, (rows) => onChange({ ...value, rows }), readOnly)}
+            {list('item', 'کالا', value.rows, (rows) => onChange({ ...value, rows }), readOnly)}
           </section>
           {per ? (
             <>
@@ -192,7 +194,7 @@ export function GoodsCurrencies(props: Props) {
                         کپی روی انتخاب‌شده‌ها
                       </button>
                     </div>
-                    {list(combo.title, entry.rows ?? value.rows, (rows) => writeCombos(one, (current) => ({ ...current, rows })), readOnly || entry.rows === null)}
+                    {list(combo.key, combo.title, entry.rows ?? value.rows, (rows) => writeCombos(one, (current) => ({ ...current, rows })), readOnly || entry.rows === null)}
                   </section>
                 );
               })}

@@ -629,6 +629,10 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, Guid.NewGuid())), HttpStatusCode.Conflict);
         var saved = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}", Body(true, currency)));
         Assert.Equal(currency, One(saved, id).GetProperty("stock").GetProperty("currency").GetProperty("rows")[0].GetProperty("currencyId").GetGuid());
+
+        // Changing only the currencies is still a change someone made.
+        var history = await ReadAsync(await client.GetAsync($"{GoodsRoute}/{id}/history", TestContext.Current.CancellationToken));
+        Assert.Contains("ارزها", history.GetRawText());
     }
 
     [Fact]
