@@ -87,7 +87,7 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
       })}
       <div>
         <button type="button" className="btn" disabled={readOnly}
-          onClick={() => onChange([...rows, { code: String(rows.length + 1), title: '', base: '1', note: '', items: [] }])}>+ فرمول</button>
+          onClick={() => onChange([...rows, { code: String(Math.max(0, ...rows.map((row) => Number(row.code)).filter(Number.isInteger)) + 1), title: '', base: '1', note: '', items: [] }])}>+ فرمول</button>
       </div>
       {usedIn.length > 0 ? (
         <div className="note">
