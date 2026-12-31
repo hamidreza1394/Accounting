@@ -492,7 +492,8 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodFacto
             note.UnitOfMeasureVersionId = message.UnitOfMeasureVersionId = version.Id;
             attachment.UnitOfMeasureVersionId = upload.UnitOfMeasureVersionId = version.Id;
             var group = new InventoryGoodsGroup { TenantId = tenant, CompanyId = company, FiscalPeriodId = setup.PeriodId, StableKey = Guid.NewGuid(), Code = "01", CodeKey = "01", Title = "گروه", NormalizedTitle = "گروه" };
-            database.AddRange(note, message, attachment, upload, group);
+            var item = new InventoryGoodsItem { TenantId = tenant, CompanyId = company, FiscalPeriodId = setup.PeriodId, StableKey = Guid.NewGuid(), GroupKey = group.StableKey, Serial = "1", SerialKey = "1", Title = "کالا", NormalizedTitle = "کالا" };
+            database.AddRange(note, message, attachment, upload, group, item);
             await database.SaveChangesAsync();
             // Children first, so no cascade or reference hides which trigger answered.
             return new (string Table, Guid Id)[]
@@ -506,6 +507,7 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodFacto
                 ("UnitOfMeasureUploads", upload.Id),
                 ("UnitOfMeasureVersions", version.Id),
                 ("InventoryGoodsGroups", group.Id),
+                ("InventoryGoodsItems", item.Id),
                 ("InventoryCodingSettings", settingsId),
             };
         });
@@ -818,11 +820,11 @@ public sealed class FiscalPeriodSqlServerTests : IClassFixture<FiscalPeriodFacto
                 .SingleAsync(Token);
 
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(18, await TriggersAsync());
+            Assert.Equal(19, await TriggersAsync());
             await migrator.MigrateAsync(PreviousMigration, Token);
             Assert.Equal(0, await TriggersAsync());
             await migrator.MigrateAsync(cancellationToken: Token);
-            Assert.Equal(18, await TriggersAsync());
+            Assert.Equal(19, await TriggersAsync());
         }
         finally
         {

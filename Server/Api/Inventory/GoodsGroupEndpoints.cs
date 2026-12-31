@@ -270,7 +270,7 @@ public static partial class StorageCenterEndpoints
 	/// <summary>Checks and writes the editable fields of a group; returns why it cannot be done, or null.</summary>
 	private static IResult? ApplyGoodsGroup(
 		List<InventoryGoodsGroup> rows, InventoryCodingSettings settings, InventoryGoodsGroup group,
-		SaveGoodsGroupRequest request)
+		SaveGoodsGroupRequest request, HashSet<Guid> groupsWithGoods)
 	{
 		var layers = settings.Layers.OrderBy(x => x.Ordinal).ToList();
 		if (group.Level >= layers.Count)
@@ -307,6 +307,12 @@ public static partial class StorageCenterEndpoints
 		{
 			return GoodsGroupRule("inventory_goods_group_has_children",
 				"این مورد زیرگروه دارد و کالا زیر آن تعریف نمی‌شود.");
+		}
+
+		if (!isLast && groupsWithGoods.Contains(group.StableKey))
+		{
+			return GoodsGroupRule("inventory_goods_group_has_goods",
+				"این گروه کالا دارد و باید «کالا زیر همین گروه» بماند.");
 		}
 
 		group.Code = code;
@@ -379,6 +385,12 @@ public static partial class StorageCenterEndpoints
 				{
 					return GoodsGroupRule("inventory_goods_group_inactive", $"گروه «{parent.Title}» غیرفعال است.");
 				}
+
+				if ((await GroupsWithGoodsAsync(database, scope, cancellationToken)).Contains(parent.StableKey))
+				{
+					return GoodsGroupRule("inventory_goods_group_has_goods",
+						$"گروه «{parent.Title}» کالا دارد و زیرگروه نمی‌گیرد.");
+				}
 			}
 
 			var group = new InventoryGoodsGroup
@@ -395,7 +407,7 @@ public static partial class StorageCenterEndpoints
 				UpdatedAtUtc = now,
 				UpdatedByUserId = scope.UserId,
 			};
-			if (ApplyGoodsGroup(rows, settings, group, request) is { } refusal)
+			if (ApplyGoodsGroup(rows, settings, group, request, []) is { } refusal)
 			{
 				return refusal;
 			}
@@ -445,7 +457,8 @@ public static partial class StorageCenterEndpoints
 			}
 
 			var before = (InventoryGoodsGroup)database.Entry(group).CurrentValues.ToObject();
-			if (ApplyGoodsGroup(rows, settings, group, request) is { } refusal)
+			var groupsWithGoods = await GroupsWithGoodsAsync(database, scope, cancellationToken);
+			if (ApplyGoodsGroup(rows, settings, group, request, groupsWithGoods) is { } refusal)
 			{
 				return refusal;
 			}
@@ -539,6 +552,11 @@ public static partial class StorageCenterEndpoints
 			if (rows.Any(x => !x.IsRemoved && x.ParentKey == groupId))
 			{
 				return GoodsGroupRule("inventory_goods_group_has_children", "این گروه زیرگروه دارد و حذف نمی‌شود.");
+			}
+
+			if ((await GroupsWithGoodsAsync(database, scope, cancellationToken)).Contains(groupId))
+			{
+				return GoodsGroupRule("inventory_goods_group_has_goods", "این گروه کالا دارد و حذف نمی‌شود.");
 			}
 
 			// A parent left without sub groups takes goods again, unless the user said it keeps sub groups.

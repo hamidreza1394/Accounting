@@ -70,6 +70,8 @@ public sealed class DatabaseModelTests
 				"InventoryCodingLayers",
 				"InventoryCodingSettings",
 				"InventoryGoodsGroups",
+				"InventoryGoodsItems",
+				"InventoryGoodsLookups",
 				"InventoryItemAttributes",
 				"InventoryListLayouts",
 				"InventoryPrintTemplates",

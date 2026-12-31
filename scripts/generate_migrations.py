@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261230074033"
-DELTA_MIGRATION_NAME = "AddInventoryAttributeValueDetails"
+DELTA_MIGRATION_ID = "20261230093612"
+DELTA_MIGRATION_NAME = "AddInventoryGoodsGroups"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261230093612"
-CURRENT_MIGRATION_NAME = "AddInventoryGoodsGroups"
-CURRENT_MIGRATION_CLASS = "AddInventoryGoodsGroups"
+CURRENT_MIGRATION_ID = "20261230103332"
+CURRENT_MIGRATION_NAME = "AddInventoryGoodsItems"
+CURRENT_MIGRATION_CLASS = "AddInventoryGoodsItems"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -542,6 +542,14 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         [
             "DROP TRIGGER IF EXISTS [TR_InventoryGoodsGroups_FiscalPeriodGuard];",
             "DELETE FROM [PermissionDefinitions] WHERE [Id] IN ('f47a2026-1230-4d00-8000-000000000021', 'f47a2026-1230-4d00-8000-000000000022', 'f47a2026-1230-4d00-8000-000000000023', 'f47a2026-1230-4d00-8000-000000000024', 'f47a2026-1230-4d00-8000-000000000025') AND NOT EXISTS (SELECT 1 FROM [CompanyRolePermissions] WHERE [CompanyRolePermissions].[PermissionId] = [PermissionDefinitions].[Id]);",
+        ],
+    ),
+    "20261230103332": (
+        [
+            "EXEC(N'CREATE TRIGGER [TR_InventoryGoodsItems_FiscalPeriodGuard] ON [InventoryGoodsItems] AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted AS i INNER JOIN deleted AS d ON d.[Id] = i.[Id] WHERE i.[FiscalPeriodId] <> d.[FiscalPeriodId]) THROW 51414, ''A row cannot move to another fiscal period.'', 1; DECLARE @Periods TABLE ([Id] uniqueidentifier NOT NULL PRIMARY KEY); INSERT INTO @Periods ([Id]) SELECT [FiscalPeriodId] FROM inserted UNION SELECT [FiscalPeriodId] FROM deleted; DECLARE @Id uniqueidentifier, @Resource nvarchar(255), @Result int; SET @Id = (SELECT TOP (1) [Id] FROM @Periods ORDER BY [Id]); WHILE @Id IS NOT NULL BEGIN SET @Resource = N''faranou:fiscal-period:'' + LOWER(CONVERT(nvarchar(36), @Id)); EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = ''Shared'', @LockOwner = ''Transaction'', @LockTimeout = 0; IF @Result < 0 THROW 51411, ''The fiscal period is busy.'', 1; SET @Id = (SELECT TOP (1) [Id] FROM @Periods WHERE [Id] > @Id ORDER BY [Id]); END; IF EXISTS (SELECT 1 FROM [FiscalPeriods] AS f WITH (READCOMMITTEDLOCK) INNER JOIN @Periods AS p ON p.[Id] = f.[Id] WHERE f.[Status] <> 1) THROW 51410, ''The fiscal period is not open.'', 1; END');",
+        ],
+        [
+            "DROP TRIGGER IF EXISTS [TR_InventoryGoodsItems_FiscalPeriodGuard];",
         ],
     ),
 }
