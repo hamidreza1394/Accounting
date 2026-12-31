@@ -293,7 +293,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         const lists = Object.entries(draft.stock).filter(([, rows]) => Array.isArray(rows));
         const none = Object.fromEntries(lists.map(([key]) => [key, []]));
         const [at = ''] = lists.find(([key, rows]) => stockProblem({ ...draft.stock, ...none, [key]: rows }) === problem) ?? [];
-        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes' };
+        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes', substitutes: 'subs', notes: 'notes' };
         const place = places[at];
         if (at === 'warehouses' || at === 'reorders') setTab('stock');
         else if (place) {
