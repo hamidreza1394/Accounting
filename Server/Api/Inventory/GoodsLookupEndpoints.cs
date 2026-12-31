@@ -247,7 +247,9 @@ public static partial class StorageCenterEndpoints
 			}
 
 			// A built-in entry the client read before it was stored has no version yet.
-			var untouched = string.IsNullOrEmpty(request.RowVersion) && entry.UpdatedAtUtc == entry.CreatedAtUtc;
+			// An entry a user added is never in this state, even before its first edit.
+			var untouched = string.IsNullOrEmpty(request.RowVersion) && entry.UpdatedAtUtc == entry.CreatedAtUtc &&
+				entry.Id == DefaultLookupId(entry.CompanyId, entry.Kind, entry.Title);
 			if (!untouched && (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(entry.RowVersion)))
 			{
 				return Conflict();
