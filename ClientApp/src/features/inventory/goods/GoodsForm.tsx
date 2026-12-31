@@ -10,7 +10,7 @@ import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { faCode } from '../taxid/text';
@@ -282,6 +282,12 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       const problem = changed ? stockProblem(draft.stock) : null;
       if (problem) {
+        // Open the section that holds the offending rows.
+        if (stockProblem({ ...draft.stock, units: [], factors: [] })) setTab('stock');
+        else {
+          setTab('main');
+          setSub(stockProblem({ ...draft.stock, warehouses: [], factors: [] }) ? 'units' : 'factors');
+        }
         setErrors([problem]);
         return;
       }

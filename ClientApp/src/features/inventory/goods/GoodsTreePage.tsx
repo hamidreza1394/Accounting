@@ -46,6 +46,17 @@ type Dialog =
   | { kind: 'bulk'; parentId: string }
   | { kind: 'info' | 'delete'; group: GoodsGroup };
 
+/** The entries under each key, in their order. */
+function indexBy<K, T>(list: readonly T[], key: (entry: T) => K): ReadonlyMap<K, T[]> {
+  const index = new Map<K, T[]>();
+  for (const entry of list) {
+    const found = index.get(key(entry));
+    if (found) found.push(entry);
+    else index.set(key(entry), [entry]);
+  }
+  return index;
+}
+
 /** The goods coding tree: groups are defined layer by layer and items sit under the last layer. */
 export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: GoodsTreePageProps) {
   const openInNewTab = useOpenInNewTab();
@@ -83,8 +94,10 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const periodId = groups.periodId;
   const writes = groups.allowsWrites && groups.settingsSaved;
   const needle = fold(search);
-  const childGroups = (parentId: string | null) => groups.groups.filter((group) => group.parentId === parentId);
-  const itemsOf = (groupId: string) => goods.items.filter((item) => item.groupId === groupId);
+  const byParent = indexBy(groups.groups, (group) => group.parentId);
+  const byGroup = indexBy(goods.items, (item) => item.groupId);
+  const childGroups = (parentId: string | null) => byParent.get(parentId) ?? [];
+  const itemsOf = (groupId: string) => byGroup.get(groupId) ?? [];
   const hit = (...texts: string[]) => !needle || texts.some((text) => fold(text).includes(needle));
   /** A group is shown when it, or anything under it, matches. */
   const seen = (group: GoodsGroup): boolean =>
