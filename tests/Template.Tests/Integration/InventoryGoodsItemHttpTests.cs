@@ -31,6 +31,7 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         StorageCenterEndpoints.UnitViewPermission, StorageCenterEndpoints.UnitCreatePermission,
         StorageCenterEndpoints.UnitDeletePermission, StorageCenterEndpoints.TaxIdViewPermission,
         StorageCenterEndpoints.TaxIdCreatePermission, StorageCenterEndpoints.TaxIdDeletePermission,
+        StorageCenterEndpoints.AttributeViewPermission, StorageCenterEndpoints.AttributeDeletePermission,
     ];
 
     private readonly ModuleProbeApplicationFactory factory;
@@ -204,6 +205,76 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string route, object body) =>
         TradeHttp.SendAsync(client, HttpMethod.Post, route, body);
+
+    [Fact]
+    public async Task AttributesMakeCombinations_AndAChosenValueCanNoLongerBeDeleted()
+    {
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var current = await ReadAsync(await client.GetAsync(SettingsRoute, Token));
+        var settings = JsonNode.Parse(current.GetProperty("settings").GetRawText())!;
+        settings["attributes"] = JsonNode.Parse(
+            """[{"title":"رنگ","kind":"numeric","length":2,"isTree":false,"values":[{"title":"سفید","code":"01"},{"title":"مشکی","code":"02"}]}]""");
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute, new
+        {
+            periodId = data.Setup.PeriodId,
+            rowVersion = current.GetProperty("rowVersion").GetString(),
+            settings,
+        }));
+
+        var attribute = (await GoodsAsync(client)).GetProperty("attributes")[0];
+        var attributeId = attribute.GetProperty("id").GetGuid();
+        var white = attribute.GetProperty("values")[0].GetProperty("id").GetGuid();
+        var black = attribute.GetProperty("values")[1].GetProperty("id").GetGuid();
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        item["variants"] = new JsonObject
+        {
+            ["attributes"] = new JsonArray(new JsonObject
+            {
+                ["attributeId"] = attributeId,
+                ["values"] = new JsonArray(black, white),
+            }),
+            ["combinations"] = new JsonArray(
+                new JsonObject { ["values"] = new JsonArray(black), ["status"] = (int)InventoryGoodsStatus.Inactive },
+                new JsonObject { ["values"] = new JsonArray(white), ["status"] = (int)InventoryGoodsStatus.Active }),
+        };
+        var list = await CreateAsync(client, item);
+
+        var variants = One(list, id).GetProperty("variants");
+        Assert.Equal([white, black], variants.GetProperty("attributes")[0].GetProperty("values").EnumerateArray().Select(x => x.GetGuid()));
+        Assert.Equal(black, Assert.Single(variants.GetProperty("combinations").EnumerateArray()).GetProperty("values")[0].GetGuid());
+
+        // A save that says nothing about attributes keeps them.
+        var renamed = await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{GoodsRoute}/{id}",
+            Item(data, "کیف چرمی", rowVersion: RowVersion(list, id))));
+        Assert.Equal(1, One(renamed, id).GetProperty("variants").GetProperty("attributes").GetArrayLength());
+
+        var unknown = Item(data, "ساک", Guid.NewGuid());
+        unknown["variants"] = new JsonObject
+        {
+            ["attributes"] = new JsonArray(new JsonObject { ["attributeId"] = Guid.NewGuid(), ["values"] = new JsonArray() }),
+            ["combinations"] = new JsonArray(),
+        };
+        await RefusedAsync(await PostAsync(client, GoodsRoute, unknown), HttpStatusCode.BadRequest);
+
+        const string attributeRoute = "/api/v1/inventory/attributes";
+        var values = await ReadAsync(await client.GetAsync(attributeRoute, Token));
+        var chosen = values.GetProperty("attributes")[0].GetProperty("values")[0].GetProperty("id").GetGuid();
+        await RefusedAsync(await PostAsync(client, $"{attributeRoute}/values/{chosen}/delete",
+            new { periodId = data.Setup.PeriodId, rowVersion = values.GetProperty("rowVersion").GetString() }),
+            HttpStatusCode.Conflict, "inventory_attribute_value_used");
+
+        current = await ReadAsync(await client.GetAsync(SettingsRoute, Token));
+        var without = JsonNode.Parse(current.GetProperty("settings").GetRawText())!;
+        without["attributes"]![0]!["values"]!.AsArray().RemoveAt(1);
+        await RefusedAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute, new
+        {
+            periodId = data.Setup.PeriodId,
+            rowVersion = current.GetProperty("rowVersion").GetString(),
+            settings = without,
+        }), HttpStatusCode.Conflict, "inventory_attribute_locked");
+    }
 
     [Fact]
     public async Task GoodsAreNumberedInTheirGroup_AndTheGroupAndUnitAreThenInUse()

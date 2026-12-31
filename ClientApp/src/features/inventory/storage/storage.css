@@ -389,3 +389,17 @@
 .sc .att-l8 { padding-inline-start: 176px; }
 .sc .att-l9 { padding-inline-start: 198px; }
 .sc .att-l10 { padding-inline-start: 220px; }
+/* Combinations of a goods item: a table that becomes one card per row on a narrow screen. */
+.sc .variants { width: 100%; border-collapse: collapse; }
+.sc .variants th, .sc .variants td { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--sc-line); }
+@media (max-width: 720px) {
+  .sc .variants thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sc .variants, .sc .variants tbody, .sc .variants caption { display: block; }
+  .sc .variants tr { display: block; margin-bottom: 8px; border: 1px solid var(--sc-line); border-radius: 10px; }
+  .sc .variants td { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .sc .variants td::before { content: attr(data-label); color: var(--sc-ink); font-weight: 600; }
+}
+@media (max-width: 720px) {
+  /* A combobox gets the whole width under its label, so its value stays readable. */
+  .sc .variants td:has(.rc) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

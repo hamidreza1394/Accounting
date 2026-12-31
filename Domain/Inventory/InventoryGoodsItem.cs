@@ -57,6 +57,9 @@ public sealed class InventoryGoodsItem : Seedwork.Entity
 	public string Extra2 { get; set; } = string.Empty;
 	public string Description { get; set; } = string.Empty;
 
+	/// <summary>Attributes and combinations, as <see cref="InventoryGoodsVariants"/> writes them.</summary>
+	public string Variants { get; set; } = string.Empty;
+
 	public InventoryGoodsStatus Status { get; set; }
 	public string StatusReason { get; set; } = string.Empty;
 

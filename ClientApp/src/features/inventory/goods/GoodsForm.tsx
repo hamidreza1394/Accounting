@@ -42,6 +42,7 @@ import {
 } from './api';
 import { GroupDialog, LookupDialog, lookupNames } from './dialogs';
 import { LinkCombo, type ComboItem } from './LinkCombo';
+import { VariantsSection } from './variants';
 import '../storage/storage.css';
 
 export type GoodsFormProps = {
@@ -57,7 +58,7 @@ export type GoodsFormProps = {
 
 type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'tax' | 'audit';
-type SubTab = 'tech' | 'desc';
+type SubTab = 'tech' | 'attrs' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -70,7 +71,7 @@ export const blankGoods = (groupId = ''): GoodsDraft => ({
   valuation: 'average', valueClassId: '', reserveLevel: 'warehouse', taxId: '', taxTitle: '', taxGroupId: '', canBuy: false,
   canSell: false, canMake: false, isNonStock: false, hasSerialNumbers: false, hasExpiryDate: false, reservesByFactor: false,
   holdsOnReceipt: false, holdsOnIssue: false, technicalSpec: '', makerId: '', otherSpec: '', length: '', width: '',
-  height: '', weight: '', extra1: '', extra2: '', description: '',
+  height: '', weight: '', extra1: '', extra2: '', description: '', variants: { attributes: [], combinations: [] },
 });
 const draftKeys = Object.keys(blankGoods()) as (keyof GoodsDraft)[];
 const draftOf = (item: Goods): GoodsDraft => Object.fromEntries(draftKeys.map((key) => [key, item[key]])) as GoodsDraft;
@@ -480,8 +481,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         </div>
       </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
-        <div className="fgrid">
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <div className={sub === 'attrs' ? 'hidden' : 'fgrid'}>
           {sub === 'tech' ? (
             <>
               {measures.map(([key, label]) =>
@@ -493,7 +494,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
               {input('technicalSpec', 'مشخصه فنی', 500)}
               {field('سازنده', lookupCombo('maker', 'makerId'))}
             </>
-          ) : (
+          ) : sub === 'attrs' ? null : (
             <>
               {input('otherSpec', 'سایر مشخصات', 500)}
               {input('extra1', 'اختیاری ۱', 200)}
@@ -503,6 +504,13 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             </>
           )}
         </div>
+        {sub === 'attrs' ? (
+          <div className="p-3">
+            <VariantsSection attributes={data.attributes} value={draft.variants} onChange={(variants) => change({ variants })} readOnly={readOnly}
+              code={code} separator={groups.separator} units={data.units} unitId={draft.unitId}
+              onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
+          </div>
+        ) : null}
       </section>
     </div>
   );

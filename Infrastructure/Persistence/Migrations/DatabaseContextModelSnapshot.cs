@@ -1886,6 +1886,10 @@ namespace Data.Migrations
                     b.Property<Guid?>("ValueClassId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Variants")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<decimal?>("Weight")
                         .HasColumnType("decimal(18,4)");
 
