@@ -274,7 +274,7 @@ describe('goods stock details', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'یادداشت‌ها' }));
     await userEvent.click(screen.getByRole('button', { name: '+ یادداشت' }));
     await userEvent.type(screen.getByLabelText('عنوان یادداشت ۱'), 'بسته‌بندی');
-    await userEvent.click(screen.getByLabelText('سنجاق'));
+    await userEvent.click(screen.getByLabelText('سنجاق یادداشت ۱'));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent).toMatchObject({ stock: { substitutes: [], notes: [{ title: 'بسته‌بندی', text: '', pinned: true }] } }));
