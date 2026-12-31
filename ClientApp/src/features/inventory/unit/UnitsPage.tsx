@@ -107,6 +107,7 @@ const config: RecordListConfig<ListRow> = {
   searchKeys: ['name', 'code', 'shortName', 'dimension'],
   searchPlaceholder: 'جستجو در عنوان، کد، بعد سنجش',
   print: unitsPrint,
+  layoutForm: 'units',
   quickReasons: {
     active: [],
     suspended: ['بررسی مدیریت', 'بازنگری تعریف'],

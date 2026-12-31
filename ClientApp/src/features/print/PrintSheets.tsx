@@ -4,13 +4,15 @@ import { PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import { printLines, printPages, type PrintCells, type PrintLayout, type PrintProfile } from './printModel';
 
 /** The sheets sent to the printer: they exist only while the browser's own print dialog is open. */
-export function PrintSheets({ profile, layouts, copies, cells, card, context, onDone }: {
+export function PrintSheets({ profile, layouts, copies, cells, card, context, fromList, onDone }: {
   profile: PrintProfile;
   layouts: readonly PrintLayout[];
   copies: number;
   cells: readonly PrintCells[];
   card: CardData | null;
   context: PaperContext;
+  /** The order and headings of a grouped list, while they lead. */
+  fromList?: Parameters<typeof printLines>[2];
   onDone: () => void;
 }) {
   useEffect(() => {
@@ -27,7 +29,7 @@ export function PrintSheets({ profile, layouts, copies, cells, card, context, on
     <div className="print-root">
       {Array.from({ length: copies }, (_, copy) =>
         layouts.map((layout) => {
-          const printed = printLines(cells, layout.doc);
+          const printed = printLines(cells, layout.doc, fromList);
           const all = printPages(printed.lines, layout.doc);
           return all.map((rows, i) => (
             <PrintPaper profile={profile} key={`${copy}:${layout.id}:${i}`} doc={layout.doc} context={context} lines={rows} records={printed.records} page={i + 1} pages={all.length} card={card} />

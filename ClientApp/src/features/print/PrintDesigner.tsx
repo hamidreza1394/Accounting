@@ -23,6 +23,7 @@ import {
   pictureTypes,
   PrintContextChangedError,
   pageSize,
+  listGrouping,
   printLines,
   printPages,
   printScope,
@@ -40,9 +41,13 @@ import {
   type SharedPrintStore,
 } from './printModel';
 import { PrintSheets } from './PrintSheets';
+import { printText } from './text';
 import { elementName, PrintPaper, type CardData, type PaperContext } from './PrintPaper';
 import '../inventory/storage/storage.css';
 import './print.css';
+
+/** One undo step: the document and whether the list grouping was dropped with it. */
+type Step = { doc: PrintDoc; dropped: object | null };
 
 export type PrintDesignerProps = {
   /** Which records are printed; centers when not given. */
@@ -148,8 +153,8 @@ function Designer({
   const version = useRef(shared.rowVersion);
   const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(() => store.layouts.find((l) => l.id === printScope(profile.kind).layoutId)?.id ?? store.defaultId);
-  const [past, setPast] = useState<PrintDoc[]>([]);
-  const [future, setFuture] = useState<PrintDoc[]>([]);
+  const [past, setPast] = useState<Step[]>([]);
+  const [future, setFuture] = useState<Step[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('layouts');
   const [zoom, setZoom] = useState(1);
@@ -204,6 +209,9 @@ function Designer({
   }, [shared, store, kept, profile.kind]);
   const request = useSyncExternalStore(subscribePrint, () => printScope(profile.kind));
   const handled = useRef(request);
+  // The list's grouping leads until the user chooses another one here; a new print from the list brings it back.
+  const [dropped, setDropped] = useState<typeof request | null>(null);
+  const fromList = request.ids && request.groups && dropped !== request ? { ids: request.ids, groups: request.groups } : undefined;
   useEffect(() => {
     if (handled.current === request) return;
     handled.current = request;
@@ -298,7 +306,7 @@ function Designer({
   const setLayout = (patch: Partial<PrintDoc>) =>
     setStore((s) => ({ ...s, layouts: s.layouts.map((l) => (l.id === layout.id ? { ...l, doc: { ...l.doc, ...patch } } : l)) }));
   const commit = (patch: Partial<PrintDoc>) => {
-    setPast((p) => [...p, doc].slice(-30));
+    setPast((p) => [...p, { doc, dropped }].slice(-30));
     setFuture([]);
     setMessage('');
     setLayout(patch);
@@ -367,7 +375,7 @@ function Designer({
   };
 
   const { width, height } = pageSize(doc);
-  const { lines, records } = printLines(cells, doc);
+  const { lines, records } = printLines(cells, doc, fromList);
   const sheets = printPages(lines, doc);
   const shownPage = Math.min(page, sheets.length);
 
@@ -422,7 +430,7 @@ function Designer({
       const from = drag.current;
       drag.current = null;
       if (from?.moved) {
-        setPast((p) => [...p, from.before].slice(-30));
+        setPast((p) => [...p, { doc: from.before, dropped }].slice(-30));
         setFuture([]);
       }
     },
@@ -517,8 +525,10 @@ function Designer({
           'واگرد',
           'undo',
           () => {
-            setFuture((f) => [doc, ...f]);
-            setLayout(past[past.length - 1]!);
+            const step = past[past.length - 1]!;
+            setFuture((f) => [{ doc, dropped }, ...f]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setPast((p) => p.slice(0, -1));
           },
           past.length === 0,
@@ -527,8 +537,10 @@ function Designer({
           'انجام دوباره',
           'redo',
           () => {
-            setPast((p) => [...p, doc]);
-            setLayout(future[0]!);
+            const step = future[0]!;
+            setPast((p) => [...p, { doc, dropped }]);
+            setLayout(step.doc);
+            setDropped(step.dropped as typeof request | null);
             setFuture((f) => f.slice(1));
           },
           future.length === 0,
@@ -693,7 +705,7 @@ function Designer({
                     ))}
                     <label className="l">
                       مرتب‌سازی بر اساس
-                      <select className="in" value={doc.sortBy} onChange={(event) => commit({ sortBy: event.target.value })}>
+                      <select className="in" value={doc.sortBy} disabled={fromList !== undefined} title={fromList ? printText.orderFromList : undefined} onChange={(event) => commit({ sortBy: event.target.value })}>
                         {profile.sortOptions.map(([value, label]) => (
                           <option key={value} value={value}>
                             {label}
@@ -703,7 +715,20 @@ function Designer({
                     </label>
                     <label className="l">
                       گروه‌بندی
-                      <select className="in" value={doc.groupBy} onChange={(event) => commit({ groupBy: event.target.value })}>
+                      <select
+                        className="in"
+                        value={fromList ? listGrouping : doc.groupBy}
+                        onChange={(event) => {
+                          if (event.target.value === listGrouping) {
+                            setPast((p) => [...p, { doc, dropped }].slice(-30));
+                            setFuture([]);
+                            return setDropped(null);
+                          }
+                          setDropped(request);
+                          commit({ groupBy: event.target.value });
+                        }}
+                      >
+                        {request.groups ? <option value={listGrouping}>{printText.followList}</option> : null}
                         <option value="">بدون گروه</option>
                         {profile.groupOptions.map(([value, label]) => (
                           <option key={value} value={value}>
@@ -1033,7 +1058,7 @@ function Designer({
       ) : null}
 
       {ready ? (
-        <PrintSheets profile={profile} layouts={job.layouts} copies={job.copies} cells={cells} card={card} context={context} onDone={() => setJob(null)} />
+        <PrintSheets profile={profile} layouts={job.layouts} copies={job.copies} cells={cells} card={card} context={context} fromList={fromList} onDone={() => setJob(null)} />
       ) : null}
     </div>
   );

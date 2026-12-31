@@ -6,6 +6,7 @@ import { useNavigate } from '@/lib/router';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { statusLabel, type CenterStatus } from './api';
 import { storageChanged, useStorageChanges } from './changes';
+import { fitLayout, useServerLayout, type LayoutForm } from './layoutSync';
 import { fa, statusChoices } from './formModel';
 import { Icon, type IconName } from './icons';
 import { ColumnsDrawer, FilterDrawer } from './ListDrawers';
@@ -13,19 +14,22 @@ import { PrintDialog, type PrintChoice } from '../../print/PrintDialog';
 import {
   applyFilters,
   columnDefaultOp,
+  downloadCsv,
   defaultPreferences,
   fold,
   liveConditions,
-  loadPreferences,
+  loadUserPreferences,
   operatorLabel,
   operators,
   savePreferences,
   sortRows,
+  toCsv,
   type ColumnFilter,
   type ColumnSpec,
   type Condition,
   type Preferences,
 } from './listModel';
+import { listText } from './listText';
 import { requestPrint, type PrintProfile } from '../../print/printModel';
 import { ExtraTool, Toolbar, type ToolAction, type ToolId } from './Toolbar';
 import { shortcutKeys, useShortcuts, withKeys, type ShortcutId } from './shortcuts';
@@ -64,6 +68,8 @@ export type RecordListConfig<R extends RecordRow> = {
   searchKeys: readonly string[];
   searchPlaceholder: string;
   print: PrintProfile;
+  /** Names this list on the server, where each user's column order and hidden columns are kept. */
+  layoutForm: LayoutForm;
   quickReasons: Record<CenterStatus, string[]>;
   load: (signal: AbortSignal) => Promise<RecordData<R>>;
   errors: (reason: unknown, writing: boolean) => string[];
@@ -88,6 +94,8 @@ export type RecordListProps = {
   storageKey: string;
   /** The company the list shows; the print chooser reads the shared layouts of this company. */
   companyId: string;
+  /** Keeps an unsent column change of one user of this browser away from another. */
+  userName?: string;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -114,6 +122,7 @@ export function RecordList<R extends RecordRow>({
   canDelete = false,
   storageKey,
   companyId,
+  userName = '',
   onUnauthenticated,
 }: RecordListProps & { config: RecordListConfig<R> }) {
   const { columns, views, noun } = config;
@@ -161,17 +170,32 @@ export function RecordList<R extends RecordRow>({
   const [deleting, setDeleting] = useState<R[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
-  const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences(storageKey, columnIds, config.defaultHidden));
+  const [preferences, setPreferences] = useState<Preferences>(() => loadUserPreferences(storageKey, userName, columnIds, config.defaultHidden));
   const dragged = useRef<string | null>(null);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
   useStorageChanges(reload);
   const closeDrawer = useCallback(() => setDrawer(null), []);
 
+  const saveLayout = useServerLayout(
+    config.layoutForm,
+    companyId,
+    userName,
+    `${storageKey}.unsent:${userName}`,
+    (layout) =>
+      setPreferences((current) => {
+        const next = { ...current, ...fitLayout(layout, columnIds) };
+        savePreferences(storageKey, next);
+        return next;
+      }),
+    () => setToast(listText.layoutSaveFailed),
+    onUnauthenticated,
+  );
   const remember = (patch: Partial<Preferences>) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
     savePreferences(storageKey, next);
+    if (patch.order || patch.hidden) saveLayout({ order: next.order, hidden: next.hidden });
   };
 
   useEffect(() => {
@@ -242,24 +266,27 @@ export function RecordList<R extends RecordRow>({
   // «چاپ شناسنامه» of one row opens the same dialog with that row only; the print button offers the list.
   // The scopes are a snapshot of what the list showed when the dialog opened: the dialog keeps the records
   // it loaded at that moment, so a reload that lands while it is open must not add ids its records never had.
-  const [printing, setPrinting] = useState<{ layoutId: string | null; rowId: string | null; listIds: string[]; listRecordId: string | null; checkedIds: string[] | null } | null>(null);
+  const [printing, setPrinting] = useState<{ layoutId: string | null; rowId: string | null; listIds: string[]; listRecordId: string | null; checkedIds: string[] | null; groups: Record<string, string> | undefined } | null>(null);
+  const listGroups = () => (group.length > 0 ? Object.fromEntries(shown.map((row) => [row.id, groupKey(row)])) : undefined);
   const snapshot = (layoutId: string | null, rowId: string | null) => ({
     layoutId,
     rowId,
     listIds: shown.map((row) => row.id),
+    groups: listGroups(),
     listRecordId: rowId ?? pickedRow?.id ?? null,
     checkedIds: rowId === null ? checkedRows.map((row) => row.id) : null,
   });
   const openPrint = () => setPrinting(snapshot(null, null));
   const printScopes: PrintChoice[] = [
     ...(printing?.rowId ? [{ id: 'one', label: 'همین مورد', ids: [printing.rowId], recordId: printing.rowId }] : []),
-    { id: 'all', label: 'همهٔ فهرست', ids: printing?.listIds ?? [], recordId: printing?.listRecordId ?? null },
+    { id: 'all', label: 'همهٔ فهرست', ids: printing?.listIds ?? [], recordId: printing?.listRecordId ?? null, groups: printing?.groups },
     ...(printing?.checkedIds && printing.checkedIds.length > 0
-      ? [{ id: 'checked', label: 'انتخاب‌شده‌ها', ids: printing.checkedIds, recordId: printing.checkedIds[0]! }]
+      ? [{ id: 'checked', label: 'انتخاب‌شده‌ها', ids: printing.checkedIds, recordId: printing.checkedIds[0]!, groups: printing.groups }]
       : []),
   ];
   const toPrint = (layoutId: string | null, recordId: string | null) => {
-    requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId });
+    const groups = listGroups();
+    requestPrint({ kind: config.print.kind, ids: shown.map((row) => row.id), layoutId, recordId, ...(groups ? { groups } : {}) });
     navigate(`${config.route}/print`);
   };
 
@@ -316,7 +343,25 @@ export function RecordList<R extends RecordRow>({
   const copy = (row: R) => openInNewTab(`${config.route}/new?from=${row.id}`);
   const exportRows = (rows: R[]) => {
     if (!data) return;
+    if (group.length > 0 && rows.length > 0) return void report(async () => exportGrouped(rows), false);
     void report(async () => config.exportRows(rows, visible, all, data.periodId), false);
+  };
+  /** A report of the visible columns under the list's headings; it is not the import file of the form. */
+  const exportGrouped = (rows: R[]) => {
+    const lines: string[][] = [];
+    let heading: string | null = null;
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(groupKey(row), (counts.get(groupKey(row)) ?? 0) + 1);
+    for (const row of rows) {
+      const key = groupKey(row);
+      if (key !== heading) {
+        heading = key;
+        lines.push([`${key} (${fa(counts.get(key)!)} مورد)`]);
+      }
+      lines.push(visible.map((id) => cellText(row, id)));
+    }
+    downloadCsv(`${config.layoutForm}-grouped.csv`, toCsv(visible.map((id) => columns[id]!.label), lines));
+    return listText.groupedExported(rows.length);
   };
   const receiveChanges = () => {
     compareWith.current = new Map(all.map((row) => [row.id, row.source.rowVersion]));

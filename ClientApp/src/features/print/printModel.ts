@@ -346,7 +346,17 @@ export async function saveSharedPrintStore(
 }
 
 /** What a list asked to print: its filtered rows, a layout and a picked record. In memory only. */
-export type PrintRequest = { kind: PrintKindId; ids: string[] | null; layoutId: string | null; recordId: string | null; action?: 'new' | 'copy' | undefined };
+export type PrintRequest = {
+  kind: PrintKindId;
+  ids: string[] | null;
+  layoutId: string | null;
+  recordId: string | null;
+  action?: 'new' | 'copy' | undefined;
+  /** The group heading of each row, when the list was grouped; the paper then keeps the list's own order. */
+  groups?: Readonly<Record<string, string>>;
+};
+/** The designer's «group by» value that follows the grouping of the list. */
+export const listGrouping = '@list';
 export const emptyRequest = (kind: PrintKindId): PrintRequest => ({ kind, ids: null, layoutId: null, recordId: null });
 const requests: Partial<Record<PrintKindId, PrintRequest>> = {};
 /** The same object until a new request of that kind arrives, so it can back an external store. */
@@ -447,7 +457,12 @@ const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 const compare = (a: unknown, b: unknown) => latinDigits(text(a)).localeCompare(latinDigits(text(b)), 'fa', { numeric: true });
 
-export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines: PrintLine[]; records: PrintCells[] } {
+export function printLines(
+  cells: readonly PrintCells[],
+  doc: PrintDoc,
+  fromList?: { ids: readonly string[]; groups: Readonly<Record<string, string>> },
+): { lines: PrintLine[]; records: PrintCells[] } {
+  if (fromList) return listLines(cells, doc, fromList);
   const records = cells
     .filter((r) => doc.statuses[r.statusId])
     .sort((a, b) => {
@@ -460,6 +475,25 @@ export function printLines(cells: readonly PrintCells[], doc: PrintDoc): { lines
     if (by && (index === 0 || records[index - 1]![by] !== record[by])) {
       lines.push({ group: `${text(record[by])}  (${fa(records.filter((x) => x[by] === record[by]).length)} مورد)` });
     }
+    lines.push({ ...record, row: fa(index + 1) });
+  });
+  return { lines, records };
+}
+
+/** The rows in the order of the list, under the headings the list showed. */
+function listLines(
+  cells: readonly PrintCells[],
+  doc: PrintDoc,
+  { ids, groups }: { ids: readonly string[]; groups: Readonly<Record<string, string>> },
+): { lines: PrintLine[]; records: PrintCells[] } {
+  const position = new Map(ids.map((id, index) => [id, index]));
+  const records = cells.filter((r) => doc.statuses[r.statusId]).sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(groups[record.id] ?? '', (counts.get(groups[record.id] ?? '') ?? 0) + 1);
+  const lines: PrintLine[] = [];
+  records.forEach((record, index) => {
+    const group = groups[record.id] ?? '';
+    if (index === 0 || (groups[records[index - 1]!.id] ?? '') !== group) lines.push({ group: `${group}  (${fa(counts.get(group)!)} مورد)` });
     lines.push({ ...record, row: fa(index + 1) });
   });
   return { lines, records };

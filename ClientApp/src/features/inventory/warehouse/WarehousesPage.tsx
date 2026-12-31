@@ -160,6 +160,7 @@ export function WarehousesPage({ storageKey = 'farano.warehouses', ...props }: W
       searchKeys: ['name', 'code', 'center'],
       searchPlaceholder: 'جستجو در عنوان، کد، مرکز',
       print: warehousesPrint,
+      layoutForm: 'warehouses',
       quickReasons: {
         active: [],
         suspended: ['تعمیرات', 'انبارگردانی', 'بررسی مدیریت'],

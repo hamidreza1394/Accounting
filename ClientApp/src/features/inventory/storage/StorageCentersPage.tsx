@@ -4,7 +4,7 @@ import { centersPrint } from './centersPrint';
 import { centerTemplateUrl, changeStatus, deleteCenter, importCenters, loadCenters, storageErrors } from './api';
 import { fa } from './formModel';
 import { DetailDrawer } from './ListDrawers';
-import { columnIds, columns, inView, listRows, toCsv, views, type ColumnId, type ListRow, type ViewId } from './listModel';
+import { columnIds, columns, downloadCsv, inView, listRows, toCsv, views, type ColumnId, type ListRow, type ViewId } from './listModel';
 import { Icon } from './icons';
 import { RecordList, type RecordListConfig, type RecordListProps } from './RecordList';
 import { regionTree } from './regionTree';
@@ -32,6 +32,7 @@ const config: RecordListConfig<ListRow> = {
   searchKeys: ['name', 'code', 'region', 'phone'],
   searchPlaceholder: 'جستجو در نام، کد، بخش، تلفن',
   print: centersPrint,
+  layoutForm: 'storage-centers',
   quickReasons: {
     active: [],
     suspended: ['تعمیرات', 'انبارگردانی', 'بررسی مدیریت'],
@@ -51,12 +52,7 @@ const config: RecordListConfig<ListRow> = {
       ids.map((id) => columns[id].label),
       rows.map((row) => ids.map((id) => row[id])),
     );
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'storage-centers.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv('storage-centers.csv', csv);
     return `${fa(rows.length)} مورد در فایل CSV (قابل بازکردن در Excel) ذخیره شد.`;
   },
   async importFile(file, periodId) {

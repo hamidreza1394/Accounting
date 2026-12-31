@@ -52,6 +52,7 @@ function useStorageRoute() {
     canEdit: can(data.access, 'inventory.storage-centers.edit', companyId),
     canDeactivate: can(data.access, 'inventory.storage-centers.deactivate', companyId),
     canDelete: can(data.access, 'inventory.storage-centers.delete', companyId),
+    userName: data.session.username,
     onUnauthenticated: data.onUnauthenticated,
   };
 }
@@ -68,6 +69,7 @@ function useWarehouseRoute() {
     canEdit: can(data.access, 'inventory.warehouses.edit', companyId),
     canDeactivate: can(data.access, 'inventory.warehouses.deactivate', companyId),
     canDelete: can(data.access, 'inventory.warehouses.delete', companyId),
+    userName: data.session.username,
     onUnauthenticated: data.onUnauthenticated,
   };
 }
@@ -83,6 +85,7 @@ function useUnitRoute() {
     canEdit: can(data.access, 'inventory.units.edit', companyId),
     canDeactivate: can(data.access, 'inventory.units.deactivate', companyId),
     canDelete: can(data.access, 'inventory.units.delete', companyId),
+    userName: data.session.username,
     onUnauthenticated: data.onUnauthenticated,
   };
 }
