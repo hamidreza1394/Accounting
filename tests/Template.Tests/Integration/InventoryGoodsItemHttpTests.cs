@@ -707,6 +707,36 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task SalesOfSeveralItemsAreStoppedAndResumedTogether()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        var sellable = Item(data, "کالای یک", first);
+        sellable["canSell"] = true;
+        await CreateAsync(client, sellable);
+        await CreateAsync(client, Item(data, "کالای دو", second));
+
+        Task<HttpResponseMessage> Stop(bool on, string reason, params Guid[] ids) => TradeHttp.SendAsync(client, HttpMethod.Post,
+            $"{GoodsRoute}/sale-stop", new { periodId = data.Setup.PeriodId, goodsIds = ids, on, reason, until = (string?)null });
+
+        await RefusedAsync(await Stop(true, "  ", first), HttpStatusCode.BadRequest);
+        // One item that cannot be sold refuses the whole request.
+        await RefusedAsync(await Stop(true, "مشکل کیفی", first, second), HttpStatusCode.Conflict);
+        var list = await GoodsAsync(client);
+        Assert.DoesNotContain("مشکل کیفی", list.GetRawText());
+
+        list = await ReadAsync(await Stop(true, "مشکل کیفی", first));
+        Assert.Equal("مشکل کیفی", One(list, first).GetProperty("stock").GetProperty("saleStop").GetProperty("reason").GetString());
+
+        list = await ReadAsync(await Stop(false, "", first, second));
+        Assert.Equal(JsonValueKind.Null, One(list, first).GetProperty("stock").GetProperty("saleStop").ValueKind);
+        var history = await ReadAsync(await client.GetAsync($"{GoodsRoute}/{first}/history", TestContext.Current.CancellationToken));
+        Assert.Contains("توقف فروش", history.GetRawText());
+    }
+
+    [Fact]
     public async Task ACombinationTaxIdMustExist()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");

@@ -3,7 +3,7 @@ import { JalaliDateField, dateToIso } from '@/components/ui/JalaliDateField';
 import { combinations } from './variants';
 import { combinationKey, saleStopped, type AttributeOption, type SaleStop, type Variants } from './api';
 
-const reasons = ['مشکل کیفی', 'قطع تأمین', 'بازنگری قیمت', 'پایان عرضه'];
+export const saleStopReasons = ['مشکل کیفی', 'قطع تأمین', 'بازنگری قیمت', 'پایان عرضه'];
 const off: SaleStop = { on: false, reason: '', until: '', combinations: [] };
 
 /** Stops new sales of the item without touching its stock; apart from its status. */
@@ -39,7 +39,7 @@ export function SaleStopCard({ value, onChange, disabled, attributes, variants }
             <input className="in" aria-required maxLength={80} readOnly={disabled} value={stop.reason} onChange={(event) => patch({ reason: event.target.value })} />
           </label>
           <div className="flex flex-wrap gap-2">
-            {reasons.map((reason) => (
+            {saleStopReasons.map((reason) => (
               <button key={reason} type="button" className="btn" aria-pressed={stop.reason === reason} disabled={disabled} onClick={() => patch({ reason })}>{reason}</button>
             ))}
           </div>

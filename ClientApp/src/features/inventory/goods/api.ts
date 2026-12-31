@@ -673,6 +673,13 @@ function parseCombinationTaxes(body: Record<string, unknown>): CombinationTaxes 
   };
 }
 
+/** One stop for the whole of each item; null lifts the stop. */
+export async function changeSaleStop(periodId: string, goodsIds: readonly string[], stop: { reason: string; until: string } | null): Promise<void> {
+  await sendJson('POST', '/inventory/goods/sale-stop', {
+    periodId, goodsIds, on: stop !== null, reason: stop?.reason ?? '', until: stop?.until || null,
+  });
+}
+
 export async function allocateWarehouses(periodId: string, goodsIds: readonly string[], warehouseIds: readonly string[]): Promise<void> {
   await sendJson('POST', '/inventory/goods/allocate-warehouses', { periodId, goodsIds, warehouseIds });
 }

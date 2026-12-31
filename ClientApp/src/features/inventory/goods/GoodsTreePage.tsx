@@ -6,6 +6,8 @@ import { Alert } from '@/components/ui/Alert';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useLocation, useNavigate } from '@/lib/router';
 import { statusLabel } from '../storage/api';
+import { goodsMenuExtras } from './itemMenu';
+import { SaleStopDialog } from './saleStopDialog';
 import { ContextMenu, menuPoint, type MenuItem, type MenuPoint } from '../storage/ContextMenu';
 import { Icon, type IconName } from '../storage/icons';
 import { downloadCsv, fold, toCsv } from '../storage/listModel';
@@ -78,6 +80,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const askedGaps = new URLSearchParams(useLocation().search).get('gaps') === '1';
   const [dialog, setDialog] = useState<Dialog | null>(askedGaps ? { kind: 'gaps' } : null);
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   useStorageChanges(useCallback(() => setAttempt((value) => value + 1), []));
@@ -252,6 +255,8 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       canCreate && goods.allowsWrites && { label: 'کپی', icon: 'copy', run: () => openInNewTab(`${goodsRoute}/new?from=${item.id}`) },
       { label: 'رونوشت کد و عنوان', icon: 'clip', run: () => copyText(`${item.code}\t${item.title}`) },
       { label: 'چاپ شناسنامه', icon: 'print', run: () => printItems([item], 'card', item.id) },
+      ...goodsMenuExtras(item, (tab) => openInNewTab(`${goodsRoute}/${item.id}?tab=${tab}`),
+        canDeactivate && goods.allowsWrites ? () => setStopping(item.id) : null),
     ];
     return list.filter((entry): entry is MenuItem => entry !== false);
   };
@@ -425,6 +430,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
             code={faCode(group ? fullCode(group) : item!.code)} items={group ? groupItems(group) : itemItems(item!)} onClose={() => setMenu(null)} />
         );
       })()}
+      {stopping ? <SaleStopDialog goodsIds={[stopping]} onClose={() => setStopping(null)} onUnauthenticated={onUnauthenticated} /> : null}
       {dialog?.kind === 'bulk' ? (
         <BulkGroupsDialog
           data={groups}
