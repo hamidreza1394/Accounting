@@ -3,6 +3,7 @@ import { code128, qrCode } from '../inventory/storage/codes';
 import { fa } from '../inventory/storage/formModel';
 import {
   elementTypes,
+  isHeadingLine,
   pageSize,
   placed,
   type CardData,
@@ -149,7 +150,7 @@ export function PrintPaper({
               ))}
             </div>
             {lines.map((line, index) =>
-              'group' in line ? (
+              isHeadingLine(line) ? (
                 <div key={`g${line.group}`} className="paper-row paper-group" style={{ lineHeight: `${doc.rowH}px` }}>
                   <div>{line.group}</div>
                 </div>

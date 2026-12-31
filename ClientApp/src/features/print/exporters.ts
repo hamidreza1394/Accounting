@@ -1,5 +1,5 @@
 import { fa } from '../inventory/storage/formModel';
-import { printLines, type CardData, type PrintCells, type PrintDoc, type PrintProfile } from './printModel';
+import { isHeadingLine, printLines, type CardData, type PrintCells, type PrintDoc, type PrintProfile } from './printModel';
 
 /** What every file format receives: the same rows and columns as the printed layout. */
 export type OutTable = { title: string; subtitle: string; headers: string[]; widths: number[]; rows: string[][]; marked: boolean[]; signatures: string[] };
@@ -40,7 +40,7 @@ export function outTable(
   const rows: string[][] = [];
   const marked: boolean[] = [];
   for (const line of lines) {
-    if ('group' in line) {
+    if (isHeadingLine(line)) {
       rows.push(columns.map((_, i) => (i === headingAt ? line.group : '')));
       marked.push(false);
     } else {

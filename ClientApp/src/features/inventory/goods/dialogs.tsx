@@ -1,11 +1,11 @@
-import { useId, useState } from 'react';
-import { UnauthenticatedError } from '@/api/client';
+import { useId, useRef, useState } from 'react';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { Alert } from '@/components/ui/Alert';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { newUploadId } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { latinNumber } from '../taxid/api';
-import { goodsErrors, groupPathText, saveGroup, saveLookup, type GoodsGroup, type GroupData, type Lookup, type LookupKind } from './api';
+import { goodsErrors, groupPathText, loadGroups, loadLookups, saveGroup, saveLookup, type GoodsGroup, type GroupData, type GroupDraft, type Lookup, type LookupKind } from './api';
 
 export const lookupNames: Record<LookupKind, string> = {
   nature: 'ماهیت کالا',
@@ -48,6 +48,9 @@ export function LookupDialog({
   const [title, setTitle] = useState(item?.title ?? '');
   const [isActive, setActive] = useState(item?.isActive ?? true);
   const [createId] = useState(newUploadId);
+  // What the lost create carried: the anchor that tells the user's later typing apart from another
+  // user's intervening edit on the stored record.
+  const lostCreate = useRef<{ title: string; isActive: boolean } | null>(null);
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
   return (
@@ -59,7 +62,27 @@ export function LookupDialog({
       onCancel={onClose}
       onConfirm={() =>
         void run(async () => {
-          const items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
+          let items: Lookup[];
+          try {
+            items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
+          } catch (failure) {
+            // A lost response after a committed create: the server holds this create id. The stored lookup
+            // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
+            // as an update — never a second create. The anchor is what the lost attempt carried, so an
+            // edit another user made in between is never mistaken for the user's newer typing.
+            if (item !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const lost = lostCreate.current ?? { title, isActive };
+            lostCreate.current = lost;
+            const list = await loadLookups();
+            const kept = list.find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            if (title !== lost.title || isActive !== lost.isActive) {
+              items = await saveLookup(kept.id, periodId, kept.rowVersion, { kind, title, isActive }, createId);
+              lostCreate.current = null;
+            } else {
+              items = list;
+            }
+          }
           onSaved(items, item?.id ?? createId);
         })
       }
@@ -83,7 +106,8 @@ export function LookupDialog({
 
 /** The next free numeric code beside its siblings; letters are left to the user. */
 export function suggestCode(data: GroupData, parentId: string | null, level: number): string {
-  const layer = data.layers[level - 1];
+  // The server numbers the levels from zero: a root sits in the first coding layer.
+  const layer = data.layers[level];
   if (!layer || layer.kind.toLowerCase() !== 'numeric') return '';
   const used = data.groups.filter((group) => group.parentId === parentId).map((group) => Number(group.code)).filter(Number.isInteger);
   const next = String(Math.max(0, ...used) + 1);
@@ -99,9 +123,10 @@ export function GroupDialog({
   onClose,
   onUnauthenticated,
 }: Common & { data: GroupData; group: GoodsGroup | null; parentId: string | null; onSaved: (data: GroupData, id: string) => void }) {
-  const level = group?.level ?? (parentId ? (data.groups.find((g) => g.id === parentId)?.level ?? 0) + 1 : 1);
-  const layer = data.layers[level - 1];
-  const deepest = level >= data.layers.length;
+  // The server numbers the levels from zero: a root sits in the first coding layer.
+  const level = group?.level ?? (parentId ? (data.groups.find((g) => g.id === parentId)?.level ?? -1) + 1 : 0);
+  const layer = data.layers[level];
+  const deepest = level >= data.layers.length - 1;
   const [draft, setDraft] = useState(() => ({
     code: group?.code ?? suggestCode(data, parentId, level),
     title: group?.title ?? '',
@@ -109,9 +134,12 @@ export function GroupDialog({
     isLastLayer: group?.isLastLayer ?? deepest,
   }));
   const [createId] = useState(newUploadId);
+  // What the lost create carried: the anchor that tells the user's later typing apart from another
+  // user's intervening edit on the stored group.
+  const lostCreate = useRef<GroupDraft | null>(null);
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
-  const layerName = layer?.title ?? `لایهٔ ${fa(level)}`;
+  const layerName = layer?.title ?? `لایهٔ ${fa(level + 1)}`;
   return (
     <ConfirmDialog
       open
@@ -123,7 +151,29 @@ export function GroupDialog({
       onConfirm={() =>
         void run(async () => {
           const code = latinNumber(draft.code).toUpperCase();
-          const next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
+          let next: GroupData;
+          try {
+            next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
+          } catch (failure) {
+            // A lost response after a committed create: the server holds this create id. The stored group
+            // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
+            // as an update — never a second create. The anchor is what the lost attempt carried, so an
+            // edit another user made in between is never mistaken for the user's newer typing.
+            if (group !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const lost = lostCreate.current ?? { ...draft, code };
+            lostCreate.current = lost;
+            const list = await loadGroups();
+            const kept = list.groups.find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            const current = { ...draft, code };
+            if (current.code !== lost.code || current.title !== lost.title || current.latinTitle !== lost.latinTitle
+              || current.isLastLayer !== lost.isLastLayer) {
+              next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, current, createId);
+              lostCreate.current = null;
+            } else {
+              next = list;
+            }
+          }
           onSaved(next, group?.id ?? createId);
         })
       }
@@ -135,11 +185,11 @@ export function GroupDialog({
       </label>
       <label className="l" htmlFor={`${id}-title`}>
         عنوان
-        <input id={`${id}-title`} className="in" maxLength={200} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+        <input id={`${id}-title`} className="in" maxLength={100} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
       </label>
       <label className="l" htmlFor={`${id}-latin`}>
         عنوان انگلیسی
-        <input id={`${id}-latin`} className="in" dir="ltr" maxLength={200} value={draft.latinTitle} onChange={(event) => setDraft({ ...draft, latinTitle: event.target.value })} />
+        <input id={`${id}-latin`} className="in" dir="ltr" maxLength={100} value={draft.latinTitle} onChange={(event) => setDraft({ ...draft, latinTitle: event.target.value })} />
       </label>
       <label className="check-line">
         <input type="checkbox" checked={draft.isLastLayer} disabled={deepest} onChange={(event) => setDraft({ ...draft, isLastLayer: event.target.checked })} />

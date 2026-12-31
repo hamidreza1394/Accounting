@@ -230,11 +230,9 @@ function parseVariants(value: unknown): Variants {
     }),
     combinations: list(body['combinations']).map((entry) => {
       const combination = record(entry);
-      return {
-        values: list(combination['values']).map(text),
-        status: count(combination['status']),
-        unitId: combination['unitId'] === null ? null : text(combination['unitId']),
-      };
+      const status = count(combination['status']);
+      if (![0, 1, 2].includes(status)) throw new ContractError();
+      return { values: list(combination['values']).map(text), status, unitId: link(combination['unitId']) || null };
     }),
   };
 }

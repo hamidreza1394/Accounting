@@ -164,7 +164,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const items = itemsOf(group.id);
     return {
       edit: writes && canEdit,
-      grow: writes && canCreate && !group.isLastLayer && items.length === 0 && group.level < groups.layers.length,
+      grow: writes && canCreate && !group.isLastLayer && items.length === 0 && group.level + 1 < groups.layers.length,
       item: canCreate && goods.allowsWrites && kids.length === 0 && groupChain(groups.groups, group.id).every((entry) => entry.isActive),
       status: writes && canDeactivate,
       remove: writes && canDelete && kids.length === 0 && items.length === 0,
@@ -241,13 +241,13 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       <Icon name={icon} size={16} />
     </button>
   );
-  const rowProps = (id: string, level: number, run: () => void) => ({
+  const rowProps = (id: string, level: number, run: () => void, canRun = true) => ({
     tabIndex: 0,
     'aria-level': level,
     'aria-selected': picked === id,
-    title: 'برای ویرایش دوبار کلیک کنید',
+    title: canRun ? 'برای ویرایش دوبار کلیک کنید' : undefined,
     onClick: () => setPicked(id),
-    onDoubleClick: run,
+    onDoubleClick: () => { if (canRun) run(); },
     onContextMenu: (event: MouseEvent<HTMLTableRowElement>) => {
       event.preventDefault();
       setPicked(id);
@@ -265,9 +265,9 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
 
   const rows: ReactNode[] = [];
   const itemRow = (item: Goods, level: number) => (
-    <tr key={item.id} {...rowProps(item.id, level, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
+    <tr key={item.id} {...rowProps(item.id, level + 1, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
       onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) openItem(item.id); }}>
-      <td><span className={`att-indent att-l${Math.min(level - 1, 10)}`}><span className="att-gap" /><Icon name="tag" size={15} />{item.title}</span></td>
+      <td><span className={`att-indent att-l${Math.min(level, 10)}`}><span className="att-gap" /><Icon name="tag" size={15} />{item.title}</span></td>
       <td><bdi dir="ltr">{faCode(item.code)}</bdi></td>
       <td>{item.kind === 'service' ? 'خدمت' : 'کالا'}</td>
       <td>{unitTitle(item.unitId)}</td>
@@ -281,11 +281,12 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const kids = childGroups(group.id);
     const items = itemsOf(group.id);
     const open = needle !== '' || !closed.has(group.id);
-    const layer = groups.layers[group.level - 1]?.title ?? '';
+    // The server numbers the levels from zero: a root sits in the first coding layer.
+    const layer = groups.layers[group.level]?.title ?? '';
     const edit = () => setDialog({ kind: 'group', parentId: group.parentId, id: group.id });
     const may = what(group);
     rows.push(
-      <tr key={group.id} {...rowProps(group.id, group.level, edit)} aria-expanded={kids.length || items.length ? open : undefined}
+      <tr key={group.id} {...rowProps(group.id, group.level + 1, edit, canEdit && writes)} aria-expanded={kids.length || items.length ? open : undefined}
         className={group.isActive ? undefined : 'off'}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -294,7 +295,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           if ((event.key === 'ArrowLeft' && !open) || (event.key === 'ArrowRight' && open)) toggle(group.id);
         }}>
         <td>
-          <span className={`att-indent att-l${Math.min(group.level - 1, 10)}`}>
+          <span className={`att-indent att-l${Math.min(group.level, 10)}`}>
             {kids.length || items.length
               ? (
                 <button type="button" className="ib" aria-label={`${open ? 'بستن' : 'بازکردن'} ${group.title}`}

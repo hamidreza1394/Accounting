@@ -209,6 +209,74 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         TradeHttp.SendAsync(client, HttpMethod.Post, route, body);
 
     [Fact]
+    public async Task AUserWhoCanOnlyDeactivateOrDeleteGoodsStillReadsTheLookups()
+    {
+        // Both goods screens read the lookups inside Promise.all, so a holder of either write permission
+        // reads them too, exactly like the goods and group lists. Neither case holds the view permission:
+        // the read must come from the alternative alone.
+        foreach (var permissions in new[]
+        {
+            new[] { StorageCenterEndpoints.GoodsDeactivatePermission },
+            new[] { StorageCenterEndpoints.GoodsDeletePermission },
+        })
+        {
+            var reader = await SeedAsync(permissions);
+            using var client = await SignInAsync(reader);
+            var lookups = await LookupsAsync(client);
+            Assert.Contains(lookups.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
+        }
+    }
+
+    [Fact]
+    public async Task AUnitACombinationUsesIsNotDeleted()
+    {
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var packed = await AddUnitAsync(client, data.Setup, "بسته");
+
+        var current = await ReadAsync(await client.GetAsync(SettingsRoute, Token));
+        var settings = JsonNode.Parse(current.GetProperty("settings").GetRawText())!;
+        settings["attributes"] = JsonNode.Parse(
+            """[{"title":"رنگ","kind":"numeric","length":2,"isTree":false,"values":[{"title":"سفید","code":"01"}]}]""");
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute, new
+        {
+            periodId = data.Setup.PeriodId,
+            rowVersion = current.GetProperty("rowVersion").GetString(),
+            settings,
+        }));
+
+        var attribute = (await GoodsAsync(client)).GetProperty("attributes")[0];
+        var white = attribute.GetProperty("values")[0].GetProperty("id").GetGuid();
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        item["variants"] = new JsonObject
+        {
+            ["attributes"] = new JsonArray(new JsonObject
+            {
+                ["attributeId"] = attribute.GetProperty("id").GetGuid(),
+                ["values"] = new JsonArray(white),
+            }),
+            ["combinations"] = new JsonArray(new JsonObject
+            {
+                ["values"] = new JsonArray(white),
+                ["status"] = (int)InventoryGoodsStatus.Suspended,
+                ["unitId"] = packed,
+            }),
+        };
+        await CreateAsync(client, item);
+
+        var units = await ReadAsync(await client.GetAsync(UnitRoute, Token));
+        await RefusedAsync(await PostAsync(client, $"{UnitRoute}/{packed}/delete",
+            new
+            {
+                periodId = data.Setup.PeriodId,
+                rowVersion = units.GetProperty("items").EnumerateArray()
+                    .Single(x => x.GetProperty("id").GetGuid() == packed).GetProperty("rowVersion").GetString(),
+            }),
+            HttpStatusCode.Conflict, "inventory_unit_in_use");
+    }
+
+    [Fact]
     public async Task AttributesMakeCombinations_AndAChosenValueCanNoLongerBeDeleted()
     {
         var (data, client) = await BaseAsync();

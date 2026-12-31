@@ -923,6 +923,19 @@ public static partial class StorageCenterEndpoints
 				"واحد سنجش در کالا به‌کار رفته و حذف نمی‌شود.");
 		}
 
+		// A combination of a goods item can carry a unit of its own; that reference keeps the unit alive too,
+		// or the goods reader keeps a combination whose unit it can no longer name.
+		foreach (var holder in await (await CurrentGoodsItemsAsync(database, scope, cancellationToken))
+			.Where(x => x.Variants.Length > 0).Select(x => new { x.Title, x.Variants })
+			.ToListAsync(cancellationToken))
+		{
+			if (InventoryGoodsVariants.Parse(holder.Variants).Combinations.Any(x => x.UnitId == unitId))
+			{
+				return Problem(StatusCodes.Status409Conflict, "inventory_unit_in_use",
+					$"واحد سنجش در ترکیب کالای «{holder.Title}» به‌کار رفته و حذف نمی‌شود.");
+			}
+		}
+
 		AddHistory(database, httpContext, scope, UnitEntity, unit.Id, "UnitDeleted", timeProvider.GetUtcNow().UtcDateTime,
 			[new FieldChange("واحد سنجش", $"{Fa(unit.Code)} - {unit.Name}", string.Empty)]);
 		// Only this period forgets the unit; its name becomes free again.

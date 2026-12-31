@@ -20,6 +20,8 @@
 # Application and shared-library assemblies (with their PDBs as actually published)
 # SkiaSharp 4.159.0, employee photo compression (D-177).
 root: SkiaSharp.dll
+root: AI.Core.dll
+root: AI.Core.pdb
 root: Application.dll
 root: Application.pdb
 root: Constants.dll
