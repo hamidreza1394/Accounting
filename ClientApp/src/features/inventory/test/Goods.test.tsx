@@ -233,4 +233,53 @@ describe('goods group dialog', () => {
     expect(posts).toBe(1);
     expect(await within(tree).findByText('خدمات')).toBeTruthy();
   });
+
+  it('writes what the user typed after a failed recovery onto the stored group', async () => {
+    let posts = 0;
+    let put: Record<string, unknown> | undefined;
+    let saved: Record<string, unknown> | null = null;
+    let recoveryBlocked = false;
+    const routes: Record<string, RouteHandler> = {
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': () => {
+        if (recoveryBlocked) return { status: 500, body: { title: 'بارگیری نشد' } };
+        return { status: 200, body: saved ? { ...groups, groups: [saved] } : groups };
+      },
+      'POST /api/v1/inventory/goods-groups': ({ body: sentBody }) => {
+        posts += 1;
+        const sent = sentBody as Record<string, unknown>;
+        // Only the first attempt stores anything: a 409 retry changes nothing on the server, so the
+        // stored group keeps the first title and the second attempt's title can only reach it by an update.
+        if (posts === 1) {
+          saved = { ...group, id: sent['id'] as string, code: sent['code'] as string, title: sent['title'] as string, rowVersion: 'sv1' };
+          routes['PUT /api/v1/inventory/goods-groups/' + sent['id']] = ({ body: putBody }) => {
+            put = putBody as Record<string, unknown>;
+            saved = { ...saved!, title: (putBody as Record<string, unknown>)['title'] as string, rowVersion: 'sv2' };
+            return { status: 200, body: { ...groups, groups: [saved] } };
+          };
+        }
+        return { status: 409, body: { title: 'نسخهٔ رکورد' } };
+      },
+    };
+    stubApi(routes);
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
+    // The recovery read fails once, so the dialog stays open with the typed title.
+    recoveryBlocked = true;
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(posts).toBe(1);
+    expect(screen.getByRole('alert')).toBeTruthy();
+    // The user retitles the draft and saves again: the newer typing is an update on the stored group.
+    recoveryBlocked = false;
+    await userEvent.clear(screen.getByLabelText('عنوان'));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات۲');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(posts).toBe(2);
+    await waitFor(() => expect(put).toMatchObject({ periodId: 'p1', code: '02', title: 'خدمات۲', rowVersion: 'sv1' }));
+    expect(await within(tree).findByText('خدمات۲')).toBeTruthy();
+  });
 });

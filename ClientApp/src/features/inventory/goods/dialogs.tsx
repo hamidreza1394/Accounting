@@ -61,13 +61,18 @@ export function LookupDialog({
           try {
             items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
           } catch (failure) {
-            // A lost response after a committed create: the server holds this create id, so the stored
-            // lookup — possibly with another user's later edit — is adopted exactly as it stands and this
-            // draft is never forced onto it. There is never a second create.
+            // A lost response after a committed create: the server holds this create id. The stored lookup
+            // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
+            // as an update — never a second create.
             if (item !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
             const list = await loadLookups();
-            if (!list.some((entry) => entry.id === createId)) throw failure;
-            items = list;
+            const kept = list.find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            if (kept.title !== title || kept.isActive !== isActive) {
+              items = await saveLookup(kept.id, periodId, kept.rowVersion, { kind, title, isActive }, createId);
+            } else {
+              items = list;
+            }
           }
           onSaved(items, item?.id ?? createId);
         })
@@ -138,13 +143,20 @@ export function GroupDialog({
           try {
             next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
           } catch (failure) {
-            // A lost response after a committed create: the server holds this create id, so the stored
-            // group — possibly with another user's later edit — is adopted exactly as it stands and this
-            // draft is never forced onto it. There is never a second create.
+            // A lost response after a committed create: the server holds this create id. The stored group
+            // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
+            // as an update — never a second create.
             if (group !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
             const list = await loadGroups();
-            if (!list.groups.some((entry) => entry.id === createId)) throw failure;
-            next = list;
+            const kept = list.groups.find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            const sent = { ...draft, code };
+            if (kept.code !== sent.code || kept.title !== sent.title || kept.latinTitle !== sent.latinTitle
+              || kept.isLastLayer !== sent.isLastLayer) {
+              next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, sent, createId);
+            } else {
+              next = list;
+            }
           }
           onSaved(next, group?.id ?? createId);
         })

@@ -326,12 +326,14 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         wrote = true;
         storageChanged();
       }
-      if (!current) return;
-      adopt(current);
       if (recovered) {
+        // The recovered record is the record; adopt would overwrite the draft the user still sees, so
+        // what they typed stays in the form for an explicit save.
         setMessage('این کالا در تلاش قبل ساخته شده بود و بازیابی شد؛ پیش‌نویس روی آن نوشته نشد. برای ذخیرهٔ نوشته‌ها دوباره ذخیره کنید.');
         return;
       }
+      if (!current) return;
+      adopt(current);
       setMessage(wrote ? 'ذخیره شد.' : 'تغییری برای ذخیره نیست.');
       if (after === 'new') {
         if (!goodsId) {
