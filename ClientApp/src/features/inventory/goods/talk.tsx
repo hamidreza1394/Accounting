@@ -25,6 +25,9 @@ function useEntries(load: (signal: AbortSignal) => Promise<HistoryEntry[]>, onUn
   return { entries, setEntries, error, setError, fail };
 }
 
+/** The server's limit of groupings for one item. */
+const maxGroupings = 50;
+
 const value = (entry: HistoryEntry, field: string) => entry.changes.find((change) => change.field === field);
 
 /** Who switched the item's status, when and why. */
@@ -54,7 +57,7 @@ export function Conversation({ goodsId, periodId, readOnly, onUnauthenticated }:
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const send = async () => {
-    if (busy || !draft.trim()) return;
+    if (busy || !entries || !draft.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -81,11 +84,11 @@ export function Conversation({ goodsId, periodId, readOnly, onUnauthenticated }:
             { head: 'کاربر', width: 'w-[22%]', cell: (row) => row.entry.userName },
           ]}
         />
-      ) : null}
+      ) : error ? null : <p role="status">در حال دریافت…</p>}
       <div className="flex gap-2">
         <input className="in flex-1" aria-label="پیام" placeholder="پیام خود را بنویسید…" maxLength={250} value={draft} readOnly={readOnly}
           onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void send(); } }} />
-        <button type="button" className="btn" disabled={readOnly || busy || !draft.trim()} onClick={() => void send()}>ارسال</button>
+        <button type="button" className="btn" disabled={readOnly || busy || !entries || !draft.trim()} onClick={() => void send()}>ارسال</button>
       </div>
     </div>
   );
@@ -101,16 +104,16 @@ export function Groupings({ items, value: chosen, onChange, readOnly, onNew }: {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn" disabled={readOnly} onClick={() => onChange([...new Set([...chosen, ...active])])}>انتخاب همه</button>
+        <button type="button" className="btn" disabled={readOnly} onClick={() => onChange([...new Set([...chosen, ...active])].slice(0, maxGroupings))}>انتخاب همه</button>
         <button type="button" className="btn" disabled={readOnly} onClick={() => onChange([])}>عدم انتخاب همه</button>
-        <button type="button" className="btn" disabled={readOnly} onClick={() => onChange(active.filter((id) => !chosen.includes(id)))}>معکوس کردن</button>
+        <button type="button" className="btn" disabled={readOnly} onClick={() => onChange(active.filter((id) => !chosen.includes(id)).slice(0, maxGroupings))}>معکوس کردن</button>
         {onNew ? <button type="button" className="btn" disabled={readOnly} onClick={onNew}>گروه‌بندی جدید</button> : null}
       </div>
       <fieldset className="flex flex-wrap gap-2">
         <legend className="muted">گروه‌بندی‌های عضو</legend>
         {shown.map((item) => (
           <label key={item.id} className="check-line rounded-lg border border-line px-3 py-2">
-            <input type="checkbox" checked={chosen.includes(item.id)} disabled={readOnly}
+            <input type="checkbox" checked={chosen.includes(item.id)} disabled={readOnly || (chosen.length >= maxGroupings && !chosen.includes(item.id))}
               onChange={(event) => onChange(event.target.checked ? [...chosen, item.id] : chosen.filter((id) => id !== item.id))} />
             <span>{item.title}{item.isActive ? '' : ' (غیرفعال)'}</span>
           </label>

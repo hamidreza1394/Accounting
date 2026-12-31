@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { dateToIso } from '@/components/ui/JalaliDateField';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { useLocation, useNavigate } from '@/lib/router';
 import { storageChanged } from '../storage/changes';
@@ -69,7 +70,7 @@ export function inGoodsView(item: Goods, view: string): boolean {
     case 'notax': return !item.taxId;
     case 'service': return item.kind === 'service';
     case 'fx': return item.stock.currency?.enabled === true;
-    case 'stopped': return saleStopped(item.stock.saleStop, new Date().toLocaleDateString('en-CA'));
+    case 'stopped': return saleStopped(item.stock.saleStop, dateToIso(new Date()));
     default: return true;
   }
 }

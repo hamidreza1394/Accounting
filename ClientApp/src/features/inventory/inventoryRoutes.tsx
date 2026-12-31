@@ -314,7 +314,8 @@ function GoodsPrintRoute({ profile = goodsPrint }: { profile?: typeof goodsPrint
       companyName={data!.context.company.name}
       periodTitle={data!.context.fiscalPeriod.title}
       userName={data!.session.fullName || data!.session.username}
-      storageKey={`farano.goods:${data!.context.company.id}`}
+      // Each report keeps its own layouts; one shared key would hand it the goods list's.
+      storageKey={`farano.${{ goods: 'goods', 'goods-relations': 'goodsRelations', 'goods-currencies': 'goodsCurrencies' }[profile.kind as 'goods' | 'goods-relations' | 'goods-currencies']}:${data!.context.company.id}`}
       onUnauthenticated={onUnauthenticated}
     />
   );

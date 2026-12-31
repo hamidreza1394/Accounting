@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { JalaliDateField, dateToIso } from '@/components/ui/JalaliDateField';
 import { combinations } from './variants';
 import { combinationKey, saleStopped, type AttributeOption, type SaleStop, type Variants } from './api';
@@ -14,10 +15,14 @@ export function SaleStopCard({ value, onChange, disabled, attributes, variants }
   variants: Variants;
 }) {
   const stop = value ?? off;
+  const untilId = useId();
   const all = (combinations(attributes, variants).rows ?? []).map((row) => ({
     ids: row.map((entry) => entry.id), title: row.map((entry) => entry.title).join(' / '),
   }));
   const chosen = new Set(stop.combinations.map((ids) => combinationKey(ids)));
+  const known = new Set((combinations(attributes, variants).rows ?? []).map((row) => combinationKey(row.map((entry) => entry.id))));
+  // Null rows means too many to list, which says nothing about what was removed.
+  const stale = combinations(attributes, variants).rows === null ? [] : stop.combinations.filter((ids) => !known.has(combinationKey(ids)));
   const patch = (part: Partial<SaleStop>) => onChange({ ...stop, ...part });
   return (
     <section className="rounded-xl border border-line bg-white p-3" aria-label="توقف فروش">
@@ -39,9 +44,15 @@ export function SaleStopCard({ value, onChange, disabled, attributes, variants }
             ))}
           </div>
           <div className="flex max-w-sm flex-col gap-1">
-            <span>تا تاریخ (خالی: تا رفع دستی)</span>
-            <JalaliDateField value={stop.until} min={dateToIso(new Date())} disabled={disabled} onChange={(until) => patch({ until })} />
+            <label htmlFor={untilId}>تا تاریخ (خالی: تا رفع دستی)</label>
+            <JalaliDateField id={untilId} value={stop.until} min={dateToIso(new Date())} disabled={disabled} onChange={(until) => patch({ until })} />
           </div>
+          {stale.length > 0 ? (
+            <button type="button" className="btn self-start" disabled={disabled}
+              onClick={() => patch({ combinations: stop.combinations.filter((ids) => known.has(combinationKey(ids))) })}>
+              حذف ترکیب‌هایی که دیگر وجود ندارند
+            </button>
+          ) : null}
           {all.length > 0 ? (
             <fieldset className="flex flex-wrap gap-2">
               <legend>دامنه (بدون انتخاب: کل کالا)</legend>

@@ -308,7 +308,12 @@ export function WorkspaceTabsBar() {
   useEffect(() => {
     if (!listOpen) return undefined;
     const close = (event: Event) => {
-      if (event instanceof globalThis.KeyboardEvent ? event.key === 'Escape' : !listRef.current?.contains(event.target as Node)) setListOpen(false);
+      if (event instanceof globalThis.KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        // The focused entry goes away with the menu, so the focus returns to its button.
+        if (listRef.current?.contains(document.activeElement)) listRef.current.querySelector<HTMLButtonElement>('.faranou-tabbar-list')?.focus();
+        setListOpen(false);
+      } else if (!listRef.current?.contains(event.target as Node)) setListOpen(false);
     };
     document.addEventListener('keydown', close);
     document.addEventListener('pointerdown', close);
@@ -427,6 +432,9 @@ function useRailScroll(ref: RefObject<HTMLElement | null>, tabCount: number) {
     };
     const wheel = (event: WheelEvent) => {
       if (rail.scrollWidth <= rail.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      // At an end of the strip the wheel is left to the page.
+      const at = Math.abs(rail.scrollLeft);
+      if (event.deltaY > 0 ? at >= rail.scrollWidth - rail.clientWidth - 1 : at <= 0) return;
       event.preventDefault();
       rail.scrollLeft -= event.deltaY;
     };

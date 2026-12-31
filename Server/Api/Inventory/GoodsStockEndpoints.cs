@@ -1,3 +1,4 @@
+using System.Text.Json;
 ﻿using System.Globalization;
 using Domain;
 using Microsoft.EntityFrameworkCore;
@@ -129,7 +130,7 @@ public static partial class StorageCenterEndpoints
 			return null;
 		}
 
-		if (StopText(stock.SaleStop) != StopText(before.SaleStop))
+		if (StopKey(stock.SaleStop) != StopKey(before.SaleStop))
 		{
 			// Stopping and resuming sales is a change of status, not an ordinary edit.
 			if (!canStop)
@@ -305,6 +306,11 @@ public static partial class StorageCenterEndpoints
 			+ $"قابل سفارش {Number(x.Orderable)}، پیشرو {x.LeadDays?.ToString(CultureInfo.InvariantCulture) ?? "-"}، "
 			+ $"مصرف {Number(x.MonthlyUse)}، برنامه‌ریزی {x.PlanCode}، پرمصرف {x.PeakFrom} تا {x.PeakTo}، "
 			+ $"کد قبلی {x.PreviousCode}، {x.Note}"));
+
+	/// <summary>Tells two stops apart; the history text cannot, since a typed reason may look like a date.</summary>
+	private static string StopKey(InventoryGoodsSaleStop? stop) => stop is null
+		? string.Empty
+		: JsonSerializer.Serialize(new { stop.Reason, stop.Until, Combinations = StopText(stop with { Reason = string.Empty, Until = null }) });
 
 	private static string StopText(InventoryGoodsSaleStop? stop) => stop is null
 		? string.Empty

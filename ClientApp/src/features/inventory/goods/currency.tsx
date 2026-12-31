@@ -40,6 +40,8 @@ type Props = {
   stockless: boolean;
   /** Set for a saved item; only then is there something to report. */
   goodsId?: string | null;
+  /** The form holds currencies not saved yet; a print would show the saved ones. */
+  unsaved?: boolean;
   onOpen?: (path: string) => void;
   onNew?: (() => void) | undefined;
   onEdit?: ((id: string) => void) | undefined;
@@ -56,6 +58,7 @@ export function GoodsCurrencies(props: Props) {
     key: combinationKey(row.map((entry) => entry.id)), ids: row.map((entry) => entry.id), title: row.map((entry) => entry.title).join(' / '),
   }));
   const per = value.perCombination && all.length > 0;
+  const tooMany = combinations(props.attributes, props.variants).rows === null;
   const stored = new Map(value.combinations.map((entry) => [combinationKey(entry.combination), entry]));
   const entryOf = (key: string, ids: string[]): CombinationCurrency => stored.get(key) ?? { combination: ids, isActive: true, rows: null };
   const shown = all.filter((combo) => combo.title.includes(query.trim()));
@@ -76,8 +79,8 @@ export function GoodsCurrencies(props: Props) {
       write(withDefault(rows.map((row, at) => (at === index ? { ...row, ...part } : part.isDefault ? { ...row, isDefault: false } : row))));
     const tick = (index: number, text: string, checked: boolean, part: (next: boolean) => Partial<CurrencyRow>, blocked = false) => (
       <label className="l">
-        <input type="checkbox" aria-label={`${text} ارز ${faNumber(index + 1)} ${label}`} checked={checked && !blocked}
-          disabled={locked || blocked} onChange={(event) => patch(index, part(event.target.checked))} />
+        <input type="checkbox" aria-label={`${text} ارز ${faNumber(index + 1)} ${label}`} checked={checked}
+          disabled={locked || (blocked && !checked)} onChange={(event) => patch(index, part(event.target.checked))} />
         {text}
       </label>
     );
@@ -124,12 +127,13 @@ export function GoodsCurrencies(props: Props) {
       </label>
       {props.goodsId && props.onOpen && value.enabled ? (
         <div className="flex flex-wrap gap-2">
-          <ReportButtons onOpen={props.onOpen} kind="goods-currencies" name="currencies" header={['ترکیب', 'ارز', 'پیش‌فرض', 'فعال', 'انبار', 'فروش']}
+          <ReportButtons unsaved={props.unsaved} onOpen={props.onOpen} kind="goods-currencies" name="currencies" header={['ترکیب', 'ارز', 'پیش‌فرض', 'فعال', 'انبار', 'فروش']}
             rows={currencyReport(props.goodsId, value, items, new Map(all.map((combo) => [combo.key, combo.title])))} />
         </div>
       ) : null}
       {!value.enabled ? <div className="empty">برای تعریف ارز، «کالا ارزی است» را روشن کنید.</div> : (
         <>
+          {tooMany && value.perCombination ? <p className="note">تعداد ترکیب‌ها زیاد است و ارزهای هر ترکیب اینجا نمایش داده نمی‌شود؛ مقدارهای ذخیره‌شده باقی می‌مانند.</p> : null}
           {all.length > 0 ? (
             <div className="flex flex-wrap gap-3" role="radiogroup" aria-label="مبنای ارز">
               {([[false, 'بر اساس کالا'], [true, 'بر اساس ترکیب کالا و ویژگی']] as const).map(([basis, text]) => (
@@ -151,7 +155,12 @@ export function GoodsCurrencies(props: Props) {
                 <input className="in max-w-60" aria-label="جستجوی ترکیب" placeholder="جستجوی ترکیب…" value={query} onChange={(event) => setQuery(event.target.value)} />
                 <button type="button" className="btn" onClick={() => setPicked(new Set(shown.map((combo) => combo.key)))}>انتخاب همه</button>
                 <button type="button" className="btn" onClick={() => setPicked(new Set())}>عدم انتخاب همه</button>
-                <button type="button" className="btn" onClick={() => setPicked(new Set(shown.filter((combo) => !picked.has(combo.key)).map((combo) => combo.key)))}>معکوس</button>
+                <button type="button" className="btn" onClick={() => setPicked((current) => {
+                  const next = new Set(current);
+                  // Only what the search shows is flipped; the rest keeps its tick.
+                  for (const combo of shown) if (!next.delete(combo.key)) next.add(combo.key);
+                  return next;
+                })}>معکوس</button>
                 {bulk('فعال کردن', (entry) => ({ ...entry, isActive: true }))}
                 {bulk('غیرفعال کردن', (entry) => ({ ...entry, isActive: false }))}
                 {bulk('مانند کالا', (entry) => ({ ...entry, rows: null }))}
@@ -173,10 +182,12 @@ export function GoodsCurrencies(props: Props) {
                       </label>
                       <span className="muted">{entry.isActive ? '' : 'غیرفعال · '}{entry.rows === null ? 'مانند کالا' : 'اختصاصی'}</span>
                       <button type="button" className="btn" disabled={readOnly}
+                        aria-label={`${entry.rows === null ? 'تعیین اختصاصی' : 'بازگشت به ارز کالا'} ${combo.title}`}
                         onClick={() => writeCombos(one, (current) => ({ ...current, rows: current.rows === null ? value.rows.map((row) => ({ ...row })) : null }))}>
                         {entry.rows === null ? 'تعیین اختصاصی' : 'بازگشت به ارز کالا'}
                       </button>
                       <button type="button" className="btn" disabled={readOnly || picked.size === 0}
+                        aria-label={`کپی روی انتخاب‌شده‌ها از ${combo.title}`}
                         onClick={() => writeCombos(picked, (current) => ({ ...current, rows: (entry.rows ?? value.rows).map((row) => ({ ...row })) }))}>
                         کپی روی انتخاب‌شده‌ها
                       </button>
