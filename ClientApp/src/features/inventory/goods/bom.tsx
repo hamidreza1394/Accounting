@@ -8,12 +8,20 @@ const replace = <Row,>(rows: readonly Row[], index: number, patch: Partial<Row>)
   rows.map((row, at) => (at === index ? { ...row, ...patch } : row));
 const value = (text: string) => Number(latinNumber(text || '0'));
 
-/** Whether `from` is, or is made from, `target`. */
-function madeFrom(items: readonly Goods[], from: string, target: string, seen = new Set<string>()): boolean {
-  if (from === target) return true;
-  if (seen.has(from)) return false;
-  seen.add(from);
-  return items.find((item) => item.id === from)?.stock.formulas.some((formula) => formula.items.some((row) => madeFrom(items, row.goodsId, target, seen))) ?? false;
+/** `target` itself and every item made from it, directly or through other items: one walk over the formulas. */
+function madeFrom(items: readonly Goods[], target: string): Set<string> {
+  const usedBy = new Map<string, string[]>();
+  for (const item of items) {
+    for (const row of item.stock.formulas.flatMap((formula) => formula.items)) {
+      const users = usedBy.get(row.goodsId);
+      if (users) users.push(item.id);
+      else usedBy.set(row.goodsId, [item.id]);
+    }
+  }
+  const found = new Set([target]);
+  // A set visits what is added while it is walked, and each item once, so a loop in old data ends.
+  for (const id of found) for (const user of usedBy.get(id) ?? []) found.add(user);
+  return found;
 }
 
 /** How much of a component making `need` units takes, waste included. */
@@ -35,7 +43,7 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
 }) {
   const [need, setNeed] = useState('1');
   // The items made from this one cannot be its components; found once, not for every box on every render.
-  const blocked = useMemo(() => new Set(goodsId ? items.filter((item) => madeFrom(items, item.id, goodsId)).map((item) => item.id) : []), [items, goodsId]);
+  const blocked = useMemo(() => (goodsId ? madeFrom(items, goodsId) : new Set<string>()), [items, goodsId]);
   const usedIn = items.filter((item) => item.id !== goodsId && item.stock.formulas.some((formula) => formula.items.some((row) => row.goodsId === goodsId)));
   return (
     <div className="flex flex-col gap-3">

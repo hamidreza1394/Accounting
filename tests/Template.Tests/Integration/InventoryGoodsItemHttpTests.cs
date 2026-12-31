@@ -842,6 +842,53 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     }
 
     [Fact]
+    public async Task ABarcodeHeldInAnotherFiscalPeriod_IsNotGivenToASecondItem()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", id));
+        var laterId = await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == data.Setup.PeriodId, Token);
+            var added = new FiscalPeriod
+            {
+                TenantId = period.TenantId,
+                CompanyId = data.Setup.Company.Id,
+                Title = "دورهٔ بعد",
+                StartDate = period.EndDate.AddDays(1),
+                EndDate = period.EndDate.AddDays(365),
+            };
+            db.FiscalPeriods.Add(added);
+            await db.SaveChangesAsync(Token);
+            return added.Id;
+        });
+        var second = data with { Setup = data.Setup with { PeriodId = laterId } };
+        using var next = await SignInAsync(second.Setup);
+        await SaveSettingsAsync(next, second.Setup);
+        await GoodsAsync(next);
+
+        // Given to the earlier period's item after the later period took its copy.
+        static JsonObject Stock() => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            barcodes = new[] { new { code = "X-1", isDefault = true, isActive = true } },
+        })!.AsObject();
+        using var back = await SignInAsync(data.Setup);
+        var update = Item(data, "کیف", rowVersion: RowVersion(await GoodsAsync(back), id));
+        update["stock"] = Stock();
+        await ReadAsync(await TradeHttp.SendAsync(back, HttpMethod.Put, $"{GoodsRoute}/{id}", update));
+
+        using var later = await SignInAsync(second.Setup);
+        var other = Item(second, "کفش", Guid.NewGuid());
+        other["stock"] = Stock();
+        await RefusedAsync(await PostAsync(later, GoodsRoute, other), HttpStatusCode.Conflict, "inventory_goods_barcode_taken");
+    }
+
+    [Fact]
     public async Task AnotherCompanyNeverReadsOrChangesGoods_AndViewingIsNotWriting()
     {
         var (data, ownerClient) = await BaseAsync();

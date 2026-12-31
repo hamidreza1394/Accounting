@@ -487,7 +487,7 @@ export function stockProblem({ units, warehouses, factors, barcodes, substitutes
   if (reorders.some((row) => row.leadDays.trim() !== '' && !Number.isInteger(Number(latinNumber(row.leadDays))))) return 'زمان پیشرو عدد صحیح روز است.';
 
   const codes = barcodes.map((row) => barcodeText(row.code));
-  if (codes.some((code) => !/^[!#-[\]-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
+  if (codes.some((code) => !/^(?![\s\S]*["\\])[!-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
   if (new Set(codes.map((code) => code.toLowerCase())).size !== codes.length) return 'بارکد در همین کالا تکراری است.';
   if (units.some((row) => !row.unitId) || warehouses.some((row) => !row.warehouseId) || factors.some((row) => !row.factorId))
     return 'ردیف‌های ناقصِ واحد، انبار یا عامل را کامل یا حذف کنید.';

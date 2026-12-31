@@ -144,8 +144,10 @@ public static partial class StorageCenterEndpoints
 			return null;
 		}
 
-		var others = await GoodsItemRows(database, scope)
-			.Where(x => !x.IsRemoved && x.StableKey != item.StableKey && x.Stock.Contains("\"code\""))
+		// Every fiscal period of the company: a barcode belongs to one item of the company (D-188), not of one period.
+		var others = await database.InventoryGoodsItems
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+				&& !x.IsRemoved && x.StableKey != item.StableKey && x.Stock.Contains("\"code\""))
 			.Select(x => new { x.Title, x.Stock }).ToListAsync(cancellationToken);
 		foreach (var other in others)
 		{
