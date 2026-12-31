@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Universal AI Integration Engine — provider-neutral core (Phase 1).
+
+    This project intentionally has NO ProjectReference and NO PackageReference:
+    the core must stay independent of Faranou Domain entities, EF Core, the Server host and any
+    AI vendor SDK. Adapters (Phase 2+) live in their own projects and reference this one.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Faranou.Modules.AI.Core</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>
