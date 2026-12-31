@@ -58,6 +58,8 @@ export function fitLayout(layout: ColumnLayout, ids: readonly string[]): ColumnL
 export function useServerLayout(
   form: LayoutForm,
   companyId: string,
+  /** The account that arranges the columns; the server refuses a queued save once another one is signed in. */
+  account: string,
   /** Where this browser keeps a change the server has not confirmed; apart for each company and user. */
   unsentKey: string,
   onLoaded: (layout: ColumnLayout) => void,
@@ -80,7 +82,7 @@ export function useServerLayout(
     // The mark of this change: another tab may have stored a newer one since.
     const { layout, mark } = change;
     queues.set(unsentKey, (queues.get(unsentKey) ?? Promise.resolve()).then(async () => {
-      const send = () => sendJson('PUT', path(form), { ...layout, companyId });
+      const send = () => sendJson('PUT', path(form), { ...layout, companyId, ...(account ? { account } : {}) });
       try {
         // Two first saves at once answer 409; the same layout then updates the row that won.
         await send().catch((failure: unknown) => {
@@ -94,7 +96,7 @@ export function useServerLayout(
         handlers.current.onFailed();
       }
     }));
-  }, [form, companyId, unsentKey]);
+  }, [form, companyId, account, unsentKey]);
 
   useEffect(() => {
     const controller = new AbortController();
