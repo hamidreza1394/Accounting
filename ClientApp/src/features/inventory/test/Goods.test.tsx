@@ -265,6 +265,21 @@ describe('goods stock details', () => {
     await waitFor(() => expect(item_).toMatchObject({ stock: { patterns: [(pattern as { id: string }).id] } }));
   });
 
+  it('lists the items of a saved barcode pattern', async () => {
+    const used = { ...item, stock: { ...item.stock, patterns: ['bp1'] } };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [used] } },
+      'GET /api/v1/inventory/goods-lookups': { status: 200, body: { items: [...lookups.items, { id: 'bp1', kind: 'barcode-pattern', title: 'داخلی', isActive: true, rowVersion: 'v1', pattern: { code: '001', once: false, note: '', parts: [], values: [] } }] } },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'بارکد' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ویرایش الگوی بارکد ۱' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'ویرایش الگوی بارکد' })).getByRole('button', { name: 'کالاهای این الگو' }));
+
+    expect(await screen.findByRole('button', { name: 'کیف اداری' })).toBeTruthy();
+  });
+
   it('sends a pinned note and keeps an unfinished substitute back', async () => {
     let sent: unknown;
     stubApi({

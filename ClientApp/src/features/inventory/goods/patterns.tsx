@@ -8,6 +8,7 @@ import {
   type AttributeOption, type BarcodePattern, type Lookup, type PatternPart, type PatternValue,
 } from './api';
 import { LinkCombo } from './LinkCombo';
+import { RelatedGoods } from './RelatedGoods';
 
 const replace = <Row,>(rows: readonly Row[], index: number, patch: Partial<Row>) =>
   rows.map((row, at) => (at === index ? { ...row, ...patch } : row));
@@ -31,6 +32,7 @@ function PatternEditor({ item, patterns, attributes, periodId, onSaved, onClose,
   const [createId] = useState(newUploadId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showGoods, setShowGoods] = useState(false);
   const change = (patch: Partial<BarcodePattern>) => setValue((current) => ({ ...current, ...patch }));
   const part = (index: number, patch: Partial<PatternPart>) => change({ parts: replace(value.parts, index, patch) });
   const row = (index: number, patch: Partial<PatternValue>) => change({ values: replace(value.values, index, patch) });
@@ -117,6 +119,16 @@ function PatternEditor({ item, patterns, attributes, periodId, onSaved, onClose,
         ))}
         <div><button type="button" className="btn" disabled={value.values.length >= maxPatternRows} onClick={() => change({ values: [...value.values, newValue] })}>+ مقداردهی</button></div>
       </fieldset>
+
+      {item ? (
+        <div className="flex flex-col gap-2">
+          <div><button type="button" className="btn" aria-expanded={showGoods} onClick={() => setShowGoods(!showGoods)}>کالاهای این الگو</button></div>
+          {showGoods ? (
+            <RelatedGoods match={(goods) => (goods.stock.patterns.includes(item.id) ? 'الگوی بارکد' : null)} roleTitle="ارتباط" name="pattern-goods"
+              empty="این الگو هنوز به کالای ذخیره‌شده‌ای وصل نشده است." onUnauthenticated={onUnauthenticated} />
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? <Alert tone="error">{error}</Alert> : null}
       <div className="flex gap-2">

@@ -6333,3 +6333,7 @@ origin/main
 ## 2026-12-31 — طرح کالا: خطوط اتصال و رنگ لایه در درخت کالا، انتخاب عمق با نام لایه و فهرست کالاهای یک شاخه (D-208)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-TREE-VIEW.md`.
+
+## 2026-12-31 — طرح کالا: دید معکوس الگوی بارکد (D-209)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-PATTERN-REVERSE.md`.
