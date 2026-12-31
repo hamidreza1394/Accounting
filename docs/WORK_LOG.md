@@ -6325,3 +6325,7 @@ origin/main
 ## 2026-12-30 — طرح کالا: جایگزین برای هر ترکیب کالا و ویژگی (D-206)
 
 - جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-inventory-combination-substitutes.md`.
+
+## 2026-12-31 — طرح کالا: برش، بزرگ‌نمایی و روشنایی تصویر کالا و نسخهٔ بندانگشتی (D-207)
+
+- جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-GOODS-PICTURE-CROP.md`.

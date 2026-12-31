@@ -12,7 +12,7 @@ public static class EmployeePhotoCompressor
 	private const int JpegQuality = 85;
 
 	/// <summary>Null when the bytes cannot be read as an image within the size limits.</summary>
-	public static (byte[] Content, string ContentType)? Compress(byte[] content)
+	public static (byte[] Content, string ContentType)? Compress(byte[] content, int maxSide = MaxSide)
 	{
 		if (FileContentRules.RejectImage(content) is not null)
 		{
@@ -29,7 +29,7 @@ public static class EmployeePhotoCompressor
 
 		var origin = codec.EncodedOrigin;
 		var swaps = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
-		var scale = Math.Min(1f, (float)MaxSide / Math.Max(decoded.Width, decoded.Height));
+		var scale = Math.Min(1f, (float)maxSide / Math.Max(decoded.Width, decoded.Height));
 		var width = Math.Max(1, (int)MathF.Round(decoded.Width * scale));
 		var height = Math.Max(1, (int)MathF.Round(decoded.Height * scale));
 		var transparent = codec.Info.AlphaType != SKAlphaType.Opaque;

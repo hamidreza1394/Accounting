@@ -307,6 +307,16 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         var shown = await client.GetAsync($"{files}/{first}", Token);
         Assert.Equal("image/png", shown.Content.Headers.ContentType?.MediaType);
         Assert.Equal(picture, await shown.Content.ReadAsByteArrayAsync(Token));
+        // The picture strip asks for a small copy; its longest side is at most 160 pixels.
+        var wide = Guid.NewGuid();
+        await ReadAsync(await PostAsync(client, files, Body("wide.png", Picture(640, 320), true, wide)));
+        var thumbnail = await (await client.GetAsync($"{files}/{wide}?thumb=true", Token)).Content.ReadAsByteArrayAsync(Token);
+        using (var small = SkiaSharp.SKBitmap.Decode(thumbnail))
+        {
+            Assert.Equal((160, 80), (small.Width, small.Height));
+        }
+
+        await ReadAsync(await PostAsync(client, $"{files}/{wide}/delete", new { periodId = data.Setup.PeriodId }));
         await factory.WithDatabaseAsync(async db =>
             Assert.NotNull((await db.InventoryGoodsFiles.SingleAsync(x => x.Id == first, Token)).StoredFileId));
 
@@ -337,9 +347,9 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         await RefusedAsync(await stranger.GetAsync($"{files}/{first}", Token), HttpStatusCode.NotFound);
     }
 
-    private static byte[] Picture()
+    private static byte[] Picture(int width = 4, int height = 4)
     {
-        using var bitmap = new SkiaSharp.SKBitmap(4, 4);
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
         bitmap.Erase(SkiaSharp.SKColors.Teal);
         using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
