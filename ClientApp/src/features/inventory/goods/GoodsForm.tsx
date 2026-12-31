@@ -234,7 +234,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   const chain = draft.groupId ? groupChain(groups.groups, draft.groupId) : [];
   const group = chain[chain.length - 1];
   const hasChildren = !!group && groups.groups.some((entry) => entry.parentId === group.id);
-  const lastLayer = !!group && !hasChildren && (group.isLastLayer || group.level >= groups.layers.length || data.items.some((item) => item.groupId === group.id));
+  const lastLayer = !!group && !hasChildren && (group.isLastLayer || group.level >= groups.layers.length - 1 || data.items.some((item) => item.groupId === group.id));
   const deadGroup = chain.find((entry) => !entry.isActive);
   const code = !group
     ? ''
@@ -280,7 +280,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         return;
       }
       // The first item of a group that may still grow closes it to subgroups; the user agrees first.
-      if (!confirmed && changed && group && !group.isLastLayer && group.level < groups.layers.length && record?.groupId !== group.id
+      if (!confirmed && changed && group && !group.isLastLayer && group.level + 1 < groups.layers.length && record?.groupId !== group.id
         && !data.items.some((item) => item.groupId === group.id)) {
         setDialog({ kind: 'first', after, title: group.title });
         return;
@@ -388,7 +388,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   );
 
   /** One combobox per coding layer: the chosen chain, then the next layer while the group may still grow. */
-  const open = !group || (!group.isLastLayer && group.level < groups.layers.length);
+  const open = !group || (!group.isLastLayer && group.level + 1 < groups.layers.length);
   const layerCount = Math.min(groups.layers.length, chain.length + (open ? 1 : 0));
   const layerBar = (
     <section className="panel" aria-label="لایه‌های کالا">

@@ -458,6 +458,12 @@ export type PrintCells = { id: string; statusId: CenterStatus; code: string; nam
 export type PrintLoaded = { cells: PrintCells[]; periodId: string };
 export type PrintLine = { group: string } | (PrintCells & { row: string });
 
+/**
+ * A heading line carries a group name and no row number. Record lines must not be told apart by the «group»
+ * key alone: a list whose cells have a «group» column (the goods list) keeps that key on every record.
+ */
+export const isHeadingLine = (line: PrintLine): line is { group: string } => 'group' in line && !('row' in line);
+
 const rank: Record<CenterStatus, number> = { active: 0, suspended: 1, inactive: 2 };
 // A stored sort or group key that names no column yields no text, never an object that would throw here.
 const text = (value: unknown) => (typeof value === 'string' ? value : '');

@@ -81,7 +81,8 @@ export function LookupDialog({
 
 /** The next free numeric code beside its siblings; letters are left to the user. */
 export function suggestCode(data: GroupData, parentId: string | null, level: number): string {
-  const layer = data.layers[level - 1];
+  // The server numbers the levels from zero: a root sits in the first coding layer.
+  const layer = data.layers[level];
   if (!layer || layer.kind.toLowerCase() !== 'numeric') return '';
   const used = data.groups.filter((group) => group.parentId === parentId).map((group) => Number(group.code)).filter(Number.isInteger);
   const next = String(Math.max(0, ...used) + 1);
@@ -97,9 +98,10 @@ export function GroupDialog({
   onClose,
   onUnauthenticated,
 }: Common & { data: GroupData; group: GoodsGroup | null; parentId: string | null; onSaved: (data: GroupData, id: string) => void }) {
-  const level = group?.level ?? (parentId ? (data.groups.find((g) => g.id === parentId)?.level ?? 0) + 1 : 1);
-  const layer = data.layers[level - 1];
-  const deepest = level >= data.layers.length;
+  // The server numbers the levels from zero: a root sits in the first coding layer.
+  const level = group?.level ?? (parentId ? (data.groups.find((g) => g.id === parentId)?.level ?? -1) + 1 : 0);
+  const layer = data.layers[level];
+  const deepest = level >= data.layers.length - 1;
   const [draft, setDraft] = useState(() => ({
     code: group?.code ?? suggestCode(data, parentId, level),
     title: group?.title ?? '',
@@ -109,7 +111,7 @@ export function GroupDialog({
   const [createId] = useState(newUploadId);
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
-  const layerName = layer?.title ?? `لایهٔ ${fa(level)}`;
+  const layerName = layer?.title ?? `لایهٔ ${fa(level + 1)}`;
   return (
     <ConfirmDialog
       open

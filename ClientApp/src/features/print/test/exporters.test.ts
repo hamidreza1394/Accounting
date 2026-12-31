@@ -193,3 +193,15 @@ describe('signature position', () => {
     expect(pages.map((p) => p.length)).toEqual([1, 1, 1, 1, 1]);
   });
 });
+
+describe('goods records in the exports', () => {
+  it('keeps a record whose cells carry a «group» column out of the headings', () => {
+    const doc = { ...standardDoc(centersPrint), groupBy: 'region' };
+    const goodsRow = { ...row(1), region: 'تهران', group: 'لوازم اداری‹کتاب' };
+    const table = outTable(centersPrint, doc, [goodsRow], null, who);
+    expect(table.rows).toHaveLength(2);
+    expect(table.rows[0]!.some((cell) => cell.includes('۱ مورد'))).toBe(true);
+    expect(table.rows[1]![0]).toBe('۱');
+    expect(table.rows[1]!.some((cell) => cell.includes('مرکز 1'))).toBe(true);
+  });
+});

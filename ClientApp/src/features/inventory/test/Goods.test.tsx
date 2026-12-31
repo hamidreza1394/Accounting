@@ -4,12 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
 import { antiforgeryRoute, stubApi } from '@/test/api';
+import { suggestCode } from '../goods/dialogs';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsPage } from '../goods/GoodsPage';
 import { GoodsTreePage } from '../goods/GoodsTreePage';
 
 const group = {
-  id: 'g1', parentId: null, level: 1, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'gv1',
+  id: 'g1', parentId: null, level: 0, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'gv1',
 };
 const groups = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-',
@@ -165,5 +166,36 @@ describe('GoodsTreePage', () => {
 
     await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', parentId: null, code: '02', title: 'خدمات', isLastLayer: true }));
     expect(await within(tree).findByText('خدمات')).toBeTruthy();
+  });
+});
+
+describe('goods group levels', () => {
+  const layers = [
+    { title: 'گروه اصلی', kind: 'numeric', length: 2 },
+    { title: 'زیرگروه', kind: 'numeric', length: 4 },
+  ];
+  const root = { id: 'g0', parentId: null, level: 0, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: false, isActive: true, rowVersion: 'r1' };
+
+  it('suggests codes in the layer the server numbers from zero', () => {
+    const data = { periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-', layers, groups: [root] };
+    expect(suggestCode(data, null, 0)).toBe('02');
+    // A child of a root sits in the second layer, so it takes that layer's four characters.
+    expect(suggestCode(data, 'g0', 1)).toBe('0001');
+  });
+
+  it('maps the tree rows onto layers and depths without the one-level shift', async () => {
+    const child = { id: 'g2', parentId: 'g0', level: 1, code: '0101', title: 'کتاب', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'r2' };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': { status: 200, body: { periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-', layers, groups: [root, child] } },
+    });
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    expect(within(tree).getByText('لوازم اداری').closest('tr')!.getAttribute('aria-level')).toBe('1');
+    const childRow = within(tree).getByText('کتاب').closest('tr')!;
+    expect(childRow.getAttribute('aria-level')).toBe('2');
+    // A child of a root shows the second coding layer, not an empty title.
+    expect(childRow.textContent).toContain('زیرگروه');
   });
 });
