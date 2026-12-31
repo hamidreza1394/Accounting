@@ -678,6 +678,8 @@ public static partial class StorageCenterEndpoints
 			("گروه‌بندی‌ها", x => string.Join("، ", (InventoryGoodsStock.Parse(x.Stock).Groupings ?? [])
 				.Select(id => factorTitles.GetValueOrDefault(id, string.Empty)))),
 			("توقف فروش", x => StopText(InventoryGoodsStock.Parse(x.Stock).SaleStop)),
+			// On its own too: a typed reason may read like the date in the text above.
+			("پایان توقف فروش", x => InventoryGoodsStock.Parse(x.Stock).SaleStop?.Until?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty),
 			("ارزها", x => CurrencyText(InventoryGoodsStock.Parse(x.Stock).Currency, Lookup, attributes)),
 		];
 		return fields.Select(x => new FieldChange(x.Label, before is null ? string.Empty : x.Read(before), x.Read(after)))

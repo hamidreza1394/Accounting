@@ -57,7 +57,7 @@ export function Conversation({ goodsId, periodId, readOnly, onUnauthenticated }:
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const send = async () => {
-    if (busy || !entries || !draft.trim()) return;
+    if (readOnly || busy || !entries || !draft.trim()) return;
     setBusy(true);
     setError('');
     try {

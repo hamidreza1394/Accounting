@@ -136,7 +136,7 @@ export function GoodsCurrencies(props: Props) {
       {!value.enabled ? <div className="empty">برای تعریف ارز، «کالا ارزی است» را روشن کنید.</div> : (
         <>
           {tooMany && value.perCombination ? <p className="note">تعداد ترکیب‌ها زیاد است و ارزهای هر ترکیب اینجا نمایش داده نمی‌شود؛ مقدارهای ذخیره‌شده باقی می‌مانند.</p> : null}
-          {all.length > 0 ? (
+          {all.length > 0 || tooMany ? (
             <div className="flex flex-wrap gap-3" role="radiogroup" aria-label="مبنای ارز">
               {([[false, 'بر اساس کالا'], [true, 'بر اساس ترکیب کالا و ویژگی']] as const).map(([basis, text]) => (
                 <label key={text} className="l">
