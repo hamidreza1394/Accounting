@@ -84,6 +84,8 @@ describe('GoodsForm', () => {
     });
     inRouter(<GoodsForm goodsId="i1" {...rights} />);
     const title = await screen.findByLabelText('عنوان');
+    // Goods titles differ from group titles: the server keeps 200 characters for them.
+    expect(title.getAttribute('maxlength')).toBe('200');
     await userEvent.clear(title);
     await userEvent.type(title, 'کیف چرمی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -201,9 +203,8 @@ describe('goods group levels', () => {
 });
 
 describe('goods group dialog', () => {
-  it('writes a lost create onto the stored group instead of creating twice', async () => {
+  it('adopts a committed create whose response was lost instead of creating twice', async () => {
     let posts = 0;
-    let put: Record<string, unknown> | undefined;
     let saved: Record<string, unknown> | null = null;
     const routes: Record<string, RouteHandler> = {
       ...reads,
@@ -213,12 +214,9 @@ describe('goods group dialog', () => {
         posts += 1;
         const sent = sentBody as Record<string, unknown>;
         // The create is committed but its response is lost: the retry would repeat it, so the stored
-        // group answers only after this failure, under the very id the form proposed.
+        // group answers only after this failure, under the very id the form proposed. No PUT route is
+        // registered: the recovery must adopt the stored group, never write the stale draft onto it.
         saved = { ...group, id: sent['id'] as string, code: sent['code'] as string, title: sent['title'] as string, rowVersion: 'sv1' };
-        routes['PUT /api/v1/inventory/goods-groups/' + sent['id']] = ({ body: putBody }) => {
-          put = putBody as Record<string, unknown>;
-          return { status: 200, body: { ...groups, groups: [{ ...saved!, title: put['title'] as string, rowVersion: 'sv2' }] } };
-        };
         return { status: 409, body: { title: 'نسخهٔ رکورد' } };
       },
     };
@@ -226,14 +224,13 @@ describe('goods group dialog', () => {
     inRouter(<GoodsTreePage {...rights} />);
     const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
     await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
-    // The server refuses a title above 100 characters, so the input never offers more.
+    // The server refuses a group title above 100 characters, so the input never offers more.
     expect(screen.getByLabelText('عنوان').getAttribute('maxlength')).toBe('100');
     await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
-    // One create, then an update on the stored group with its row version.
+    // One create, no update: the stored group is adopted exactly as the server keeps it.
     expect(posts).toBe(1);
-    await waitFor(() => expect(put).toMatchObject({ periodId: 'p1', code: '02', title: 'خدمات', rowVersion: 'sv1' }));
     expect(await within(tree).findByText('خدمات')).toBeTruthy();
   });
 });

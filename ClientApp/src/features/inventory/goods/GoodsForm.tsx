@@ -286,29 +286,39 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         return;
       }
       let wrote = false;
+      let recovered: Goods | null = null;
       if (changed) {
         const id = current?.id ?? createId.current;
         let next: GoodsData;
         try {
           next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
         } catch (failure) {
-          // A lost response after a committed create: the server holds this create id already, so the stored
-          // record is loaded and the draft is written onto it with an update — never a second create.
+          // A lost response after a committed create: the server holds this create id already. The stored
+          // record — possibly carrying another user's later edit — is adopted exactly as it stands and this
+          // draft is never forced onto it, so no intervening edit is overwritten; what the user typed stays
+          // in the form for an explicit save. There is never a second create.
           if (current !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
-          const kept = (await loadGoods()).items.find((item) => item.id === createId.current) ?? null;
-          if (!kept) throw failure;
-          next = await saveGoods(kept.id, periodId, kept.rowVersion, draft, createId.current);
+          next = await loadGoods();
+          recovered = next.items.find((item) => item.id === createId.current) ?? null;
+          if (!recovered) throw failure;
         }
         setLoaded({ ...loaded, data: next });
-        current = next.items.find((item) => item.id === id) ?? null;
-        if (!current) throw new Error('saved_item_missing');
-        wrote = true;
-        storageChanged();
-        setRecord(current);
-        setBaseline(draftOf(current));
-        setDraft(draftOf(current));
+        if (recovered) {
+          current = recovered;
+          storageChanged();
+          setRecord(recovered);
+          setBaseline(draftOf(recovered));
+        } else {
+          current = next.items.find((item) => item.id === id) ?? null;
+          if (!current) throw new Error('saved_item_missing');
+          wrote = true;
+          storageChanged();
+          setRecord(current);
+          setBaseline(draftOf(current));
+          setDraft(draftOf(current));
+        }
       }
-      if (current && (status.value !== current.status || status.reason !== current.statusReason)) {
+      if (!recovered && current && (status.value !== current.status || status.reason !== current.statusReason)) {
         const id = current.id;
         const next = await changeGoodsStatus(id, periodId, current.rowVersion, status.value, status.reason);
         setLoaded({ ...loaded, data: next });
@@ -318,6 +328,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       if (!current) return;
       adopt(current);
+      if (recovered) {
+        setMessage('این کالا در تلاش قبل ساخته شده بود و بازیابی شد؛ پیش‌نویس روی آن نوشته نشد. برای ذخیرهٔ نوشته‌ها دوباره ذخیره کنید.');
+        return;
+      }
       setMessage(wrote ? 'ذخیره شد.' : 'تغییری برای ذخیره نیست.');
       if (after === 'new') {
         if (!goodsId) {
@@ -453,9 +467,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             ? field('ردیف کالا', <input id={`${ids}-serial`} className="in" dir="ltr" autoComplete="off" readOnly={readOnly} placeholder="خالی: خودکار" value={draft.serial}
                 onChange={(event) => change({ serial: event.target.value })} />, false, `${ids}-serial`)
             : null}
-          // The server refuses a title above 100 characters, so the input never offers more.
-          {input('title', 'عنوان', 100, false, true)}
-          {input('latinTitle', 'عنوان انگلیسی', 100, true)}
+          {input('title', 'عنوان', 200, false, true)}
+          {input('latinTitle', 'عنوان انگلیسی', 200, true)}
           {field('واحد سنجش اصلی', (
             <LinkCombo label="واحد سنجش اصلی" items={data.units} value={draft.unitId} required disabled={readOnly} onChange={(unitId) => change({ unitId })}
               onNew={() => openInNewTab('/inventory/units/new')} onEdit={(id) => openInNewTab(`/inventory/units/${id}`)} onReload={() => refresh(false)} />

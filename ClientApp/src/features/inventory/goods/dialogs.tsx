@@ -61,12 +61,13 @@ export function LookupDialog({
           try {
             items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
           } catch (failure) {
-            // A lost response after a committed create: the server holds this create id, so the stored lookup
-            // is written onto with an update — never a second create.
+            // A lost response after a committed create: the server holds this create id, so the stored
+            // lookup — possibly with another user's later edit — is adopted exactly as it stands and this
+            // draft is never forced onto it. There is never a second create.
             if (item !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
-            const kept = (await loadLookups()).find((entry) => entry.id === createId) ?? null;
-            if (!kept) throw failure;
-            items = await saveLookup(kept.id, periodId, kept.rowVersion, { kind, title, isActive }, createId);
+            const list = await loadLookups();
+            if (!list.some((entry) => entry.id === createId)) throw failure;
+            items = list;
           }
           onSaved(items, item?.id ?? createId);
         })
@@ -137,12 +138,13 @@ export function GroupDialog({
           try {
             next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
           } catch (failure) {
-            // A lost response after a committed create: the server holds this create id, so the stored group
-            // is written onto with an update — never a second create.
+            // A lost response after a committed create: the server holds this create id, so the stored
+            // group — possibly with another user's later edit — is adopted exactly as it stands and this
+            // draft is never forced onto it. There is never a second create.
             if (group !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
-            const kept = (await loadGroups()).groups.find((entry) => entry.id === createId) ?? null;
-            if (!kept) throw failure;
-            next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, { ...draft, code }, createId);
+            const list = await loadGroups();
+            if (!list.groups.some((entry) => entry.id === createId)) throw failure;
+            next = list;
           }
           onSaved(next, group?.id ?? createId);
         })
