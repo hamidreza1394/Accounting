@@ -645,7 +645,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             <div className="flex flex-col gap-3">
               <GoodsWarehouses rows={draft.stock.warehouses} onChange={(warehouses) => changeStock({ warehouses })} readOnly={readOnly}
                 warehouses={data.warehouses} onOpen={(id) => openInNewTab(id ? `/inventory/warehouses/${id}` : '/inventory/warehouses/new')} onReload={() => refresh(false)} />
-              {draft.kind === 'service' || draft.isNonStock ? null : (
+              {/* A row entered before the item stopped holding stock stays reachable, so it can be removed. */}
+              {(draft.kind === 'service' || draft.isNonStock) && draft.stock.reorders.length === 0 ? null : (
                 <Reorders rows={draft.stock.reorders} onChange={(reorders) => changeStock({ reorders })} readOnly={readOnly} centers={data.centers}
                   onReload={() => refresh(false)} />
               )}
