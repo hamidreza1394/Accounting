@@ -1,11 +1,11 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ApiError, UnauthenticatedError } from '@/api/client';
 import { Alert } from '@/components/ui/Alert';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { newUploadId } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { latinNumber } from '../taxid/api';
-import { goodsErrors, groupPathText, loadGroups, loadLookups, saveGroup, saveLookup, type GoodsGroup, type GroupData, type Lookup, type LookupKind } from './api';
+import { goodsErrors, groupPathText, loadGroups, loadLookups, saveGroup, saveLookup, type GoodsGroup, type GroupData, type GroupDraft, type Lookup, type LookupKind } from './api';
 
 export const lookupNames: Record<LookupKind, string> = {
   nature: 'ماهیت کالا',
@@ -46,6 +46,9 @@ export function LookupDialog({
   const [title, setTitle] = useState(item?.title ?? '');
   const [isActive, setActive] = useState(item?.isActive ?? true);
   const [createId] = useState(newUploadId);
+  // What the lost create carried: the anchor that tells the user's later typing apart from another
+  // user's intervening edit on the stored record.
+  const lostCreate = useRef<{ title: string; isActive: boolean } | null>(null);
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
   return (
@@ -63,13 +66,17 @@ export function LookupDialog({
           } catch (failure) {
             // A lost response after a committed create: the server holds this create id. The stored lookup
             // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
-            // as an update — never a second create.
+            // as an update — never a second create. The anchor is what the lost attempt carried, so an
+            // edit another user made in between is never mistaken for the user's newer typing.
             if (item !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const lost = lostCreate.current ?? { title, isActive };
+            lostCreate.current = lost;
             const list = await loadLookups();
             const kept = list.find((entry) => entry.id === createId) ?? null;
             if (!kept) throw failure;
-            if (kept.title !== title || kept.isActive !== isActive) {
+            if (title !== lost.title || isActive !== lost.isActive) {
               items = await saveLookup(kept.id, periodId, kept.rowVersion, { kind, title, isActive }, createId);
+              lostCreate.current = null;
             } else {
               items = list;
             }
@@ -125,6 +132,9 @@ export function GroupDialog({
     isLastLayer: group?.isLastLayer ?? deepest,
   }));
   const [createId] = useState(newUploadId);
+  // What the lost create carried: the anchor that tells the user's later typing apart from another
+  // user's intervening edit on the stored group.
+  const lostCreate = useRef<GroupDraft | null>(null);
   const { busy, error, run } = useWrite(onUnauthenticated);
   const id = useId();
   const layerName = layer?.title ?? `لایهٔ ${fa(level + 1)}`;
@@ -145,15 +155,19 @@ export function GroupDialog({
           } catch (failure) {
             // A lost response after a committed create: the server holds this create id. The stored group
             // is adopted exactly as it stands; only what the user typed after the lost attempt is written,
-            // as an update — never a second create.
+            // as an update — never a second create. The anchor is what the lost attempt carried, so an
+            // edit another user made in between is never mistaken for the user's newer typing.
             if (group !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const lost = lostCreate.current ?? { ...draft, code };
+            lostCreate.current = lost;
             const list = await loadGroups();
             const kept = list.groups.find((entry) => entry.id === createId) ?? null;
             if (!kept) throw failure;
-            const sent = { ...draft, code };
-            if (kept.code !== sent.code || kept.title !== sent.title || kept.latinTitle !== sent.latinTitle
-              || kept.isLastLayer !== sent.isLastLayer) {
-              next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, sent, createId);
+            const current = { ...draft, code };
+            if (current.code !== lost.code || current.title !== lost.title || current.latinTitle !== lost.latinTitle
+              || current.isLastLayer !== lost.isLastLayer) {
+              next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, current, createId);
+              lostCreate.current = null;
             } else {
               next = list;
             }
