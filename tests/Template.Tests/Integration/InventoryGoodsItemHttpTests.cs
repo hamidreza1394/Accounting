@@ -209,15 +209,20 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
     [Fact]
     public async Task AUserWhoCanOnlyDeactivateOrDeleteGoodsStillReadsTheLookups()
     {
-        // Both goods screens read the lookups inside Promise.all, so the reader of either write permission
-        // reads them too, exactly like the goods and group lists.
-        var reader = await SeedAsync([
-            StorageCenterEndpoints.GoodsViewPermission, StorageCenterEndpoints.GoodsDeactivatePermission,
-            StorageCenterEndpoints.GoodsDeletePermission,
-        ]);
-        using var client = await SignInAsync(reader);
-        var lookups = await LookupsAsync(client);
-        Assert.Contains(lookups.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
+        // Both goods screens read the lookups inside Promise.all, so a holder of either write permission
+        // reads them too, exactly like the goods and group lists. Neither case holds the view permission:
+        // the read must come from the alternative alone.
+        foreach (var permissions in new[]
+        {
+            new[] { StorageCenterEndpoints.GoodsDeactivatePermission },
+            new[] { StorageCenterEndpoints.GoodsDeletePermission },
+        })
+        {
+            var reader = await SeedAsync(permissions);
+            using var client = await SignInAsync(reader);
+            var lookups = await LookupsAsync(client);
+            Assert.Contains(lookups.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
+        }
     }
 
     [Fact]

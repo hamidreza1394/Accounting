@@ -1,11 +1,11 @@
 import { useId, useState } from 'react';
-import { UnauthenticatedError } from '@/api/client';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { Alert } from '@/components/ui/Alert';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { newUploadId } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { latinNumber } from '../taxid/api';
-import { goodsErrors, groupPathText, saveGroup, saveLookup, type GoodsGroup, type GroupData, type Lookup, type LookupKind } from './api';
+import { goodsErrors, groupPathText, loadGroups, loadLookups, saveGroup, saveLookup, type GoodsGroup, type GroupData, type Lookup, type LookupKind } from './api';
 
 export const lookupNames: Record<LookupKind, string> = {
   nature: 'ماهیت کالا',
@@ -57,7 +57,17 @@ export function LookupDialog({
       onCancel={onClose}
       onConfirm={() =>
         void run(async () => {
-          const items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
+          let items: Lookup[];
+          try {
+            items = await saveLookup(item?.id ?? null, periodId, item?.rowVersion ?? '', { kind, title, isActive }, createId);
+          } catch (failure) {
+            // A lost response after a committed create: the server holds this create id, so the stored lookup
+            // is written onto with an update — never a second create.
+            if (item !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const kept = (await loadLookups()).find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            items = await saveLookup(kept.id, periodId, kept.rowVersion, { kind, title, isActive }, createId);
+          }
           onSaved(items, item?.id ?? createId);
         })
       }
@@ -123,7 +133,17 @@ export function GroupDialog({
       onConfirm={() =>
         void run(async () => {
           const code = latinNumber(draft.code).toUpperCase();
-          const next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
+          let next: GroupData;
+          try {
+            next = await saveGroup(group?.id ?? null, periodId, group?.rowVersion ?? null, parentId, { ...draft, code }, createId);
+          } catch (failure) {
+            // A lost response after a committed create: the server holds this create id, so the stored group
+            // is written onto with an update — never a second create.
+            if (group !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+            const kept = (await loadGroups()).groups.find((entry) => entry.id === createId) ?? null;
+            if (!kept) throw failure;
+            next = await saveGroup(kept.id, periodId, kept.rowVersion, parentId, { ...draft, code }, createId);
+          }
           onSaved(next, group?.id ?? createId);
         })
       }
@@ -135,11 +155,11 @@ export function GroupDialog({
       </label>
       <label className="l" htmlFor={`${id}-title`}>
         عنوان
-        <input id={`${id}-title`} className="in" maxLength={200} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+        <input id={`${id}-title`} className="in" maxLength={100} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
       </label>
       <label className="l" htmlFor={`${id}-latin`}>
         عنوان انگلیسی
-        <input id={`${id}-latin`} className="in" dir="ltr" maxLength={200} value={draft.latinTitle} onChange={(event) => setDraft({ ...draft, latinTitle: event.target.value })} />
+        <input id={`${id}-latin`} className="in" dir="ltr" maxLength={100} value={draft.latinTitle} onChange={(event) => setDraft({ ...draft, latinTitle: event.target.value })} />
       </label>
       <label className="check-line">
         <input type="checkbox" checked={draft.isLastLayer} disabled={deepest} onChange={(event) => setDraft({ ...draft, isLastLayer: event.target.checked })} />

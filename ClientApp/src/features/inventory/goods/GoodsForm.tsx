@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { UnauthenticatedError } from '@/api/client';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
@@ -288,7 +288,17 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       let wrote = false;
       if (changed) {
         const id = current?.id ?? createId.current;
-        const next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
+        let next: GoodsData;
+        try {
+          next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
+        } catch (failure) {
+          // A lost response after a committed create: the server holds this create id already, so the stored
+          // record is loaded and the draft is written onto it with an update — never a second create.
+          if (current !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+          const kept = (await loadGoods()).items.find((item) => item.id === createId.current) ?? null;
+          if (!kept) throw failure;
+          next = await saveGoods(kept.id, periodId, kept.rowVersion, draft, createId.current);
+        }
         setLoaded({ ...loaded, data: next });
         current = next.items.find((item) => item.id === id) ?? null;
         if (!current) throw new Error('saved_item_missing');
@@ -443,8 +453,9 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             ? field('ردیف کالا', <input id={`${ids}-serial`} className="in" dir="ltr" autoComplete="off" readOnly={readOnly} placeholder="خالی: خودکار" value={draft.serial}
                 onChange={(event) => change({ serial: event.target.value })} />, false, `${ids}-serial`)
             : null}
-          {input('title', 'عنوان', 200, false, true)}
-          {input('latinTitle', 'عنوان انگلیسی', 200, true)}
+          // The server refuses a title above 100 characters, so the input never offers more.
+          {input('title', 'عنوان', 100, false, true)}
+          {input('latinTitle', 'عنوان انگلیسی', 100, true)}
           {field('واحد سنجش اصلی', (
             <LinkCombo label="واحد سنجش اصلی" items={data.units} value={draft.unitId} required disabled={readOnly} onChange={(unitId) => change({ unitId })}
               onNew={() => openInNewTab('/inventory/units/new')} onEdit={(id) => openInNewTab(`/inventory/units/${id}`)} onReload={() => refresh(false)} />

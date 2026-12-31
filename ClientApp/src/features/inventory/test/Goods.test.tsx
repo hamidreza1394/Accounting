@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
-import { antiforgeryRoute, stubApi } from '@/test/api';
+import { antiforgeryRoute, stubApi, type RouteHandler } from '@/test/api';
 import { suggestCode } from '../goods/dialogs';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsPage } from '../goods/GoodsPage';
@@ -197,5 +197,43 @@ describe('goods group levels', () => {
     expect(childRow.getAttribute('aria-level')).toBe('2');
     // A child of a root shows the second coding layer, not an empty title.
     expect(childRow.textContent).toContain('زیرگروه');
+  });
+});
+
+describe('goods group dialog', () => {
+  it('writes a lost create onto the stored group instead of creating twice', async () => {
+    let posts = 0;
+    let put: Record<string, unknown> | undefined;
+    let saved: Record<string, unknown> | null = null;
+    const routes: Record<string, RouteHandler> = {
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': () => ({ status: 200, body: saved ? { ...groups, groups: [saved] } : groups }),
+      'POST /api/v1/inventory/goods-groups': ({ body: sentBody }) => {
+        posts += 1;
+        const sent = sentBody as Record<string, unknown>;
+        // The create is committed but its response is lost: the retry would repeat it, so the stored
+        // group answers only after this failure, under the very id the form proposed.
+        saved = { ...group, id: sent['id'] as string, code: sent['code'] as string, title: sent['title'] as string, rowVersion: 'sv1' };
+        routes['PUT /api/v1/inventory/goods-groups/' + sent['id']] = ({ body: putBody }) => {
+          put = putBody as Record<string, unknown>;
+          return { status: 200, body: { ...groups, groups: [{ ...saved!, title: put['title'] as string, rowVersion: 'sv2' }] } };
+        };
+        return { status: 409, body: { title: 'نسخهٔ رکورد' } };
+      },
+    };
+    stubApi(routes);
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
+    // The server refuses a title above 100 characters, so the input never offers more.
+    expect(screen.getByLabelText('عنوان').getAttribute('maxlength')).toBe('100');
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    // One create, then an update on the stored group with its row version.
+    expect(posts).toBe(1);
+    await waitFor(() => expect(put).toMatchObject({ periodId: 'p1', code: '02', title: 'خدمات', rowVersion: 'sv1' }));
+    expect(await within(tree).findByText('خدمات')).toBeTruthy();
   });
 });
