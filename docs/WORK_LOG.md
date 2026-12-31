@@ -1,4 +1,4 @@
-﻿
+
 
 # گزارش کار و تحویل Agentها
 
@@ -6189,6 +6189,25 @@ origin/main
 - ساخت مرکز از سال قدیمی‌تر دیگر رکورد اصلی انبار را تغییر نمی‌دهد (فقط آخرین سال باز)، با تست.
 - سقف انبارهای مرکز در «افزودن به این دوره» برای همهٔ سال‌های اثرپذیر بررسی می‌شود.
 - تست محلی: `WarehouseHttpTests` — ۳۷ اجرا، ۳۷ موفق. تست کامل به CI سپرده شد.
+
+## 2026-12-30 — تحویل ناقص فاز ۱ هسته مستقل AI (Issue #1084)
+
+- **دامنه:** افزودن `Modules/AI/AI.Core` provider-neutral برای Phase 1 و قرارداد External API Adapter و Form Context طبق Issue [#1084](https://github.com/hamidreza1394/Accounting/issues/1084)، مستقل از PR #1081.
+- **اجرا شده در کد:** `IAiProvider` و قراردادهای request/response، registry/resolution، engine، `IHostConnector` و `AiHostContext`، typed Tool Catalog/Executor، `IExternalApiClient` و allowlist operation، form metadata/read-only، Options validation، deterministic fakeها و contract/negative/security tests.
+- **امنیت:** Tenant/Company/FiscalPeriod/User/permissions فقط از Host معتبر سمت سرور می‌آیند؛ هیچ URL دلخواه/HTTP آزاد/Provider SDK/real call/Migration/UI/financial write اضافه نشده است. Credential فقط reference به User Secrets/Secret Store/Environment و errors/logs sanitized طراحی شده‌اند.
+- **آزمون‌های نوشته‌شده ولی اجرا نشده:** registration/resolution، malformed response، unsupported capability، timeout/cancellation، host authorization، form/field validation و SSRF policy. `dotnet restore/build/test` **اجرا نشد**: .NET SDK در sandbox نیست و Microsoft/NuGet hosts مسدودند. Parse tree-sitter روی ۶۷ فایل ۰ syntax error داد؛ این جایگزین compilation یا test نیست.
+- **بررسی‌های ایستا و محلی اجراشده:** tree-sitter روی ۶۷ فایل C# صفر خطای syntax، پارس XML/Solution و `python3 scripts/check_static_assets.py` = PASS، و `git diff --check` پاک بودند. این‌ها جایگزین Build/Test .NET نیستند.
+- **باقی‌مانده:** Build/Test و CI رسمی روی runner .NET 10، Host/provider/external adapter واقعی، DNS/redirect enforcement و flow مالی confirmation.
+- **Git:** Branch `arena/12653b05-accounting`؛ PR [#1086](https://github.com/hamidreza1394/Accounting/pull/1086)؛ شناسه commit در description همین PR ثبت شده و merge انجام نشده است.
+
+## 2026-12-30 — سخت‌گیری بازبینی فاز ۱ AI و نتیجهٔ CI
+
+- **کد و آزمون:** commit `c2d00c10b3f15bbb04a90dd4737e0973b846dc5f` شامل validation زوج provider/model و default pair، اجبار FiscalPeriod scope، snapshot read-only برای tool/external registrationها، strict field/schema validation و bounded wait برای adapterهای non-cooperative است.
+- **CI میزبان‌شده:** [run `52714752474`](https://github.com/hamidreza1394/Accounting/actions/runs/52714752474) روی همین کد موفق بود؛ Build، هر دو Test shard، Publish، Windows Publish، E2E، Client، Scripts، Secret Scan، CodeQL/Semgrep و skipped-test identity gate سبز بودند. Test shard اول: ۱۸۹۹ مجموع، ۱۸۹۴ موفق، ۵ skipped، ۰ failed؛ Licensing.Contracts: ۴۹۳/۴۹۳ موفق. Test shard دوم نیز موفق بود و ۱۱ skipped آن report-only ثبت شد.
+- **محلی:** `dotnet restore/build/test` در sandbox اجرا نشد چون .NET 10 SDK در دسترس نیست. tree-sitter روی ۶۹ فایل C# صفر خطای syntax داد؛ این فقط syntax check است و جایگزین Build/Test نیست.
+- **باقی‌مانده:** production Host Connector، provider/external HTTP adapter، DNS/redirect enforcement و جریان Draft/Write/confirmation مالی همچنان خارج از فاز ۱ هستند.
+- **Git:** Branch `arena/12653b05-accounting`؛ PR [#1086](https://github.com/hamidreza1394/Accounting/pull/1086) باز و merge نشده است. این کار مستقل از PR #1081 است و هیچ تغییر روی آن انجام نشده است.
+
 ## 2026-12-28 — چاپ یکسان فرم‌ها و فهرست‌های انبارداری (شاخهٔ feature/unified-print، وابسته به PR #1065)
 - فایل‌های چاپ به `ClientApp/src/features/print/` منتقل شد. دکمهٔ «چاپ» در سه فهرست و سه فرم، یک پنجرهٔ مشترک باز می‌کند: نمای کلی قالب‌ها، سپس «چاپ و خروجی».
 - خروجی PDF، Excel، Word، CSV و HTML بدون کتابخانهٔ تازه. فایل PDF دانلودی جدول سادهٔ A4 افقی است؛ PDF دقیقاً مطابق قالب از «چاپ روی چاپگر» ← «ذخیره به‌صورت PDF» گرفته می‌شود.
@@ -6230,6 +6249,12 @@ origin/main
 - گذر نهم بازبینی: تلاش دوباره بر اساس کدام خواندن روی صفحه است تصمیم می‌گیرد (مقایسهٔ متن خطاها حذف شد) و مرز y جابه‌جایی دقیقاً همان مرز `placed` است تا هیچ عنصری پس از کشیدن به عقب نپرد.
 - گذر دهم بازبینی (CodeAnt): بلندای متن و فیلد دیگر ثابت نیست؛ با اندازهٔ قلم، ارتفاع خط ۱٫۷ کاغذ و شکستن سطر روی پهنای عنصر تخمین زده می‌شود تا متن بلند زیر پاورقی نرود (تخمین است؛ بلندای دقیق فقط پس از رسم دانسته می‌شود).
 - گذر یازدهم بازبینی: تخمین متن، سطرهای شکستهٔ صریح را جدا جدا می‌سنجد؛ فیلد با یک مقدار نمونهٔ بلند تخمین زده می‌شود (متن واقعیِ فیلد به placed نمی‌رسد)؛ قاعدهٔ «خط» بلندای ثابت و مستقل از قلم گرفت و وقتی دکمهٔ خروجی در حال کار است، فوکوس به خود پنجره برمی‌گردد.
+
+## 2026-12-30 — PR #1086: رگرسیون timeout/cancellation برای provider ناهمکار
+
+- دو تست در `AiEngineTests` افزوده شد: `Provider_timeout_is_enforced_when_provider_ignores_cancellation` با `AiCoreOptions.DefaultProviderTimeout` برابر ۵۰ میلی‌ثانیه و `Caller_cancellation_is_enforced_when_provider_ignores_cancellation` با سیگنال invocation جداگانه؛ در هر دو، provider توکن را discard می‌کند و task معلق `TaskCompletionSource` برمی‌گرداند، و deadline مستقل ۵ ثانیه‌ای تست از hang جلوگیری می‌کند. کد production تغییر نکرد؛ `AiEngine` پیش‌تر با `WaitAsync(timeoutSource.Token)` همین رفتار را داشت.
+- `main` روی شاخه ادغام شد و تضاد `docs/WORK_LOG.md` با نگه‌داشتن هر دو مدخل حل شد؛ PR #1086 پیش از این `CONFLICTING` بود.
+- محلی: `scripts/dev/install-dotnet.sh` اجرا شد و به‌علت مسدود بودن `builds.dotnet.microsoft.com` در sandbox با خطای TLS/EOF متوقف شد؛ بنابراین `dotnet test/build` محلی ادعای موفقیت ندارد و اعتبار اجرا باید از CI روی head نهایی گرفته شود.
 
 ## 2026-12-30 — طرح کالا، مرحلهٔ ۱: چیدمان ستون هر کاربر و چاپ/خروجی گروه‌بندی‌شده (D-179)
 
