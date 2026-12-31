@@ -137,32 +137,33 @@ export function VariantsSection({
       ) : (
         <div>
           {/* No scrolling box around the table: it would cut off the open list of a combobox. */}
-          <table className="variants">
+          {/* The roles keep the table for screen readers where the narrow layout turns it into cards. */}
+          <table role="table" className="variants">
             <caption className="mb-2 text-start font-semibold">ترکیب‌های کالا ({faNumber(rows.length)})</caption>
-            <thead>
-              <tr>
-                <th scope="col">ردیف</th>
-                {axes.map((axis, index) => <th scope="col" key={index}>{axis.title}</th>)}
-                <th scope="col">کد ترکیب</th>
-                <th scope="col">واحد سنجش</th>
-                <th scope="col">وضعیت</th>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">ردیف</th>
+                {axes.map((axis, index) => <th role="columnheader" scope="col" key={index}>{axis.title}</th>)}
+                <th role="columnheader" scope="col">کد ترکیب</th>
+                <th role="columnheader" scope="col">واحد سنجش</th>
+                <th role="columnheader" scope="col">وضعیت</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {rows.map((row, index) => {
                 const ids = row.map((entry) => entry.id);
                 const current = value.combinations.find((entry) => keyOf(entry.values) === keyOf(ids));
                 const name = row.map((entry) => entry.title).join(' / ');
                 return (
-                  <tr key={keyOf(ids)}>
-                    <td data-label="ردیف">{faNumber(index + 1)}</td>
-                    {row.map((entry, axis) => <td key={entry.id} data-label={axes[axis]!.title}>{entry.title}</td>)}
-                    <td data-label="کد ترکیب"><bdi dir="ltr">{faCode([code || '—', ...row.map((entry) => entry.code)].join(separator))}</bdi></td>
-                    <td data-label="واحد سنجش">
+                  <tr role="row" key={keyOf(ids)}>
+                    <td role="cell" data-label="ردیف">{faNumber(index + 1)}</td>
+                    {row.map((entry, axis) => <td role="cell" key={entry.id} data-label={axes[axis]!.title}>{entry.title}</td>)}
+                    <td role="cell" data-label="کد ترکیب"><bdi dir="ltr">{faCode([code || '—', ...row.map((entry) => entry.code)].join(separator))}</bdi></td>
+                    <td role="cell" data-label="واحد سنجش">
                       <LinkCombo label={`واحد سنجش ${name}`} items={units} value={current?.unitId ?? unitId} noClear disabled={readOnly}
                         onChange={(next) => setCombination(ids, { unitId: next })} />
                     </td>
-                    <td data-label="وضعیت">
+                    <td role="cell" data-label="وضعیت">
                       <LinkCombo label={`وضعیت ${name}`} items={combinationStatuses} value={String(current?.status ?? 0)} noClear disabled={readOnly}
                         onChange={(next) => setCombination(ids, { status: Number(next) })} />
                     </td>

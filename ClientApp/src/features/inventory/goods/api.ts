@@ -529,8 +529,12 @@ export async function saveLookup(
 }
 
 /** The group and its ancestors, root first. */
+/** One lookup per loaded list, shared by every row and tree node that asks for a path. */
+const groupsById = new WeakMap<readonly GoodsGroup[], ReadonlyMap<string, GoodsGroup>>();
+
 export function groupChain(groups: readonly GoodsGroup[], id: string): GoodsGroup[] {
-  const byId = new Map(groups.map((group) => [group.id, group]));
+  let byId = groupsById.get(groups);
+  if (!byId) groupsById.set(groups, (byId = new Map(groups.map((group) => [group.id, group]))));
   const chain: GoodsGroup[] = [];
   for (let group = byId.get(id); group; group = group.parentId ? byId.get(group.parentId) : undefined) chain.unshift(group);
   return chain;

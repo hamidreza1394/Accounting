@@ -164,6 +164,25 @@ export function loadPreferences(key: string, ids: readonly string[] = columnIds,
   }
 }
 
+/**
+ * The preferences for this user. The browser keeps one copy per company, so the column order and hidden columns
+ * another user left there are not taken over; saved views and filters stay as they are.
+ */
+export function loadUserPreferences(key: string, user: string, ids?: readonly string[], hidden?: readonly string[]): Preferences {
+  const stored = loadPreferences(key, ids, hidden);
+  try {
+    const owner = window.localStorage.getItem(`${key}.owner`);
+    window.localStorage.setItem(`${key}.owner`, user);
+    if (owner === null || owner === user) return stored;
+  } catch {
+    return stored;
+  }
+  const fresh = defaultPreferences(ids, hidden);
+  const next = { ...stored, order: fresh.order, hidden: fresh.hidden };
+  savePreferences(key, next);
+  return next;
+}
+
 export function savePreferences(key: string, preferences: Preferences): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(preferences));
