@@ -328,7 +328,9 @@ public static partial class StorageCenterEndpoints
 			return string.Empty;
 		}
 
-		var values = attributes.SelectMany(x => x.Values).DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Title);
+		// Two attributes may share value titles, so a value is named together with its attribute.
+		var values = attributes.SelectMany(x => x.Values.Select(v => (v.Id, Label: $"{x.Title}={v.Title}")))
+			.DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Label);
 		string Rows(IEnumerable<InventoryGoodsCurrency> rows) => string.Join("، ", rows.Select(x =>
 			name(x.CurrencyId)
 			+ (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
@@ -340,10 +342,10 @@ public static partial class StorageCenterEndpoints
 			(currency.Enabled ? "ارزی" : "غیرارزی") + (currency.PerCombination ? "، بر اساس ترکیب" : string.Empty),
 			Rows(currency.Rows),
 		};
-		parts.AddRange(currency.Combinations.Select(x =>
-			$"{string.Join(" / ", x.Combination.Select(id => values.GetValueOrDefault(id, "؟")).Order(StringComparer.Ordinal))}: "
-			+ (x.IsActive ? string.Empty : "غیرفعال، ") + (x.Rows is null ? "مانند کالا" : Rows(x.Rows)))
-			.Order(StringComparer.Ordinal));
+		// The ids give one order whatever order the request listed them in.
+		parts.AddRange(currency.Combinations.OrderBy(x => string.Join(',', x.Combination.Order()), StringComparer.Ordinal).Select(x =>
+			$"{string.Join(" / ", x.Combination.Order().Select(id => values.GetValueOrDefault(id, "؟")))}: "
+			+ (x.IsActive ? string.Empty : "غیرفعال، ") + (x.Rows is null ? "مانند کالا" : Rows(x.Rows))));
 		return string.Join("؛ ", parts.Where(x => x.Length > 0));
 	}
 
