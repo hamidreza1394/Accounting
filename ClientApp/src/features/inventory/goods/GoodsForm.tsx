@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { UnauthenticatedError } from '@/api/client';
+import { ApiError, UnauthenticatedError } from '@/api/client';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { PaneTabKeyContext, useOpenInNewTab, useOptionalWorkspaceTabs } from '@/components/shell/WorkspaceTabs';
 import { Alert } from '@/components/ui/Alert';
@@ -10,7 +10,7 @@ import { newUploadId, statusLabel } from '../storage/api';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { faCode } from '../taxid/text';
@@ -73,7 +73,7 @@ export type GoodsFormProps = {
 
 type After = 'stay' | 'new' | 'close';
 type TabId = 'main' | 'stock' | 'tax' | 'currency' | 'subsidiary' | 'photos' | 'files' | 'relations' | 'audit' | 'groupings' | 'status' | 'chat' | 'processes';
-type SubTab = 'tech' | 'units' | 'attrs' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
+type SubTab = 'tech' | 'units' | 'factors' | 'barcodes' | 'subs' | 'bom' | 'notes' | 'desc';
 type Loaded = { data: GoodsData; groups: GroupData; lookups: Lookup[] };
 type Dialog =
   | { kind: 'delete' | 'reload' }
@@ -123,6 +123,10 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [record, setRecord] = useState<Goods | null>(null);
+  // The record on screen for callbacks that must stay identity-stable; a recovered create puts its
+  // record here, so a reload finds it without depending on the state in a callback's dependencies.
+  const recordRef = useRef<Goods | null>(null);
+  recordRef.current = record;
   const [draft, setDraft] = useState<GoodsDraft>(() => blankGoods(startGroup));
   const [baseline, setBaseline] = useState<GoodsDraft>(draft);
   const [status, setStatus] = useState<{ value: Goods['status']; reason: string }>({ value: 'active', reason: '' });
@@ -172,13 +176,16 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         (next) => {
           if (signal?.aborted) return;
           setLoaded(next);
-          const source = next.data.items.find((item) => item.id === (goodsId ?? copyFrom));
+          // A recovered create makes the recovered record the record on screen, so a reload reads it
+          // instead of the copy source the form started from. The record comes from a ref: putting it in
+          // the dependencies would re-run the mount effect and reload for ever.
+          const source = next.data.items.find((item) => item.id === (goodsId ?? recordRef.current?.id ?? copyFrom));
           if (goodsId && !source) {
             setLoadError('این کالا پیدا نشد.');
             return;
           }
           if (!replace || !source) return;
-          if (goodsId) adopt(source);
+          if (goodsId || recordRef.current?.id === source.id) adopt(source);
           // A copy is a new item: what must be unique is typed again.
           else {
             // Barcodes belong to one item, so a copy starts without them.
@@ -256,7 +263,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   const chain = draft.groupId ? groupChain(groups.groups, draft.groupId) : [];
   const group = chain[chain.length - 1];
   const hasChildren = !!group && groups.groups.some((entry) => entry.parentId === group.id);
-  const lastLayer = !!group && !hasChildren && (group.isLastLayer || group.level >= groups.layers.length || data.items.some((item) => item.groupId === group.id));
+  const lastLayer = !!group && !hasChildren && (group.isLastLayer || group.level >= groups.layers.length - 1 || data.items.some((item) => item.groupId === group.id));
   const deadGroup = chain.find((entry) => !entry.isActive);
   const code = !group
     ? ''
@@ -298,6 +305,17 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
       }
       const problem = changed ? stockProblem(draft.stock) : null;
       if (problem) {
+        // Open the section that holds the offending rows: the list that alone raises the same message.
+        const lists = Object.entries(draft.stock).filter(([, rows]) => Array.isArray(rows));
+        const none = Object.fromEntries(lists.map(([key]) => [key, []]));
+        const [at = ''] = lists.find(([key, rows]) => stockProblem({ ...draft.stock, ...none, [key]: rows }) === problem) ?? [];
+        const places: Record<string, SubTab> = { units: 'units', factors: 'factors', barcodes: 'barcodes', substitutes: 'subs', notes: 'notes' };
+        const place = places[at];
+        if (at === 'warehouses' || at === 'reorders') setTab('stock');
+        else if (place) {
+          setTab('main');
+          setSub(place);
+        }
         setErrors([problem]);
         return;
       }
@@ -307,31 +325,57 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
         return;
       }
       // The first item of a group that may still grow closes it to subgroups; the user agrees first.
-      if (!confirmed && changed && group && !group.isLastLayer && group.level < groups.layers.length && record?.groupId !== group.id
+      if (!confirmed && changed && group && !group.isLastLayer && group.level + 1 < groups.layers.length && record?.groupId !== group.id
         && !data.items.some((item) => item.groupId === group.id)) {
         setDialog({ kind: 'first', after, title: group.title });
         return;
       }
       let wrote = false;
+      let recovered: Goods | null = null;
       if (changed) {
         const id = current?.id ?? createId.current;
-        const next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
+        let next: GoodsData;
+        try {
+          next = await saveGoods(current?.id ?? null, periodId, current?.rowVersion ?? null, draft, createId.current);
+        } catch (failure) {
+          // A lost response after a committed create: the server holds this create id already. The stored
+          // record — possibly carrying another user's later edit — is adopted exactly as it stands and this
+          // draft is never forced onto it, so no intervening edit is overwritten; what the user typed stays
+          // in the form for an explicit save. There is never a second create.
+          if (current !== null || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+          next = await loadGoods();
+          recovered = next.items.find((item) => item.id === createId.current) ?? null;
+          if (!recovered) throw failure;
+        }
         setLoaded({ ...loaded, data: next });
-        current = next.items.find((item) => item.id === id) ?? null;
-        if (!current) throw new Error('saved_item_missing');
-        wrote = true;
-        storageChanged();
-        setRecord(current);
-        setBaseline(draftOf(current));
-        setDraft(draftOf(current));
+        if (recovered) {
+          current = recovered;
+          storageChanged();
+          setRecord(recovered);
+          setBaseline(draftOf(recovered));
+        } else {
+          current = next.items.find((item) => item.id === id) ?? null;
+          if (!current) throw new Error('saved_item_missing');
+          wrote = true;
+          storageChanged();
+          setRecord(current);
+          setBaseline(draftOf(current));
+          setDraft(draftOf(current));
+        }
       }
-      if (current && (status.value !== current.status || status.reason !== current.statusReason)) {
+      if (!recovered && current && (status.value !== current.status || status.reason !== current.statusReason)) {
         const id = current.id;
         const next = await changeGoodsStatus(id, periodId, current.rowVersion, status.value, status.reason);
         setLoaded({ ...loaded, data: next });
         current = next.items.find((item) => item.id === id) ?? current;
         wrote = true;
         storageChanged();
+      }
+      if (recovered) {
+        // The recovered record is the record; adopt would overwrite the draft the user still sees, so
+        // what they typed stays in the form for an explicit save.
+        setMessage('این کالا در تلاش قبل ساخته شده بود و بازیابی شد؛ پیش‌نویس روی آن نوشته نشد. برای ذخیرهٔ نوشته‌ها دوباره ذخیره کنید.');
+        return;
       }
       if (!current) return;
       adopt(current);
@@ -415,7 +459,7 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   );
 
   /** One combobox per coding layer: the chosen chain, then the next layer while the group may still grow. */
-  const open = !group || (!group.isLastLayer && group.level < groups.layers.length);
+  const open = !group || (!group.isLastLayer && group.level + 1 < groups.layers.length);
   const layerCount = Math.min(groups.layers.length, chain.length + (open ? 1 : 0));
   const layerBar = (
     <section className="panel" aria-label="لایه‌های کالا">
@@ -512,8 +556,14 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
           {field('کنترل‌ها', switches(goodsFlags))}
         </div>
       </section>
+      <section className="panel" aria-label="ویژگی‌ها و ترکیب‌ها">
+        <VariantsSection attributes={data.attributes} value={draft.variants}
+          onChange={(variants) => change({ variants, stock: { ...draft.stock, factors: linkFactors(draft.stock.factors, draft.variants, variants) } })} readOnly={readOnly} code={code}
+          separator={groups.separator} units={data.units} unitId={draft.unitId}
+          onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
+      </section>
       <section className="panel" aria-label="مشخصات">
-        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'attrs', label: 'ویژگی کالا' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'bom', label: 'اجزای کالا' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
+        <TabList<SubTab> label="بخش‌های مشخصات" small items={[{ id: 'tech', label: 'مشخصات فنی' }, { id: 'units', label: 'واحدهای فرعی' }, { id: 'factors', label: 'عوامل کنترلی' }, { id: 'barcodes', label: 'بارکد' }, { id: 'subs', label: 'کالاهای جایگزین' }, { id: 'bom', label: 'اجزای کالا' }, { id: 'notes', label: 'یادداشت‌ها' }, { id: 'desc', label: 'شرح و سایر' }]} value={sub} onSelect={setSub} />
         <div className={sub === 'tech' || sub === 'desc' ? 'fgrid' : 'hidden'}>
           {sub === 'tech' ? (
             <>
@@ -536,14 +586,6 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             </>
           )}
         </div>
-        {sub === 'attrs' ? (
-          <div className="p-3">
-            <VariantsSection attributes={data.attributes} value={draft.variants} readOnly={readOnly}
-              onChange={(variants) => change({ variants, stock: { ...draft.stock, factors: linkFactors(draft.stock.factors, draft.variants, variants) } })}
-              code={code} separator={groups.separator} units={data.units} unitId={draft.unitId}
-              onOpenAttributes={() => openInNewTab('/inventory/attributes')} />
-          </div>
-        ) : null}
         {sub === 'barcodes' ? (
           <div className="flex flex-col gap-4 p-3">
             <BarcodePatterns value={draft.stock.patterns} onChange={(patterns) => changeStock({ patterns })} readOnly={readOnly}
@@ -666,7 +708,8 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
             <div className="flex flex-col gap-3">
               <GoodsWarehouses rows={draft.stock.warehouses} onChange={(warehouses) => changeStock({ warehouses })} readOnly={readOnly}
                 warehouses={data.warehouses} onOpen={(id) => openInNewTab(id ? `/inventory/warehouses/${id}` : '/inventory/warehouses/new')} onReload={() => refresh(false)} />
-              {draft.kind === 'service' || draft.isNonStock ? null : (
+              {/* A row entered before the item stopped holding stock stays reachable, so it can be removed. */}
+              {(draft.kind === 'service' || draft.isNonStock) && draft.stock.reorders.length === 0 ? null : (
                 <Reorders rows={draft.stock.reorders} onChange={(reorders) => changeStock({ reorders })} readOnly={readOnly} centers={data.centers}
                   onReload={() => refresh(false)} />
               )}

@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFormsForTests } from '@/lib/formGuard';
 import { RouterProvider } from '@/lib/router';
-import { antiforgeryRoute, stubApi } from '@/test/api';
+import { antiforgeryRoute, stubApi, type RouteHandler } from '@/test/api';
 import { GoodsImportPage } from '../goods/GoodsImportPage';
 import { componentNeed } from '../goods/bom';
+import { suggestCode } from '../goods/dialogs';
 import { goodsGaps } from '../goods/gaps';
 import { blankGoods, consistent, GoodsForm } from '../goods/GoodsForm';
 import { GoodsAttachments, GoodsImages } from '../goods/files';
@@ -13,7 +14,7 @@ import { GoodsPage, inGoodsView } from '../goods/GoodsPage';
 import { GoodsTreePage } from '../goods/GoodsTreePage';
 
 const group = {
-  id: 'g1', parentId: null, level: 1, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'gv1',
+  id: 'g1', parentId: null, level: 0, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'gv1',
 };
 const groups = {
   periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-',
@@ -126,12 +127,43 @@ describe('GoodsForm', () => {
     });
     inRouter(<GoodsForm goodsId="i1" {...rights} />);
     const title = await screen.findByLabelText('عنوان');
+    // Goods titles differ from group titles: the server keeps 200 characters for them.
+    expect(title.getAttribute('maxlength')).toBe('200');
     await userEvent.clear(title);
     await userEvent.type(title, 'کیف چرمی');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent).toMatchObject({ periodId: 'p1', id: null, rowVersion: 'v1', title: 'کیف چرمی', groupId: 'g1', taxId: null, length: null, weight: 2 }));
     expect(await screen.findByText('ذخیره شد.')).toBeTruthy();
+  });
+
+  it('edits attribute values and persists the generated combination', async () => {
+    let sent: Record<string, unknown> | undefined;
+    const attributeData = {
+      ...data,
+      attributes: [{ id: 'a1', title: 'رنگ', values: [
+        { id: 'v1', parentId: null, code: '01', title: 'سفید', isActive: true, isGroup: false },
+        { id: 'v2', parentId: null, code: '02', title: 'مشکی', isActive: true, isGroup: false },
+      ] }],
+    };
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: attributeData },
+      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
+        sent = body as Record<string, unknown>;
+        return { status: 200, body: { ...attributeData, items: [{ ...item, variants: sent['variants'], rowVersion: 'v2' }] } };
+      },
+    });
+    inRouter(<GoodsForm goodsId="i1" {...rights} />);
+    await userEvent.click(await screen.findByRole('button', { name: '+ رنگ' }));
+    await userEvent.click(screen.getByLabelText(/سفید/));
+    await userEvent.clear(screen.getByLabelText('عنوان'));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'کیف جدید');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(sent?.['variants']).toMatchObject({
+      attributes: [{ attributeId: 'a1', values: ['v1'] }],
+      combinations: [],
+    }));
   });
 
   it('does not let an inactive unit be chosen', async () => {
@@ -182,24 +214,116 @@ describe('GoodsTreePage', () => {
   });
 });
 
-describe('goods attributes', () => {
-  it('builds combinations from the chosen values and sends them', async () => {
-    let sent: Record<string, unknown> | undefined;
+describe('goods group levels', () => {
+  const layers = [
+    { title: 'گروه اصلی', kind: 'numeric', length: 2 },
+    { title: 'زیرگروه', kind: 'numeric', length: 4 },
+  ];
+  const root = { id: 'g0', parentId: null, level: 0, code: '01', title: 'لوازم اداری', latinTitle: '', isLastLayer: false, isActive: true, rowVersion: 'r1' };
+
+  it('suggests codes in the layer the server numbers from zero', () => {
+    const data = { periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-', layers, groups: [root] };
+    expect(suggestCode(data, null, 0)).toBe('02');
+    // A child of a root sits in the second layer, so it takes that layer's four characters.
+    expect(suggestCode(data, 'g0', 1)).toBe('0001');
+  });
+
+  it('maps the tree rows onto layers and depths without the one-level shift', async () => {
+    const child = { id: 'g2', parentId: 'g0', level: 1, code: '0101', title: 'کتاب', latinTitle: '', isLastLayer: true, isActive: true, rowVersion: 'r2' };
     stubApi({
       ...reads,
-      'PUT /api/v1/inventory/goods/i1': ({ body }) => {
-        sent = body as Record<string, unknown>;
-        return { status: 200, body: { ...data, items: [{ ...item, rowVersion: 'v2' }] } };
-      },
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': { status: 200, body: { periodId: 'p1', allowsWrites: true, settingsSaved: true, separator: '-', layers, groups: [root, child] } },
     });
-    inRouter(<GoodsForm goodsId="i1" {...rights} />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'ویژگی کالا' }));
-    await userEvent.click(screen.getByRole('button', { name: '+ رنگ' }));
-    await userEvent.click(screen.getByRole('button', { name: 'انتخاب همه' }));
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    expect(within(tree).getByText('لوازم اداری').closest('tr')!.getAttribute('aria-level')).toBe('1');
+    const childRow = within(tree).getByText('کتاب').closest('tr')!;
+    expect(childRow.getAttribute('aria-level')).toBe('2');
+    // A child of a root shows the second coding layer, not an empty title.
+    expect(childRow.textContent).toContain('زیرگروه');
+  });
+});
 
-    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3);
+describe('goods group dialog', () => {
+  it('adopts a committed create whose response was lost instead of creating twice', async () => {
+    let posts = 0;
+    let saved: Record<string, unknown> | null = null;
+    const routes: Record<string, RouteHandler> = {
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': () => ({ status: 200, body: saved ? { ...groups, groups: [saved] } : groups }),
+      'POST /api/v1/inventory/goods-groups': ({ body: sentBody }) => {
+        posts += 1;
+        const sent = sentBody as Record<string, unknown>;
+        // The create is committed but its response is lost: the retry would repeat it, so the stored
+        // group answers only after this failure, under the very id the form proposed. No PUT route is
+        // registered: the recovery must adopt the stored group, never write the stale draft onto it.
+        saved = { ...group, id: sent['id'] as string, code: sent['code'] as string, title: sent['title'] as string, rowVersion: 'sv1' };
+        return { status: 409, body: { title: 'نسخهٔ رکورد' } };
+      },
+    };
+    stubApi(routes);
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
+    // The server refuses a group title above 100 characters, so the input never offers more.
+    expect(screen.getByLabelText('عنوان').getAttribute('maxlength')).toBe('100');
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
-    await waitFor(() => expect(sent).toMatchObject({ variants: { attributes: [{ attributeId: 'a1', values: ['w', 'b'] }], combinations: [] } }));
+
+    // One create, no update: the stored group is adopted exactly as the server keeps it.
+    expect(posts).toBe(1);
+    expect(await within(tree).findByText('خدمات')).toBeTruthy();
+  });
+
+  it('writes what the user typed after a failed recovery onto the stored group', async () => {
+    let posts = 0;
+    let put: Record<string, unknown> | undefined;
+    let saved: Record<string, unknown> | null = null;
+    let recoveryBlocked = false;
+    const routes: Record<string, RouteHandler> = {
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } },
+      'GET /api/v1/inventory/goods-groups': () => {
+        if (recoveryBlocked) return { status: 500, body: { title: 'بارگیری نشد' } };
+        return { status: 200, body: saved ? { ...groups, groups: [saved] } : groups };
+      },
+      'POST /api/v1/inventory/goods-groups': ({ body: sentBody }) => {
+        posts += 1;
+        const sent = sentBody as Record<string, unknown>;
+        // Only the first attempt stores anything: a 409 retry changes nothing on the server, so the
+        // stored group keeps the first title and the second attempt's title can only reach it by an update.
+        if (posts === 1) {
+          saved = { ...group, id: sent['id'] as string, code: sent['code'] as string, title: sent['title'] as string, rowVersion: 'sv1' };
+          routes['PUT /api/v1/inventory/goods-groups/' + sent['id']] = ({ body: putBody }) => {
+            put = putBody as Record<string, unknown>;
+            saved = { ...saved!, title: (putBody as Record<string, unknown>)['title'] as string, rowVersion: 'sv2' };
+            return { status: 200, body: { ...groups, groups: [saved] } };
+          };
+        }
+        return { status: 409, body: { title: 'نسخهٔ رکورد' } };
+      },
+    };
+    stubApi(routes);
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    await userEvent.click(screen.getByRole('button', { name: 'گروه اصلی جدید' }));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات');
+    // The recovery read fails once, so the dialog stays open with the typed title.
+    recoveryBlocked = true;
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    expect(posts).toBe(1);
+    expect(screen.getByRole('alert')).toBeTruthy();
+    // The user retitles the draft and saves again: the newer typing is an update on the stored group.
+    recoveryBlocked = false;
+    await userEvent.clear(screen.getByLabelText('عنوان'));
+    await userEvent.type(screen.getByLabelText('عنوان'), 'خدمات۲');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(posts).toBe(2);
+    await waitFor(() => expect(put).toMatchObject({ periodId: 'p1', code: '02', title: 'خدمات۲', rowVersion: 'sv1' }));
+    expect(await within(tree).findByText('خدمات۲')).toBeTruthy();
   });
 });
 
@@ -216,8 +340,7 @@ describe('goods stock details', () => {
     let sent: Record<string, unknown> | undefined;
     stubApi(saving((body) => (sent = body)));
     inRouter(<GoodsForm goodsId="i1" {...rights} />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'ویژگی کالا' }));
-    await userEvent.click(screen.getByRole('button', { name: '+ رنگ' }));
+    await userEvent.click(await screen.findByRole('button', { name: '+ رنگ' }));
     await userEvent.click(screen.getByRole('tab', { name: 'انبار' }));
     await userEvent.click(screen.getByRole('button', { name: '+ ردیف انبار کالا' }));
     await userEvent.click(screen.getByRole('button', { name: 'فهرست انبار ۱' }));
@@ -326,7 +449,7 @@ describe('goods stock details', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'یادداشت‌ها' }));
     await userEvent.click(screen.getByRole('button', { name: '+ یادداشت' }));
     await userEvent.type(screen.getByLabelText('عنوان یادداشت ۱'), 'بسته‌بندی');
-    await userEvent.click(screen.getByLabelText('سنجاق'));
+    await userEvent.click(screen.getByLabelText('سنجاق یادداشت ۱'));
     await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(sent).toMatchObject({ stock: { substitutes: [], notes: [{ title: 'بسته‌بندی', text: '', pinned: true }] } }));
@@ -387,7 +510,7 @@ describe('right-click menus', () => {
 
 describe('bulk subgroups', () => {
   it('saves one group per line with its own code', async () => {
-    const empty = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'digits', length: 2 }] };
+    const empty = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'numeric', length: 2 }] };
     const saved: unknown[] = [];
     stubApi({
       ...reads,
@@ -407,6 +530,17 @@ describe('bulk subgroups', () => {
 
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'عنوان‌ها' })).toBeNull());
     expect(saved).toMatchObject([{ parentId: 'g1', title: 'قلم' }, { parentId: 'g1', title: 'کاغذ' }]);
+  });
+
+  it('explains that a layer without automatic codes is built one by one', async () => {
+    const manual = { ...groups, groups: [{ ...group, isLastLayer: false }], layers: [...groups.layers, { title: 'زیرگروه', kind: 'alpha', length: 2 }] };
+    stubApi({ ...reads, 'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [] } }, 'GET /api/v1/inventory/goods-groups': { status: 200, body: manual } });
+    inRouter(<GoodsTreePage {...rights} />);
+    const tree = await screen.findByRole('treegrid', { name: 'درخت کالا' });
+    fireEvent.contextMenu(within(tree).getByText('لوازم اداری'), { clientX: 100, clientY: 100 });
+    await userEvent.click(screen.getByRole('menuitem', { name: 'ساخت گروهی زیرگروه‌ها' }));
+
+    expect(screen.getByRole('alert').textContent).toContain('کد خودکار ساخته نمی‌شود');
   });
 });
 

@@ -242,11 +242,9 @@ function parseVariants(value: unknown): Variants {
     }),
     combinations: list(body['combinations']).map((entry) => {
       const combination = record(entry);
-      return {
-        values: list(combination['values']).map(text),
-        status: count(combination['status']),
-        unitId: combination['unitId'] === null ? null : text(combination['unitId']),
-      };
+      const status = count(combination['status']);
+      if (![0, 1, 2].includes(status)) throw new ContractError();
+      return { values: list(combination['values']).map(text), status, unitId: link(combination['unitId']) || null };
     }),
   };
 }
@@ -522,13 +520,16 @@ export function stockProblem({ units, warehouses, factors, barcodes, substitutes
   if (reorders.some((row) => row.leadDays.trim() !== '' && !Number.isInteger(Number(latinNumber(row.leadDays))))) return 'زمان پیشرو عدد صحیح روز است.';
 
   const codes = barcodes.map((row) => barcodeText(row.code));
-  if (codes.some((code) => !/^[!#-[\]-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
+  if (codes.some((code) => !/^(?![\s\S]*["\\])[!-~]{1,64}$/.test(code))) return 'بارکد ۱ تا ۶۴ نویسهٔ لاتین بدون فاصله است.';
   if (new Set(codes.map((code) => code.toLowerCase())).size !== codes.length) return 'بارکد در همین کالا تکراری است.';
   if (units.some((row) => !row.unitId) || warehouses.some((row) => !row.warehouseId) || factors.some((row) => !row.factorId))
     return 'ردیف‌های ناقصِ واحد، انبار یا عامل را کامل یا حذف کنید.';
   const typed = [...units.flatMap((row) => unitNumbers.map((key) => row[key])), ...factors.map((row) => row.priority)];
   if (typed.some((value) => value.trim() !== '' && !Number.isFinite(Number(latinNumber(value))))) return 'در واحدها و عامل‌ها فقط عدد بنویسید.';
-  if (factors.some((row) => !Number.isInteger(Number(latinNumber(row.priority))))) return 'اولویت عامل عدد صحیح است.';
+  if (units.some((row) => !(Number(latinNumber(row.factor)) > 0))) return 'ضریب واحد فرعی را بزرگ‌تر از صفر بنویسید.';
+  if (factors.some((row) => !Number.isInteger(Number(latinNumber(row.priority))) || !(Number(latinNumber(row.priority)) >= 1 && Number(latinNumber(row.priority)) <= 999))) {
+    return 'اولویت عامل عدد صحیح ۱ تا ۹۹۹ است.';
+  }
   return null;
 }
 
@@ -586,8 +587,12 @@ export async function saveLookup(
 }
 
 /** The group and its ancestors, root first. */
+/** One lookup per loaded list, shared by every row and tree node that asks for a path. */
+const groupsById = new WeakMap<readonly GoodsGroup[], ReadonlyMap<string, GoodsGroup>>();
+
 export function groupChain(groups: readonly GoodsGroup[], id: string): GoodsGroup[] {
-  const byId = new Map(groups.map((group) => [group.id, group]));
+  let byId = groupsById.get(groups);
+  if (!byId) groupsById.set(groups, (byId = new Map(groups.map((group) => [group.id, group]))));
   const chain: GoodsGroup[] = [];
   for (let group = byId.get(id); group; group = group.parentId ? byId.get(group.parentId) : undefined) chain.unshift(group);
   return chain;

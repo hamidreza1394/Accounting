@@ -25,6 +25,38 @@ const roleHints = [
   'admin.permissions.view',
 ] as const;
 
+const taxIdActions = [
+  'inventory.tax-ids.view',
+  'inventory.tax-ids.create',
+  'inventory.tax-ids.edit',
+  'inventory.tax-ids.deactivate',
+  'inventory.tax-ids.delete',
+] as const;
+
+describe('inventory tax-id hints (D-180, server codes of TaxIdEndpoints)', () => {
+  it('grants each action only for its own company code', () => {
+    const codes = ['inventory.tax-ids.create', 'inventory.tax-ids.edit'];
+    const access = snapshot({ companyCodes: codes });
+    expect(can(access, 'inventory.tax-ids.create')).toBe(true);
+    expect(can(access, 'inventory.tax-ids.edit')).toBe(true);
+    expect(can(access, 'inventory.tax-ids.deactivate')).toBe(false);
+    expect(can(access, 'inventory.tax-ids.delete')).toBe(false);
+  });
+
+  it('grants the view hint when any tax-id code is present, and denies it without one', () => {
+    for (const code of taxIdActions) expect(can(snapshot({ companyCodes: [code] }), 'inventory.tax-ids.view')).toBe(true);
+    expect(can(snapshot({ companyCodes: ['inventory.units.view'] }), 'inventory.tax-ids.view')).toBe(false);
+    for (const permission of taxIdActions) expect(can(snapshot({ companyCodes: [] }), permission)).toBe(false);
+  });
+
+  it('grants an installation administrator every tax-id hint, and another company nothing', () => {
+    for (const permission of taxIdActions) expect(can(installationAdmin, permission)).toBe(true);
+    const holder = snapshot({ companyCodes: ['inventory.tax-ids.view', 'inventory.tax-ids.edit'] });
+    for (const permission of taxIdActions) expect(can(holder, permission, 'other-company')).toBe(false);
+    for (const permission of taxIdActions) expect(can({ ...holder, status: 'loading' }, permission)).toBe(false);
+  });
+});
+
 describe('permissions (UI hint only, fail-closed)', () => {
   describe('installation administrator (from /me/permissions, not the session flag)', () => {
     it('is granted every admin hint', () => {

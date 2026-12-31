@@ -18,5 +18,6 @@
     <ProjectReference Include="..\..\Modules\Trade\Trade.Domain\Trade.Domain.csproj" />
     <ProjectReference Include="..\..\Modules\Trade\Trade.Application\Trade.Application.csproj" />
     <ProjectReference Include="..\..\Modules\Trade\Trade.Infrastructure\Trade.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\AI\AI.Core\AI.Core.csproj" />
   </ItemGroup>
 </Project>

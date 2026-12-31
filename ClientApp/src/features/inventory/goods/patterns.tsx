@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { UnauthenticatedError } from '@/api/client';
 import { newUploadId } from '../storage/api';
 import { Alert } from '@/components/ui/Alert';
@@ -32,6 +32,8 @@ function PatternEditor({ item, patterns, attributes, periodId, onSaved, onClose,
   const [createId] = useState(newUploadId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const heading = useRef<HTMLElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   const [showGoods, setShowGoods] = useState(false);
   const change = (patch: Partial<BarcodePattern>) => setValue((current) => ({ ...current, ...patch }));
   const part = (index: number, patch: Partial<PatternPart>) => change({ parts: replace(value.parts, index, patch) });
@@ -55,7 +57,7 @@ function PatternEditor({ item, patterns, attributes, periodId, onSaved, onClose,
   let position = 1;
   return (
     <section className="panel flex flex-col gap-3 p-3" aria-label={titleText}>
-      <strong>{titleText}</strong>
+      <strong ref={heading} tabIndex={-1}>{titleText}</strong>
       <div className="flex flex-wrap items-end gap-3">
         <label className="l">کد الگو<input className="in narrow" dir="ltr" maxLength={20} value={value.code} onChange={(event) => change({ code: event.target.value })} /></label>
         <label className="l">نام الگو<input className="in" maxLength={100} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
@@ -155,9 +157,22 @@ export function BarcodePatterns({ value, onChange, readOnly, patterns, attribute
   onUnauthenticated: (error: unknown) => boolean;
 }) {
   /** The row whose pattern is being written; `id` null is a new one. */
-  const [editing, setEditing] = useState<{ row: number; id: string | null } | null>(null);
+  const [editing, setEditing] = useState<{ row: number; id: string | null; key: string } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  /** The row whose box takes the focus back once the editor is gone. */
+  const back = useRef<number | null>(null);
+  useEffect(() => {
+    if (editing || back.current === null) return;
+    root.current?.querySelectorAll<HTMLInputElement>('input[role="combobox"]')[back.current]?.focus();
+    back.current = null;
+  }, [editing]);
+  const open = (row: number, id: string | null) => setEditing({ row, id, key: newUploadId() });
+  const close = () => {
+    back.current = editing?.row ?? null;
+    setEditing(null);
+  };
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={root} className="flex flex-col gap-2">
       <strong>الگوی بارکد</strong>
       {value.length === 0 ? <div className="empty">الگویی برای این کالا انتخاب نشده است.</div> : null}
       {value.map((id, index) => (
@@ -165,20 +180,24 @@ export function BarcodePatterns({ value, onChange, readOnly, patterns, attribute
           <LinkCombo label={`الگوی بارکد ${faNumber(index + 1)}`} items={patterns.filter((entry) => entry.id === id || !value.includes(entry.id))
             .map((entry) => ({ id: entry.id, title: entry.title, code: entry.pattern?.code ?? '', isActive: entry.isActive }))}
             value={id} disabled={readOnly} onChange={(next) => onChange(value.map((other, at) => (at === index ? next : other)))}
-            onNew={canCreate ? () => setEditing({ row: index, id: null }) : undefined}
-            onEdit={canEdit ? (chosen) => setEditing({ row: index, id: chosen }) : undefined} onReload={onReload} />
+            onNew={canCreate ? () => open(index, null) : undefined}
+            onEdit={canEdit ? (chosen) => open(index, chosen) : undefined} onReload={onReload} />
           <button type="button" className="btn" aria-label={`حذف الگوی ${faNumber(index + 1)}`} disabled={readOnly}
-            onClick={() => { setEditing(null); onChange(value.filter((_, at) => at !== index)); }}>حذف</button>
+            onClick={() => {
+              // Only the edited row closes its editor; a row above it shifts it up.
+              setEditing((current) => (!current || current.row === index ? null : current.row > index ? { ...current, row: current.row - 1 } : current));
+              onChange(value.filter((_, at) => at !== index));
+            }}>حذف</button>
         </div>
       ))}
       <div><button type="button" className="btn" disabled={readOnly || value.includes('')} onClick={() => onChange([...value, ''])}>+ الگوی بارکد</button></div>
       {editing ? (
-        <PatternEditor key={`${editing.row}:${editing.id}`} item={patterns.find((entry) => entry.id === editing.id) ?? null} patterns={patterns}
-          attributes={attributes} periodId={periodId} onClose={() => setEditing(null)} onUnauthenticated={onUnauthenticated}
+        <PatternEditor key={editing.key} item={patterns.find((entry) => entry.id === editing.id) ?? null} patterns={patterns}
+          attributes={attributes} periodId={periodId} onClose={close} onUnauthenticated={onUnauthenticated}
           onSaved={(items, id) => {
             onStored(items);
             if (!value.includes(id)) onChange(value.map((other, at) => (at === editing.row ? id : other)));
-            setEditing(null);
+            close();
           }} />
       ) : null}
     </div>

@@ -33,7 +33,8 @@ public static partial class StorageCenterEndpoints
 		lookups.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		lookups.MapGet("", GoodsLookupListAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, GoodsViewPermission, CompanyModuleAccessIntent.Read,
-				alternativeReadPermissions: [GoodsCreatePermission])
+				alternativeReadPermissions: [GoodsCreatePermission, GoodsEditPermission, GoodsDeactivatePermission,
+					GoodsDeletePermission])
 			.RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiPolicy);
 		lookups.MapPost("", CreateGoodsLookupAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, GoodsCreatePermission, CompanyModuleAccessIntent.Write)
@@ -182,7 +183,7 @@ public static partial class StorageCenterEndpoints
 		var others = await GoodsLookups(database, scope)
 			.Where(x => x.Kind == InventoryGoodsLookupKind.BarcodePattern && x.Id != id)
 			.Select(x => x.Definition).ToListAsync(cancellationToken);
-		return others.Any(x => string.Equals(InventoryBarcodePattern.Parse(x)?.Code, pattern.Code, StringComparison.OrdinalIgnoreCase))
+		return others.Any(x => string.Equals(InventoryBarcodePattern.Parse(x)?.Code?.Trim(), pattern.Code.Trim(), StringComparison.OrdinalIgnoreCase))
 			? GoodsRule("inventory_goods_lookup_taken", "این کد الگو تکراری است.")
 			: null;
 	}
@@ -281,7 +282,9 @@ public static partial class StorageCenterEndpoints
 			}
 
 			// A built-in entry the client read before it was stored has no version yet.
-			var untouched = string.IsNullOrEmpty(request.RowVersion) && entry.UpdatedAtUtc == entry.CreatedAtUtc;
+			// An entry a user added is never in this state, even before its first edit.
+			var untouched = string.IsNullOrEmpty(request.RowVersion) && entry.UpdatedAtUtc == entry.CreatedAtUtc &&
+				entry.Id == DefaultLookupId(entry.CompanyId, entry.Kind, entry.Title);
 			if (!untouched && (!TryDecode(request.RowVersion, out var version) || !version.SequenceEqual(entry.RowVersion)))
 			{
 				return Conflict();

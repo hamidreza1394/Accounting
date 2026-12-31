@@ -28,6 +28,11 @@
 
 در فاز مهاجرت، نام‌ها و مسیرهای فعلی حفظ می‌شوند تا جابه‌جایی مکانیکی، رفتار را خراب نکند. پروژه‌های جدید فقط وقتی افزوده شوند که مرز واقعی مسئولیت مشخص باشد.
 
+## هسته مستقل AI (Issue #1084، فاز ۱)
+- `Modules/AI/AI.Core` مرز provider-neutral برای Provider، Host Connector، Tool Catalog/Executor، External API Adapter و Form Context است. این پروژه فقط به BCL وابسته است و به `Server`، `Domain`، EF Core/`DbContext` یا SDK provider خاصی وابسته نیست.
+- جهت وابستگی افزوده: `Server → AI.Core` و `Template.Tests → AI.Core`؛ هیچ مسیر `AI.Core → Server/Domain` مجاز نیست. Host Connector فقط هویت/scope معتبر را از میزبان resolve می‌کند و model/tool arguments مرجع مجوز نیستند.
+- External API فقط connection/operation allowlist دارد و هیچ URL دلخواه یا HTTP عمومی در قرارداد عمومی وجود ندارد. Tool و External API registrationها snapshot read-only می‌گیرند و scope دارای `FiscalPeriod` بدون دورهٔ معتبر fail-closed است. جزئیات قراردادها، گزینه‌های امن و محدودیت‌های فاز ۱ در [AI_INTEGRATION_ENGINE.md](AI_INTEGRATION_ENGINE.md) ثبت شده است.
+
 ## پارادایم‌ها
 - **OOP**: انتخاب اصلی برای مدل‌سازی موجودیت‌ها و رفتارهای دارای هویت/مسئولیت.
 - **Procedural**: مناسب اسکریپت‌ها و جریان‌های ساده؛ نه دلیل برای شکستن هر عملیات به کلاس‌های اضافی.

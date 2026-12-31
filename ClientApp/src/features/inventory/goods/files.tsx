@@ -46,7 +46,13 @@ async function base64(file: Blob): Promise<string> {
 /** A copy of a picture with no side longer than the limit; null when the browser cannot draw it. */
 async function redraw(source: Blob): Promise<Blob | null> {
   if (typeof createImageBitmap !== 'function') return null;
-  const image = await createImageBitmap(source);
+  const image = await createImageBitmap(source).catch(() => null);
+  if (!image) return null;
+  // A picture that already fits is kept as it is, with its format and transparency.
+  if (Math.max(image.width, image.height) <= maxSide && source.size <= maxBytes) {
+    image.close();
+    return null;
+  }
   const canvas = document.createElement('canvas');
   const drawn = drawPicture(canvas, image, noEdit, maxSide);
   image.close();
@@ -221,7 +227,7 @@ export function GoodsImages({ attributes, variants, ...props }: Props & { attrib
         <span className="muted">{fa(images.length)} از {fa(maxImages)} تصویر · PNG، JPG یا WEBP</span>
         {busy ? <span role="status">در حال انجام…</span> : null}
       </div>
-      <ConfirmDialog open={big && current !== undefined} title={current?.name ?? ''} confirmLabel="بستن" onCancel={() => setBig(false)} onConfirm={() => setBig(false)}>
+      <ConfirmDialog wide open={big && current !== undefined} title={current?.name ?? ''} confirmLabel="بستن" onCancel={() => setBig(false)} onConfirm={() => setBig(false)}>
         {current ? <img className="photo-big" src={goodsFileUrl(props.goodsId, current.id)} alt={`تصویر ${current.name}`} /> : null}
       </ConfirmDialog>
       <ConfirmDialog open={removing !== null} tone="danger" title="حذف تصویر" description="این کار برگشت ندارد." confirmLabel="حذف"

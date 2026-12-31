@@ -1,5 +1,5 @@
 import { downloadCsv, toCsv } from '../storage/listModel';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { goodsRoute } from './api';
 
 /** Excel (CSV) and print of the rows now shown. Printing opens the one print window, which reads what is saved. */

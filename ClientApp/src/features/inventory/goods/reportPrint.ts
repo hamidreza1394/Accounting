@@ -1,5 +1,5 @@
 import { statusLabel } from '../storage/api';
-import { baseDoc, type PrintCells, type PrintKindId, type PrintProfile, type PrintStore } from '../storage/printModel';
+import { baseDoc, type PrintCells, type PrintKindId, type PrintProfile, type PrintStore } from '../../print/printModel';
 import { goodsErrors, goodsRoute, loadGoods, loadLookups, type Goods, type GoodsData, type Lookup } from './api';
 import { currencyReport } from './currency';
 import { relationCards, relationRowId } from './relations';
@@ -26,9 +26,10 @@ function report(kind: PrintKindId, title: string, columns: Record<string, string
     standardStore: (): PrintStore => ({ defaultId: 't1', logo: '', layouts: [{ id: 't1', name: 'فهرست', doc: standard() }] }),
     async loadRecords(signal) {
       const [data, lookups] = await Promise.all([loadGoods(signal), loadLookups(signal)]);
-      return data.items.flatMap((item) => lines(item, data, lookups).map((line): PrintCells => ({
+      const cells = data.items.flatMap((item) => lines(item, data, lookups).map((line): PrintCells => ({
         ...line.cells, id: line.id, statusId: item.status, code: item.code, name: item.title, item: item.title, status: statusLabel[item.status],
       })));
+      return { cells, periodId: data.periodId };
     },
     loadCard: () => Promise.reject(new Error('list_only')),
     errors: goodsErrors,

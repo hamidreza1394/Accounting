@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { latinNumber } from '../taxid/api';
 import { faNumber } from '../model';
 import type { Component, Formula, Goods, Option } from './api';
@@ -8,12 +8,20 @@ const replace = <Row,>(rows: readonly Row[], index: number, patch: Partial<Row>)
   rows.map((row, at) => (at === index ? { ...row, ...patch } : row));
 const value = (text: string) => Number(latinNumber(text || '0'));
 
-/** Whether `from` is, or is made from, `target`. */
-function madeFrom(items: readonly Goods[], from: string, target: string, seen = new Set<string>()): boolean {
-  if (from === target) return true;
-  if (seen.has(from)) return false;
-  seen.add(from);
-  return items.find((item) => item.id === from)?.stock.formulas.some((formula) => formula.items.some((row) => madeFrom(items, row.goodsId, target, seen))) ?? false;
+/** `target` itself and every item made from it, directly or through other items: one walk over the formulas. */
+function madeFrom(items: readonly Goods[], target: string): Set<string> {
+  const usedBy = new Map<string, string[]>();
+  for (const item of items) {
+    for (const row of item.stock.formulas.flatMap((formula) => formula.items)) {
+      const users = usedBy.get(row.goodsId);
+      if (users) users.push(item.id);
+      else usedBy.set(row.goodsId, [item.id]);
+    }
+  }
+  const found = new Set([target]);
+  // A set visits what is added while it is walked, and each item once, so a loop in old data ends.
+  for (const id of found) for (const user of usedBy.get(id) ?? []) found.add(user);
+  return found;
 }
 
 /** How much of a component making `need` units takes, waste included. */
@@ -82,6 +90,8 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
   onReload: () => void;
 }) {
   const [need, setNeed] = useState('1');
+  // The items made from this one cannot be its components; found once, not for every box on every render.
+  const blocked = useMemo(() => (goodsId ? madeFrom(items, goodsId) : new Set<string>()), [items, goodsId]);
   const usedIn = items.filter((item) => item.id !== goodsId && item.stock.formulas.some((formula) => formula.items.some((row) => row.goodsId === goodsId)));
   return (
     <div className="flex flex-col gap-3">
@@ -113,7 +123,7 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
               return (
                 <div key={at} className="flex flex-wrap items-center gap-2">
                   <LinkCombo label={`جزء ${line}`} required disabled={readOnly} value={row.goodsId}
-                    items={items.filter((item) => item.id === row.goodsId || (item.kind !== 'service' && !taken.includes(item.id) && !(goodsId && madeFrom(items, item.id, goodsId))))
+                    items={items.filter((item) => item.id === row.goodsId || (item.kind !== 'service' && !taken.includes(item.id) && !blocked.has(item.id)))
                       .map((item) => ({ id: item.id, title: item.title, code: item.code, isActive: item.status === 'active' }))}
                     onChange={(chosen) => part({ goodsId: chosen, unitId: '' })} onNew={() => onOpen(null)} onEdit={onOpen} onReload={onReload} />
                   <input className="in narrow" dir="ltr" inputMode="decimal" maxLength={15} placeholder="مقدار" aria-label={`مقدار جزء ${line}`} readOnly={readOnly}
@@ -133,7 +143,7 @@ export function Formulas({ rows, onChange, readOnly, items, units, goodsId, onOp
       })}
       <div>
         <button type="button" className="btn" disabled={readOnly}
-          onClick={() => onChange([...rows, { code: String(rows.length + 1), title: '', base: '1', note: '', items: [] }])}>+ فرمول</button>
+          onClick={() => onChange([...rows, { code: String(Math.max(0, ...rows.map((row) => Number(row.code)).filter(Number.isInteger)) + 1), title: '', base: '1', note: '', items: [] }])}>+ فرمول</button>
       </div>
       {rows.some((formula) => formula.items.some((row) => row.goodsId)) ? (
         <section className="panel flex flex-col gap-2 p-3" aria-label="درخت چندسطحی اجزا">

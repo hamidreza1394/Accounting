@@ -12,7 +12,7 @@ import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa, statusChoices } from '../storage/formModel';
 import { TabList } from '../storage/formParts';
 import { AuditTab, type HistoryState } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { useShortcuts } from '../storage/shortcuts';
 import { statusActions, Toolbar } from '../storage/Toolbar';
 import { faCode } from '../taxid/text';

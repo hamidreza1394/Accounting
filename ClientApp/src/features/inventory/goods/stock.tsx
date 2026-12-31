@@ -332,7 +332,7 @@ export function PolicySection({ policy, onChange, readOnly, expiry, hasCombinati
   const [folded, setFolded] = useState(false);
   const value = policy ?? defaultPolicy;
   const level = value.level === 2 && !hasCombinations ? 1 : value.level;
-  const change = (patch: Partial<StockPolicy>) => onChange({ ...value, ...patch });
+  const change = (patch: Partial<StockPolicy>) => onChange({ ...value, level, ...patch });
   return (
     <section className="panel p-3" aria-label="سیاست کنترل موجودی">
       <button type="button" className="btn" aria-expanded={!folded} onClick={() => setFolded(!folded)}>

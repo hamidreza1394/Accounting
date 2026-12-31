@@ -16,7 +16,8 @@ import { copiedName, fa, statusChoices } from '../storage/formModel';
 import { RelatedGoods, unitRole } from '../goods/RelatedGoods';
 import { TabList } from '../storage/formParts';
 import { AuditTab, ChatTab, FilesTab, NotesTab, ProcessTab, StatusLogTab, type HistoryState, type PendingFile } from '../storage/FormTabs';
-import { requestPrint } from '../storage/printModel';
+import { PrintDialog } from '../../print/PrintDialog';
+import { unitsPrint } from './print';
 import { useShortcuts } from '../storage/shortcuts';
 import { OpenPicker } from '../storage/OpenPicker';
 import { statusActions, Toolbar } from '../storage/Toolbar';
@@ -173,6 +174,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
   /** Set once the copied source is in the draft; until then a refused copy has to replace the loading state. */
   const copied = useRef(false);
   const [confirmReload, setConfirmReload] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const askDeleteRef = useRef<(() => void) | null>(null);
   const tabs = useOptionalWorkspaceTabs();
   const tabKey = useContext(PaneTabKeyContext);
@@ -772,7 +774,7 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
               save: { run: () => void save('stay'), disabled: !canSave },
               copy: { run: () => openInNewTab(`${unitsRoute}/new?from=${unitId}`), disabled: !unitId || !canCreate || !allowsWrites, reason: stillNew ?? noWrite },
               delete: { run: askDelete, disabled: !unitId || !canDelete || !allowsWrites || busy || stale !== null, reason: stillNew ?? noWrite },
-              print: { run: () => { requestPrint({ kind: 'units', ids: null, layoutId: 'card', recordId: unitId }); navigate(`${unitsRoute}/print`); }, disabled: !unitId },
+              print: { run: () => setPrinting(true), disabled: !unitId, pressed: printing },
               reload: { run: () => (dirty || unsentChat || unsentNote ? setConfirmReload(true) : setAttempt((value) => value + 1)), disabled: !unitId || busy, reason: stillNew },
               changes: { run: () => setMessage(unitText.noNews) },
               saveNew: { run: () => void save('new'), disabled: !canSave || !canCreate },
@@ -864,6 +866,17 @@ export function UnitForm({ unitId, canCreate, canEdit, canDeactivate, canDelete,
         onCancel={() => setDiscardFor(null)}
       />
 
+      {printing && unitId ? (
+        <PrintDialog
+          profile={unitsPrint}
+          layoutId="card"
+          scopes={[
+            { id: 'one', label: `همین ${unitsPrint.noun}`, ids: [unitId], recordId: unitId },
+            { id: 'all', label: 'همهٔ فهرست', ids: null, recordId: unitId },
+          ]}
+          onClose={() => setPrinting(false)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmReload}
         title="بارگذاری مجدد"

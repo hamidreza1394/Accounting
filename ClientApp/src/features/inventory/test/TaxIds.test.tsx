@@ -83,6 +83,35 @@ describe('TaxIdForm', () => {
   });
 });
 
+describe('TaxIdForm after a lost create answer', () => {
+  it('writes what was typed meanwhile over the stored record', async () => {
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation((array) => array);
+    const id = '00000000-0000-4000-8000-000000000000';
+    const stored = { ...item, id, title: 'عنوان اول' };
+    let written: unknown;
+    stubApi({
+      ...antiforgeryRoute,
+      'GET /api/v1/inventory/tax-ids/options': { status: 200, body: { periodId: 'p1', allowsWrites: true } },
+      'POST /api/v1/inventory/tax-ids': { status: 409, body: { detail: 'inventory_tax_id_already_created' } },
+      [`GET /api/v1/inventory/tax-ids/${id}`]: { status: 200, body: { periodId: 'p1', allowsWrites: true, item: stored } },
+      [`PUT /api/v1/inventory/tax-ids/${id}`]: ({ body }) => {
+        written = body;
+        return { status: 200, body: { periodId: 'p1', allowsWrites: true, item: { ...stored, title: 'عنوان تازه', rowVersion: 'v2' } } };
+      },
+    });
+    inRouter(<TaxIdForm taxId={null} {...rights} />);
+    await userEvent.type(await screen.findByLabelText('شناسه'), item.code);
+    await userEvent.type(screen.getByLabelText('نام کالا و خدمات'), 'عنوان تازه');
+    await userEvent.click(screen.getByRole('combobox', { name: 'نوع' }));
+    await userEvent.click(screen.getByRole('option', { name: 'عمومی داخل' }));
+    await userEvent.type(screen.getByLabelText('ارزش افزوده (٪)'), '10');
+    await userEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(written).toMatchObject({ title: 'عنوان تازه', rowVersion: 'v1' }));
+    vi.restoreAllMocks();
+  });
+});
+
 describe('tax id addresses and numbers', () => {
   it('reads Persian digits and names only chosen rows in the export', () => {
     expect(latinNumber(' ۹٫۵ ')).toBe('9.5');

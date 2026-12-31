@@ -7,7 +7,7 @@ import { statusLabel } from '../storage/api';
 import { fa } from '../storage/formModel';
 import { GridTable } from '../storage/formParts';
 import { downloadCsv, toCsv } from '../storage/listModel';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { goodsErrors, goodsRoute, loadGoods, type Goods } from './api';
 
 type Line = { item: Goods; role: string };

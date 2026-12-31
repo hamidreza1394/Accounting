@@ -209,6 +209,74 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         TradeHttp.SendAsync(client, HttpMethod.Post, route, body);
 
     [Fact]
+    public async Task AUserWhoCanOnlyDeactivateOrDeleteGoodsStillReadsTheLookups()
+    {
+        // Both goods screens read the lookups inside Promise.all, so a holder of either write permission
+        // reads them too, exactly like the goods and group lists. Neither case holds the view permission:
+        // the read must come from the alternative alone.
+        foreach (var permissions in new[]
+        {
+            new[] { StorageCenterEndpoints.GoodsDeactivatePermission },
+            new[] { StorageCenterEndpoints.GoodsDeletePermission },
+        })
+        {
+            var reader = await SeedAsync(permissions);
+            using var client = await SignInAsync(reader);
+            var lookups = await LookupsAsync(client);
+            Assert.Contains(lookups.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
+        }
+    }
+
+    [Fact]
+    public async Task AUnitACombinationUsesIsNotDeleted()
+    {
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var packed = await AddUnitAsync(client, data.Setup, "بسته");
+
+        var current = await ReadAsync(await client.GetAsync(SettingsRoute, Token));
+        var settings = JsonNode.Parse(current.GetProperty("settings").GetRawText())!;
+        settings["attributes"] = JsonNode.Parse(
+            """[{"title":"رنگ","kind":"numeric","length":2,"isTree":false,"values":[{"title":"سفید","code":"01"}]}]""");
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, SettingsRoute, new
+        {
+            periodId = data.Setup.PeriodId,
+            rowVersion = current.GetProperty("rowVersion").GetString(),
+            settings,
+        }));
+
+        var attribute = (await GoodsAsync(client)).GetProperty("attributes")[0];
+        var white = attribute.GetProperty("values")[0].GetProperty("id").GetGuid();
+        var id = Guid.NewGuid();
+        var item = Item(data, "کیف", id);
+        item["variants"] = new JsonObject
+        {
+            ["attributes"] = new JsonArray(new JsonObject
+            {
+                ["attributeId"] = attribute.GetProperty("id").GetGuid(),
+                ["values"] = new JsonArray(white),
+            }),
+            ["combinations"] = new JsonArray(new JsonObject
+            {
+                ["values"] = new JsonArray(white),
+                ["status"] = (int)InventoryGoodsStatus.Suspended,
+                ["unitId"] = packed,
+            }),
+        };
+        await CreateAsync(client, item);
+
+        var units = await ReadAsync(await client.GetAsync(UnitRoute, Token));
+        await RefusedAsync(await PostAsync(client, $"{UnitRoute}/{packed}/delete",
+            new
+            {
+                periodId = data.Setup.PeriodId,
+                rowVersion = units.GetProperty("items").EnumerateArray()
+                    .Single(x => x.GetProperty("id").GetGuid() == packed).GetProperty("rowVersion").GetString(),
+            }),
+            HttpStatusCode.Conflict, "inventory_unit_in_use");
+    }
+
+    [Fact]
     public async Task AttributesMakeCombinations_AndAChosenValueCanNoLongerBeDeleted()
     {
         var (data, client) = await BaseAsync();
@@ -435,6 +503,14 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
             factors = Array.Empty<object>(),
             patterns = new[] { Guid.NewGuid() },
         });
+        await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
+        var offId = Guid.NewGuid();
+        var added = await ReadAsync(await PostAsync(client, route, Pattern(offId, "خاموش", "002")));
+        var off = Pattern(offId, "خاموش", "002");
+        off["isActive"] = false;
+        off["rowVersion"] = added.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == offId).GetProperty("rowVersion").GetString();
+        await ReadAsync(await TradeHttp.SendAsync(client, HttpMethod.Put, $"{route}/{offId}", off));
+        item["stock"]!["patterns"] = new JsonArray(offId.ToString());
         await RefusedAsync(await PostAsync(client, GoodsRoute, item.DeepClone()), HttpStatusCode.Conflict, "inventory_goods_link_inactive");
         item["stock"]!["patterns"] = new JsonArray(id.ToString());
         var goods = await CreateAsync(client, item);
@@ -940,6 +1016,10 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
         var maker = new { periodId = data.Setup.PeriodId, id = Guid.NewGuid(), kind = "maker", title = "سازندهٔ آزمایشی" };
         var items = (await ReadAsync(await PostAsync(client, LookupRoute, maker))).GetProperty("items");
         Assert.True(Lookup(items, "سازندهٔ آزمایشی").GetProperty("isActive").GetBoolean());
+        // A never-edited entry of a user still needs its row version.
+        var blind = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{LookupRoute}/{maker.id}",
+            new { periodId = data.Setup.PeriodId, rowVersion = "", title = "سازندهٔ دیگر", isActive = true });
+        Assert.Equal(HttpStatusCode.Conflict, blind.StatusCode);
         // The built-in entries were stored by that write and are not listed twice.
         Assert.Single(items.EnumerateArray(), x => x.GetProperty("title").GetString() == "محصول نهایی");
         await RefusedAsync(await PostAsync(client, LookupRoute, maker with { id = Guid.NewGuid() }),
@@ -1019,6 +1099,54 @@ public sealed class InventoryGoodsItemHttpTests : IClassFixture<ModuleProbeAppli
 
         using var back = await SignInAsync(data.Setup);
         Assert.Equal("کیف", One(await GoodsAsync(back), id).GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task ABarcodeHeldInAnotherFiscalPeriod_IsNotGivenToASecondItem()
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "rowversion needs SQL Server (FARANOU_TEST_SQLSERVER).");
+        var (data, client) = await BaseAsync();
+        using var _ = client;
+        var id = Guid.NewGuid();
+        await CreateAsync(client, Item(data, "کیف", id));
+        var laterId = await factory.WithDatabaseAsync(async db =>
+        {
+            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == data.Setup.PeriodId, Token);
+            var added = new FiscalPeriod
+            {
+                TenantId = period.TenantId,
+                CompanyId = data.Setup.Company.Id,
+                Title = "دورهٔ بعد",
+                StartDate = period.EndDate.AddDays(1),
+                EndDate = period.EndDate.AddDays(365),
+            };
+            db.FiscalPeriods.Add(added);
+            await db.SaveChangesAsync(Token);
+            return added.Id;
+        });
+        var second = data with { Setup = data.Setup with { PeriodId = laterId } };
+        using var next = await SignInAsync(second.Setup);
+        await SaveSettingsAsync(next, second.Setup);
+        // A write, not a read, makes the later period's own copy of the goods.
+        await CreateAsync(next, Item(second, "دستکش", Guid.NewGuid()));
+
+        // Given to the earlier period's item after the later period took its copy.
+        static JsonObject Stock() => JsonSerializer.SerializeToNode(new
+        {
+            units = Array.Empty<object>(),
+            warehouses = Array.Empty<object>(),
+            factors = Array.Empty<object>(),
+            barcodes = new[] { new { code = "X-1", isDefault = true, isActive = true } },
+        })!.AsObject();
+        using var back = await SignInAsync(data.Setup);
+        var update = Item(data, "کیف", rowVersion: RowVersion(await GoodsAsync(back), id));
+        update["stock"] = Stock();
+        await ReadAsync(await TradeHttp.SendAsync(back, HttpMethod.Put, $"{GoodsRoute}/{id}", update));
+
+        using var later = await SignInAsync(second.Setup);
+        var other = Item(second, "کفش", Guid.NewGuid());
+        other["stock"] = Stock();
+        await RefusedAsync(await PostAsync(later, GoodsRoute, other), HttpStatusCode.Conflict, "inventory_goods_barcode_taken");
     }
 
     [Fact]

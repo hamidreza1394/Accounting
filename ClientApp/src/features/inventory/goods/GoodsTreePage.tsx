@@ -9,7 +9,7 @@ import { statusLabel } from '../storage/api';
 import { ContextMenu, menuPoint, type MenuItem, type MenuPoint } from '../storage/ContextMenu';
 import { Icon, type IconName } from '../storage/icons';
 import { downloadCsv, fold, toCsv } from '../storage/listModel';
-import { requestPrint } from '../storage/printModel';
+import { requestPrint } from '../../print/printModel';
 import { storageChanged, useStorageChanges } from '../storage/changes';
 import { fa } from '../storage/formModel';
 import { faCode } from '../taxid/text';
@@ -48,6 +48,17 @@ type Dialog =
   | { kind: 'bulk'; parentId: string }
   | { kind: 'gaps' }
   | { kind: 'info' | 'delete'; group: GoodsGroup };
+
+/** The entries under each key, in their order. */
+function indexBy<K, T>(list: readonly T[], key: (entry: T) => K): ReadonlyMap<K, T[]> {
+  const index = new Map<K, T[]>();
+  for (const entry of list) {
+    const found = index.get(key(entry));
+    if (found) found.push(entry);
+    else index.set(key(entry), [entry]);
+  }
+  return index;
+}
 
 /** The goods coding tree: groups are defined layer by layer and items sit under the last layer. */
 export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, onUnauthenticated }: GoodsTreePageProps) {
@@ -90,8 +101,10 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
   const periodId = groups.periodId;
   const writes = groups.allowsWrites && groups.settingsSaved;
   const needle = fold(search);
-  const childGroups = (parentId: string | null) => groups.groups.filter((group) => group.parentId === parentId);
-  const itemsOf = (groupId: string) => goods.items.filter((item) => item.groupId === groupId);
+  const byParent = indexBy(groups.groups, (group) => group.parentId);
+  const byGroup = indexBy(goods.items, (item) => item.groupId);
+  const childGroups = (parentId: string | null) => byParent.get(parentId) ?? [];
+  const itemsOf = (groupId: string) => byGroup.get(groupId) ?? [];
   const hit = (...texts: string[]) => !needle || texts.some((text) => fold(text).includes(needle));
   /** A group is shown when it, or anything under it, matches. */
   const seen = (group: GoodsGroup): boolean =>
@@ -167,7 +180,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const items = itemsOf(group.id);
     return {
       edit: writes && canEdit,
-      grow: writes && canCreate && !group.isLastLayer && items.length === 0 && group.level < groups.layers.length,
+      grow: writes && canCreate && !group.isLastLayer && items.length === 0 && group.level + 1 < groups.layers.length,
       item: canCreate && goods.allowsWrites && kids.length === 0 && groupChain(groups.groups, group.id).every((entry) => entry.isActive),
       status: writes && canDeactivate,
       remove: writes && canDelete && kids.length === 0 && items.length === 0,
@@ -249,19 +262,27 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       <Icon name={icon} size={16} />
     </button>
   );
-  const rowProps = (id: string, level: number, run: () => void) => ({
+  const rowProps = (id: string, level: number, run: () => void, canRun = true) => ({
     tabIndex: 0,
     'aria-level': level,
     'aria-selected': picked === id,
-    title: 'برای ویرایش دوبار کلیک کنید',
+    title: canRun ? 'برای ویرایش دوبار کلیک کنید' : undefined,
     onClick: () => setPicked(id),
-    onDoubleClick: run,
+    onDoubleClick: () => { if (canRun) run(); },
     onContextMenu: (event: MouseEvent<HTMLTableRowElement>) => {
       event.preventDefault();
       setPicked(id);
       setMenu({ id, at: menuPoint(event) });
     },
   });
+
+  // Touch and keyboard users reach the right-click menu through this button.
+  const more = (id: string, title: string) => (
+    <button type="button" className="ib" aria-haspopup="menu" aria-label={`عملیات بیشتر ${title}`} title="عملیات بیشتر"
+      onClick={(event) => { event.stopPropagation(); setPicked(id); setMenu({ id, at: menuPoint(event) }); }}>
+      <Icon name="more" size={16} />
+    </button>
+  );
 
   const rows: ReactNode[] = [];
   /** The connector lines before a row: one column for each ancestor under the root, then the elbow of the row itself. */
@@ -271,7 +292,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     ));
   /** `rails` says, for every level under the root, whether that branch has another row further down. */
   const itemRow = (item: Goods, level: number, rails: readonly boolean[]) => (
-    <tr key={item.id} {...rowProps(item.id, level, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
+    <tr key={item.id} {...rowProps(item.id, level + 1, () => openItem(item.id))} className={item.status === 'inactive' ? 'off' : undefined}
       onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) openItem(item.id); }}>
       <td><span className="att-indent">{guides(rails)}<span className="att-gap" /><Icon name="tag" size={15} />{item.title}</span></td>
       <td><bdi dir="ltr">{faCode(item.code)}</bdi></td>
@@ -279,7 +300,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
       <td>{unitTitle(item.unitId)}</td>
       <td>{natureTitle(item.natureId)}</td>
       <td>{statusLabel[item.status]}</td>
-      <td />
+      <td>{more(item.id, item.title)}</td>
     </tr>
   );
   const walk = (group: GoodsGroup, rails: readonly boolean[]) => {
@@ -287,12 +308,13 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
     const kids = childGroups(group.id);
     const items = itemsOf(group.id);
     const open = needle !== '' || !closed.has(group.id);
-    const layer = groups.layers[group.level - 1]?.title ?? '';
+    // The server numbers the levels from zero: a root sits in the first coding layer.
+    const layer = groups.layers[group.level]?.title ?? '';
     const edit = () => setDialog({ kind: 'group', parentId: group.parentId, id: group.id });
     const may = what(group);
     rows.push(
-      <tr key={group.id} {...rowProps(group.id, group.level, edit)} aria-expanded={kids.length || items.length ? open : undefined}
-        className={`lay${(group.level - 1) % 5}${group.isActive ? '' : ' off'}`}
+      <tr key={group.id} {...rowProps(group.id, group.level + 1, edit, canEdit && writes)} aria-expanded={kids.length || items.length ? open : undefined}
+        className={`lay${group.level % 5}${group.isActive ? '' : ' off'}`}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' && canEdit && writes) edit();
@@ -327,6 +349,7 @@ export function GoodsTreePage({ canCreate, canEdit, canDeactivate, canDelete, on
           {may.edit ? act(`ویرایش ${group.title}`, 'edit', edit) : null}
           {may.status ? act(`${group.isActive ? 'غیرفعال' : 'فعال'} کردن ${group.title}`, group.isActive ? 'pause' : 'check', () => flip(group)) : null}
           {may.remove ? act(`حذف ${group.title}`, 'trash', () => askDelete(group)) : null}
+          {more(group.id, group.title)}
         </td>
       </tr>,
     );
