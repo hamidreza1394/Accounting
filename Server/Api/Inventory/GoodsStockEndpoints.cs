@@ -1,0 +1,280 @@
+﻿using System.Globalization;
+using Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Server.Api.Inventory;
+
+/// <summary>Further units, warehouses, control factors and stock policy of a goods item.</summary>
+public static partial class StorageCenterEndpoints
+{
+	private static async Task<List<GoodsWarehouseOption>> GoodsWarehousesAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
+	{
+		var centers = await database.StorageCenters.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
+			.ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+		return (await database.Warehouses.AsNoTracking()
+				.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
+				.OrderBy(x => x.Code).ToListAsync(cancellationToken))
+			.Select(x => new GoodsWarehouseOption(x.Id, $"{x.Code} - {x.Name}", x.Status == WarehouseStatus.Active,
+				x.StorageCenterId is { } center ? centers.GetValueOrDefault(center, string.Empty) : string.Empty))
+			.ToList();
+	}
+
+	/// <summary>
+	/// Checks the stock details and writes them on the item; returns why it cannot be done, or null. A null request
+	/// keeps the stored details. A link the item already has is left alone even if it is inactive now.
+	/// </summary>
+	private static async Task<IResult?> ApplyStockAsync(
+		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock? sent,
+		CancellationToken cancellationToken)
+	{
+		var before = InventoryGoodsStock.Parse(item.Stock);
+		// A sender that says nothing about one of the lists added later keeps the stored one.
+		var stock = sent is null
+			? before
+			: sent with
+			{
+				Barcodes = sent.Barcodes ?? before.Barcodes,
+				Patterns = sent.Patterns ?? before.Patterns,
+				Substitutes = sent.Substitutes ?? before.Substitutes,
+				Reorders = sent.Reorders ?? before.Reorders,
+				Notes = sent.Notes ?? before.Notes,
+				Formulas = sent.Formulas ?? before.Formulas,
+			};
+		if (stock.Invalid(item.UnitId) is { } error)
+		{
+			return GoodsInvalid(error);
+		}
+
+		if (sent is null)
+		{
+			return null;
+		}
+
+		var units = stock.Units.Select(x => x.UnitId).Except(before.Units.Select(x => x.UnitId)).ToList();
+		if (units.Count > 0)
+		{
+			var source = await InheritedFromAsync(database, scope, cancellationToken) ?? scope.PeriodId;
+			if (await database.UnitOfMeasureVersions.CountAsync(x =>
+				x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && x.FiscalPeriodId == source
+				&& units.Contains(x.UnitOfMeasureId) && !x.IsRemoved && x.Status == UnitOfMeasureStatus.Active,
+				cancellationToken) != units.Count)
+			{
+				return GoodsRule("inventory_goods_link_inactive", "واحد سنجش فرعی پیدا نشد یا فعال نیست.");
+			}
+		}
+
+		if (await TakenBarcodeAsync(database, scope, item, before, stock, cancellationToken) is { } taken)
+		{
+			return GoodsRule("inventory_goods_barcode_taken", taken);
+		}
+
+		var patterns = (stock.Patterns ?? []).Except(before.Patterns ?? []).ToList();
+		if (patterns.Count > 0 && await GoodsLookups(database, scope).CountAsync(x =>
+			patterns.Contains(x.Id) && x.Kind == InventoryGoodsLookupKind.BarcodePattern && x.IsActive,
+			cancellationToken) != patterns.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "الگوی بارکد پیدا نشد یا فعال نیست.");
+		}
+
+		var substitutes = (stock.Substitutes ?? []).Select(x => x.GoodsId)
+			.Except((before.Substitutes ?? []).Select(x => x.GoodsId)).ToList();
+		if (substitutes.Count > 0 && (substitutes.Contains(item.StableKey) || await GoodsItemRows(database, scope)
+			.CountAsync(x => substitutes.Contains(x.StableKey) && !x.IsRemoved && x.Status == InventoryGoodsStatus.Active,
+				cancellationToken) != substitutes.Count))
+		{
+			return GoodsRule("inventory_goods_link_inactive", "کالای جایگزین باید کالای فعال دیگری باشد.");
+		}
+
+		if (await UnfitComponentAsync(database, scope, item, before, stock, cancellationToken) is { } unfitComponent)
+		{
+			return unfitComponent;
+		}
+
+		var centers = (stock.Reorders ?? []).Select(x => x.CenterId)
+			.Except((before.Reorders ?? []).Select(x => x.CenterId)).ToList();
+		if (centers.Count > 0 && await database.StorageCenters.CountAsync(x =>
+			x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && centers.Contains(x.Id)
+			&& x.Status == StorageCenterStatus.Active, cancellationToken) != centers.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "مرکز نگهداری پیدا نشد یا فعال نیست.");
+		}
+
+		var warehouses = stock.Warehouses.Select(x => x.WarehouseId)
+			.Except(before.Warehouses.Select(x => x.WarehouseId)).ToList();
+		if (warehouses.Count > 0 && await database.Warehouses.CountAsync(x =>
+			x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId && warehouses.Contains(x.Id)
+			&& x.Status == WarehouseStatus.Active, cancellationToken) != warehouses.Count)
+		{
+			return GoodsRule("inventory_goods_link_inactive", "انبار پیدا نشد یا فعال نیست.");
+		}
+
+		// A factor is either an entry of the factor list or one of the attributes this item is described by.
+		var ownAttributes = InventoryGoodsVariants.Parse(item.Variants).Attributes.Select(x => x.AttributeId).ToHashSet();
+		foreach (var id in stock.Factors.Select(x => x.FactorId).Except(before.Factors.Select(x => x.FactorId))
+			.Where(x => !ownAttributes.Contains(x)))
+		{
+			var entry = await GoodsLookups(database, scope).SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+			if (entry is null || entry.Kind != InventoryGoodsLookupKind.ControlFactor)
+			{
+				return GoodsInvalid("عامل کنترل موجودی پیدا نشد.");
+			}
+
+			if (!entry.IsActive)
+			{
+				return GoodsRule("inventory_goods_link_inactive", $"«{entry.Title}» غیرفعال است.");
+			}
+		}
+
+		item.Stock = (stock with { Factors = stock.Factors.OrderBy(x => x.Priority).ToList() }).Serialize();
+		return null;
+	}
+
+	/// <summary>Why a barcode new to this item cannot be its barcode, or null: another item of the company has it.</summary>
+	private static async Task<string?> TakenBarcodeAsync(
+		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock before,
+		InventoryGoodsStock stock, CancellationToken cancellationToken)
+	{
+		var added = (stock.Barcodes ?? []).Select(x => x.Code)
+			.Except((before.Barcodes ?? []).Select(x => x.Code), StringComparer.OrdinalIgnoreCase)
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		if (added.Count == 0)
+		{
+			return null;
+		}
+
+		// Every fiscal period of the company: a barcode belongs to one item of the company (D-188), not of one period.
+		var others = await database.InventoryGoodsItems
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId
+				&& !x.IsRemoved && x.StableKey != item.StableKey && x.Stock.Contains("\"code\""))
+			.Select(x => new { x.Title, x.Stock }).ToListAsync(cancellationToken);
+		foreach (var other in others)
+		{
+			if ((InventoryGoodsStock.Parse(other.Stock).Barcodes ?? []).FirstOrDefault(x => added.Contains(x.Code)) is { } same)
+			{
+				return $"بارکد «{same.Code}» قبلاً برای «{other.Title}» ثبت شده است.";
+			}
+		}
+
+		return null;
+	}
+
+	private static string BarcodesText(InventoryGoodsStock stock) =>
+		string.Join("؛ ", (stock.Barcodes ?? []).Select(x =>
+			x.Code + (x.IsDefault ? " (پیش‌فرض)" : string.Empty) + (x.IsActive ? string.Empty : " (غیرفعال)")
+			+ (x.Combination is { Count: > 0 } ? " (ترکیب)" : string.Empty)));
+
+	private static string PatternsText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Patterns ?? []).Select(x => titles.GetValueOrDefault(x, "؟")));
+
+	private static async Task<List<GoodsOption>> GoodsCentersAsync(
+		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken) =>
+		(await database.StorageCenters.AsNoTracking()
+			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == scope.TenantId)
+			.OrderBy(x => x.Code).ToListAsync(cancellationToken))
+		.Select(x => new GoodsOption(x.Id, $"{x.Code} - {x.Name}", x.Status == StorageCenterStatus.Active))
+		.ToList();
+
+	private static string SubstitutesText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Substitutes ?? []).Select(x =>
+			$"{x.Priority}. {titles.GetValueOrDefault(x.GoodsId, "؟")}: نسبت {Number(x.Ratio)}"
+			+ (x.Reverse ? "، رابطهٔ عکس" : string.Empty)));
+
+	private static string ReordersText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Reorders ?? []).Select(x =>
+			$"{titles.GetValueOrDefault(x.CenterId, "؟")}: احتیاطی {Number(x.Safety)}، حداقل {Number(x.Minimum)}، "
+			+ $"حداکثر {Number(x.Maximum)}، نقطه سفارش {Number(x.Point)}، اقتصادی {Number(x.EconomicQuantity)}، "
+			+ $"قابل سفارش {Number(x.Orderable)}، پیشرو {x.LeadDays?.ToString(CultureInfo.InvariantCulture) ?? "-"}، "
+			+ $"مصرف {Number(x.MonthlyUse)}، برنامه‌ریزی {x.PlanCode}، پرمصرف {x.PeakFrom} تا {x.PeakTo}، "
+			+ $"کد قبلی {x.PreviousCode}، {x.Note}"));
+
+	private static string NotesText(InventoryGoodsStock stock) =>
+		string.Join("؛ ", (stock.Notes ?? []).Select(x =>
+			$"{x.Title}: {x.Text}" + (x.Pinned ? " (سنجاق)" : string.Empty)));
+
+	/// <summary>
+	/// A component new to the item is another active item that is not made, directly or through others, from this one.
+	/// </summary>
+	private static async Task<IResult?> UnfitComponentAsync(
+		Data.DatabaseContext database, Scope scope, InventoryGoodsItem item, InventoryGoodsStock before,
+		InventoryGoodsStock stock, CancellationToken cancellationToken)
+	{
+		var added = stock.Components().Except(before.Components()).ToList();
+		if (added.Count == 0)
+		{
+			return null;
+		}
+
+		var cycle = "کالایی که از همین کالا ساخته می‌شود نمی‌تواند جزء آن باشد.";
+		if (added.Contains(item.StableKey))
+		{
+			return GoodsRule("inventory_goods_formula_cycle", cycle);
+		}
+
+		var rows = (await GoodsItemRows(database, scope).Where(x => !x.IsRemoved)
+				.Select(x => new { x.StableKey, x.Status, x.Stock }).ToListAsync(cancellationToken))
+			.ToDictionary(x => x.StableKey);
+		if (added.Any(x => !rows.TryGetValue(x, out var row) || row.Status != InventoryGoodsStatus.Active))
+		{
+			return GoodsRule("inventory_goods_link_inactive", "جزء باید کالای فعالی باشد.");
+		}
+
+		var seen = new HashSet<Guid>();
+		var pending = new Stack<Guid>(added);
+		while (pending.TryPop(out var id))
+		{
+			if (id == item.StableKey)
+			{
+				return GoodsRule("inventory_goods_formula_cycle", cycle);
+			}
+
+			if (seen.Add(id) && rows.TryGetValue(id, out var row))
+			{
+				foreach (var next in InventoryGoodsStock.Parse(row.Stock).Components())
+				{
+					pending.Push(next);
+				}
+			}
+		}
+
+		return null;
+	}
+
+	private static string FormulasText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", (stock.Formulas ?? []).Select(x =>
+			$"{x.Code} - {x.Title} (مبنا {Number(x.Base)}): " + string.Join("، ", x.Items.Select(item =>
+				$"{titles.GetValueOrDefault(item.GoodsId, "؟")} {Number(item.Quantity)} (ضایعات {Number(item.Waste)})"))));
+
+	private static string Number(decimal? value) => value?.ToString("0.####", CultureInfo.InvariantCulture) ?? "-";
+
+	private static string SubUnitsText(InventoryGoodsStock stock, Func<Guid, string> unitName) =>
+		string.Join("؛ ", stock.Units.Select(x =>
+			$"{unitName(x.UnitId)}: ضریب {Number(x.Factor)}، تلرانس {Number(x.Tolerance)}، وزن {Number(x.Weight)}، "
+			+ $"ابعاد {Number(x.Length)}×{Number(x.Width)}×{Number(x.Height)}" + (x.IsDefault ? "، پیش‌فرض" : string.Empty)));
+
+	private static string GoodsWarehousesText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", stock.Warehouses.Select(x =>
+			$"{titles.GetValueOrDefault(x.WarehouseId, "؟")}: {GoodsStatusTitles[(int)x.Status]}"));
+
+	private static string FactorsText(InventoryGoodsStock stock, Dictionary<Guid, string> titles) =>
+		string.Join("؛ ", stock.Factors.Select(x =>
+			$"{x.Priority}. {titles.GetValueOrDefault(x.FactorId, "؟")}"
+			+ (x.AffectsPrice ? "، مؤثر در قیمت" : string.Empty)
+			+ (x.InStocktaking ? "، مؤثر در انبارگردانی" : string.Empty)
+			+ (x.OptionalInDraft ? "، اختیاری در اسناد موقت" : string.Empty)));
+
+	private static string PolicyText(InventoryGoodsPolicy? policy)
+	{
+		if (policy is null)
+		{
+			return string.Empty;
+		}
+
+		string[] modes = ["مجاز", "هشدار", "توقف"];
+		string[] levels = ["کل شرکت", "هر انبار", "هر انبار و ترکیب ویژگی"];
+		return $"موجودی منفی: {modes[(int)policy.Negative]}؛ کمتر از حداقل: {modes[(int)policy.BelowMinimum]}؛ "
+			+ $"بیشتر از حداکثر: {modes[(int)policy.AboveMaximum]}؛ تاریخ‌گذشته: {modes[(int)policy.Expired]}؛ "
+			+ $"سطح کنترل: {levels[(int)policy.Level]}؛ سند با تاریخ گذشته: {(policy.CheckBackdated ? "کنترل می‌شود" : "کنترل نمی‌شود")}";
+	}
+}

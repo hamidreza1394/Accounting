@@ -104,6 +104,7 @@ public static class ModuleEnforcementRegistry
         new(ApiPrefix + "/provisioning", "Installation provisioning/enrollment; installation level, no company module data."),
         new(ApiPrefix + "/licensing", "Licensing status/import/amendments; installation level, must work while a module is unlicensed."),
         new(ApiPrefix + "/admin/tenants", "Tenant administration (installation administrator)."),
+        new(ApiPrefix + "/admin/file-storage", "File storage of the installation (installation administrator); serves no file content."),
         new(ApiPrefix + "/admin/users", "User and session administration (identity/security)."),
         new(ApiPrefix + "/admin/security", "Security audit administration (identity/security)."),
         new(ApiPrefix + "/admin/access/catalog", "Access catalog (subsystems/menus/forms) metadata."),
@@ -111,6 +112,7 @@ public static class ModuleEnforcementRegistry
         new(ApiPrefix + "/admin/permission-templates", "Permission template metadata."),
         new(ApiPrefix + "/admin/companies", "Administrative company list.", Exact: true),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/modules", "Module activation administration; must stay reachable while a module is unlicensed so an administrator can recover."),
+        new(ApiPrefix + "/admin/companies/{companyId:guid}/fiscal-periods", "Core fiscal year administration; not owned by a licensed module."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/roles", "Company role administration (RBAC)."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/effective-permissions", "Effective permission inspection (RBAC)."),
         new(ApiPrefix + "/admin/companies/{companyId:guid}/membership-requests", "Membership request approval (RBAC)."),
@@ -138,6 +140,8 @@ public static class ModuleEnforcementRegistry
             "Writes the secret-free key-protection selection report only; reads no module-owned data."),
         new(typeof(Infrastructure.Licensing.InstallationIdentityRecoveryService),
             "Restores a lost installation ID from the installed license; reads no module-owned data."),
+        new(typeof(Infrastructure.Files.FileMaintenanceService),
+            "Retention of stored files by reference only; never reads or changes a module record."),
     ];
 
     private static ModuleDirectOperation Trade(Type serviceType) =>

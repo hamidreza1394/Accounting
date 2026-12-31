@@ -10,18 +10,7 @@ public interface IInventoryItemRegistry
 
 	/// <summary>Stable keys of the attributes used by at least one item variant.</summary>
 	Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken);
-}
 
-/// <summary>
-/// Item definition is not built yet, so no item can exist. The phase that adds items must replace this
-/// registration in the same change, and must serialize adding an item or variant with saving the settings (one
-/// transaction and a shared lock): the lock check and the save are not atomic by themselves.
-/// </summary>
-public sealed class NoInventoryItemRegistry : IInventoryItemRegistry
-{
-	public Task<bool> HasItemsAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
-		Task.FromResult(false);
-
-	public Task<IReadOnlySet<Guid>> GetUsedAttributeKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken) =>
-		Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
+	/// <summary>Stable keys of the attribute values chosen on at least one item.</summary>
+	Task<IReadOnlySet<Guid>> GetUsedAttributeValueKeysAsync(Guid tenantId, Guid companyId, Guid fiscalPeriodId, CancellationToken cancellationToken);
 }

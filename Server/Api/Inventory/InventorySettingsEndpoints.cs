@@ -24,6 +24,7 @@ public static class InventorySettingsEndpoints
 	public static RouteGroupBuilder MapInventorySettingsEndpoints(this RouteGroupBuilder api)
 	{
 		var settings = api.MapGroup("/inventory/settings");
+		settings.AddEndpointFilter(new Infrastructure.FiscalPeriods.FiscalPeriodProblemFilter());
 		settings.MapGet("", GetAsync)
 			.RequireCompanyModule(CompanyModuleSubsystems.Inventory, ViewPermission, CompanyModuleAccessIntent.Read,
 				alternativeReadPermissions: [CreatePermission, EditPermission])
@@ -187,6 +188,7 @@ public static class InventorySettingsEndpoints
 		await using var transaction = database.Database.IsRelational()
 			? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
 			: null;
+		await Infrastructure.FiscalPeriods.FiscalPeriodLock.EnterWriteAsync(database, scope.CompanyId, periodId, cancellationToken);
 		// Code lengths are fixed from the first storage center and warehouse of the company on.
 		var centerCode = await database.StorageCenters
 			.Where(x => x.CompanyId == scope.CompanyId && x.TenantId == tenantId)
@@ -261,6 +263,15 @@ public static class InventorySettingsEndpoints
 			database.Entry(settings).Property(x => x.RowVersion).OriginalValue = rowVersion;
 		}
 
+		// Stored goods groups must stay inside their coding layer (D-182).
+		if (!await StorageCenterEndpoints.GoodsGroupsFitAsync(database, tenantId, scope.CompanyId, periodId,
+			draft.Layers!.Select(x => (InventoryCodingRules.ParseKind(x.Kind)!.Value, x.Length)).ToList(),
+			baseline?.Layers.OrderBy(x => x.Ordinal).Select(x => (x.Kind, x.Length)).ToList(), cancellationToken))
+		{
+			return Problem(StatusCodes.Status409Conflict, "inventory_goods_groups_exist",
+				"گروه‌های کالا با این لایه‌ها ساخته شده‌اند؛ نوع و طول کد لایهٔ دارای گروه تغییر نمی‌کند و لایهٔ آن حذف نمی‌شود.");
+		}
+
 		if (baseline is not null)
 		{
 			var current = ToDraft(baseline);
@@ -295,7 +306,43 @@ public static class InventorySettingsEndpoints
 			}
 		}
 
+		// A value chosen on an item stays; flat values are edited by this form, so it could drop one.
+		if (baseline is not null)
+		{
+			var chosen = await items.GetUsedAttributeValueKeysAsync(tenantId, scope.CompanyId, periodId, cancellationToken);
+			foreach (var attribute in baseline.Attributes.Where(x => !x.IsTree))
+			{
+				var sent = draft.Attributes!.FirstOrDefault(x => x.Id == attribute.Id)?.Values?.Select(x => x.Id).ToHashSet() ?? [];
+				if (attribute.Values.FirstOrDefault(x => chosen.Contains(x.StableKey) && !sent.Contains(x.Id)) is { } missing)
+				{
+					return Problem(StatusCodes.Status409Conflict, "inventory_attribute_locked",
+						$"مقدار «{missing.Title}» در کالا استفاده شده و حذف نمی‌شود.");
+				}
+			}
+		}
+
+		// Codes of tree values are built from the level lengths, so those are fixed once a value exists.
+		if (baseline is not null)
+		{
+			var current = ToDraft(baseline);
+			foreach (var attribute in baseline.Attributes.Where(x => x.IsTree && x.Values.Count > 0))
+			{
+				var submitted = draft.Attributes!.FirstOrDefault(x => x.Id == attribute.Id);
+				// Leaving the attribute out of an edit would delete its values; a new period loses nothing by it.
+				if (submitted is null ? !create : !KeepsTree(current.Attributes!.Single(x => x.Id == attribute.Id), submitted))
+				{
+					return Problem(StatusCodes.Status409Conflict, "inventory_attribute_has_values",
+						$"برای ویژگی درختی «{attribute.Title}» مقدار تعریف شده است؛ نوع، طول و سطح‌های آن تغییر نمی‌کند و خود ویژگی حذف نمی‌شود.");
+				}
+			}
+		}
+
 		Apply(settings, draft, carried);
+		if (create && baseline is not null)
+		{
+			CopyValues(baseline, settings);
+		}
+
 		settings.UpdatedAtUtc = now;
 		settings.UpdatedByUserId = scope.UserId;
 		if (!create)
@@ -344,6 +391,42 @@ public static class InventorySettingsEndpoints
 		}
 
 		return null;
+	}
+
+	/// <summary>
+	/// Gives a period without saved settings its own copy of the latest earlier ones. Used when a period is created
+	/// or closed, by a caller that holds the exclusive fiscal period locks. Items and stock are never copied.
+	/// </summary>
+	internal static async Task SnapshotAsync(
+		Data.DatabaseContext database, Guid tenantId, Guid companyId, Guid periodId, DateOnly startDate, Guid userId,
+		DateTime now, CancellationToken cancellationToken)
+	{
+		if (await database.InventoryCodingSettings.AnyAsync(
+				x => x.CompanyId == companyId && x.TenantId == tenantId && x.FiscalPeriodId == periodId, cancellationToken))
+		{
+			return;
+		}
+
+		var (previous, _) = await PreviousAsync(database, tenantId, companyId, startDate, cancellationToken);
+		if (previous is null)
+		{
+			return;
+		}
+
+		var settings = new InventoryCodingSettings
+		{
+			TenantId = tenantId,
+			CompanyId = companyId,
+			FiscalPeriodId = periodId,
+			CreatedAtUtc = now,
+			CreatedByUserId = userId,
+			UpdatedAtUtc = now,
+			UpdatedByUserId = userId,
+		};
+		database.InventoryCodingSettings.Add(settings);
+		Apply(settings, ToDraft(previous), Rows(previous).ToDictionary(x => x.Id, x => x.StableKey));
+		CopyValues(previous, settings);
+		await database.SaveChangesAsync(cancellationToken);
 	}
 
 	/// <summary>The settings of the latest earlier period that has any.</summary>
@@ -472,7 +555,7 @@ public static class InventorySettingsEndpoints
 				InventoryCodingRules.KindName(x.Kind),
 				x.Length,
 				x.IsTree,
-				x.Values.OrderBy(v => v.Ordinal).Select(v => new InventoryValueDraft(v.Id, v.Title, v.Code)).ToList(),
+				(x.IsTree ? Enumerable.Empty<InventoryAttributeValue>() : x.Values.OrderBy(v => v.Ordinal)).Select(v => new InventoryValueDraft(v.Id, v.Title, v.Code)).ToList(),
 				x.Levels.OrderBy(l => l.Ordinal)
 					.Select(l => new InventoryLayerDraft(l.Id, l.Title, InventoryCodingRules.KindName(l.Kind), l.Length))
 					.ToList()))
@@ -510,13 +593,23 @@ public static class InventorySettingsEndpoints
 			row.Title = InventoryCodingRules.NormalizeTitle(source.Title);
 			row.Kind = InventoryCodingRules.ParseKind(source.Kind)!.Value;
 			row.Length = source.Length;
+			var wasTree = row.IsTree;
 			row.IsTree = source.IsTree;
-			Sync(settings, row.Values, source.IsTree ? [] : source.Values ?? [], carried, x => x.Id, (value, input) =>
+			if (wasTree != source.IsTree)
 			{
-				value.AttributeId = row.Id;
-				value.Title = InventoryCodingRules.NormalizeTitle(input.Title);
-				value.Code = InventoryCodingRules.NormalizeCode(input.Code);
-			});
+				row.Values.Clear();
+			}
+
+			// Values of a tree are defined in the attribute form, never by this one, so they are left as they are.
+			if (!source.IsTree)
+			{
+				Sync(settings, row.Values, source.Values ?? [], carried, x => x.Id, (value, input) =>
+				{
+					value.AttributeId = row.Id;
+					value.Title = InventoryCodingRules.NormalizeTitle(input.Title);
+					value.Code = InventoryCodingRules.NormalizeCode(input.Code);
+				});
+			}
 			Sync(settings, row.Levels, source.IsTree ? source.Levels ?? [] : [], carried, x => x.Id, (level, input) =>
 			{
 				level.AttributeId = row.Id;
@@ -525,6 +618,68 @@ public static class InventorySettingsEndpoints
 				level.Length = input.Length;
 			});
 		});
+	}
+
+	private static bool KeepsTree(InventoryAttributeDraft saved, InventoryAttributeDraft submitted) =>
+		submitted.IsTree && saved.Kind == submitted.Kind && saved.Length == submitted.Length
+		&& (submitted.Levels?.Count ?? 0) >= (saved.Levels?.Count ?? 0)
+		&& saved.Levels!.Zip(submitted.Levels!).All(x => x.First.Kind == x.Second.Kind && x.First.Length == x.Second.Length);
+
+	/// <summary>
+	/// Carries what the settings form does not edit into the settings of a new period: the other fields of each
+	/// value and the whole value tree of a tree attribute.
+	/// </summary>
+	private static void CopyValues(InventoryCodingSettings source, InventoryCodingSettings target)
+	{
+		foreach (var attribute in target.Attributes)
+		{
+			var old = source.Attributes.SingleOrDefault(x => x.StableKey == attribute.StableKey);
+			if (old is null || old.IsTree != attribute.IsTree)
+			{
+				continue;
+			}
+
+			if (!attribute.IsTree)
+			{
+				foreach (var value in attribute.Values)
+				{
+					if (old.Values.SingleOrDefault(x => x.StableKey == value.StableKey) is { } from)
+					{
+						CopyDetails(from, value);
+					}
+				}
+
+				continue;
+			}
+
+			var copies = old.Values.ToDictionary(x => x.Id, x => new InventoryAttributeValue
+			{
+				TenantId = target.TenantId,
+				CompanyId = target.CompanyId,
+				AttributeId = attribute.Id,
+				StableKey = x.StableKey,
+				Ordinal = x.Ordinal,
+				Title = x.Title,
+				Code = x.Code,
+			});
+			foreach (var from in old.Values)
+			{
+				var copy = copies[from.Id];
+				CopyDetails(from, copy);
+				copy.ParentId = from.ParentId is { } parent ? copies[parent].Id : null;
+				attribute.Values.Add(copy);
+			}
+		}
+	}
+
+	private static void CopyDetails(InventoryAttributeValue from, InventoryAttributeValue to)
+	{
+		to.LatinTitle = from.LatinTitle;
+		to.ExternalCode = from.ExternalCode;
+		to.Status = from.Status;
+		to.IsGroup = from.IsGroup;
+		to.GroupByUser = from.GroupByUser;
+		to.Note = from.Note;
 	}
 
 	private static void Sync<TRow, TInput>(

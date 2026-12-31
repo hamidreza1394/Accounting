@@ -11,7 +11,6 @@ import {
   type Preferences,
   type SavedFilter,
 } from './listModel';
-import { loadPrintStore, type PrintProfile } from './printModel';
 
 export function Drawer({ label, title, lead, onClose, children }: { label: string; title: string; lead?: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -301,23 +300,6 @@ export function DetailDrawer({ row, onClose, onEdit }: { row: ListRow; onClose: 
       <button type="button" className="btn pri" onClick={onEdit}>
         <Icon name="edit" size={15} />
         ویرایش
-      </button>
-    </Drawer>
-  );
-}
-
-export function PrintDrawer({ profile, storageKey, onClose, onPrint, onDesign }: { profile: PrintProfile; storageKey: string; onClose: () => void; onPrint: (layoutId: string) => void; onDesign: () => void }) {
-  const [{ layouts, defaultId }] = useState(() => loadPrintStore(storageKey, profile));
-  return (
-    <Drawer label="انتخاب چاپ" title="کدام چاپ؟" onClose={onClose}>
-      {layouts.map((layout) => (
-        <button key={layout.id} type="button" className="btn print-choice" onClick={() => onPrint(layout.id)}>
-          <b>{layout.name}</b>
-          {layout.id === defaultId ? <span className="mark">★ پیش‌فرض</span> : null}
-        </button>
-      ))}
-      <button type="button" className="btn" onClick={onDesign}>
-        مدیریت و طراحی چاپ‌ها
       </button>
     </Drawer>
   );

@@ -17,6 +17,12 @@ export type AppRouteData = {
   access: AccessSnapshot;
   /** Reloads the hints, e.g. after the server answered 403 to something the hints allowed. */
   refreshAccess: () => void;
+  /**
+   * Reloads the work context itself, e.g. after the year that was selected got closed: the shell derives the
+   * read-only mode from it. The reload keeps the workspace and its open tabs mounted; it answers false when the
+   * context could not be read, so the caller can say so instead of losing the workspace.
+   */
+  refreshContext: () => Promise<boolean>;
   onUnauthenticated: (error: unknown) => boolean;
 };
 
@@ -49,6 +55,9 @@ const LazyPermissionCatalogPage = lazy(() =>
 const LazyAccessPermissionsPage = lazy(() =>
   import('./admin/access/AccessPermissionsPage').then((module) => ({ default: module.AccessPermissionsPage })),
 );
+const LazyFileStoragePage = lazy(() =>
+  import('./admin/files/FileStoragePage').then((module) => ({ default: module.FileStoragePage })),
+);
 const LazyRolesListPage = lazy(() => import('./admin/roles/RolesListPage').then((module) => ({ default: module.RolesListPage })));
 const LazyRoleCreatePage = lazy(() => import('./admin/roles/RoleCreatePage').then((module) => ({ default: module.RoleCreatePage })));
 const LazyRoleDetailPage = lazy(() => import('./admin/roles/RoleDetailPage').then((module) => ({ default: module.RoleDetailPage })));
@@ -69,6 +78,10 @@ const LazySecurityAuditPage = lazy(() =>
 
 const LazyCompanyUsersPage = lazy(() =>
   import('./company/CompanyUsersPage').then((module) => ({ default: module.CompanyUsersPage })),
+);
+
+const LazyFiscalPeriodsPage = lazy(() =>
+  import('./company/FiscalPeriodsPage').then((module) => ({ default: module.FiscalPeriodsPage })),
 );
 
 function useCanHint(): CanHint {
@@ -118,6 +131,11 @@ function UserEditRoute() {
 
 function PermissionCatalogRoute() {
   return <LazyPermissionCatalogPage onUnauthenticated={useAppRouteData().onUnauthenticated} />;
+}
+
+function FileStorageRoute() {
+  const { onUnauthenticated } = useAppRouteData();
+  return <LazyFileStoragePage onUnauthenticated={onUnauthenticated} />;
 }
 
 function AccessPermissionsRoute() {
@@ -206,6 +224,20 @@ function CompanyUsersRoute() {
   );
 }
 
+function FiscalPeriodsRoute() {
+  const { context, onUnauthenticated, refreshContext } = useAppRouteData();
+  return (
+    <LazyFiscalPeriodsPage
+      key={context.company.id}
+      onUnauthenticated={onUnauthenticated}
+      companyId={context.company.id}
+      companyName={context.company.name}
+      selectedPeriodId={context.fiscalPeriod.id}
+      onContextRefresh={refreshContext}
+    />
+  );
+}
+
 /**
  * Routes under `/app`. Admin pages are lazy chunks so the dashboard bundle stays small. The
  * `permission` is a UI hint only; the server decides (D-064). List specific paths first.
@@ -219,6 +251,8 @@ const baseRoutes: readonly Route[] = [
   { path: '/admin/users/:id/edit', element: UserEditRoute, title: 'ویرایش کاربر', permission: 'admin.users.update' },
   // The standalone access page (subsystem and form permissions of a role); `admin.roles.view` is a hint, the server decides.
   { path: '/admin/access', element: AccessPermissionsRoute, title: 'مجوزهای دسترسی', permission: 'admin.roles.view' },
+  // No UI permission hint: installation administrators only, and the server decides (403).
+  { path: '/admin/file-storage', element: FileStorageRoute, title: 'ذخیره‌سازی فایل‌ها' },
   { path: '/admin/permissions', element: PermissionCatalogRoute, title: 'کاتالوگ مجوزها', permission: 'admin.permissions.view' },
   { path: '/admin/roles', element: RolesListRoute, title: 'گروه‌های دسترسی', permission: 'admin.roles.view' },
   // `/new` must stay before `/:roleId`, otherwise "new" would be read as a role id.
@@ -226,6 +260,8 @@ const baseRoutes: readonly Route[] = [
   { path: '/admin/roles/:roleId', element: RoleDetailRoute, title: 'جزئیات گروه دسترسی', permission: 'admin.roles.view' },
   // No UI permission hint: the company permission users.list is not in the session; the server decides (403/404).
   { path: '/company/users', element: CompanyUsersRoute, title: 'کاربران شرکت' },
+  // No UI permission hint: the company permission is not in the session; the server decides (403/404).
+  { path: '/company/fiscal-periods', element: FiscalPeriodsRoute, title: 'سال‌های مالی' },
   { path: '/admin/security/audit', element: SecurityAuditRoute, title: 'گزارش امنیت و سوابق', permission: 'admin.security.view' },
   // No UI permission hint: the approver permission is per company and not in the session; the server decides (404).
   { path: '/admin/membership-requests', element: PendingMembershipRequestsRoute, title: 'درخواست‌های عضویت' },

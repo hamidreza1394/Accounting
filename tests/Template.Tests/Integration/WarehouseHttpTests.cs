@@ -22,7 +22,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>The warehouse list, form, item assignment and Excel files over the real host, module gate and database provider.</summary>
 [Collection(TradeHttp.CollectionName)]
-public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
+public sealed partial class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFactory>
 {
     private const string Url = "/api/v1/inventory/warehouses";
     private static readonly string ProductView = TradePermissionCodes.FormView("product");
@@ -287,6 +287,16 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
                 ProductId = product,
                 Location = "قفسه",
             });
+            // The items of a year are their own rows; the warehouse was created in this one.
+            db.WarehouseItemPeriodSettings.Add(new WarehouseItemPeriodSettings
+            {
+                TenantId = TradeHttp.DeploymentTenantId,
+                CompanyId = setup.Company.Id,
+                FiscalPeriodId = setup.PeriodId,
+                WarehouseId = Guid.Parse(Id(warehouse)),
+                ProductId = product,
+                Location = "قفسه",
+            });
             await db.SaveChangesAsync();
         });
 
@@ -516,21 +526,13 @@ public sealed class WarehouseHttpTests : IClassFixture<ModuleProbeApplicationFac
         var remove = $"{path}/{upload.uploadId}/delete";
         await RefusedAsync(await PostAsync(client, remove, new { periodId = Guid.NewGuid() }),
             HttpStatusCode.Conflict, "inventory_context_changed");
-        await factory.WithDatabaseAsync(async db =>
-        {
-            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == setup.PeriodId);
-            period.Status = FiscalPeriodStatus.Closed;
-            await db.SaveChangesAsync();
-        });
+        await factory.WithDatabaseAsync(db => TestData.SetPeriodStatusAsync(
+            db, setup.PeriodId, FiscalPeriodStatus.Closed));
         Assert.False((await PostAsync(client, remove, new { periodId = setup.PeriodId })).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{path}/{upload.uploadId}", Token)).StatusCode);
 
-        await factory.WithDatabaseAsync(async db =>
-        {
-            var period = await db.FiscalPeriods.SingleAsync(x => x.Id == setup.PeriodId);
-            period.Status = FiscalPeriodStatus.Open;
-            await db.SaveChangesAsync();
-        });
+        await factory.WithDatabaseAsync(db => TestData.SetPeriodStatusAsync(
+            db, setup.PeriodId, FiscalPeriodStatus.Open));
         Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(client, remove, new { periodId = setup.PeriodId })).StatusCode);
         await RefusedAsync(await PostAsync(client, remove, new { periodId = setup.PeriodId }),
             HttpStatusCode.NotFound, "storage_not_found");

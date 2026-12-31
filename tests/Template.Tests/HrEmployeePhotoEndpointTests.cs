@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Server.Api;
+using SkiaSharp;
 using Xunit;
 
 namespace Template.Tests;
@@ -14,13 +17,22 @@ namespace Template.Tests;
 /// </summary>
 public sealed class HrEmployeePhotoEndpointTests
 {
-    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
-    private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
-    private static readonly byte[] Webp = [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P', 1];
+    private static readonly byte[] Png = Image(SKEncodedImageFormat.Png);
+    private static readonly byte[] Jpeg = Image(SKEncodedImageFormat.Jpeg);
+    private static readonly byte[] Webp = Image(SKEncodedImageFormat.Webp);
+
+    private static byte[] Image(SKEncodedImageFormat format, int width = 16, int height = 12, byte alpha = 255)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888,
+            alpha == 255 ? SKAlphaType.Opaque : SKAlphaType.Premul));
+        bitmap.Erase(new SKColor(30, 90, 140, alpha));
+        using var data = bitmap.Encode(format, 90);
+        return data.ToArray();
+    }
 
     [Theory]
     [MemberData(nameof(SupportedImages))]
-    public async Task Put_StoresTheSupportedImageWithTheTypeDetectedFromItsContent(byte[] bytes, string expectedType)
+    public async Task Put_StoresTheSupportedImageCompressed_AsAFileOutsideTheDatabase(byte[] bytes, string expectedType)
     {
         await using var fixture = new Fixture();
         var (actor, employee) = await fixture.ArrangeAsync(HrOrganizationalStructureEndpoints.UpdateEmployeesPermission);
@@ -30,7 +42,10 @@ public sealed class HrEmployeePhotoEndpointTests
         Assert.IsType<NoContent>(result);
         var stored = await fixture.Database.CompanyEmployeePhotos.SingleAsync();
         Assert.Equal(expectedType, stored.ContentType);
-        Assert.Equal(bytes, stored.Content);
+        Assert.Empty(stored.Content);
+        var file = await fixture.Database.StoredFiles.SingleAsync(x => x.Id == stored.StoredFileId);
+        Assert.Equal((fixture.Company.TenantId, fixture.Company.Id), ((Guid?)file.TenantId, file.CompanyId));
+        Assert.Equal(stored.ContentLength, file.Size);
         Assert.Equal(fixture.Company.Id, stored.CompanyId);
         Assert.Contains(await fixture.Database.SecurityAuditEvents.ToListAsync(),
             audit => audit.EventType == "HrEmployeePhotoSet" && audit.EntityId == employee.Id.ToString());
@@ -38,9 +53,10 @@ public sealed class HrEmployeePhotoEndpointTests
 
     public static TheoryData<byte[], string> SupportedImages() => new()
     {
-        { Png, "image/png" },
+        { Png, "image/jpeg" },
         { Jpeg, "image/jpeg" },
-        { Webp, "image/webp" },
+        { Webp, "image/jpeg" },
+        { Image(SKEncodedImageFormat.Png, alpha: 120), "image/png" },
     };
 
     [Fact]
@@ -94,10 +110,14 @@ public sealed class HrEmployeePhotoEndpointTests
         var (actor, employee) = await fixture.ArrangeAsync(HrOrganizationalStructureEndpoints.UpdateEmployeesPermission);
 
         await fixture.PutAsync(actor.Id, employee.Id, Png);
-        await fixture.PutAsync(actor.Id, employee.Id, Jpeg);
+        var first = (await fixture.Database.CompanyEmployeePhotos.SingleAsync()).StoredFileId;
+        await fixture.PutAsync(actor.Id, employee.Id, Image(SKEncodedImageFormat.Png, alpha: 120));
 
         var stored = await fixture.Database.CompanyEmployeePhotos.SingleAsync();
-        Assert.Equal("image/jpeg", stored.ContentType);
+        Assert.Equal("image/png", stored.ContentType);
+        Assert.NotEqual(first, stored.StoredFileId);
+        var replaced = await fixture.Database.StoredFiles.SingleAsync(x => x.Id == first);
+        Assert.Equal(replaced.DeletedAtUtc!.Value.AddDays(30), replaced.PurgeAfterUtc);
     }
 
     [Fact]
@@ -125,8 +145,9 @@ public sealed class HrEmployeePhotoEndpointTests
 
         var result = await fixture.GetAsync(writer.Id, employee.Id);
         var file = Assert.IsType<FileContentHttpResult>(result);
-        Assert.Equal("image/png", file.ContentType);
-        Assert.Equal(Png, file.FileContents.ToArray());
+        Assert.Equal("image/jpeg", file.ContentType);
+        using var served = SKBitmap.Decode(file.FileContents.ToArray());
+        Assert.Equal((16, 12), (served.Width, served.Height));
     }
 
     [Fact]
@@ -163,7 +184,39 @@ public sealed class HrEmployeePhotoEndpointTests
         Assert.IsType<NotFound>(await fixture.PutAsync(outsider.Id, employee.Id, Jpeg, companyId: other.Id));
 
         var stored = await fixture.Database.CompanyEmployeePhotos.SingleAsync();
-        Assert.Equal("image/png", stored.ContentType);
+        Assert.Equal("image/jpeg", stored.ContentType);
+    }
+
+    [Fact]
+    public async Task Put_ShrinksALargePhoto_AndRefusesADamagedOne()
+    {
+        await using var fixture = new Fixture();
+        var (actor, employee) = await fixture.ArrangeAsync(
+            HrOrganizationalStructureEndpoints.UpdateEmployeesPermission,
+            HrOrganizationalStructureEndpoints.ViewEmployeesPermission);
+
+        var damaged = await fixture.PutAsync(actor.Id, employee.Id, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        Assert.Equal(StatusCodes.Status400BadRequest, (damaged as IStatusCodeHttpResult)?.StatusCode);
+        Assert.Empty(await fixture.Database.StoredFiles.ToListAsync());
+
+        Assert.IsType<NoContent>(await fixture.PutAsync(actor.Id, employee.Id, Image(SKEncodedImageFormat.Jpeg, 3000, 1500)));
+        var served = Assert.IsType<FileContentHttpResult>(await fixture.GetAsync(actor.Id, employee.Id));
+        using var picture = SKBitmap.Decode(served.FileContents.ToArray());
+        Assert.Equal((1024, 512), (picture.Width, picture.Height));
+    }
+
+    [Fact]
+    public async Task Put_ForACompanyWithoutATenant_KeepsTheBytesInTheDatabase()
+    {
+        await using var fixture = new Fixture();
+        fixture.Company.TenantId = null;
+        var (actor, employee) = await fixture.ArrangeAsync(HrOrganizationalStructureEndpoints.UpdateEmployeesPermission);
+
+        Assert.IsType<NoContent>(await fixture.PutAsync(actor.Id, employee.Id, Png));
+
+        var stored = await fixture.Database.CompanyEmployeePhotos.SingleAsync();
+        Assert.Null(stored.StoredFileId);
+        Assert.NotEmpty(stored.Content);
     }
 
     [Fact]
@@ -195,7 +248,17 @@ public sealed class HrEmployeePhotoEndpointTests
             Database = new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
                 .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
             Company = AddCompany("شرکت نمونه");
+            var tenant = new Domain.Tenant(Guid.NewGuid()) { Name = "مشتری نمونه" };
+            Database.Tenants.Add(tenant);
+            Company.TenantId = tenant.Id;
+            _root = Path.Combine(Path.GetTempPath(), "faranou-photo-tests", Guid.NewGuid().ToString("N"));
+            var store = new Infrastructure.Files.DiskFileStore(new ConfigurationBuilder()
+                .AddInMemoryCollection([new(Infrastructure.Files.DiskFileStore.RootSetting, _root)]).Build());
+            _files = new Infrastructure.Files.FileService(store, NullLogger<Infrastructure.Files.FileService>.Instance);
         }
+
+        private readonly string _root;
+        private readonly Infrastructure.Files.FileService _files;
 
         public Data.DatabaseContext Database { get; }
         public Domain.Company Company { get; }
@@ -254,6 +317,7 @@ public sealed class HrEmployeePhotoEndpointTests
                 FirstName = "عضو",
                 IsActive = true,
                 Password = "x",
+                TenantId = company.TenantId,
             };
             Database.Users.Add(user);
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
@@ -277,13 +341,13 @@ public sealed class HrEmployeePhotoEndpointTests
             if (contentType is not null) context.Request.ContentType = contentType;
             return HrEmployeePhotoEndpoints.PutPhotoAsync(
                 companyId ?? Company.Id, employeeId, context, Principal(actorId), new AllowAntiforgery(),
-                Database, CompanyAccess, TimeProvider.System, default);
+                Database, CompanyAccess, TimeProvider.System, _files, default);
         }
 
         public Task<IResult> GetAsync(Guid actorId, Guid employeeId, Guid? companyId = null) =>
             HrEmployeePhotoEndpoints.GetPhotoAsync(
                 companyId ?? Company.Id, employeeId, new DefaultHttpContext(), Principal(actorId),
-                Database, CompanyAccess, default);
+                Database, CompanyAccess, _files, default);
 
         public Task<IResult> DeleteAsync(Guid actorId, Guid employeeId, Guid? companyId = null) =>
             HrEmployeePhotoEndpoints.DeletePhotoAsync(
@@ -297,7 +361,15 @@ public sealed class HrEmployeePhotoEndpointTests
                 new Claim("AccountKind", "User"),
             ], "test"));
 
-        public ValueTask DisposeAsync() => Database.DisposeAsync();
+        public ValueTask DisposeAsync()
+        {
+            if (Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+
+            return Database.DisposeAsync();
+        }
     }
 
     private sealed class AllowAntiforgery : IAntiforgery

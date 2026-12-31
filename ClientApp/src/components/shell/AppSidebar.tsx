@@ -13,12 +13,14 @@ import {
   FolderTree,
   LayoutTemplate,
   PackageCheck,
+  ReceiptText,
   Ruler,
   Tags,
   FileText,
   Gem,
   Handshake,
   Package,
+  HardDrive,
   Headphones,
   KeyRound,
   LayoutDashboard,
@@ -39,9 +41,10 @@ import {
   ChevronsRight,
   ChevronsLeft,
   Search,
+  CalendarRange,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
-import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
+import { isInstallationAdministrator, isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
 import { moduleCodes, noModuleCode, type NavModule } from '@/lib/modules';
 import { useTradeAccess } from '@/features/trade/access/TradeAccess';
 import { NestedNavSections, SubNavIcon } from './NestedNavSections';
@@ -129,21 +132,25 @@ export const navigation: NavEntry[] = [
         { label: 'کالا - مرکز نگهداری', icon: PackageCheck, ...inventoryLists },
         { label: 'انبار', icon: Boxes, to: '/inventory/warehouses', glyph: 'wh', ...inventoryLists },
         { label: 'واحد سنجش', icon: Ruler, to: '/inventory/units', ...inventoryLists },
+        { label: 'شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids', ...inventoryLists },
         { label: 'طبقه کالا', icon: FolderTree, ...inventoryLists },
         { label: 'اطلاعات نمایشی کالا', icon: FileText, ...inventoryLists },
         { label: 'اطلاعات سفارش‌گذاری کالا', icon: ClipboardList, ...inventoryLists },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryLists },
-        { label: 'کالا', icon: Package, ...inventoryLists },
+        { label: 'کالا', icon: Package, to: '/inventory/goods', ...inventoryLists },
         { label: 'الگوی کالا', icon: LayoutTemplate, ...inventoryLists },
-        { label: 'ویژگی کالا', icon: Tags, ...inventoryLists },
+        { label: 'ویژگی کالا', icon: Tags, to: '/inventory/attributes', ...inventoryLists },
         { label: 'معرفی مرکز نگهداری کالا', icon: Warehouse, to: '/inventory/storage-centers/new', glyph: 'newstore', ...inventoryBase },
         { label: 'معرفی انبار', icon: Warehouse, to: '/inventory/warehouses/new', glyph: 'newwh', ...inventoryBase },
         { label: 'معرفی واحد سنجش', icon: Ruler, to: '/inventory/units/new', ...inventoryBase },
+        { label: 'معرفی شناسه مالیاتی', icon: ReceiptText, to: '/inventory/tax-ids/new', ...inventoryBase },
+        { label: 'معرفی ویژگی کالا', icon: Tags, to: '/inventory/attributes/new', ...inventoryBase },
         { label: 'تعریف طبقه کالا', icon: FolderTree, ...inventoryBase },
         { label: 'تعریف اطلاعات نمایشی کالا', icon: FileText, ...inventoryBase },
         { label: 'تبدیل واحد سنجش کالا', icon: ArrowLeftRight, ...inventoryBase },
         { label: 'استقرار واحد سنجش خروج کالا', icon: ArrowLeftRight, ...inventoryBase },
-        { label: 'معرفی کالا', icon: Package, ...inventoryBase },
+        { label: 'معرفی کالا', icon: Package, to: '/inventory/goods/new', ...inventoryBase },
+        { label: 'تعریف درختی کالا', icon: ListTree, to: '/inventory/goods/tree', ...inventoryBase },
         { label: 'معرفی الگوی کالا', icon: LayoutTemplate, ...inventoryBase },
         { label: 'تعریف ویژگی کالا', icon: Tags, ...inventoryBase },
         { label: 'تعریف بخش‌ها', icon: ListTree, to: '/inventory/regions', glyph: 'regions', ...inventoryBase },
@@ -239,8 +246,10 @@ export const navigation: NavEntry[] = [
       children: [
         { label: 'مدیریت کاربران', icon: Users, to: '/admin/users', glyph: 'users' },
         { label: 'مجوزهای دسترسی', icon: LockKeyhole, to: '/admin/access', glyph: 'key' },
+        { label: 'ذخیره‌سازی فایل‌ها', icon: HardDrive, to: '/admin/file-storage', glyph: 'settings' },
         { label: 'واحدهای سازمانی', icon: Building2, to: '/hr/org/units', glyph: 'unit', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
         { label: 'سمت‌های سازمانی', icon: BriefcaseBusiness, to: '/hr/org/positions', glyph: 'pos', section: 'ساختار سازمانی', sectionGlyph: 'org', sectionIcon: Network },
+        { label: 'سال‌های مالی', icon: CalendarRange, to: '/company/fiscal-periods', glyph: 'settings', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'کاربران شرکت جاری', icon: Users, to: '/company/users', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'درخواست‌های عضویت', icon: UserCheck, to: '/admin/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
         { label: 'درخواست‌های عضویت من', icon: ClipboardList, to: '/account/membership-requests', glyph: 'users', section: 'شرکت‌ها و عضویت‌ها', sectionGlyph: 'users', sectionIcon: UserCheck },
@@ -475,12 +484,16 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/admin/access':
         case '/admin/roles':
           return canAccess('admin.roles.view');
+        case '/admin/file-storage':
+          return isInstallationAdministrator(access);
         case '/admin/permissions':
           return canAccess('admin.permissions.view');
         case '/admin/security/audit':
           return canAccess('admin.security.view');
         case '/company/users':
           return companyCodes.includes('users.list');
+        case '/company/fiscal-periods':
+          return isInstallationAdministrator(access) || companyCodes.includes('fiscal.periods.view');
         case '/admin/membership-requests':
           return companyCodes.includes('users.membership.approve');
         case '/hr/org/units':
@@ -496,6 +509,19 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
         case '/inventory/storage-centers':
         case '/inventory/regions':
           return canAccess('inventory.storage-centers.view');
+        case '/inventory/attributes/new':
+          return canAccess('inventory.attributes.create');
+        case '/inventory/attributes':
+          return canAccess('inventory.attributes.view');
+        case '/inventory/goods/new':
+          return canAccess('inventory.goods.create');
+        case '/inventory/goods':
+        case '/inventory/goods/tree':
+          return canAccess('inventory.goods.view');
+        case '/inventory/tax-ids/new':
+          return canAccess('inventory.tax-ids.create');
+        case '/inventory/tax-ids':
+          return canAccess('inventory.tax-ids.view');
         case '/inventory/units/new':
           return canAccess('inventory.units.create');
         case '/inventory/units':

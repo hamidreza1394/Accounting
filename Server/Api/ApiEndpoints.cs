@@ -73,6 +73,8 @@ public static class ApiEndpoints
                 api.MapSecurityAuditAdministrationEndpoints();
                 api.MapCompanyRoleAdministrationEndpoints();
                 api.MapCompanyModuleAdministrationEndpoints();
+                api.MapFiscalPeriodAdministrationEndpoints();
+                api.MapFileStorageAdministrationEndpoints();
                 api.MapAccessCatalogEndpoints();
                 api.MapCompanyUserDirectoryEndpoints();
                 api.MapCompanyUserProvisioningEndpoints();
@@ -86,6 +88,8 @@ public static class ApiEndpoints
                 api.MapTradeEndpoints();
                 api.MapInventorySettingsEndpoints();
                 api.MapStorageCenterEndpoints();
+                api.MapInventoryPrintTemplateEndpoints();
+                api.MapInventoryListLayoutEndpoints();
                 api.MapCustomerBoundaryEndpoints();
                 api.MapGet("/provisioning/enrollment/antiforgery", GetAntiforgeryToken)
                         .AllowAnonymous()

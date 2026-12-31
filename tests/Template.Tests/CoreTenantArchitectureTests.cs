@@ -145,6 +145,32 @@ public sealed class CoreTenantArchitectureTests
     }
 
     [Fact]
+    public async Task DatabaseContext_InventoryListLayout_FailsClosedOnTenantOfAnotherCompany()
+    {
+        await using var db = CreateInMemoryDatabase();
+
+        var tenantA = new Tenant { Name = "Tenant A", CustomerReference = "ref-a" };
+        var tenantB = new Tenant { Name = "Tenant B", CustomerReference = "ref-b" };
+        var companyA = new Company { Name = "Company A", TenantId = tenantA.Id, IsActive = true };
+
+        db.Tenants.AddRange(tenantA, tenantB);
+        db.Companies.Add(companyA);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        db.InventoryListLayouts.Add(new InventoryListLayout
+        {
+            CompanyId = companyA.Id,
+            TenantId = tenantB.Id,
+            UserId = Guid.NewGuid(),
+            FormKey = "units",
+            Content = "{}",
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.SaveChangesAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task TrustedTenantResolver_ResolvesConfiguredOrCanonicalHost_AndFailsClosedOnUnknownOrInactiveHost()
     {
         await using var db = CreateInMemoryDatabase();
@@ -531,7 +557,11 @@ public sealed class CoreTenantArchitectureTests
             CreatedAtUtc = DateTime.UtcNow,
         });
         db.SecurityAuditEvents.Add(audit1);
+        var photo = new CompanyEmployeePhoto { CompanyId = company1.Id, EmployeeId = Guid.NewGuid(), ContentType = "image/png", Content = [1] };
+        db.CompanyEmployeePhotos.Add(photo);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // The command runs on its own context, which tracks no photo.
+        db.Entry(photo).State = EntityState.Detached;
 
         var service = new TenantManifestBackfillService(db, TimeProvider.System);
 
@@ -662,6 +692,10 @@ public sealed class CoreTenantArchitectureTests
         Assert.Equal(targetTenantId, (await db.CompanyRoles.FindAsync([role1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.FiscalPeriods.FindAsync([period1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.SecurityAuditEvents.FindAsync([audit1.Id], TestContext.Current.CancellationToken))!.TenantId);
+
+        var stamped = await db.CompanyEmployeePhotos.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((photo.Id, targetTenantId), (stamped.Id, stamped.TenantId!.Value));
+        Assert.Equal([1], stamped.Content);
 
         var backfillAudit = await db.SecurityAuditEvents
             .SingleAsync(item => item.EventType == "TenantManifestBackfillApplied", TestContext.Current.CancellationToken);

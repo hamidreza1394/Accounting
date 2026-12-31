@@ -1,5 +1,6 @@
 // **************************************************
 using Infrastructure.Middlewares;
+using Infrastructure.AI;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -126,6 +127,7 @@ if (serviceContext)
 }
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddFaranouAiCore(builder.Configuration);
 
 // Automatic local key-protection selection (TPM 2.0 → Windows DPAPI + CNG → ACL/service
 // account): adds the real capability probe, the central selector and the startup diagnostics
@@ -297,7 +299,7 @@ if (!setupRequired)
     builder.Services.AddTradePersistence(connectionString!);
 
     // Replaced by the real item store when item definition is built (D-155).
-    builder.Services.AddScoped<Infrastructure.Inventory.IInventoryItemRegistry, Infrastructure.Inventory.NoInventoryItemRegistry>();
+    builder.Services.AddScoped<Infrastructure.Inventory.IInventoryItemRegistry, Infrastructure.Inventory.InventoryItemRegistry>();
     builder.Services.AddScoped<Infrastructure.Inventory.IStorageUsageRegistry, Infrastructure.Inventory.NoStorageUsageRegistry>();
 
     // The single server-side decision point for company access. It reads the
@@ -604,6 +606,9 @@ if (!setupRequired)
 {
     builder.Services.TryAddSingleton(TimeProvider.System);
     builder.Services.AddSingleton<Infrastructure.Hosting.CustomerSchemaGate>();
+    Infrastructure.Files.FileStorageServices.AddFaranouFileStorage(builder.Services);
+    // Not during an operator command: the host never starts then.
+    builder.Services.AddHostedService<Infrastructure.Files.FileMaintenanceService>();
     if (!applyMigrationsOnStartup)
     {
         builder.Services.AddHostedService<PendingDatabaseMigrationCheckService>();
@@ -615,6 +620,20 @@ RecordStartupDiagnostic("before-host-build");
 var app = builder.Build();
 startupStage = "host-built";
 RecordStartupDiagnostic("host-built");
+
+// Operator command (instead of the web host): --files migrate | check | restore-content
+if (Infrastructure.Files.FilesCommand.IsCommand(args))
+{
+    if (setupRequired)
+    {
+        Console.Error.WriteLine("The database is not configured yet, so there are no files to work on.");
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    Environment.ExitCode = await Infrastructure.Files.FilesCommand.RunAsync(args, app.Services, Console.Out, Console.Error);
+    return;
+}
 
 if (settingsLoad is not null)
 {

@@ -502,6 +502,27 @@ internal static class TestData
 		await database.SaveChangesAsync();
 	}
 
+	/// <summary>
+	/// Changes a period's status the only way the database accepts: inside a transaction holding its exclusive
+	/// fiscal period locks (the trigger of FiscalPeriods refuses anything else).
+	/// </summary>
+	public static async Task SetPeriodStatusAsync(
+		Data.DatabaseContext database, Guid periodId, Domain.FiscalPeriodStatus status)
+	{
+		var period = await database.FiscalPeriods.SingleAsync(x => x.Id == periodId);
+		await using var transaction = database.Database.IsRelational()
+			? await database.Database.BeginTransactionAsync()
+			: null;
+		await Infrastructure.FiscalPeriods.FiscalPeriodLock.LockCompanyAsync(database, period.CompanyId, CancellationToken.None);
+		await Infrastructure.FiscalPeriods.FiscalPeriodLock.LockPeriodsAsync(database, [periodId], CancellationToken.None);
+		period.Status = status;
+		await database.SaveChangesAsync();
+		if (transaction is not null)
+		{
+			await transaction.CommitAsync();
+		}
+	}
+
 	public static async Task<Guid> AddFiscalPeriodAsync(
 		Data.DatabaseContext database,
 		SeededCompany company,

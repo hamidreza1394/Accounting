@@ -123,11 +123,56 @@ class MutationBase(unittest.TestCase):
         self.assertIn(reason, output, f"{guard} rejected the change for another reason:\n{output}")
 
 
+class NewTableWithForeignKeysOfExistingTablesTests(MutationBase):
+    """A migration that adds a table and points existing tables at it (AddStoredFiles)."""
+
+    FILE = "20261228104536_AddStoredFiles.cs"
+    UP = "The operations of the migration on the existing tables differ"
+    DOWN = "The Down method does not reverse the operations on the existing tables"
+
+    def test_removed_foreign_key_of_an_existing_table(self):
+        self.mutate(self.FILE, lambda t: remove_operation(t, "AddForeignKey"), "verify", self.UP)
+
+    def test_cascading_foreign_key_of_an_existing_table(self):
+        def cascade(text):
+            low, _ = method_span(text, "Up")
+            at = text.index("migrationBuilder.AddForeignKey", low)
+            return text[:at] + replace_once(text[at:], "ReferentialAction.Restrict", "ReferentialAction.Cascade")
+        self.mutate(self.FILE, cascade, "verify", self.UP)
+
+    def test_down_keeps_a_foreign_key_of_an_existing_table(self):
+        self.mutate(self.FILE, lambda t: remove_operation(t, "DropForeignKey", "Down"), "verify", self.DOWN)
+
+
 class BaselineTests(MutationBase):
     def test_unmodified_copy_passes_both_guards(self):
         for guard in ("generate", "verify"):
             code, output = self.run_guard(guard)
             self.assertEqual(0, code, f"{guard} failed on the unmodified copy:\n{output}")
+
+
+class TriggerDeclarationMutationTests(MutationBase):
+    def test_declared_trigger_without_reviewed_sql(self):
+        self.mutate("../Configurations/FiscalPeriodConfiguration.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Nobody_Creates")'),
+                    "generate", "no reviewed SQL creates it")
+
+    def test_trigger_renamed_in_the_snapshot_only(self):
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(t, 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_Renamed")'),
+                    "generate", "triggers of the model snapshot differ")
+
+    def test_triggers_swapped_between_tables_in_the_snapshot(self):
+        first, second = 'HasTrigger("TR_FiscalPeriods_Guard")', 'HasTrigger("TR_InventoryCodingSettings_FiscalPeriodGuard")'
+        self.mutate("DatabaseContextModelSnapshot.cs",
+                    lambda t: replace_once(replace_once(replace_once(t, first, "HasTrigger(@)"), second, first),
+                                           "HasTrigger(@)", second),
+                    "generate", "triggers of the model snapshot differ")
+
+    def test_trigger_no_longer_declared_although_the_sql_creates_it(self):
+        self.mutate("../Configurations/UnitOfMeasureUploadConfiguration.cs",
+                    lambda t: replace_once(t, ', table => table.HasTrigger("TR_UnitOfMeasureUploads_FiscalPeriodGuard")', ""),
+                    "generate", "no configuration declares it")
 
 
 class ReviewedSqlMutationTests(MutationBase):

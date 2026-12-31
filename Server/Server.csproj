@@ -34,13 +34,16 @@
 		<ProjectReference Include="..\Licensing.Contracts\Licensing.Contracts.csproj" />
 		<ProjectReference Include="..\Modules\Trade\Trade.Application\Trade.Application.csproj" />
 		<ProjectReference Include="..\Modules\Trade\Trade.Infrastructure\Trade.Infrastructure.csproj" />
+		<ProjectReference Include="..\Modules\AI\AI.Core\AI.Core.csproj" />
 		<ProjectReference Include="..\Resources\Resources.csproj" />
 		<ProjectReference Include="..\ViewModels\ViewModels.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.Google" />
-		<PackageReference Include="ClosedXML" />
+		<PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="ClosedXML" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
 		<PackageReference Include="System.Diagnostics.EventLog" />
 		<PackageReference Include="Microsoft.TSS" />
@@ -85,6 +88,14 @@
 		runs npm ci, the type check, the tests and npm run build in ClientApp before publishing.
 		Pass -p:FaranouSkipClientAppCheck=true only for a deliberate server-only publish.
 	-->
+	<!-- SkiaSharp ships native libraries for many platforms; only the supported ones reach the customer package (D-041 allow-list). -->
+	<Target Name="FaranouTrimSkiaNativeAssets" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(RuntimeIdentifier)' == ''">
+		<ItemGroup>
+			<FaranouUnusedSkiaAsset Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)' == 'libSkiaSharp' And !$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/](win-x64|win-x86|win-arm64|linux-x64)[\\/]native[\\/]libSkiaSharp\.(dll|so)$'))" />
+			<ResolvedFileToPublish Remove="@(FaranouUnusedSkiaAsset)" />
+		</ItemGroup>
+	</Target>
+
 	<Target Name="FaranouEnsureClientAppBuilt" BeforeTargets="PrepareForPublish" Condition="'$(FaranouSkipClientAppCheck)' != 'true'">
 		<Error Condition="!Exists('$(MSBuildProjectDirectory)/wwwroot/app/index.html')"
 			Text="The React client is not built (Server/wwwroot/app/index.html is missing). Run scripts/publish.sh (or: cd ClientApp; npm ci; npm run build) before 'dotnet publish', or pass -p:FaranouSkipClientAppCheck=true for a server-only publish." />

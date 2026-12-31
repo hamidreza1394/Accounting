@@ -7,7 +7,7 @@ internal sealed class InventoryCodingLayerConfiguration : IEntityTypeConfigurati
 {
 	public void Configure(EntityTypeBuilder<Domain.InventoryCodingLayer> builder)
 	{
-		builder.ToTable("InventoryCodingLayers");
+		builder.ToTable("InventoryCodingLayers", table => table.HasTrigger("TR_InventoryCodingLayers_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.HasOne<Domain.Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
 		builder.Property(x => x.Id).ValueGeneratedNever();

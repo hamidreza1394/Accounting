@@ -7,7 +7,7 @@ internal sealed class UnitOfMeasureMessageConfiguration : IEntityTypeConfigurati
 {
 	public void Configure(EntityTypeBuilder<Domain.UnitOfMeasureMessage> builder)
 	{
-		builder.ToTable("UnitOfMeasureMessages");
+		builder.ToTable("UnitOfMeasureMessages", table => table.HasTrigger("TR_UnitOfMeasureMessages_FiscalPeriodGuard"));
 		builder.HasKey(x => x.Id);
 		builder.Property(x => x.Id).ValueGeneratedNever();
 		builder.Property(x => x.Text).HasMaxLength(1000).IsRequired();

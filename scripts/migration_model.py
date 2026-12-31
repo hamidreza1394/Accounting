@@ -213,6 +213,11 @@ def check_calls(calls: str, allowed: frozenset[str], what: str) -> None:
             )
 
 
+TRIGGER_CALLBACK = re.compile(
+    r'(b\.ToTable\("[^"]*"), null, (\w+) =>\s*\{(?:\s*\2\.HasTrigger\("\w+"\);)+\s*\}\)'
+)
+
+
 def parse_generated_model(source: str) -> dict[str, Any]:
     """Reads the entity types, the keys, the indexes and the relationships.
 
@@ -220,6 +225,9 @@ def parse_generated_model(source: str) -> dict[str, Any]:
     the model of the code base can be compared directly.
     """
     entities: dict[str, dict[str, Any]] = {}
+    # A table with triggers is written as ToTable("X", null, t => { t.HasTrigger("T"); }). Triggers are
+    # no migration operation, and the braces of the callback would end the entity block early.
+    source = TRIGGER_CALLBACK.sub(r"\1)", source)
 
     for match in re.finditer(
         r'modelBuilder\.Entity\("(?P<name>[^"]+)", b =>\s*\{(?P<body>.*?)\n\s*\}\);',
@@ -730,12 +738,13 @@ def compute_operations_with_added_tables(
     migrations add' and only verified here. The method returns
 
     * the operations on the tables that already existed (column and index changes and the
-      alternate keys that were added to them; dropped tables, dropped keys and changed or
-      removed relationships are still refused),
+      alternate keys and foreign keys that were added to them; dropped tables, dropped keys
+      and changed or removed relationships are still refused),
     * the entity types of the added tables (verified against the designer file by the
       caller), and
-    * the number of relationships that were added (they have to be the foreign keys of
-      the added tables).
+    * the number of relationships that were added to the added tables (they have to be the
+      foreign keys those tables are created with). A new foreign key of an existing table
+      is one of the operations.
     """
     source_entities = source["entities"]
     target_entities = target["entities"]
@@ -754,8 +763,19 @@ def compute_operations_with_added_tables(
             "A relationship of an existing table was changed or removed; this is not "
             "supported by the verification of a migration that adds tables."
         )
-    added_relationships = sum((target_relationships - source_relationships).values())
+    new_relationships = target_relationships - source_relationships
+    added_relationships = sum(new_relationships.values())
     _refuse_renamed_foreign_keys(source, target)
+
+    # A new foreign key of a table that already existed (usually towards one of the new
+    # tables) is an operation of its own and is verified like every other one.
+    foreign_keys: list[dict[str, Any]] = []
+    for relationship in target["relationships"]:
+        key = _relationship_key(relationship)
+        if relationship["dependent"] in source_entities and new_relationships[key] > 0:
+            new_relationships[key] -= 1
+            added_relationships -= 1
+            foreign_keys.append(_foreign_key_operation(relationship, target_entities))
 
     operations: list[dict[str, Any]] = []
     for clr_name in sorted(source_entities):
@@ -784,6 +804,7 @@ def compute_operations_with_added_tables(
         _refuse_renamed_constraints(clr_name, source_entity, target_entity)
         operations.extend(_column_operations(source_entity, target_entity))
         operations.extend(_index_operations(source_entity, target_entity))
+    operations.extend(sorted(foreign_keys, key=lambda item: (item["table"], item["name"])))
 
     return operations, [target_entities[name] for name in added], added_relationships
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatDateTime } from '@/lib/format';
 import { statusLabel } from '../storage/api';
-import { fa, normalizedName } from '../storage/formModel';
+import { fa } from '../storage/formModel';
 import { Icon } from '../storage/icons';
 import { Drawer } from '../storage/ListDrawers';
 import type { ColumnSpec } from '../storage/listModel';
@@ -13,9 +13,10 @@ import {
   importUnits,
   loadUnit,
   loadUnits,
-  saveUnit,
   unitErrors,
-  codeBitmap, maxCodeText, unitExportUrl,
+  codeBitmap,
+  maxCodeText,
+  unitExportUrl,
   unitsRoute,
   unitTemplateUrl,
   type UnitDetail,
@@ -84,9 +85,6 @@ function QuickView({ row, onClose, onEdit }: { row: ListRow; onClose: () => void
   );
 }
 
-/** As `MaxUnitName` on the server. */
-const maxNameLength = 100;
-
 const config: RecordListConfig<ListRow> = {
   route: unitsRoute,
   crumb: 'انبار ‹ اطلاعات پایه ‹ فهرست‌ها',
@@ -109,6 +107,7 @@ const config: RecordListConfig<ListRow> = {
   searchKeys: ['name', 'code', 'shortName', 'dimension'],
   searchPlaceholder: 'جستجو در عنوان، کد، بعد سنجش',
   print: unitsPrint,
+  layoutForm: 'units',
   quickReasons: {
     active: [],
     suspended: ['بررسی مدیریت', 'بازنگری تعریف'],
@@ -121,27 +120,6 @@ const config: RecordListConfig<ListRow> = {
   errors: unitErrors,
   changeStatus: changeUnitStatus,
   remove: deleteUnit,
-  async copy(row, periodId, all) {
-    const detail = await loadUnit(row.id);
-    const taken = new Set(all.map((other) => normalizedName(other.name)));
-    /** The original title gives way to the suffix, within the server's length limit. */
-    // The last pattern drops half of a character that needs two UTF-16 units, such as an emoji.
-    const copyName = (suffix: string) =>
-      `${detail.name.slice(0, maxNameLength - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${suffix}`;
-    let name = copyName(' (رونوشت)');
-    for (let n = 2; taken.has(normalizedName(name)); n += 1) name = copyName(` (رونوشت ${fa(n)})`);
-    // Notes and messages belong to the original.
-    await saveUnit(null, periodId, null, {
-      name,
-      shortName: detail.shortName,
-      dimension: detail.dimension,
-      status: 'active',
-      statusReason: '',
-      notes: [],
-      messages: [],
-    });
-    return `رونوشت «${name}» ساخته شد.`;
-  },
   exportRows(rows, _visible, _all, periodId) {
     if (rows.length === 0) return 'ردیفی برای خروجی نیست.';
     const chosen = rows.map((row) => row.source);
