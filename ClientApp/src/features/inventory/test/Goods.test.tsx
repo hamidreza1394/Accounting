@@ -626,3 +626,41 @@ describe('goods list reports', () => {
     expect(['active', 'factor', 'service', 'fx'].some((view) => inGoodsView(item, view))).toBe(false);
   });
 });
+
+describe('goods menu links and sale stop', () => {
+  it('links a list row to its tabs and stops the sales of the item', async () => {
+    const sent: unknown[] = [];
+    stubApi({
+      ...reads,
+      'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [{ ...item, canSell: true }] } },
+      'POST /api/v1/inventory/goods/sale-stop': ({ body }) => {
+        sent.push(body);
+        return { status: 200, body: data };
+      },
+    });
+    inRouter(<GoodsPage companyId="c1" {...rights} />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'کیف اداری' }), { clientX: 200, clientY: 200 });
+    const menu = screen.getByRole('menu', { name: 'کیف اداری' });
+    for (const label of ['ارتباط‌ها', 'تاریخچه و سوابق', 'پیوست‌ها']) expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'توقف فروش…' }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText(/۱ کالا قابل فروش است/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'توقف فروش' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('دلیل');
+    expect(sent).toEqual([]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'مشکل کیفی' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'توقف فروش' }));
+    await waitFor(() => expect(sent).toEqual([{ periodId: 'p1', goodsIds: ['i1'], on: true, reason: 'مشکل کیفی', until: null }]));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('offers no stop without the right to change the status', async () => {
+    stubApi({ ...reads, 'GET /api/v1/inventory/goods': { status: 200, body: { ...data, items: [{ ...item, canSell: true }] } } });
+    inRouter(<GoodsPage companyId="c1" {...rights} canDeactivate={false} />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'کیف اداری' }), { clientX: 200, clientY: 200 });
+    const menu = screen.getByRole('menu', { name: 'کیف اداری' });
+    expect(within(menu).queryByRole('menuitem', { name: 'توقف فروش…' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: 'پیوست‌ها' })).toBeTruthy();
+  });
+});

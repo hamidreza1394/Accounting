@@ -3,6 +3,8 @@ import { dateToIso } from '@/components/ui/JalaliDateField';
 import { useOpenInNewTab } from '@/components/shell/WorkspaceTabs';
 import { useLocation, useNavigate } from '@/lib/router';
 import { storageChanged } from '../storage/changes';
+import { goodsMenuExtras } from './itemMenu';
+import { SaleStopDialog } from './saleStopDialog';
 import { fa } from '../storage/formModel';
 import { Icon } from '../storage/icons';
 import { Drawer } from '../storage/ListDrawers';
@@ -153,6 +155,7 @@ export type GoodsPageProps = Omit<RecordListProps, 'storageKey'> & { storageKey?
 export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPageProps) {
   const openInNewTab = useOpenInNewTab();
   const [allocation, setAllocation] = useState<string[] | null>(null);
+  const [stopping, setStopping] = useState<string[] | null>(null);
   const navigate = useNavigate();
   /** Set when the list was opened from a branch of the tree. */
   const branch = new URLSearchParams(useLocation().search).get('group');
@@ -182,14 +185,21 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
             },
           }
         : {}),
-      rowActions: (row, writes) =>
-        writes && props.canCreate
+      rowActions: (row, writes) => [
+        ...(writes && props.canCreate
           ? [{ label: 'کالای جدید در همین گروه', icon: 'new' as const, run: () => openInNewTab(`${goodsRoute}/new?group=${row.source.groupId}`) }]
-          : [],
-      selectionActions: (rows, writes) =>
-        writes && props.canEdit && rows.length > 0
+          : []),
+        ...goodsMenuExtras(row.source, (tab) => openInNewTab(`${goodsRoute}/${row.id}?tab=${tab}`),
+          writes && props.canDeactivate ? () => setStopping([row.id]) : null),
+      ],
+      selectionActions: (rows, writes) => [
+        ...(writes && props.canEdit && rows.length > 0
           ? [{ label: 'تخصیص گروهی به انبار', icon: 'new' as const, run: () => setAllocation(rows.map((row) => row.id)) }]
-          : [],
+          : []),
+        ...(writes && props.canDeactivate && rows.length > 0
+          ? [{ label: 'توقف یا رفع توقف فروش', icon: 'pause' as const, run: () => setStopping(rows.map((row) => row.id)) }]
+          : []),
+      ],
       headerActions: () => (
         <button type="button" className="btn" onClick={() => openInNewTab(goodsTreeRoute)}>
           <Icon name="flow" size={17} />
@@ -197,7 +207,7 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         </button>
       ),
     }),
-    [openInNewTab, props.canCreate, props.canEdit, branch],
+    [openInNewTab, props.canCreate, props.canEdit, props.canDeactivate, branch],
   );
   return (
     <>
@@ -214,6 +224,7 @@ export function GoodsPage({ storageKey = 'farano.goods', ...props }: GoodsPagePr
         </div>
       ) : null}
       <RecordList config={withTree} storageKey={storageKey} {...props} />
+      {stopping ? <SaleStopDialog goodsIds={stopping} onClose={() => setStopping(null)} onUnauthenticated={props.onUnauthenticated} /> : null}
       {allocation ? <ListAllocation goodsIds={allocation} onClose={() => setAllocation(null)} onUnauthenticated={props.onUnauthenticated} /> : null}
     </>
   );

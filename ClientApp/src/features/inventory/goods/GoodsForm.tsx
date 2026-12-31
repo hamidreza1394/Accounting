@@ -47,6 +47,7 @@ import { goodsGaps } from './gaps';
 import { BarcodePatterns } from './patterns';
 import { Notes, Reorders, Substitutes } from './supply';
 import { combinations } from './variants';
+import { goodsLinkTabs } from './itemMenu';
 import { Formulas } from './bom';
 import { GoodsCurrencies } from './currency';
 import { Relations } from './relations';
@@ -135,6 +136,11 @@ export function GoodsForm({ goodsId, canCreate, canEdit, canDeactivate, canDelet
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>('main');
+  // A menu of the list or the tree may open the item straight at one of its tabs.
+  const askedTab = goodsLinkTabs.find((id) => id === query.get('tab'));
+  useEffect(() => {
+    if (askedTab) setTab(askedTab);
+  }, [askedTab]);
   const [sub, setSub] = useState<SubTab>('tech');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [history, setHistory] = useState<HistoryState>({ entries: null, error: null });

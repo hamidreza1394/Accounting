@@ -46,6 +46,8 @@ public static partial class StorageCenterEndpoints
 		Read(goods.MapGet("/import-template", GoodsImportTemplate), GoodsCreatePermission);
 		Write(goods.MapPost("/import", ImportGoodsAsync), GoodsCreatePermission);
 		Write(goods.MapPost("/allocate-warehouses", AllocateWarehousesAsync), GoodsEditPermission);
+		// Stopping and resuming sales is a change of status.
+		Write(goods.MapPost("/sale-stop", ChangeSaleStopAsync), GoodsDeactivatePermission);
 		Write(goods.MapPut("/{goodsId:guid}", UpdateGoodsAsync), GoodsEditPermission);
 		Write(goods.MapPost("/{goodsId:guid}/status", ChangeGoodsStatusAsync), GoodsDeactivatePermission);
 		Write(goods.MapPost("/{goodsId:guid}/delete", DeleteGoodsAsync), GoodsDeletePermission);

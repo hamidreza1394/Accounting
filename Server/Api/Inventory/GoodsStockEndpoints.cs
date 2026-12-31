@@ -78,6 +78,76 @@ public static partial class StorageCenterEndpoints
 		}, cancellationToken);
 	}
 
+	/// <summary>One stop for the whole of each chosen item, or lifts whatever stop they have; all items or none.</summary>
+	private static async Task<IResult> ChangeSaleStopAsync(
+		HttpContext httpContext, [Microsoft.AspNetCore.Mvc.FromServices] Data.DatabaseContext database,
+		[Microsoft.AspNetCore.Mvc.FromServices] TimeProvider timeProvider, CancellationToken cancellationToken)
+	{
+		if (Verified(httpContext) is not { } scope)
+		{
+			return ContextRequired();
+		}
+
+		var (request, bodyError) = await InventoryJsonBody.ReadAsync<GoodsSaleStopRequest>(httpContext);
+		if (request is null)
+		{
+			return bodyError!;
+		}
+
+		var goodsIds = (request.GoodsIds ?? []).Distinct().ToList();
+		if (goodsIds.Count is 0 or > MaxAllocationGoods)
+		{
+			return GoodsInvalid($"دست‌کم یک کالا انتخاب کنید (حداکثر {Fa(MaxAllocationGoods)} کالا).");
+		}
+
+		var now = timeProvider.GetUtcNow().UtcDateTime;
+		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, TimeZoneInfo.Local));
+		var stop = request.On ? new InventoryGoodsSaleStop(true, request.Reason?.Trim() ?? string.Empty, request.Until, null) : null;
+		if (stop is not null && stop.Until < today)
+		{
+			return GoodsInvalid("«تا تاریخ» توقف فروش نباید پیش از امروز باشد.");
+		}
+
+		return await WriteGoodsAsync(database, scope, request.PeriodId, now, async _ =>
+		{
+			var items = await GoodsItemRows(database, scope)
+				.Where(x => !x.IsRemoved && goodsIds.Contains(x.StableKey)).ToListAsync(cancellationToken);
+			if (items.Count != goodsIds.Count)
+			{
+				return NotFound();
+			}
+
+			foreach (var item in items)
+			{
+				var stock = InventoryGoodsStock.Parse(item.Stock);
+				if (StopKey(stock.SaleStop) == StopKey(stop))
+				{
+					continue;
+				}
+
+				if (stop is not null && !item.CanSell)
+				{
+					return GoodsRule("inventory_goods_not_sellable", $"«{item.Title}» قابل فروش نیست.");
+				}
+
+				var next = stock with { SaleStop = stop };
+				if (next.Invalid(item.UnitId) is { } error)
+				{
+					return GoodsInvalid($"{item.Title}: {error}");
+				}
+
+				var before = (InventoryGoodsItem)database.Entry(item).CurrentValues.ToObject();
+				item.Stock = next.Serialize();
+				item.UpdatedAtUtc = now;
+				item.UpdatedByUserId = scope.UserId;
+				AddHistory(database, httpContext, scope, GoodsItemEntity, item.StableKey, "GoodsUpdated", now,
+					await GoodsChangesAsync(database, scope, before, item, cancellationToken));
+			}
+
+			return null;
+		}, cancellationToken);
+	}
+
 	private static async Task<List<GoodsWarehouseOption>> GoodsWarehousesAsync(
 		Data.DatabaseContext database, Scope scope, CancellationToken cancellationToken)
 	{
@@ -460,3 +530,6 @@ public static partial class StorageCenterEndpoints
 }
 
 public sealed record AllocateWarehousesRequest(Guid PeriodId, Guid[]? GoodsIds, Guid[]? WarehouseIds);
+
+/// <summary>Stops (<see cref="On"/>) or resumes new sales of several items; a null <see cref="Until"/> lasts until lifted.</summary>
+public sealed record GoodsSaleStopRequest(Guid PeriodId, Guid[]? GoodsIds, bool On, string? Reason, DateOnly? Until);
