@@ -70,6 +70,35 @@ describe('record forms on their own page', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
+  it('keeps the subsystem panel open while its save is pending, including the header back action', async () => {
+    const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', formatVersion: 1, rowVersion: 'r', subsystems: ['accounting'] };
+    let answer: (response: Response) => void = () => {};
+    let posted = false;
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(json({ requestToken: 't' }));
+      if (url === '/api/vendor/licenses/l1/subsystems' && init?.method === 'POST') {
+        posted = true;
+        return new Promise<Response>(resolve => { answer = resolve; });
+      }
+      return Promise.resolve(page([license]));
+    }));
+
+    render(<BusinessLists section="licenses" permissions={['vendor.licenses.read', 'vendor.licenses.manage', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'زیرسیستم‌های لایسنس LIC-1' }));
+    fireEvent.click(screen.getByLabelText('فروش'));
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره و ساخت قفل جدید' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تأیید و ساخت قفل جدید' }));
+
+    await waitFor(() => expect(posted).toBe(true));
+    const back = screen.getByRole('button', { name: 'بازگشت به فهرست' });
+    expect(back).toBeDisabled();
+    expect(screen.getByRole('region', { name: 'تغییر زیرسیستم‌ها' })).toBeInTheDocument();
+
+    answer(json({}));
+    await waitFor(() => expect(back).toBeEnabled());
+    expect(screen.getByRole('status')).toHaveTextContent('قفل جدید ساخته شد');
+  });
   it('reloads the license list after leaving the subsystem panel by the header button', async () => {
     const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', formatVersion: 1, rowVersion: 'r', subsystems: ['accounting'] };
     let lists = 0;
