@@ -393,7 +393,7 @@ jobs:
       # skipped test, even when another skip disappears and the total stays constant. It reads the TRX
       # reports of BOTH halves (the allowlist only permits removals, never additions).
       - name: Download the TRX reports of both halves
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: template-trx-*
           path: /tmp/template-test-results
