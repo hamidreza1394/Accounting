@@ -294,6 +294,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
   const [subsystemsLicense, setSubsystemsLicense] = useState<{ id: string; number: string; rowVersion: string; subsystems: string[] } | null>(null);
+  const [subsystemsSaving, setSubsystemsSaving] = useState(false);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
   const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
   // Operation generation of the customer status dialog. A status change is two awaited calls
@@ -1026,7 +1027,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
 
   return <section className="space-y-5" aria-labelledby="business-page-title" dir="rtl">
     {openForm ? <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" variant="outline" onClick={leaveForm}><ArrowRight size={16} aria-hidden="true"/> بازگشت به فهرست</Button>
+      <Button type="button" variant="outline" onClick={leaveForm} disabled={subsystemsSaving}><ArrowRight size={16} aria-hidden="true"/> بازگشت به فهرست</Button>
       <div className="me-auto">
         <h1 ref={formTitleRef} tabIndex={-1} id="business-page-title" className="mt-1 outline-none text-2xl font-bold text-[#193b57]">{resource.title}</h1>
         <p className="text-sm font-semibold text-muted-foreground">{openForm}</p>
@@ -1064,7 +1065,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       {showInstallationForm && canManageInstallations && <FormScope key={editingInstallation?.id ?? 'new'}>{isCurrent => <InstallationForm key={editingInstallation?.id ?? 'new'} {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={() => installationSaved(isCurrent())} />}</FormScope>}
       {showContractForm && canManageContracts && <FormScope key={editingContract?.id ?? 'new'}>{isCurrent => <ContractForm key={editingContract?.id ?? 'new'} {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={() => contractSaved(isCurrent())} />}</FormScope>}
       {subsystemsLicense && canManageLicenses && <LicenseSubsystems key={subsystemsLicense.id} license={subsystemsLicense}
-        onClose={changed => { setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }} />}
+        onClose={changed => { setSubsystemsSaving(false); setSubsystemsLicense(null); if (changed) setReloadKey(current => current + 1); }}
+        onSavingChange={setSubsystemsSaving} />}
       {showLicenseForm && canManageLicenses && <FormScope key={editingLicense?.id ?? 'new'}>{isCurrent => <LicenseForm key={editingLicense?.id ?? 'new'} {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
         onCancel={closeLicenseForm} onSaved={saved => licenseSaved(isCurrent(), saved)} />}</FormScope>}
