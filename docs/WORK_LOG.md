@@ -6633,3 +6633,10 @@ origin/main
 - دامنه: فقط Vendor/Vendor.Web و مستندات؛ بدون Server/**، Customer consumer، Migration یا secret.
 - اعتبارسنجی محلی در این محیط اجرا نشد؛ نتیجهٔ نهایی به Vendor CI و .NET CI روی PR وابسته است.
 - جزئیات: [handoff Issue #1057](handoffs/ISSUE-1057-businesslists-pending-save-guard.md).
+
+
+## 2027-01-02 — اصلاح fixture آزمون گارد ذخیرهٔ زیرسیستم‌ها (#1130)
+
+- علت ریشه‌ای شکست Vendor CI در run 53106200833: تست تازه‌شده fixture را با `subsystems: ['accounting']` می‌ساخت، در حالی که کاتالوگ UI جاری کد `finance` را تعریف می‌کند. مقدار `accounting` به‌عنوان کد پشتیبانی‌نشده تشخیص داده می‌شد و `review()` عمداً پیش از نمایش مرحلهٔ تأیید، عملیات را رد می‌کرد؛ بنابراین تست دکمهٔ «تأیید و ساخت قفل جدید» را پیدا نمی‌کرد.
+- اصلاح حداقلی فقط fixture آزمون به `finance` تغییر کرد؛ رفتار تولیدی و قرارداد entitlement دست‌نخورده ماند.
+- اجرای مجدد Vendor CI روی SHA اصلاح‌شده هنوز لازم است؛ اجرای قبلی ناموفق و .NET CI/Semgrep روی SHA قبلی موفق بودند.
