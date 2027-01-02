@@ -24,10 +24,11 @@ const labelOf = (code: string) => SUBSYSTEM_CATALOG.find(entry => entry.code ===
 type Props = {
   license: { id: string; number: string; rowVersion: string; subsystems: string[] };
   onClose: (changed: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 };
 
 /** Changes the subsystems of an issued installation-level license and hands out the new lock file (D-158). */
-export function LicenseSubsystems({ license, onClose }: Props) {
+export function LicenseSubsystems({ license, onClose, onSavingChange }: Props) {
   const [selected, setSelected] = useState(license.subsystems);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -65,6 +66,7 @@ export function LicenseSubsystems({ license, onClose }: Props) {
 
   async function save() {
     setBusy(true);
+    onSavingChange?.(true);
     setError('');
     try {
       const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
@@ -85,6 +87,7 @@ export function LicenseSubsystems({ license, onClose }: Props) {
     } finally {
       setBusy(false);
       setConfirming(false);
+      onSavingChange?.(false);
     }
   }
 
