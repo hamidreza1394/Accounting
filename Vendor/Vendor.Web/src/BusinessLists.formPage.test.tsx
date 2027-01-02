@@ -71,7 +71,7 @@ describe('record forms on their own page', () => {
   });
 
   it('keeps the subsystem panel open while its save is pending, including the header back action', async () => {
-    const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', formatVersion: 1, rowVersion: 'r', subsystems: ['accounting'] };
+    const license = { id: 'l1', licenseNumber: 'LIC-1', status: 'Issued', formatVersion: 1, rowVersion: 'r', subsystems: ['finance'] };
     let answer: (response: Response) => void = () => {};
     let posted = false;
     vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
